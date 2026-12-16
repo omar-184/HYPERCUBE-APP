@@ -9,6 +9,8 @@ use std::process::ExitCode;
 
 use hc_core::ComponentInfo;
 
+mod page_tools;
+
 const HELP: &str = "\
 hc - Hypercube command line
 
@@ -101,15 +103,18 @@ fn pdf(args: &[String]) -> Result<String, String> {
             bmp.save_png(Path::new(out)).map_err(|e| format!("{e}\n"))?;
             Ok(format!("wrote {out} ({} x {} px)\n", bmp.width, bmp.height))
         }
-        _ => Err(format!(
-            "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}"
-        )),
+        _ => page_tools::run(args).unwrap_or_else(|| {
+            Err(format!(
+                "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}",
+                page_tools::HELP
+            ))
+        }),
     }
 }
 
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
-        None | Some("-h" | "--help" | "help") => Ok(HELP.to_string()),
+        None | Some("-h" | "--help" | "help") => Ok(format!("{HELP}\n{}", page_tools::HELP)),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
         Some("pdf") => pdf(&args[1..]),

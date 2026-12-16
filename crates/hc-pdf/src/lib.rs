@@ -14,6 +14,9 @@ use std::sync::OnceLock;
 use hc_core::{ComponentInfo, Readiness};
 use pdfium_render::prelude::*;
 
+pub mod pages;
+pub mod ranges;
+
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {
     ComponentInfo {
@@ -125,6 +128,8 @@ pub struct Bitmap {
 }
 
 /// An open PDF file.
+///
+/// Page tools live in [`pages`]; page lists such as "1-3, 5" in [`ranges`].
 pub struct Document {
     doc: PdfDocument<'static>,
 }
