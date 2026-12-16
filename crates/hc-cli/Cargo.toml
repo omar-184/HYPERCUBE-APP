@@ -1,0 +1,24 @@
+[package]
+name = "hc-cli"
+description = "Hypercube command line: every app tool as a command, for testing and batch work."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "hc"
+path = "src/main.rs"
+
+[dependencies]
+hc-core.workspace = true
+hc-pdf.workspace = true
+hc-ocr.workspace = true
+hc-imaging.workspace = true
+hc-office.workspace = true
+hc-ui.workspace = true
+hc-platform.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "hc-ui"
+description = "Hypercube: the adaptive Slint interface for phone, tablet and desktop."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hc-core.workspace = true
+
+[lints]
+workspace = true
