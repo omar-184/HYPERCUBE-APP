@@ -1,0 +1,14 @@
+[package]
+name = "spike-pdf-engines"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+# Standalone: not part of the main workspace, so its heavy dependencies stay out of CI.
+[workspace]
+
+[dependencies]
+pdfium-render = "0.9.7"
+hayro = "0.10.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
