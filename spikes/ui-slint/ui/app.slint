@@ -1,0 +1,78 @@
+// Interface spike: a long PDF in a lazy list, and an Arabic right-to-left panel.
+import { ListView, LineEdit, Button, CheckBox } from "std-widgets.slint";
+
+export struct PageRow { image: image, label: string }
+
+component Pill inherits Rectangle {
+    in property <string> text;
+    border-radius: 8px;
+    background: #0F7FFF;
+    height: 36px;
+    HorizontalLayout { padding-left: 14px; padding-right: 14px;
+        Text { text: root.text; color: white; vertical-alignment: center; font-size: 14px; }
+    }
+}
+
+component ArabicPanel inherits Rectangle {
+    background: #F5F7FA;
+    VerticalLayout {
+        padding: 20px; spacing: 12px;
+        Text { text: "نتائج التحاليل"; font-size: 26px; font-weight: 700; horizontal-alignment: right; }
+        Text {
+            text: "يستخدم التطبيق محرك OCRia-nano-1 لقراءة الصفحات، ويعمل على المعالج CPU دون حاجة إلى GPU. البوتاسيوم 5.3 أعلى من المعدل (3.5 - 5.1).";
+            wrap: word-wrap; font-size: 16px; horizontal-alignment: right;
+        }
+        // Mirrored row: first item sits on the right, as in an RTL toolbar.
+        HorizontalLayout {
+            spacing: 8px; alignment: end;
+            Pill { text: "تصدير"; }
+            Pill { text: "دمج"; }
+            Pill { text: "افتح ملف"; }
+        }
+        // Table with columns in right-to-left order.
+        for row in [
+            ["المعدل الطبيعي", "الوحدة", "النتيجة", "الفحص"],
+            ["13.0 - 17.0", "غ/دل", "13.8", "الهيموغلوبين"],
+            ["3.5 - 5.1", "ملمول/ل", "5.3", "البوتاسيوم"],
+            ["150 - 400", "×10⁹/ل", "250", "الصفائح الدموية"],
+        ] : HorizontalLayout {
+            spacing: 4px;
+            for cell in row : Rectangle {
+                background: white; height: 30px;
+                Text { text: cell; horizontal-alignment: right; vertical-alignment: center; width: parent.width - 12px; }
+            }
+        }
+        Text { text: "اكتب بالعربية:"; horizontal-alignment: right; }
+        LineEdit { text: "المريض: مريض تجريبي HC-0042"; horizontal-alignment: right; }
+        CheckBox { text: "عرض الأرقام للتحقق"; checked: true; }
+        Rectangle {}
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Hypercube interface spike";
+    preferred-width: 1200px; preferred-height: 800px;
+    default-font-family: "Noto Naskh Arabic";
+    in property <[PageRow]> pages;
+    in property <bool> autoscroll;
+    in-out property <length> scroll-y <=> list.content-y;
+    out property <length> scroll-max: list.content-height - list.visible-height;
+    callback tick();
+
+    Timer { interval: 16ms; running: root.autoscroll; triggered => { root.tick(); } }
+
+    HorizontalLayout {
+        list := ListView {
+            width: 680px;
+            for p in root.pages : VerticalLayout {
+                padding: 8px; spacing: 4px;
+                Rectangle {
+                    height: 860px; background: white; drop-shadow-blur: 6px; drop-shadow-color: #0002;
+                    Image { source: p.image; width: parent.width; height: parent.height; image-fit: contain; }
+                }
+                Text { text: p.label; horizontal-alignment: center; color: #666; }
+            }
+        }
+        ArabicPanel {}
+    }
+}

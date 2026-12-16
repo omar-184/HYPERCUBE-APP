@@ -1,0 +1,16 @@
+[package]
+name = "spike-ui-slint"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+# Standalone: not part of the main workspace.
+[workspace]
+
+[dependencies]
+slint = "1.19"
+pdfium-render = "0.9.7"
+
+[build-dependencies]
+slint-build = "1.19"
