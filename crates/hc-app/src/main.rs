@@ -25,6 +25,7 @@ mod ui {
     #![allow(missing_docs, clippy::all)]
     slint::include_modules!();
 }
+mod run_tool;
 use ui::{AppWindow, PageItem, RecentItem, Theme, ToolItem};
 
 /// Widest a page is drawn at 100 % zoom, in logical pixels, so lines of text
@@ -71,6 +72,12 @@ struct State {
     scroll: f32,
     pages: Rc<VecModel<PageItem>>,
     jobs: Sender<Job>,
+    /// The tool whose sheet is open, its file, the files to merge and the
+    /// files it wrote last.
+    form_tool: &'static str,
+    form_source: Option<PathBuf>,
+    form_files: Vec<PathBuf>,
+    form_results: Vec<PathBuf>,
 }
 
 thread_local! {
@@ -120,6 +127,10 @@ fn main() -> Result<(), slint::PlatformError> {
             scroll: 0.0,
             pages,
             jobs,
+            form_tool: "",
+            form_source: None,
+            form_files: Vec::new(),
+            form_results: Vec::new(),
         })
     });
 
@@ -284,7 +295,164 @@ fn wire(ui: &AppWindow) {
         ui.set_tools_open(false);
         if id == "read" {
             ui.invoke_open_file();
+        } else {
+            open_form(&ui, &id);
         }
+    });
+
+    let w = ui.as_weak();
+    ui.on_pick_first_tool(move || {
+        let ui = w.unwrap();
+        let first = ui.get_tools().iter().find(|t| t.available).map(|t| t.id);
+        if let Some(id) = first {
+            ui.invoke_pick_tool(id);
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_form_add_file(move || {
+        let ui = w.unwrap();
+        if let Some(picked) = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf", "PDF"])
+            .pick_files()
+        {
+            with_state(|s| s.form_files.extend(picked));
+            show_form_files(&ui);
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_form_remove_file(move |i| {
+        let ui = w.unwrap();
+        with_state(|s| {
+            if (i as usize) < s.form_files.len() {
+                s.form_files.remove(i as usize);
+            }
+        });
+        show_form_files(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_form_move_file(move |from, to| {
+        let ui = w.unwrap();
+        with_state(|s| {
+            let n = s.form_files.len() as i32;
+            if (0..n).contains(&from) && (0..n).contains(&to) {
+                s.form_files.swap(from as usize, to as usize);
+            }
+        });
+        show_form_files(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_form_run(move || run_form(&w.unwrap()));
+
+    let w = ui.as_weak();
+    ui.on_form_open_result(move || {
+        let ui = w.unwrap();
+        let first = with_state(|s| s.form_results.first().cloned());
+        if let Some(path) = first {
+            ui.set_form_open(false);
+            open(&ui, path);
+        }
+    });
+}
+
+/// Shows a tool's sheet for the open file (or asks for one).
+fn open_form(ui: &AppWindow, id: &str) {
+    let Some(tool) = tools::TOOLS.iter().find(|t| t.id == id) else {
+        return;
+    };
+    let lang = language();
+    let mut source = with_state(|s| s.file.clone().filter(|_| !s.sizes.is_empty()));
+    if source.is_none() && tool.id != "merge" {
+        source = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf", "PDF"])
+            .pick_file();
+        if source.is_none() {
+            return;
+        }
+    }
+    with_state(|s| {
+        s.form_tool = tool.id;
+        s.form_files = source.iter().cloned().collect();
+        s.form_source = source.clone();
+        s.form_results.clear();
+    });
+    let fields = hc_ui::form::fields(tool.id);
+    use hc_ui::form::Field;
+    let order = [
+        Field::Pages,
+        Field::PagesOrAll,
+        Field::Degrees,
+        Field::SortOrder,
+        Field::PerSheet,
+        Field::Paper,
+        Field::Margins,
+        Field::SplitBy,
+        Field::Files,
+    ];
+    let flags: Vec<bool> = order.iter().map(|f| fields.contains(f)).collect();
+    ui.set_form_fields(ModelRc::new(VecModel::from(flags)));
+    ui.set_form_title(tool.name(lang).into());
+    ui.set_form_source(source.as_deref().map(file_name).unwrap_or_default().into());
+    ui.set_form_status(SharedString::new());
+    ui.set_form_failed(false);
+    ui.set_form_has_result(false);
+    ui.set_form_busy(false);
+    show_form_files(ui);
+    ui.set_form_open(true);
+}
+
+fn show_form_files(ui: &AppWindow) {
+    let names: Vec<SharedString> =
+        with_state(|s| s.form_files.iter().map(|p| file_name(p).into()).collect());
+    ui.set_form_files(ModelRc::new(VecModel::from(names)));
+}
+
+/// Runs the open sheet's tool on its own thread.
+fn run_form(ui: &AppWindow) {
+    let options = run_tool::Options {
+        pages: ui.get_form_pages().into(),
+        degrees: ui.get_form_degrees().max(0) as usize,
+        sort: ui.get_form_sort().max(0) as usize,
+        per_sheet: ui.get_form_per_sheet().max(0) as usize,
+        paper: ui.get_form_paper().max(0) as usize,
+        margins: ui.get_form_margins().into(),
+        split_mode: ui.get_form_split_mode().max(0) as usize,
+        split_text: ui.get_form_split_text().into(),
+    };
+    let (tool, source, files) =
+        with_state(|s| (s.form_tool, s.form_source.clone(), s.form_files.clone()));
+    let lang = language();
+    ui.set_form_busy(true);
+    ui.set_form_failed(false);
+    ui.set_form_has_result(false);
+    ui.set_form_status(SharedString::new());
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = run_tool::run(tool, source.as_deref(), &files, &options, lang);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_form_busy(false);
+            match result {
+                Ok(written) => {
+                    let names: Vec<String> = written.iter().map(|p| file_name(p)).collect();
+                    let text = match (lang, names.len()) {
+                        (Language::English, 1) => format!("Saved as {}", names[0]),
+                        (Language::English, n) => format!("Saved {n} files: {}", names.join(", ")),
+                        (Language::Arabic, 1) => format!("حُفظ باسم {}", names[0]),
+                        (Language::Arabic, n) => format!("حُفظت {n} ملفات: {}", names.join("، ")),
+                    };
+                    ui.set_form_status(text.into());
+                    ui.set_form_has_result(true);
+                    with_state(|s| s.form_results = written);
+                }
+                Err(e) => {
+                    ui.set_form_failed(true);
+                    ui.set_form_status(e.into());
+                }
+            }
+        });
     });
 }
 
