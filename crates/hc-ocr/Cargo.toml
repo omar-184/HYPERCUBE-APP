@@ -1,0 +1,14 @@
+[package]
+name = "hc-ocr"
+description = "Hypercube: OCR for English and Arabic with layout, tables and figures."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hc-core.workspace = true
+
+[lints]
+workspace = true

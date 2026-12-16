@@ -1,0 +1,23 @@
+//! Thin per-system glue: camera on Android and iOS, screenshots on
+//! desktop, share sheets and file pickers. All image maths stays in
+//! `hc-imaging`.
+
+use hc_core::{ComponentInfo, Readiness};
+
+/// This component's description, shown by `hc doctor`.
+pub fn info() -> ComponentInfo {
+    ComponentInfo {
+        name: "hc-platform",
+        purpose: "camera, screenshots, sharing and file access per system",
+        phase: 1,
+        readiness: Readiness::Planned,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn info_names_this_crate() {
+        assert_eq!(super::info().name, env!("CARGO_PKG_NAME"));
+    }
+}

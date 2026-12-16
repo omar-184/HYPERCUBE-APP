@@ -1,0 +1,14 @@
+[package]
+name = "hc-platform"
+description = "Hypercube: camera, screenshots, sharing and file access per system."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hc-core.workspace = true
+
+[lints]
+workspace = true
