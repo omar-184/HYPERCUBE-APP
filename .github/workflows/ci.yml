@@ -49,10 +49,13 @@ jobs:
             Linux) asset=pdfium-linux-x64.tgz; lib=lib ;;
             Windows) asset=pdfium-win-x64.tgz; lib=bin ;;
           esac
-          mkdir -p "$RUNNER_TEMP/pdfium"
-          curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE/\//%2F}/$asset" \
-            | tar -xz -C "$RUNNER_TEMP/pdfium"
-          echo "HC_PDFIUM_DIR=$RUNNER_TEMP/pdfium/$lib" >> "$GITHUB_ENV"
+          # Relative paths: Windows tar reads "D:" in an absolute path as a remote host.
+          mkdir -p .pdfium
+          curl -fsSL -o .pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE/\//%2F}/$asset"
+          tar -xzf .pdfium.tgz -C .pdfium
+          dir="$PWD/.pdfium/$lib"
+          if [ "$RUNNER_OS" = Windows ]; then dir=$(cygpath -w "$dir"); fi
+          echo "HC_PDFIUM_DIR=$dir" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
       - name: Run the CLI
         run: cargo run --locked --bin hc -- doctor
@@ -70,12 +73,12 @@ jobs:
         shell: bash
         run: |
           out=Hypercube-beta-0.0.1-windows-x64
-          mkdir -p "$out" "$RUNNER_TEMP/pdfium"
-          curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE/\//%2F}/pdfium-win-x64.tgz" \
-            | tar -xz -C "$RUNNER_TEMP/pdfium"
-          cp target/release/hypercube.exe target/release/hc.exe "$RUNNER_TEMP/pdfium/bin/pdfium.dll" "$out/"
+          mkdir -p "$out" .pdfium
+          curl -fsSL -o .pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE/\//%2F}/pdfium-win-x64.tgz"
+          tar -xzf .pdfium.tgz -C .pdfium
+          cp target/release/hypercube.exe target/release/hc.exe .pdfium/bin/pdfium.dll "$out/"
           cp LICENSE "$out/LICENSE.txt"
-          cp "$RUNNER_TEMP/pdfium/LICENSE" "$out/PDFIUM-LICENSE.txt"
+          cp .pdfium/LICENSE "$out/PDFIUM-LICENSE.txt"
           "$out/hc.exe" doctor
       - uses: actions/upload-artifact@v4
         with:
