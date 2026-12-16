@@ -4,6 +4,7 @@
 //! ...), so each feature can be tested and run in batches without the
 //! interface. For now it reports the version and the state of each component.
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use hc_core::ComponentInfo;
@@ -13,6 +14,10 @@ hc - Hypercube command line
 
 Usage:
   hc doctor      Show this build and the state of each component
+  hc pdf info FILE
+                 Pages, page sizes and title of a PDF
+  hc pdf render FILE PAGE OUT.png [--width N]
+                 Draw one page (counted from 1) to a PNG, N pixels wide (default 1200)
   hc --version   Print the version
   hc --help      Print this help
 ";
@@ -52,11 +57,62 @@ fn doctor() -> String {
     out
 }
 
+fn pdf(args: &[String]) -> Result<String, String> {
+    let open = |file: &String| {
+        hc_pdf::Document::open(Path::new(file)).map_err(|e| format!("{file}: {e}\n"))
+    };
+    match args {
+        [cmd, file] if cmd == "info" => {
+            let doc = open(file)?;
+            let mut out = format!("file   {file}\npages  {}\n", doc.page_count());
+            if let Some(title) = doc.title() {
+                out.push_str(&format!("title  {title}\n"));
+            }
+            for page in 1..=doc.page_count() {
+                let size = doc.page_size(page).map_err(|e| e.to_string())?;
+                out.push_str(&format!(
+                    "page {page:<4} {:.0} x {:.0} pt ({:.0} x {:.0} mm)\n",
+                    size.width,
+                    size.height,
+                    size.width * 25.4 / 72.0,
+                    size.height * 25.4 / 72.0
+                ));
+            }
+            Ok(out)
+        }
+        [cmd, file, page, out, rest @ ..] if cmd == "render" => {
+            let page: usize = page
+                .parse()
+                .map_err(|_| format!("`{page}` is not a page number\n"))?;
+            let width = match rest {
+                [] => 1200,
+                [flag, n] if flag == "--width" => n
+                    .parse()
+                    .map_err(|_| format!("`{n}` is not a width in pixels\n"))?,
+                _ => {
+                    return Err(format!(
+                        "unexpected arguments: {}\n\n{HELP}",
+                        rest.join(" ")
+                    ));
+                }
+            };
+            let doc = open(file)?;
+            let bmp = doc.render(page, width).map_err(|e| format!("{e}\n"))?;
+            bmp.save_png(Path::new(out)).map_err(|e| format!("{e}\n"))?;
+            Ok(format!("wrote {out} ({} x {} px)\n", bmp.width, bmp.height))
+        }
+        _ => Err(format!(
+            "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}"
+        )),
+    }
+}
+
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(HELP.to_string()),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
+        Some("pdf") => pdf(&args[1..]),
         Some(other) => Err(format!("unknown command `{other}`\n\n{HELP}")),
     }
 }
@@ -101,6 +157,46 @@ mod tests {
         assert_eq!(
             run(&args(&["--version"])).unwrap(),
             format!("hc {}\n", hc_core::VERSION)
+        );
+    }
+
+    #[test]
+    fn pdf_info_and_render_work_on_a_real_file() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let dir = std::env::temp_dir().join(format!("hc-cli-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("two pages.pdf");
+        let a4 = hc_pdf::PageSize {
+            width: 595.0,
+            height: 842.0,
+        };
+        let doc = hc_pdf::Document::blank(&[a4, a4]).unwrap();
+        std::fs::write(&pdf, doc.to_bytes().unwrap()).unwrap();
+        let file = pdf.to_string_lossy().to_string();
+
+        let info = run(&args(&["pdf", "info", &file])).unwrap();
+        assert!(info.contains("pages  2"), "{info}");
+        assert!(info.contains("595 x 842 pt (210 x 297 mm)"), "{info}");
+
+        let png = dir.join("p2.png").to_string_lossy().to_string();
+        let msg = run(&args(&[
+            "pdf", "render", &file, "2", &png, "--width", "200",
+        ]))
+        .unwrap();
+        assert!(msg.contains("200 x 283 px"), "{msg}");
+        assert!(std::fs::metadata(&png).unwrap().len() > 0);
+
+        assert!(run(&args(&["pdf", "render", &file, "3", &png])).is_err());
+        assert!(run(&args(&["pdf", "render", &file, "x", &png])).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pdf_without_arguments_shows_usage() {
+        assert!(
+            run(&args(&["pdf"]))
+                .unwrap_err()
+                .starts_with("usage: hc pdf")
         );
     }
 

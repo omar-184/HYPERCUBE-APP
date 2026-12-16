@@ -19,6 +19,8 @@ pub enum Readiness {
     Planned,
     /// A Phase 0 spike is evaluating engines for this component.
     Spike,
+    /// Partly built and usable in the beta, with tests.
+    Beta,
     /// Usable, with tests.
     Ready,
 }
@@ -28,6 +30,7 @@ impl fmt::Display for Readiness {
         f.write_str(match self {
             Readiness::Planned => "planned",
             Readiness::Spike => "spike",
+            Readiness::Beta => "beta",
             Readiness::Ready => "ready",
         })
     }

@@ -1,0 +1,282 @@
+//! The catalogue of tools shown in All Tools, with their names in English and
+//! Arabic and the beta milestone that brings each one.
+
+use crate::Language;
+
+/// A group of tools in All Tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    /// Pages: organize, merge, split and the like.
+    Pages,
+    /// Reading text and pictures.
+    Text,
+    /// Security, signing and editing.
+    Edit,
+    /// Converting to and from PDF, and office files.
+    Convert,
+}
+
+/// One tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tool {
+    /// Stable id, also the `hc` command name.
+    pub id: &'static str,
+    /// Name in English.
+    pub en: &'static str,
+    /// Name in Arabic.
+    pub ar: &'static str,
+    /// Group in All Tools.
+    pub group: Group,
+    /// Beta milestone that brings it (1 is the app shell).
+    pub milestone: u8,
+}
+
+impl Tool {
+    /// The tool's name in a language.
+    pub fn name(&self, lang: Language) -> &'static str {
+        match lang {
+            Language::English => self.en,
+            Language::Arabic => self.ar,
+        }
+    }
+
+    /// Whether the tool works in this build.
+    pub fn available(&self) -> bool {
+        self.milestone <= CURRENT_MILESTONE
+    }
+}
+
+/// The beta milestone this build has reached.
+pub const CURRENT_MILESTONE: u8 = 1;
+
+const fn t(
+    id: &'static str,
+    en: &'static str,
+    ar: &'static str,
+    group: Group,
+    milestone: u8,
+) -> Tool {
+    Tool {
+        id,
+        en,
+        ar,
+        group,
+        milestone,
+    }
+}
+
+/// Every tool, in All Tools order.
+pub const TOOLS: &[Tool] = &[
+    t("read", "Read PDF", "قراءة PDF", Group::Pages, 1),
+    t("organize", "Organize PDF", "تنظيم PDF", Group::Pages, 2),
+    t("merge", "Merge PDF", "دمج PDF", Group::Pages, 2),
+    t("split", "Split PDF", "تقسيم PDF", Group::Pages, 2),
+    t("rotate", "Rotate Pages", "تدوير الصفحات", Group::Pages, 2),
+    t("remove-pages", "Remove Pages", "حذف صفحات", Group::Pages, 2),
+    t(
+        "extract-pages",
+        "Extract Pages",
+        "استخراج صفحات",
+        Group::Pages,
+        2,
+    ),
+    t("sort", "Sort Pages", "ترتيب الصفحات", Group::Pages, 2),
+    t("crop", "Crop PDF", "قص PDF", Group::Pages, 2),
+    t(
+        "n-up",
+        "Pages per Sheet",
+        "صفحات في كل ورقة",
+        Group::Pages,
+        2,
+    ),
+    t(
+        "page-size",
+        "Change Page Size",
+        "تغيير حجم الصفحة",
+        Group::Pages,
+        2,
+    ),
+    t(
+        "page-numbers",
+        "Add Page Numbers",
+        "إضافة أرقام الصفحات",
+        Group::Pages,
+        2,
+    ),
+    t(
+        "watermark",
+        "Add Watermark",
+        "إضافة علامة مائية",
+        Group::Pages,
+        2,
+    ),
+    t("overlay", "Overlay PDF", "تراكب PDF", Group::Pages, 2),
+    t(
+        "ocr",
+        "Make Searchable (OCR)",
+        "اجعله قابلاً للبحث (OCR)",
+        Group::Text,
+        3,
+    ),
+    t(
+        "extract-images",
+        "Extract Pictures",
+        "استخراج الصور",
+        Group::Text,
+        3,
+    ),
+    t(
+        "compare",
+        "Compare PDFs",
+        "مقارنة ملفات PDF",
+        Group::Text,
+        3,
+    ),
+    t("protect", "Protect PDF", "حماية PDF", Group::Edit, 4),
+    t("unlock", "Unlock PDF", "فتح قفل PDF", Group::Edit, 4),
+    t("redact", "Blacken (Redact)", "تسويد (حجب)", Group::Edit, 4),
+    t("sign", "Sign PDF", "توقيع PDF", Group::Edit, 4),
+    t(
+        "annotate",
+        "Annotate PDF",
+        "التعليق على PDF",
+        Group::Edit,
+        4,
+    ),
+    t("edit", "Edit PDF", "تحرير PDF", Group::Edit, 4),
+    t("flatten", "Flatten PDF", "تسطيح PDF", Group::Edit, 4),
+    t(
+        "form",
+        "Create Fillable Form",
+        "إنشاء نموذج قابل للتعبئة",
+        Group::Edit,
+        4,
+    ),
+    t(
+        "metadata",
+        "Edit Metadata",
+        "تحرير البيانات الوصفية",
+        Group::Edit,
+        4,
+    ),
+    t(
+        "remove-metadata",
+        "Remove Metadata",
+        "إزالة البيانات الوصفية",
+        Group::Edit,
+        4,
+    ),
+    t(
+        "bookmarks",
+        "Edit Bookmarks",
+        "تحرير الإشارات المرجعية",
+        Group::Edit,
+        4,
+    ),
+    t(
+        "viewer-prefs",
+        "Viewer Preferences",
+        "تفضيلات العرض",
+        Group::Edit,
+        4,
+    ),
+    t("repair", "Repair PDF", "إصلاح PDF", Group::Edit, 4),
+    t("compress", "Compress PDF", "ضغط PDF", Group::Edit, 4),
+    t(
+        "web-optimize",
+        "Optimize for Web",
+        "تحسين للويب",
+        Group::Edit,
+        4,
+    ),
+    t(
+        "to-pdf",
+        "Convert to PDF",
+        "تحويل إلى PDF",
+        Group::Convert,
+        5,
+    ),
+    t(
+        "from-pdf",
+        "Convert PDF to…",
+        "تحويل PDF إلى…",
+        Group::Convert,
+        5,
+    ),
+    t(
+        "images-to-pdf",
+        "Images to PDF",
+        "صور إلى PDF",
+        Group::Convert,
+        5,
+    ),
+    t(
+        "pdf-to-images",
+        "PDF to Images",
+        "PDF إلى صور",
+        Group::Convert,
+        5,
+    ),
+    t(
+        "office",
+        "Open Office Files",
+        "فتح ملفات أوفيس",
+        Group::Convert,
+        5,
+    ),
+];
+
+/// Tools whose name contains `query` in either language, ignoring case.
+pub fn search(query: &str) -> Vec<&'static Tool> {
+    let q = query.trim().to_lowercase();
+    TOOLS
+        .iter()
+        .filter(|t| {
+            q.is_empty()
+                || t.en.to_lowercase().contains(&q)
+                || t.ar.contains(&q)
+                || t.id.contains(&q)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_and_names_present() {
+        let mut ids: Vec<_> = TOOLS.iter().map(|t| t.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), TOOLS.len());
+        assert!(TOOLS.iter().all(|t| !t.en.is_empty() && !t.ar.is_empty()));
+        assert!(TOOLS.iter().all(|t| (1..=5).contains(&t.milestone)));
+    }
+
+    #[test]
+    fn covers_pdf24s_list_but_the_two_form_builders() {
+        // PDF24 shows 37 tools; this catalogue leaves out "Create invoice" and
+        // "Create PDF job application", and adds Read PDF and Office files.
+        assert_eq!(TOOLS.len(), 37);
+    }
+
+    #[test]
+    fn search_finds_both_languages() {
+        assert_eq!(search("merge")[0].id, "merge");
+        assert_eq!(search("دمج")[0].id, "merge");
+        assert_eq!(search("").len(), TOOLS.len());
+        assert!(search("zzz").is_empty());
+    }
+
+    #[test]
+    fn only_milestone_one_is_available_now() {
+        assert!(
+            TOOLS
+                .iter()
+                .filter(|t| t.available())
+                .all(|t| t.milestone == 1)
+        );
+        assert!(Tool::available(&TOOLS[0]));
+    }
+}

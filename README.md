@@ -21,7 +21,8 @@ and [HYPER-OCR](https://github.com/omar-184/HYPER-OCR).
 | --- | --- | --- |
 | `hc-core` | Jobs, progress, cancellation, component status | 0 |
 | `hc-pdf` | Open, render, search, edit and build PDFs | 1 |
-| `hc-ui` | Adaptive Slint interface for phone, tablet and desktop | 1 |
+| `hc-ui` | Interface state, settings, recent files and the tool catalogue (no drawing code) | 1 |
+| `hc-app` | The app itself (`hypercube`), drawn with Slint | 1 |
 | `hc-platform` | Camera, screenshots, sharing and file access per system | 1 |
 | `hc-ocr` | OCR (OCRia-nano-1 on CPU) with layout, tables and figures | 3 |
 | `hc-imaging` | Edge detection, deskew, rotation, filters, conversion | 3 |
@@ -32,16 +33,26 @@ and [HYPER-OCR](https://github.com/omar-184/HYPER-OCR).
 
 Requires Rust 1.97 (installed automatically from `rust-toolchain.toml`).
 
+PDF features need the PDFium library. Download the build for your system from
+[pdfium-binaries](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8179)
+and point `HC_PDFIUM_DIR` at the folder holding `pdfium.dll` or `libpdfium.so`
+(or put it next to the program).
+
 ```bash
 cargo test --workspace
 cargo run --bin hc -- doctor
+cargo run --bin hypercube -- some.pdf   # the app
 ```
+
+Every pull request builds a Windows beta (app, `hc` and PDFium in one folder):
+open the pull request's **Checks**, then the CI run, and download
+`Hypercube-beta-0.0.1-windows-x64` under Artifacts.
 
 Android builds need the Android NDK and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
 
 ```bash
 rustup target add aarch64-linux-android
-cargo ndk --target arm64-v8a --platform 29 build --workspace --release
+cargo ndk --target arm64-v8a --platform 29 build --workspace --exclude hc-app --release
 ```
 
 ## How work is reviewed

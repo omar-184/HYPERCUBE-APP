@@ -1,0 +1,26 @@
+[package]
+name = "hc-app"
+description = "Hypercube: the desktop and mobile app (Slint interface)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "hypercube"
+path = "src/main.rs"
+
+[dependencies]
+hc-core.workspace = true
+hc-pdf.workspace = true
+hc-ui.workspace = true
+slint = "1.19"
+rfd = "0.18"
+dirs = "6"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[lints]
+workspace = true

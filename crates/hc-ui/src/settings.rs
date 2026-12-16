@@ -1,0 +1,139 @@
+//! The settings file: theme, language and recent files. It is a small text
+//! file of `key=value` lines, so it needs no parser crate and survives
+//! hand edits; unknown or broken lines are ignored.
+
+use std::path::{Path, PathBuf};
+
+use crate::{Language, Theme};
+
+/// How many recent files are kept.
+pub const MAX_RECENT: usize = 10;
+
+/// Saved settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    /// Light or dark.
+    pub theme: Theme,
+    /// English or Arabic.
+    pub language: Language,
+    /// Most recent first; at most [`MAX_RECENT`].
+    pub recent: Vec<PathBuf>,
+}
+
+impl Settings {
+    /// Reads settings from text written by [`Settings::to_text`].
+    pub fn from_text(text: &str) -> Self {
+        let mut s = Settings::default();
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match key.trim() {
+                "theme" => s.theme = Theme::from_code(value.trim()).unwrap_or_default(),
+                "language" => s.language = Language::from_code(value.trim()).unwrap_or_default(),
+                "recent" if s.recent.len() < MAX_RECENT && !value.is_empty() => {
+                    s.recent.push(PathBuf::from(value))
+                }
+                _ => {}
+            }
+        }
+        s
+    }
+
+    /// Writes settings as text.
+    pub fn to_text(&self) -> String {
+        let mut out = format!(
+            "theme={}\nlanguage={}\n",
+            self.theme.code(),
+            self.language.code()
+        );
+        for p in &self.recent {
+            out.push_str(&format!("recent={}\n", p.display()));
+        }
+        out
+    }
+
+    /// Reads the settings file; a missing or unreadable file gives defaults.
+    pub fn load(path: &Path) -> Self {
+        std::fs::read_to_string(path)
+            .map(|t| Self::from_text(&t))
+            .unwrap_or_default()
+    }
+
+    /// Writes the settings file, making its folder if needed.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, self.to_text())
+    }
+
+    /// Puts a file at the top of the recent list, once.
+    pub fn opened(&mut self, file: &Path) {
+        self.recent.retain(|p| p != file);
+        self.recent.insert(0, file.to_path_buf());
+        self.recent.truncate(MAX_RECENT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_including_arabic_and_spaces_in_paths() {
+        let mut s = Settings {
+            theme: Theme::Dark,
+            language: Language::Arabic,
+            recent: Vec::new(),
+        };
+        s.opened(Path::new("/home/omar/تقرير الأشعة.pdf"));
+        s.opened(Path::new("C:\\Users\\Omar\\Lab results.pdf"));
+        assert_eq!(Settings::from_text(&s.to_text()), s);
+    }
+
+    #[test]
+    fn reopening_moves_a_file_to_the_top_without_duplicates() {
+        let mut s = Settings::default();
+        for name in ["a.pdf", "b.pdf", "a.pdf"] {
+            s.opened(Path::new(name));
+        }
+        assert_eq!(
+            s.recent,
+            vec![PathBuf::from("a.pdf"), PathBuf::from("b.pdf")]
+        );
+    }
+
+    #[test]
+    fn keeps_at_most_ten() {
+        let mut s = Settings::default();
+        for i in 0..15 {
+            s.opened(Path::new(&format!("{i}.pdf")));
+        }
+        assert_eq!(s.recent.len(), MAX_RECENT);
+        assert_eq!(s.recent[0], PathBuf::from("14.pdf"));
+    }
+
+    #[test]
+    fn broken_lines_fall_back_to_defaults() {
+        let s = Settings::from_text("theme=purple\nnonsense\nlanguage=ar\nrecent=\n");
+        assert_eq!(s.theme, Theme::Light);
+        assert_eq!(s.language, Language::Arabic);
+        assert!(s.recent.is_empty());
+    }
+
+    #[test]
+    fn save_and_load_through_a_file() {
+        let dir = std::env::temp_dir().join(format!("hc-ui-settings-{}", std::process::id()));
+        let path = dir.join("nested").join("settings.txt");
+        let mut s = Settings::default();
+        s.opened(Path::new("x.pdf"));
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), s);
+        assert_eq!(
+            Settings::load(&dir.join("missing.txt")),
+            Settings::default()
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

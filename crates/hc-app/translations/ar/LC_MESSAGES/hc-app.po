@@ -1,0 +1,57 @@
+# Arabic text for the Hypercube app.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ar\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5;\n"
+
+msgid "All Tools"
+msgstr "كل الأدوات"
+
+msgid "Click here or press Ctrl+O"
+msgstr "انقر هنا أو اضغط Ctrl+O"
+
+msgid "Fit width"
+msgstr "ملاءمة العرض"
+
+msgid "Greyed tools arrive in later beta milestones."
+msgstr "الأدوات الرمادية تصل في مراحل تجريبية لاحقة."
+
+msgid "Home"
+msgstr "الرئيسية"
+
+msgid "Light or dark"
+msgstr "فاتح أو داكن"
+
+msgid "Open a PDF"
+msgstr "افتح ملف PDF"
+
+msgid "Page tools (merge, split, rotate and more) arrive in beta milestone 2. OCR arrives in milestone 3."
+msgstr "أدوات الصفحات (الدمج والتقسيم والتدوير وغيرها) تصل في المرحلة التجريبية 2. والتعرّف على النص يصل في المرحلة 3."
+
+msgid "Pages"
+msgstr "الصفحات"
+
+msgid "Pin pages"
+msgstr "تثبيت الصفحات"
+
+msgid "Pin toolbar"
+msgstr "تثبيت شريط الأدوات"
+
+msgid "Pin tools"
+msgstr "تثبيت الأدوات"
+
+msgid "RECENT"
+msgstr "الأخيرة"
+
+msgid "Search tools (Ctrl+K)"
+msgstr "ابحث في الأدوات (Ctrl+K)"
+
+msgid "THIS FILE"
+msgstr "هذا الملف"
+
+msgid "Zoom in"
+msgstr "تكبير"
+
+msgid "Zoom out"
+msgstr "تصغير"

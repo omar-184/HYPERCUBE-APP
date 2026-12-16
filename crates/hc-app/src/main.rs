@@ -1,0 +1,683 @@
+//! Hypercube, the app: a minimal home, and a viewer where the open file fills
+//! the window and the bars appear only at the screen edges.
+//!
+//! Interface state that can be tested without a window lives in `hc-ui`;
+//! this file wires it to the Slint interface in `ui/app.slint`. PDF pages are
+//! drawn on a worker thread that owns the document, so the window never waits
+//! for PDFium.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+
+use hc_ui::bars::{Bars, Edge};
+use hc_ui::settings::Settings;
+use hc_ui::{Language, Theme as UiTheme, tools, zoom};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+};
+
+/// Code generated from `ui/app.slint`.
+mod ui {
+    #![allow(missing_docs, clippy::all)]
+    slint::include_modules!();
+}
+use ui::{AppWindow, PageItem, RecentItem, Theme, ToolItem};
+
+/// Widest a page is drawn at 100 % zoom, in logical pixels, so lines of text
+/// stay readable on wide screens.
+const MAX_FIT: f32 = 900.0;
+/// Space between pages, in logical pixels (matches `app.slint`).
+const GAP: f32 = 16.0;
+/// Pages kept drawn on each side of the current page; others are dropped.
+const KEEP: usize = 12;
+/// Pages drawn ahead of and behind the visible ones.
+const AHEAD: usize = 2;
+
+/// Work for the PDF thread.
+enum Job {
+    Open {
+        generation: u64,
+        path: PathBuf,
+    },
+    Render {
+        generation: u64,
+        page: usize,
+        width: u32,
+    },
+}
+
+/// What the PDF thread found when it opened a file.
+struct Opened {
+    sizes: Vec<(f32, f32)>,
+    title: Option<String>,
+}
+
+/// State of the open window, owned by the interface thread.
+struct State {
+    settings: Settings,
+    settings_path: Option<PathBuf>,
+    bars: Bars,
+    zoom: f32,
+    generation: u64,
+    file: Option<PathBuf>,
+    sizes: Vec<(f32, f32)>,
+    /// Width in device pixels each page was asked for (0 = not asked).
+    asked: Vec<u32>,
+    current: usize,
+    scroll: f32,
+    pages: Rc<VecModel<PageItem>>,
+    jobs: Sender<Job>,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    STATE.with(|s| {
+        f(s.borrow_mut()
+            .as_mut()
+            .expect("state is set before the window opens"))
+    })
+}
+
+fn language() -> Language {
+    with_state(|s| s.settings.language)
+}
+
+fn main() -> Result<(), slint::PlatformError> {
+    let ui = AppWindow::new()?;
+    let settings_path = dirs::config_dir().map(|d| d.join("Hypercube").join("settings.txt"));
+    let settings = settings_path
+        .as_deref()
+        .map(Settings::load)
+        .unwrap_or_default();
+
+    let (jobs, inbox) = channel();
+    let weak = ui.as_weak();
+    std::thread::Builder::new()
+        .name("pdf".into())
+        .spawn(move || pdf_thread(inbox, weak))
+        .expect("start the PDF thread");
+
+    let pages = Rc::new(VecModel::<PageItem>::default());
+    ui.set_pages(ModelRc::from(pages.clone()));
+    STATE.with(|s| {
+        *s.borrow_mut() = Some(State {
+            settings,
+            settings_path,
+            bars: Bars::default(),
+            zoom: 1.0,
+            generation: 0,
+            file: None,
+            sizes: Vec::new(),
+            asked: Vec::new(),
+            current: 0,
+            scroll: 0.0,
+            pages,
+            jobs,
+        })
+    });
+
+    apply_look(&ui);
+    show_recent(&ui);
+    show_tools(&ui, "");
+    sync_bars(&ui);
+    ui.set_zoom_label(zoom::label(1.0).into());
+    wire(&ui);
+
+    if let Some(arg) = std::env::args_os().nth(1) {
+        open(&ui, PathBuf::from(arg));
+    }
+    ui.run()
+}
+
+/// Connects every callback of the window.
+fn wire(ui: &AppWindow) {
+    let w = ui.as_weak();
+    ui.on_open_file(move || {
+        let ui = w.unwrap();
+        let picked = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf", "PDF"])
+            .pick_file();
+        if let Some(path) = picked {
+            open(&ui, path);
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_open_recent(move |i| {
+        let ui = w.unwrap();
+        let path = with_state(|s| s.settings.recent.get(i as usize).cloned());
+        if let Some(path) = path {
+            open(&ui, path);
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_toggle_theme(move || {
+        let ui = w.unwrap();
+        with_state(|s| {
+            s.settings.theme = match s.settings.theme {
+                UiTheme::Light => UiTheme::Dark,
+                UiTheme::Dark => UiTheme::Light,
+            };
+        });
+        save_settings();
+        apply_look(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_toggle_language(move || {
+        let ui = w.unwrap();
+        with_state(|s| {
+            s.settings.language = match s.settings.language {
+                Language::English => Language::Arabic,
+                Language::Arabic => Language::English,
+            };
+        });
+        save_settings();
+        apply_look(&ui);
+        let query = ui.get_tool_query();
+        show_tools(&ui, &query);
+        update_page_label(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_go_home(move || {
+        let ui = w.unwrap();
+        with_state(|s| {
+            s.generation += 1;
+            s.file = None;
+            s.sizes.clear();
+            s.asked.clear();
+            s.pages.set_vec(Vec::new());
+            s.bars = Bars::default();
+        });
+        ui.set_viewing(false);
+        ui.set_message(SharedString::new());
+        sync_bars(&ui);
+        show_recent(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_zoom_in(move || set_zoom(&w.unwrap(), zoom::zoom_in));
+    let w = ui.as_weak();
+    ui.on_zoom_out(move || set_zoom(&w.unwrap(), zoom::zoom_out));
+    let w = ui.as_weak();
+    ui.on_zoom_fit(move || set_zoom(&w.unwrap(), |_| 1.0));
+
+    let w = ui.as_weak();
+    ui.on_hover(move |edge, inside| {
+        let ui = w.unwrap();
+        with_state(|s| s.bars.hover(edge_of(edge), inside));
+        sync_bars(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_pin(move |edge| {
+        let ui = w.unwrap();
+        with_state(|s| s.bars.toggle_pin(edge_of(edge)));
+        sync_bars(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_escape(move || {
+        let ui = w.unwrap();
+        let any_bar = with_state(|s| {
+            [Edge::Top, Edge::Start, Edge::End]
+                .iter()
+                .any(|&e| s.bars.visible(e) || s.bars.pinned(e))
+        });
+        if any_bar {
+            with_state(|s| s.bars.escape());
+            sync_bars(&ui);
+        } else if ui.window().is_fullscreen() {
+            ui.window().set_fullscreen(false);
+        }
+    });
+
+    let w = ui.as_weak();
+    ui.on_toggle_fullscreen(move || {
+        let ui = w.unwrap();
+        let full = ui.window().is_fullscreen();
+        ui.window().set_fullscreen(!full);
+    });
+
+    let w = ui.as_weak();
+    ui.on_go_to(move |i| go_to(&w.unwrap(), i.max(0) as usize));
+
+    let w = ui.as_weak();
+    ui.on_page_step(move |step| {
+        let ui = w.unwrap();
+        let (current, count) = with_state(|s| (s.current, s.sizes.len()));
+        if count == 0 {
+            return;
+        }
+        let target = (current as i64 + i64::from(step)).clamp(0, count as i64 - 1);
+        go_to(&ui, target as usize);
+    });
+
+    let w = ui.as_weak();
+    ui.on_scrolled(move |y| {
+        let ui = w.unwrap();
+        with_state(|s| s.scroll = y.max(0.0));
+        refresh_view(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_view_resized(move |_| {
+        let ui = w.unwrap();
+        relayout(&ui);
+    });
+
+    let w = ui.as_weak();
+    ui.on_search_tools(move |query| show_tools(&w.unwrap(), &query));
+
+    let w = ui.as_weak();
+    ui.on_pick_tool(move |id| {
+        let ui = w.unwrap();
+        ui.set_tools_open(false);
+        if id == "read" {
+            ui.invoke_open_file();
+        }
+    });
+}
+
+fn edge_of(index: i32) -> Edge {
+    match index {
+        0 => Edge::Top,
+        1 => Edge::Start,
+        _ => Edge::End,
+    }
+}
+
+fn save_settings() {
+    with_state(|s| {
+        if let Some(path) = &s.settings_path
+            && let Err(e) = s.settings.save(path)
+        {
+            eprintln!("could not save settings to {}: {e}", path.display());
+        }
+    });
+}
+
+/// Applies the theme and the language (text and mirroring).
+fn apply_look(ui: &AppWindow) {
+    let (theme, lang) = with_state(|s| (s.settings.theme, s.settings.language));
+    let look = ui.global::<Theme>();
+    look.set_dark(theme == UiTheme::Dark);
+    look.set_rtl(lang.is_rtl());
+    let code = match lang {
+        Language::English => "",
+        Language::Arabic => "ar",
+    };
+    if let Err(e) = slint::select_bundled_translation(code) {
+        eprintln!("translation {code:?} not loaded: {e}");
+    }
+}
+
+fn show_recent(ui: &AppWindow) {
+    let items: Vec<RecentItem> = with_state(|s| {
+        s.settings
+            .recent
+            .iter()
+            .map(|p| RecentItem {
+                name: p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+                    .into(),
+                // Paths read left to right even in Arabic.
+                folder: p
+                    .parent()
+                    .map(|d| format!("\u{2066}{}\u{2069}", d.display()))
+                    .unwrap_or_default()
+                    .into(),
+            })
+            .collect()
+    });
+    ui.set_recent(ModelRc::new(VecModel::from(items)));
+}
+
+fn show_tools(ui: &AppWindow, query: &str) {
+    let lang = language();
+    let items: Vec<ToolItem> = tools::search(query)
+        .into_iter()
+        .map(|t| ToolItem {
+            id: t.id.into(),
+            name: t.name(lang).into(),
+            group: match t.group {
+                tools::Group::Pages => 0,
+                tools::Group::Text => 1,
+                tools::Group::Edit => 2,
+                tools::Group::Convert => 3,
+            },
+            available: t.available(),
+            note: match lang {
+                Language::English => format!("Beta milestone {}", t.milestone),
+                Language::Arabic => format!("المرحلة التجريبية {}", t.milestone),
+            }
+            .into(),
+        })
+        .collect();
+    ui.set_tools(ModelRc::new(VecModel::from(items)));
+}
+
+fn sync_bars(ui: &AppWindow) {
+    let bars = with_state(|s| s.bars);
+    ui.set_top_visible(bars.visible(Edge::Top));
+    ui.set_start_visible(bars.visible(Edge::Start));
+    ui.set_end_visible(bars.visible(Edge::End));
+    ui.set_top_pinned(bars.pinned(Edge::Top));
+    ui.set_start_pinned(bars.pinned(Edge::Start));
+    ui.set_end_pinned(bars.pinned(Edge::End));
+    if bars.visible(Edge::Start) {
+        refresh_view(ui);
+    }
+}
+
+/// Opens a file: the PDF thread reads it and answers through `opened`.
+fn open(ui: &AppWindow, path: PathBuf) {
+    ui.set_message(SharedString::new());
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    with_state(|s| {
+        s.generation += 1;
+        let _ = s.jobs.send(Job::Open {
+            generation: s.generation,
+            path: path.clone(),
+        });
+        s.file = Some(path);
+    });
+}
+
+/// Called on the interface thread when the PDF thread has opened a file.
+fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
+    if generation != with_state(|s| s.generation) {
+        return;
+    }
+    let path = with_state(|s| s.file.clone()).unwrap_or_default();
+    match result {
+        Err(e) => {
+            let text = match language() {
+                Language::English => format!("Could not open {}: {e}", file_name(&path)),
+                Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
+            };
+            ui.set_message(text.into());
+            with_state(|s| s.file = None);
+            ui.set_viewing(false);
+        }
+        Ok(found) => {
+            let name = found
+                .title
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| file_name(&path));
+            ui.set_file_name(name.into());
+            with_state(|s| {
+                s.settings.opened(&path);
+                s.sizes = found.sizes;
+                s.asked = vec![0; s.sizes.len()];
+                s.current = 0;
+                s.scroll = 0.0;
+                s.bars = Bars::default();
+            });
+            save_settings();
+            sync_bars(ui);
+            ui.set_scroll_y(0.0);
+            ui.set_viewing(true);
+            relayout(ui);
+        }
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// Called on the interface thread when a page has been drawn.
+fn rendered(
+    ui: &AppWindow,
+    generation: u64,
+    page: usize,
+    width: u32,
+    pixels: SharedPixelBuffer<Rgba8Pixel>,
+) {
+    let _ = ui;
+    with_state(|s| {
+        if generation != s.generation || s.asked.get(page) != Some(&width) {
+            return;
+        }
+        if let Some(mut item) = s.pages.row_data(page) {
+            item.image = Image::from_rgba8(pixels);
+            item.loaded = true;
+            s.pages.set_row_data(page, item);
+        }
+    });
+}
+
+/// Logical width every page is shown at, for the current window and zoom.
+fn page_width(ui: &AppWindow, zoom_level: f32) -> f32 {
+    let view = ui.get_view_width();
+    let view = if view > 1.0 {
+        view
+    } else {
+        ui.window().size().width as f32 / ui.window().scale_factor()
+    };
+    zoom::page_pixels(view - 2.0 * GAP, MAX_FIT, zoom_level) as f32
+}
+
+/// Sizes every page for the window width and zoom, then draws what shows.
+fn relayout(ui: &AppWindow) {
+    let zoom_level = with_state(|s| s.zoom);
+    let width = page_width(ui, zoom_level);
+    with_state(|s| {
+        let items: Vec<PageItem> = s
+            .sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &(pw, ph))| {
+                let old = s.pages.row_data(i);
+                PageItem {
+                    w: width,
+                    h: width * ph / pw.max(1.0),
+                    // Keep the old drawing until the sharper one arrives.
+                    image: old.as_ref().map(|o| o.image.clone()).unwrap_or_default(),
+                    loaded: old.is_some_and(|o| o.loaded),
+                }
+            })
+            .collect();
+        if s.pages.row_count() == items.len() {
+            for (i, item) in items.into_iter().enumerate() {
+                s.pages.set_row_data(i, item);
+            }
+        } else {
+            s.pages.set_vec(items);
+        }
+        s.asked.iter_mut().for_each(|a| *a = 0);
+    });
+    ui.set_zoom_label(zoom::label(zoom_level).into());
+    refresh_view(ui);
+}
+
+/// Top of each page, in logical pixels from the top of the list.
+fn page_tops(pages: &VecModel<PageItem>) -> Vec<f32> {
+    let mut y = 0.0;
+    pages
+        .iter()
+        .map(|p| {
+            let top = y;
+            y += p.h + GAP;
+            top
+        })
+        .collect()
+}
+
+/// Works out the current page, asks for the pages that show and drops far
+/// ones to keep memory low.
+fn refresh_view(ui: &AppWindow) {
+    let scale = ui.window().scale_factor();
+    let view_height = ui.window().size().height as f32 / scale;
+    with_state(|s| {
+        let count = s.pages.row_count();
+        if count == 0 {
+            return;
+        }
+        let tops = page_tops(&s.pages);
+        let first = tops.partition_point(|&t| t <= s.scroll).saturating_sub(1);
+        let last = tops
+            .partition_point(|&t| t < s.scroll + view_height)
+            .saturating_sub(1)
+            .max(first);
+        // The current page is the one under the middle of the window.
+        let middle = s.scroll + view_height / 2.0;
+        s.current = tops.partition_point(|&t| t <= middle).saturating_sub(1);
+
+        // With the thumbnails showing, draw the pages around them too.
+        let ahead = if s.bars.visible(Edge::Start) {
+            KEEP
+        } else {
+            AHEAD
+        };
+        let from = first.saturating_sub(ahead);
+        let to = (last + ahead).min(count - 1);
+        // Ask for the nearest pages last: the PDF thread draws newest first.
+        let mut wanted: Vec<usize> = (from..=to).collect();
+        wanted.sort_by_key(|&p| std::cmp::Reverse(p.abs_diff(s.current)));
+        for page in wanted {
+            let item = s.pages.row_data(page).expect("page in range");
+            let px = (item.w * scale).round() as u32;
+            if s.asked[page] != px {
+                s.asked[page] = px;
+                let _ = s.jobs.send(Job::Render {
+                    generation: s.generation,
+                    page,
+                    width: px,
+                });
+            }
+        }
+        for page in 0..count {
+            if page.abs_diff(s.current) > KEEP && s.asked[page] != 0 {
+                s.asked[page] = 0;
+                if let Some(mut item) = s.pages.row_data(page) {
+                    item.image = Image::default();
+                    item.loaded = false;
+                    s.pages.set_row_data(page, item);
+                }
+            }
+        }
+    });
+    update_page_label(ui);
+}
+
+fn update_page_label(ui: &AppWindow) {
+    let (current, count) = with_state(|s| (s.current, s.sizes.len()));
+    if count == 0 {
+        ui.set_page_label(SharedString::new());
+        return;
+    }
+    let text = match language() {
+        Language::English => format!("Page {} of {}", current + 1, count),
+        Language::Arabic => format!("صفحة {} من {}", current + 1, count),
+    };
+    ui.set_page_label(text.into());
+    ui.set_current_page(current as i32);
+}
+
+fn go_to(ui: &AppWindow, page: usize) {
+    let top = with_state(|s| page_tops(&s.pages).get(page).copied());
+    if let Some(top) = top {
+        ui.set_scroll_y(-top);
+        with_state(|s| s.scroll = top);
+        refresh_view(ui);
+    }
+}
+
+fn set_zoom(ui: &AppWindow, step: impl Fn(f32) -> f32) {
+    // Keep the current page in view across the zoom.
+    let current = with_state(|s| {
+        s.zoom = step(s.zoom);
+        s.current
+    });
+    relayout(ui);
+    go_to(ui, current);
+}
+
+/// The PDF thread: owns the open document, opens files and draws pages,
+/// newest request first, dropping requests for files no longer open.
+fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
+    let mut doc: Option<hc_pdf::Document> = None;
+    let mut generation = 0;
+    let mut queue: Vec<(usize, u32)> = Vec::new();
+    loop {
+        // Take everything waiting; block only when there is nothing to do.
+        let mut jobs = Vec::new();
+        if queue.is_empty() {
+            match inbox.recv() {
+                Ok(job) => jobs.push(job),
+                Err(_) => return,
+            }
+        }
+        loop {
+            match inbox.try_recv() {
+                Ok(job) => jobs.push(job),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return,
+            }
+        }
+        for job in jobs {
+            match job {
+                Job::Open {
+                    generation: g,
+                    path,
+                } => {
+                    generation = g;
+                    queue.clear();
+                    doc = None;
+                    let result = hc_pdf::Document::open(&path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| {
+                            let sizes = (1..=d.page_count())
+                                .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
+                                .collect::<Result<Vec<_>, _>>()
+                                .map_err(|e| e.to_string())?;
+                            let title = d.title();
+                            doc = Some(d);
+                            Ok(Opened { sizes, title })
+                        });
+                    let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
+                }
+                Job::Render {
+                    generation: g,
+                    page,
+                    width,
+                } => {
+                    if g == generation {
+                        queue.retain(|&(p, _)| p != page);
+                        queue.push((page, width));
+                    }
+                }
+            }
+        }
+        let (Some(d), Some((page, width))) = (doc.as_ref(), queue.pop()) else {
+            continue;
+        };
+        match d.render(page + 1, width) {
+            Ok(bitmap) => {
+                let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                    &bitmap.rgba,
+                    bitmap.width,
+                    bitmap.height,
+                );
+                let g = generation;
+                let _ = ui.upgrade_in_event_loop(move |ui| rendered(&ui, g, page, width, pixels));
+            }
+            Err(e) => eprintln!("page {}: {e}", page + 1),
+        }
+    }
+}

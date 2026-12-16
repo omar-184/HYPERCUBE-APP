@@ -1,0 +1,888 @@
+// Hypercube app interface (beta milestone 1).
+//
+// Look: the HYPER-OCR "Apple style App" design system (grey ground, white
+// grouped lists, system blue). Every row and panel mirrors when `Theme.rtl`
+// is set: Slint does not mirror layouts by itself, so components here place
+// their children from the reading-direction start.
+
+import { LineEdit, ScrollView, ListView, Palette } from "std-widgets.slint";
+
+export global Theme {
+    in-out property <bool> dark;
+    in-out property <bool> rtl;
+    out property <color> bg: dark ? #000000 : #f2f2f7;
+    out property <color> surface: dark ? #1c1c1e : #ffffff;
+    out property <color> sheet: dark ? #2c2c2e : #ffffff;
+    out property <color> label: dark ? #ffffff : #000000;
+    out property <color> label2: dark ? #98989f : #6e6e73;
+    out property <color> label3: dark ? #5a5a5f : #aeaeb2;
+    out property <color> separator: dark ? #54545899 : #3c3c4338;
+    out property <color> fill3: dark ? #7676803d : #7676801f;
+    out property <color> fill4: dark ? #7676802e : #74748014;
+    out property <color> accent: #0071e3;
+    out property <color> link: dark ? #2997ff : #0066cc;
+    out property <color> accent-tint: dark ? #2997ff29 : #0071e31a;
+    out property <color> bar: dark ? #161618e6 : #f2f2f7eb;
+    out property <color> canvas: dark ? #1c1c1e : #e5e5ea;
+    out property <color> paper: #ffffff;
+    out property <color> orange: dark ? #ff9f0a : #ff9500;
+    out property <color> red-text: dark ? #ff6961 : #d70015;
+    out property <color> scrim: #00000059;
+    // Text styles from the design system's scale.
+    out property <length> large-title: 34px;
+    out property <length> body: 17px;
+    out property <length> subhead: 15px;
+    out property <length> footnote: 13px;
+    out property <length> caption: 12px;
+}
+
+export struct PageItem {
+    image: image,
+    w: length,
+    h: length,
+    loaded: bool,
+}
+
+export struct RecentItem {
+    name: string,
+    folder: string,
+}
+
+export struct ToolItem {
+    id: string,
+    name: string,
+    group: int,
+    available: bool,
+    note: string,
+}
+
+// Line icons on a 24-unit grid, stroke 1.8, drawn in the current colour.
+component Icon inherits Path {
+    in property <color> tint: Theme.link;
+    in property <bool> flip;
+    width: 20px;
+    height: 20px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: tint;
+    stroke-width: 1.8px;
+    fill: transparent;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> on;
+    in property <bool> flip;
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.pressed ? Theme.fill3 : on ? Theme.accent-tint : ta.has-hover ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        commands: root.icon;
+        tint: Theme.link;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-scale-x: root.flip ? -1 : 1;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> filled;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 44px;
+    min-width: txt.preferred-width + 32px;
+    border-radius: filled ? 14px : 10px;
+    background: !enabled ? Theme.fill3 : filled ? (ta.pressed ? Theme.accent.darker(15%) : Theme.accent) : ta.has-hover ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    txt := Text {
+        text: root.text;
+        color: !root.enabled ? Theme.label2 : root.filled ? white : Theme.link;
+        font-size: Theme.body;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+// A white group of rows, as in the design system.
+component Group inherits Rectangle {
+    background: Theme.surface;
+    border-radius: 14px;
+    clip: true;
+}
+
+component SectionHeader inherits Text {
+    color: Theme.label2;
+    font-size: Theme.footnote;
+    horizontal-alignment: Theme.rtl ? right : left;
+}
+
+component RecentRow inherits Rectangle {
+    in property <RecentItem> item;
+    in property <bool> first;
+    callback clicked;
+    height: 60px;
+    background: ta.pressed ? Theme.fill3 : ta.has-hover ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: item.name;
+    accessible-action-default => { root.clicked(); }
+    if !first: Rectangle {
+        y: 0;
+        height: 0.5px;
+        x: Theme.rtl ? 0 : 56px;
+        width: parent.width - 56px;
+        background: Theme.separator;
+    }
+    thumb := Rectangle {
+        x: Theme.rtl ? parent.width - 16px - self.width : 16px;
+        width: 28px;
+        height: 34px;
+        border-radius: 5px;
+        background: Theme.fill4;
+        Icon {
+            width: 18px;
+            height: 18px;
+            tint: Theme.label2;
+            commands: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5";
+        }
+    }
+    VerticalLayout {
+        x: Theme.rtl ? 40px : 56px;
+        width: parent.width - 96px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.item.name;
+            font-size: 16px;
+            color: Theme.label;
+            overflow: elide;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        Text {
+            text: root.item.folder;
+            font-size: Theme.footnote;
+            color: Theme.label2;
+            overflow: elide;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+    }
+    Icon {
+        x: Theme.rtl ? 16px : parent.width - 16px - self.width;
+        width: 14px;
+        height: 14px;
+        tint: Theme.label3;
+        stroke-width: 2.6px;
+        commands: Theme.rtl ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6";
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+component Home inherits Rectangle {
+    in property <[RecentItem]> recent;
+    in property <string> message;
+    callback open-file;
+    callback open-recent(int);
+    callback show-tools;
+    callback toggle-theme;
+    callback toggle-language;
+    background: Theme.bg;
+
+    // Theme and language: the only controls outside the centre column.
+    HorizontalLayout {
+        x: Theme.rtl ? 12px : parent.width - self.width - 12px;
+        y: 10px;
+        width: self.preferred-width;
+        spacing: 4px;
+        height: 44px;
+        IconButton {
+            label: @tr("Light or dark");
+            icon: Theme.dark ? "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z" : "M12 4V2 M12 22v-2 M4 12H2 M22 12h-2 M5.6 5.6L4.2 4.2 M19.8 19.8l-1.4-1.4 M5.6 18.4l-1.4 1.4 M19.8 4.2l-1.4 1.4 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z";
+            clicked => { root.toggle-theme(); }
+        }
+        TextButton {
+            text: Theme.rtl ? "English" : "العربية";
+            clicked => { root.toggle-language(); }
+        }
+    }
+
+    VerticalLayout {
+        width: min(parent.width - 48px, 560px);
+        x: (parent.width - self.width) / 2;
+        alignment: center;
+        spacing: 0;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 12px;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 10px;
+                background: Theme.accent;
+                Icon {
+                    width: 26px;
+                    height: 26px;
+                    tint: white;
+                    commands: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5";
+                }
+            }
+            Text {
+                text: "Hypercube";
+                font-size: 28px;
+                font-weight: 700;
+                color: Theme.label;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle { height: 28px; }
+        open := Rectangle {
+            height: 170px;
+            border-radius: 16px;
+            background: open-ta.has-hover ? Theme.accent-tint : Theme.surface;
+            border-width: 1.5px;
+            border-color: open-ta.has-hover ? Theme.accent : Theme.separator;
+            accessible-role: button;
+            accessible-label: @tr("Open a PDF");
+            accessible-action-default => { root.open-file(); }
+            VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 56px;
+                        height: 56px;
+                        border-radius: 16px;
+                        background: Theme.accent-tint;
+                        Icon {
+                            width: 30px;
+                            height: 30px;
+                            commands: "M4 8V5a1 1 0 0 1 1-1h3 M16 4h3a1 1 0 0 1 1 1v3 M20 16v3a1 1 0 0 1-1 1h-3 M8 20H5a1 1 0 0 1-1-1v-3 M8 12h8";
+                        }
+                    }
+                }
+                Text {
+                    text: @tr("Open a PDF");
+                    font-size: Theme.body;
+                    font-weight: 600;
+                    color: Theme.label;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: @tr("Click here or press Ctrl+O");
+                    font-size: Theme.subhead;
+                    color: Theme.label2;
+                    horizontal-alignment: center;
+                }
+            }
+            open-ta := TouchArea {
+                clicked => { root.open-file(); }
+                mouse-cursor: pointer;
+            }
+        }
+        if root.message != "": Text {
+            text: root.message;
+            color: Theme.red-text;
+            font-size: Theme.subhead;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        Rectangle { height: 28px; }
+        if root.recent.length > 0: SectionHeader {
+            text: @tr("RECENT");
+            height: 24px;
+        }
+        if root.recent.length > 0: Group {
+            height: min(root.recent.length, 5) * 60px;
+            for r[i] in root.recent: RecentRow {
+                y: i * 60px;
+                visible: i < 5;
+                item: r;
+                first: i == 0;
+                clicked => { root.open-recent(i); }
+            }
+        }
+        Rectangle { height: 16px; }
+        HorizontalLayout {
+            alignment: center;
+            TextButton {
+                text: @tr("All Tools");
+                clicked => { root.show-tools(); }
+            }
+        }
+    }
+}
+
+component ToolTile inherits Rectangle {
+    in property <ToolItem> tool;
+    callback clicked;
+    border-radius: 12px;
+    background: ta.has-hover && tool.available ? Theme.fill4 : Theme.surface;
+    opacity: tool.available ? 1 : 0.55;
+    accessible-role: button;
+    accessible-label: tool.name;
+    accessible-description: tool.note;
+    Rectangle {
+        x: Theme.rtl ? parent.width - 12px - self.width : 12px;
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        background: tool.group == 0 ? #007aff : tool.group == 1 ? #34c759 : tool.group == 2 ? #5856d6 : #ff9500;
+        Icon {
+            width: 18px;
+            height: 18px;
+            tint: white;
+            stroke-width: 2px;
+            commands: tool.group == 0 ? "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5" : tool.group == 1 ? "M5 6h14 M5 12h14 M5 18h9" : tool.group == 2 ? "M4 20h4L19 9l-4-4L4 16z" : "M4 12h16 M14 6l6 6-6 6";
+        }
+    }
+    VerticalLayout {
+        x: Theme.rtl ? 8px : 50px;
+        width: parent.width - 58px;
+        alignment: center;
+        Text {
+            text: root.tool.name;
+            font-size: Theme.subhead;
+            font-weight: 600;
+            color: Theme.label;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        if !root.tool.available: Text {
+            text: root.tool.note;
+            font-size: Theme.caption;
+            color: Theme.label2;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.tool.available;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ToolsSheet inherits Rectangle {
+    in property <[ToolItem]> tools;
+    in-out property <string> query;
+    callback search(string);
+    callback close;
+    callback pick(string);
+    background: Theme.scrim;
+    TouchArea {
+        clicked => { root.close(); }
+    }
+    sheet := Rectangle {
+        width: min(parent.width - 32px, 860px);
+        height: min(parent.height - 48px, 640px);
+        border-radius: 18px;
+        background: Theme.bg;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000066;
+        TouchArea { }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                height: 44px;
+                if !Theme.rtl: Text {
+                    text: @tr("All Tools");
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: Theme.label;
+                    vertical-alignment: center;
+                }
+                search := LineEdit {
+                    placeholder-text: @tr("Search tools (Ctrl+K)");
+                    text <=> root.query;
+                    edited(t) => { root.search(t); }
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                if Theme.rtl: Text {
+                    text: @tr("All Tools");
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: Theme.label;
+                    vertical-alignment: center;
+                }
+            }
+            ScrollView {
+                property <int> cols: max(1, floor(self.visible-width / 260px));
+                property <length> tile-w: (self.visible-width - (cols - 1) * 10px) / cols;
+                content-height: ceil(root.tools.length / cols) * 74px;
+                for t[i] in root.tools: ToolTile {
+                    width: tile-w;
+                    height: 64px;
+                    x: Theme.rtl ? (cols - 1 - Math.mod(i, cols)) * (tile-w + 10px) : Math.mod(i, cols) * (tile-w + 10px);
+                    y: floor(i / cols) * 74px;
+                    tool: t;
+                    clicked => { root.pick(t.id); }
+                }
+            }
+            Text {
+                text: @tr("Greyed tools arrive in later beta milestones.");
+                font-size: Theme.footnote;
+                color: Theme.label2;
+                horizontal-alignment: center;
+            }
+        }
+    }
+    public function focus-search() {
+        search.focus();
+    }
+}
+
+// The document viewer: pages fill the window; bars appear at the edges.
+component Viewer inherits Rectangle {
+    in property <[PageItem]> pages;
+    in property <string> file-name;
+    in property <string> page-label;
+    in property <int> current-page;
+    in property <string> zoom-label;
+    in property <bool> top-visible;
+    in property <bool> start-visible;
+    in property <bool> end-visible;
+    in property <bool> top-pinned;
+    in property <bool> start-pinned;
+    in property <bool> end-pinned;
+    in-out property <length> scroll-y <=> list.content-y;
+    out property <length> view-width: list.visible-width;
+    callback go-home;
+    callback zoom-in;
+    callback zoom-out;
+    callback zoom-fit;
+    callback hover(int, bool);
+    callback pin(int);
+    callback go-to(int);
+    callback scrolled(length);
+    callback show-tools;
+    background: Theme.canvas;
+
+    // Pinned bars dock: the pages move out from under them.
+    property <length> start-dock: root.start-pinned ? 168px : 0;
+    property <length> end-dock: root.end-pinned ? 280px : 0;
+    list := ListView {
+        y: root.top-pinned ? 56px : 0;
+        height: parent.height - self.y;
+        x: Theme.rtl ? end-dock : start-dock;
+        width: parent.width - start-dock - end-dock;
+        for p[i] in root.pages: Rectangle {
+            height: p.h + 16px;
+            Rectangle {
+                x: max(0, (parent.width - p.w) / 2);
+                y: 8px;
+                width: p.w;
+                height: p.h;
+                background: Theme.paper;
+                drop-shadow-blur: 8px;
+                drop-shadow-color: #00000033;
+                Image {
+                    source: p.image;
+                    width: parent.width;
+                    height: parent.height;
+                    image-fit: fill;
+                }
+            }
+        }
+    }
+    changed scroll-y => { root.scrolled(-self.scroll-y); }
+
+    // Edge strips: reaching one shows its bar.
+    property <bool> top-hot: top-strip.has-hover || top-ta.has-hover;
+    property <bool> start-hot: start-strip.has-hover || start-ta.has-hover;
+    property <bool> end-hot: end-strip.has-hover || end-ta.has-hover;
+    changed top-hot => { root.hover(0, self.top-hot); }
+    changed start-hot => { root.hover(1, self.start-hot); }
+    changed end-hot => { root.hover(2, self.end-hot); }
+
+    top-strip := TouchArea { y: 0; height: 8px; }
+    start-strip := TouchArea {
+        x: Theme.rtl ? parent.width - 8px : 0;
+        width: 8px;
+        y: 8px;
+        height: parent.height - 8px;
+    }
+    end-strip := TouchArea {
+        x: Theme.rtl ? 0 : parent.width - 8px;
+        width: 8px;
+        y: 8px;
+        height: parent.height - 8px;
+    }
+
+    // Page thumbnails (start edge).
+    start-panel := Rectangle {
+        property <length> w: 168px;
+        width: w;
+        x: Theme.rtl ? (root.start-visible ? parent.width - w : parent.width) : (root.start-visible ? 0 : -w);
+        animate x { duration: 220ms; easing: ease-out; }
+        y: root.top-visible ? 56px : 0;
+        height: parent.height - self.y;
+        background: Theme.bar;
+        visible: root.start-visible || self.x != (Theme.rtl ? parent.width : -w);
+        start-ta := TouchArea {
+        // Wraps the panel so hovering any button inside still counts.
+        Text {
+            x: Theme.rtl ? 52px : 12px;
+            y: 4px;
+            width: parent.width - 64px;
+            height: 36px;
+            text: @tr("Pages");
+            color: Theme.label2;
+            font-size: Theme.footnote;
+            vertical-alignment: center;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        IconButton {
+            x: Theme.rtl ? 4px : parent.width - self.width - 4px;
+            y: 2px;
+            icon: "M12 17v5 M8 3h8l-1 6 3 4H6l3-4z";
+            label: @tr("Pin pages");
+            on: root.start-pinned;
+            clicked => { root.pin(1); }
+        }
+        ListView {
+            y: 44px;
+            height: parent.height - 44px;
+            for p[i] in root.pages: Rectangle {
+                height: (p.h / max(p.w, 1px)) * 104px + 30px;
+                Rectangle {
+                    x: (parent.width - 104px) / 2;
+                    y: 4px;
+                    width: 104px;
+                    height: (p.h / max(p.w, 1px)) * 104px;
+                    background: Theme.paper;
+                    border-width: thumb-ta.has-hover || i == root.current-page ? 2px : 0.5px;
+                    border-color: thumb-ta.has-hover || i == root.current-page ? Theme.accent : Theme.separator;
+                    Image {
+                        source: p.image;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    thumb-ta := TouchArea {
+                        clicked => { root.go-to(i); }
+                        mouse-cursor: pointer;
+                    }
+                }
+                Text {
+                    y: parent.height - 22px;
+                    height: 18px;
+                    width: parent.width;
+                    text: i + 1;
+                    color: Theme.label2;
+                    font-size: Theme.caption;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+        }
+    }
+
+    // Tools for this file (end edge).
+    end-panel := Rectangle {
+        property <length> w: 280px;
+        width: w;
+        x: Theme.rtl ? (root.end-visible ? 0 : -w) : (root.end-visible ? parent.width - w : parent.width);
+        animate x { duration: 220ms; easing: ease-out; }
+        y: root.top-visible ? 56px : 0;
+        height: parent.height - self.y;
+        background: Theme.bar;
+        visible: root.end-visible || self.x != (Theme.rtl ? -w : parent.width);
+        end-ta := TouchArea {
+        // Wraps the panel so hovering any button inside still counts.
+        IconButton {
+            x: Theme.rtl ? 4px : parent.width - self.width - 4px;
+            y: 2px;
+            icon: "M12 17v5 M8 3h8l-1 6 3 4H6l3-4z";
+            label: @tr("Pin tools");
+            on: root.end-pinned;
+            clicked => { root.pin(2); }
+        }
+        VerticalLayout {
+            y: 48px;
+            height: parent.height - 48px;
+            padding: 16px;
+            padding-top: 0;
+            spacing: 8px;
+            alignment: start;
+            SectionHeader { text: @tr("THIS FILE"); }
+            Group {
+                height: 52px;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Text {
+                        text: root.page-label;
+                        color: Theme.label;
+                        font-size: Theme.body;
+                        vertical-alignment: center;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                }
+            }
+            Text {
+                text: @tr("Page tools (merge, split, rotate and more) arrive in beta milestone 2. OCR arrives in milestone 3.");
+                wrap: word-wrap;
+                color: Theme.label2;
+                font-size: Theme.footnote;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            TextButton {
+                text: @tr("All Tools");
+                clicked => { root.show-tools(); }
+            }
+        }
+        }
+    }
+
+    // Toolbar (top edge).
+    top-panel := Rectangle {
+        height: 56px;
+        y: root.top-visible ? 0 : -56px;
+        animate y { duration: 200ms; easing: ease-out; }
+        visible: root.top-visible || self.y > -56px;
+        background: Theme.bar;
+        top-ta := TouchArea {
+        // Wraps the panel so hovering any button inside still counts.
+        Rectangle {
+            y: parent.height - 0.5px;
+            height: 0.5px;
+            background: Theme.separator;
+        }
+        // Start group: Home and the file name.
+        HorizontalLayout {
+            x: Theme.rtl ? parent.width - self.width - 8px : 8px;
+            width: min(self.preferred-width, parent.width / 2 - 160px);
+            spacing: 6px;
+            if !Theme.rtl: IconButton {
+                y: 8px;
+                icon: "M15 6l-6 6 6 6";
+                label: @tr("Home");
+                clicked => { root.go-home(); }
+            }
+            Text {
+                text: root.file-name;
+                font-size: Theme.body;
+                font-weight: 600;
+                color: Theme.label;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            if Theme.rtl: IconButton {
+                y: 8px;
+                icon: "M9 6l6 6-6 6";
+                label: @tr("Home");
+                clicked => { root.go-home(); }
+            }
+        }
+        // Centre: page and zoom.
+        HorizontalLayout {
+            x: (parent.width - self.width) / 2;
+            width: self.preferred-width;
+            spacing: 4px;
+            alignment: center;
+            Text {
+                text: root.page-label;
+                color: Theme.label2;
+                font-size: Theme.subhead;
+                vertical-alignment: center;
+            }
+            Rectangle { width: 12px; }
+            IconButton { y: 8px; icon: "M6 12h12"; label: @tr("Zoom out"); clicked => { root.zoom-out(); } }
+            Text {
+                text: root.zoom-label;
+                color: Theme.label2;
+                font-size: Theme.subhead;
+                min-width: 56px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            IconButton { y: 8px; icon: "M12 6v12 M6 12h12"; label: @tr("Zoom in"); clicked => { root.zoom-in(); } }
+            IconButton { y: 8px; icon: "M4 9V5h4 M20 9V5h-4 M4 15v4h4 M20 15v4h-4"; label: @tr("Fit width"); clicked => { root.zoom-fit(); } }
+        }
+        // End group: tools and pin.
+        HorizontalLayout {
+            x: Theme.rtl ? 8px : parent.width - self.width - 8px;
+            width: self.preferred-width;
+            spacing: 4px;
+            IconButton {
+                y: 8px;
+                icon: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z";
+                label: @tr("All Tools");
+                clicked => { root.show-tools(); }
+            }
+            IconButton {
+                y: 8px;
+                icon: "M12 17v5 M8 3h8l-1 6 3 4H6l3-4z";
+                label: @tr("Pin toolbar");
+                on: root.top-pinned;
+                clicked => { root.pin(0); }
+            }
+        }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Hypercube";
+    preferred-width: 1200px;
+    preferred-height: 800px;
+    min-width: 360px;
+    min-height: 480px;
+    background: Theme.bg;
+
+    in-out property <bool> viewing;
+    in property <[RecentItem]> recent;
+    in property <string> message;
+    in property <[PageItem]> pages;
+    in property <string> file-name;
+    in property <string> page-label;
+    in property <int> current-page;
+    in property <string> zoom-label;
+    in property <bool> top-visible;
+    in property <bool> start-visible;
+    in property <bool> end-visible;
+    in property <bool> top-pinned;
+    in property <bool> start-pinned;
+    in property <bool> end-pinned;
+    in-out property <bool> tools-open;
+    in property <[ToolItem]> tools;
+    in-out property <string> tool-query;
+    in-out property <length> scroll-y;
+    out property <length> view-width: viewer.view-width;
+
+    callback open-file;
+    callback open-recent(int);
+    callback toggle-theme;
+    callback toggle-language;
+    callback go-home;
+    callback zoom-in;
+    callback zoom-out;
+    callback zoom-fit;
+    callback hover(int, bool);
+    callback pin(int);
+    callback go-to(int);
+    callback scrolled(length);
+    callback escape;
+    callback toggle-fullscreen;
+    callback page-step(int);
+    callback search-tools(string);
+    callback pick-tool(string);
+    callback view-resized(length);
+
+    changed view-width => { root.view-resized(self.view-width); }
+
+    // The standard widgets (search box, scroll bars) follow the theme.
+    property <bool> dark: Theme.dark;
+    changed dark => { Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (root.tools-open) {
+                    root.tools-open = false;
+                } else {
+                    root.escape();
+                }
+                return accept;
+            }
+            if (event.text == Key.F11) {
+                root.toggle-fullscreen();
+                return accept;
+            }
+            if (event.modifiers.control && (event.text == "o" || event.text == "O")) {
+                root.open-file();
+                return accept;
+            }
+            if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
+                root.tools-open = true;
+                sheet.focus-search();
+                return accept;
+            }
+            if (root.viewing && event.modifiers.control && (event.text == "+" || event.text == "=")) {
+                root.zoom-in();
+                return accept;
+            }
+            if (root.viewing && event.modifiers.control && event.text == "-") {
+                root.zoom-out();
+                return accept;
+            }
+            if (root.viewing && event.text == Key.PageDown) {
+                root.page-step(1);
+                return accept;
+            }
+            if (root.viewing && event.text == Key.PageUp) {
+                root.page-step(-1);
+                return accept;
+            }
+            reject
+        }
+
+        if !root.viewing: Home {
+            recent: root.recent;
+            message: root.message;
+            open-file => { root.open-file(); }
+            open-recent(i) => { root.open-recent(i); }
+            show-tools => { root.tools-open = true; }
+            toggle-theme => { root.toggle-theme(); }
+            toggle-language => { root.toggle-language(); }
+        }
+        viewer := Viewer {
+            visible: root.viewing;
+            pages: root.pages;
+            file-name: root.file-name;
+            page-label: root.page-label;
+            current-page: root.current-page;
+            zoom-label: root.zoom-label;
+            top-visible: root.top-visible;
+            start-visible: root.start-visible;
+            end-visible: root.end-visible;
+            top-pinned: root.top-pinned;
+            start-pinned: root.start-pinned;
+            end-pinned: root.end-pinned;
+            scroll-y <=> root.scroll-y;
+            go-home => { root.go-home(); keys.focus(); }
+            zoom-in => { root.zoom-in(); }
+            zoom-out => { root.zoom-out(); }
+            zoom-fit => { root.zoom-fit(); }
+            hover(e, on) => { root.hover(e, on); }
+            pin(e) => { root.pin(e); }
+            go-to(i) => { root.go-to(i); }
+            scrolled(y) => { root.scrolled(y); }
+            show-tools => { root.tools-open = true; }
+        }
+        sheet := ToolsSheet {
+            visible: root.tools-open;
+            tools: root.tools;
+            query <=> root.tool-query;
+            search(t) => { root.search-tools(t); }
+            close => { root.tools-open = false; keys.focus(); }
+            pick(id) => { root.pick-tool(id); }
+        }
+    }
+    init => {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+        keys.focus();
+    }
+}
