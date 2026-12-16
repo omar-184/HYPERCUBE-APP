@@ -9,6 +9,8 @@ repository.workspace = true
 
 [dependencies]
 hc-core.workspace = true
+pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_latest", "image_latest", "thread_safe"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "hc-ui"
-description = "Hypercube: the adaptive Slint interface for phone, tablet and desktop."
+description = "Hypercube: interface state and text shared by every screen (no drawing code)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
