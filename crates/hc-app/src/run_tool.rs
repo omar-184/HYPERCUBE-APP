@@ -5,10 +5,12 @@
 use std::path::{Path, PathBuf};
 
 use hc_pdf::Document;
+use hc_pdf::edit::{NumberFormat, Numbering, Position, Watermark};
 use hc_pdf::pages::{Margins, Paper};
 use hc_pdf::ranges::{self, Sort};
+use hc_pdf::secure;
 use hc_ui::Language;
-use hc_ui::form::{copy_path, suffix};
+use hc_ui::form::{copy_path, copy_path_as, suffix};
 
 /// The values on a tool's sheet.
 #[derive(Debug, Clone, Default)]
@@ -29,6 +31,29 @@ pub struct Options {
     pub split_mode: usize,
     /// N, or the page lists separated by ";".
     pub split_text: String,
+    /// Watermark text.
+    pub text: String,
+    /// Open password (protect) or the file's password (unlock).
+    pub password: String,
+    /// Owner password (protect), may be empty.
+    pub owner_password: String,
+    /// Allow printing (protect).
+    pub allow_print: bool,
+    /// Allow copying (protect).
+    pub allow_copy: bool,
+    /// Index into the page number places (bottom middle, bottom right,
+    /// bottom left, top middle, top right, top left).
+    pub position: usize,
+    /// 0: "3", 1: "3 / 12", 2: "- 3 -".
+    pub number_style: usize,
+    /// Title, author, subject, keywords.
+    pub meta: [String; 4],
+    /// 0: picture's own size, 1: A4, 2: Letter.
+    pub picture_paper: usize,
+    /// 0: 72, 1: 150, 2: 300 dots per inch.
+    pub dpi: usize,
+    /// 0: PNG, 1: JPEG.
+    pub image_format: usize,
 }
 
 const PAPERS: [Paper; 5] = [Paper::A4, Paper::A3, Paper::A5, Paper::Letter, Paper::Legal];
@@ -85,6 +110,22 @@ pub fn run(
     o: &Options,
     lang: Language,
 ) -> Result<Vec<PathBuf>, String> {
+    if tool == "images-to-pdf" {
+        if files.is_empty() {
+            return Err("add at least one picture".into());
+        }
+        let paper = match o.picture_paper {
+            1 => Some(Paper::A4.size()),
+            2 => Some(Paper::Letter.size()),
+            _ => None,
+        };
+        let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+        let margin = if paper.is_some() { 28.35 } else { 0.0 };
+        let doc = Document::from_images(&paths, paper, margin).map_err(err)?;
+        let out = copy_path_as(&files[0], suffix(tool, lang), Some("pdf"));
+        doc.save(&out).map_err(err)?;
+        return Ok(vec![out]);
+    }
     if tool == "merge" {
         if files.len() < 2 {
             return Err("add at least two files to merge".into());
@@ -98,6 +139,42 @@ pub fn run(
         return Ok(vec![save(&merged, &files[0], tool, lang)?]);
     }
     let source = source.ok_or("open a PDF first")?;
+    // Tools that work on the file's bytes (passwords and information).
+    let bytes_tool = |bytes: Vec<u8>| -> Result<Vec<PathBuf>, String> {
+        let out = copy_path(source, suffix(tool, lang));
+        std::fs::write(&out, bytes).map_err(err)?;
+        Ok(vec![out])
+    };
+    match tool {
+        "protect" => {
+            let raw = std::fs::read(source).map_err(err)?;
+            let allow = secure::Allow {
+                print: o.allow_print,
+                copy: o.allow_copy,
+                edit: false,
+            };
+            return bytes_tool(
+                secure::protect(&raw, &o.password, &o.owner_password, allow).map_err(err)?,
+            );
+        }
+        "unlock" => {
+            let raw = std::fs::read(source).map_err(err)?;
+            return bytes_tool(secure::unlock(&raw, &o.password).map_err(err)?);
+        }
+        "metadata" => {
+            let raw = std::fs::read(source).map_err(err)?;
+            let fields: Vec<(&str, &str)> = ["Title", "Author", "Subject", "Keywords"]
+                .into_iter()
+                .zip(o.meta.iter().map(|v| v.trim()))
+                .collect();
+            return bytes_tool(secure::set_metadata(&raw, &fields).map_err(err)?);
+        }
+        "remove-metadata" => {
+            let raw = std::fs::read(source).map_err(err)?;
+            return bytes_tool(secure::clear_metadata(&raw).map_err(err)?);
+        }
+        _ => {}
+    }
     let mut doc = Document::open(source).map_err(err)?;
     let count = doc.page_count();
     let result = match tool {
@@ -126,6 +203,58 @@ pub fn run(
             .pages_per_sheet(PER_SHEET[o.per_sheet.min(4)], PAPERS[o.paper.min(4)].size())
             .map_err(err)?,
         "page-size" => doc.resize(PAPERS[o.paper.min(4)].size()).map_err(err)?,
+        "page-numbers" => {
+            let pages = page_list(&o.pages, count, true)?;
+            let position = [
+                Position::BottomCenter,
+                Position::BottomRight,
+                Position::BottomLeft,
+                Position::TopCenter,
+                Position::TopRight,
+                Position::TopLeft,
+            ][o.position.min(5)];
+            let format = [
+                NumberFormat::Plain,
+                NumberFormat::OfTotal,
+                NumberFormat::Dashes,
+            ][o.number_style.min(2)];
+            let n = Numbering {
+                position,
+                format,
+                ..Numbering::default()
+            };
+            doc.number_pages(&pages, n).map_err(err)?;
+            doc
+        }
+        "watermark" => {
+            let pages = page_list(&o.pages, count, true)?;
+            let mark = Watermark {
+                text: o.text.trim().to_string(),
+                ..Watermark::default()
+            };
+            doc.watermark(&pages, &mark).map_err(err)?;
+            doc
+        }
+        "flatten" => {
+            doc.flatten(&(1..=count).collect::<Vec<_>>()).map_err(err)?;
+            doc
+        }
+        "pdf-to-images" => {
+            let pages = page_list(&o.pages, count, true)?;
+            let dpi = [72, 150, 300][o.dpi.min(2)];
+            let ext = if o.image_format == 1 { "jpg" } else { "png" };
+            let folder = copy_path_as(source, suffix(tool, lang), Some(""));
+            std::fs::create_dir_all(&folder).map_err(err)?;
+            let stem = source
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            for page in pages {
+                let out = folder.join(format!("{stem} ({page}).{ext}"));
+                doc.page_to_image(page, dpi, &out).map_err(err)?;
+            }
+            return Ok(vec![folder]);
+        }
         "split" => {
             let parts = match o.split_mode {
                 0 => ranges::chunks(count, 1),
@@ -220,6 +349,105 @@ mod tests {
         assert!(run("remove-pages", Some(&src), &[], &bad, Language::English).is_err());
         // The original is untouched.
         assert_eq!(Document::open(&src).unwrap().page_count(), 3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn edit_tools_write_copies() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let dir = std::env::temp_dir().join(format!("hc-app-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("lab.pdf");
+        let a4 = PageSize {
+            width: 595.0,
+            height: 842.0,
+        };
+        Document::blank(&[a4, a4]).unwrap().save(&src).unwrap();
+        let en = Language::English;
+        let o = |f: fn(&mut Options)| {
+            let mut o = Options {
+                allow_print: true,
+                allow_copy: true,
+                ..Options::default()
+            };
+            f(&mut o);
+            o
+        };
+        let n = run("page-numbers", Some(&src), &[], &o(|_| {}), en).unwrap();
+        assert_eq!(n, vec![dir.join("lab (numbered).pdf")]);
+        assert!(
+            run(
+                "watermark",
+                Some(&src),
+                &[],
+                &o(|o| o.text = " ".into()),
+                en
+            )
+            .is_err()
+        );
+        run(
+            "watermark",
+            Some(&src),
+            &[],
+            &o(|o| o.text = "COPY".into()),
+            en,
+        )
+        .unwrap();
+        run("flatten", Some(&src), &[], &o(|_| {}), en).unwrap();
+
+        let locked = run(
+            "protect",
+            Some(&src),
+            &[],
+            &o(|o| o.password = "pw".into()),
+            en,
+        )
+        .unwrap();
+        assert!(Document::open(&locked[0]).is_err());
+        let open = run(
+            "unlock",
+            Some(&locked[0]),
+            &[],
+            &o(|o| o.password = "pw".into()),
+            en,
+        )
+        .unwrap();
+        assert_eq!(Document::open(&open[0]).unwrap().page_count(), 2);
+
+        let meta = run(
+            "metadata",
+            Some(&src),
+            &[],
+            &o(|o| o.meta[0] = "نتائج".into()),
+            en,
+        )
+        .unwrap();
+        assert_eq!(
+            Document::open(&meta[0]).unwrap().title().as_deref(),
+            Some("نتائج")
+        );
+        run("remove-metadata", Some(&meta[0]), &[], &o(|_| {}), en).unwrap();
+
+        let folder = run(
+            "pdf-to-images",
+            Some(&src),
+            &[],
+            &o(|o| o.image_format = 1),
+            en,
+        )
+        .unwrap();
+        assert!(folder[0].join("lab (2).jpg").exists());
+        let pics = vec![folder[0].join("lab (1).jpg"), folder[0].join("lab (2).jpg")];
+        let pdf = run(
+            "images-to-pdf",
+            None,
+            &pics,
+            &o(|o| o.picture_paper = 1),
+            en,
+        )
+        .unwrap();
+        assert_eq!(pdf, vec![folder[0].join("lab (1) (pictures).pdf")]);
+        assert_eq!(Document::open(&pdf[0]).unwrap().page_count(), 2);
         std::fs::remove_dir_all(&dir).ok();
     }
 

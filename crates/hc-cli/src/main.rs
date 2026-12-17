@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use hc_core::ComponentInfo;
 
+mod edit_tools;
 mod page_tools;
 
 const HELP: &str = "\
@@ -103,10 +104,11 @@ fn pdf(args: &[String]) -> Result<String, String> {
             bmp.save_png(Path::new(out)).map_err(|e| format!("{e}\n"))?;
             Ok(format!("wrote {out} ({} x {} px)\n", bmp.width, bmp.height))
         }
-        _ => page_tools::run(args).unwrap_or_else(|| {
+        _ => page_tools::run(args).or_else(|| edit_tools::run(args)).unwrap_or_else(|| {
             Err(format!(
-                "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}",
-                page_tools::HELP
+                "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}\n{}",
+                page_tools::HELP,
+                edit_tools::HELP
             ))
         }),
     }
@@ -114,7 +116,11 @@ fn pdf(args: &[String]) -> Result<String, String> {
 
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
-        None | Some("-h" | "--help" | "help") => Ok(format!("{HELP}\n{}", page_tools::HELP)),
+        None | Some("-h" | "--help" | "help") => Ok(format!(
+            "{HELP}\n{}\n{}",
+            page_tools::HELP,
+            edit_tools::HELP
+        )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
         Some("pdf") => pdf(&args[1..]),

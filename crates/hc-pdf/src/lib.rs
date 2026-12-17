@@ -14,8 +14,10 @@ use std::sync::OnceLock;
 use hc_core::{ComponentInfo, Readiness};
 use pdfium_render::prelude::*;
 
+pub mod edit;
 pub mod pages;
 pub mod ranges;
+pub mod secure;
 
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {
@@ -139,6 +141,22 @@ impl Document {
     pub fn open(path: &Path) -> Result<Self> {
         let doc = pdfium()?
             .load_pdf_from_file(path, None)
+            .map_err(|e| PdfError::Open(e.to_string()))?;
+        Ok(Self { doc })
+    }
+
+    /// Opens a password-protected PDF file.
+    pub fn open_with_password(path: &Path, password: &str) -> Result<Self> {
+        let doc = pdfium()?
+            .load_pdf_from_file(path, Some(password))
+            .map_err(|e| PdfError::Open(e.to_string()))?;
+        Ok(Self { doc })
+    }
+
+    /// Opens a password-protected PDF held in memory.
+    pub fn from_bytes_with_password(bytes: Vec<u8>, password: &str) -> Result<Self> {
+        let doc = pdfium()?
+            .load_pdf_from_byte_vec(bytes, Some(password))
             .map_err(|e| PdfError::Open(e.to_string()))?;
         Ok(Self { doc })
     }

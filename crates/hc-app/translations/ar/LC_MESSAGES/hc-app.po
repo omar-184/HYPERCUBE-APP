@@ -133,3 +133,84 @@ msgstr "التدوير"
 
 msgid "Working…"
 msgstr "جارٍ العمل…"
+
+msgid "150 dpi"
+msgstr "150 نقطة/بوصة"
+
+msgid "300 dpi (print)"
+msgstr "300 نقطة/بوصة (للطباعة)"
+
+msgid "72 dpi (screen)"
+msgstr "72 نقطة/بوصة (للشاشة)"
+
+msgid "Add pictures"
+msgstr "إضافة صور"
+
+msgid "Allow copying text"
+msgstr "السماح بنسخ النص"
+
+msgid "Allow printing"
+msgstr "السماح بالطباعة"
+
+msgid "Author"
+msgstr "المؤلف"
+
+msgid "Bottom, left"
+msgstr "أسفل، يسار"
+
+msgid "Bottom, middle"
+msgstr "أسفل، الوسط"
+
+msgid "Bottom, right"
+msgstr "أسفل، يمين"
+
+msgid "Format"
+msgstr "الصيغة"
+
+msgid "Keywords"
+msgstr "الكلمات المفتاحية"
+
+msgid "Owner password, to change the file later (optional)"
+msgstr "كلمة سر المالك لتعديل الملف لاحقاً (اختيارية)"
+
+msgid "Page size"
+msgstr "حجم الصفحة"
+
+msgid "Password to open the file"
+msgstr "كلمة السر لفتح الملف"
+
+msgid "Pictures, one per page, in this order"
+msgstr "الصور، صورة في كل صفحة، بهذا الترتيب"
+
+msgid "Place"
+msgstr "المكان"
+
+msgid "Same as each picture"
+msgstr "بحجم كل صورة"
+
+msgid "Sharpness"
+msgstr "الدقة"
+
+msgid "Style"
+msgstr "الشكل"
+
+msgid "Subject"
+msgstr "الموضوع"
+
+msgid "The file's password"
+msgstr "كلمة سر الملف"
+
+msgid "Title"
+msgstr "العنوان"
+
+msgid "Top, left"
+msgstr "أعلى، يسار"
+
+msgid "Top, middle"
+msgstr "أعلى، الوسط"
+
+msgid "Top, right"
+msgstr "أعلى، يمين"
+
+msgid "Watermark text (Latin letters in this beta)"
+msgstr "نص العلامة المائية (بحروف لاتينية في هذا الإصدار التجريبي)"

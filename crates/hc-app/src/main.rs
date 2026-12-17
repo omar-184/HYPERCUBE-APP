@@ -312,10 +312,18 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_form_add_file(move || {
         let ui = w.unwrap();
-        if let Some(picked) = rfd::FileDialog::new()
-            .add_filter("PDF", &["pdf", "PDF"])
-            .pick_files()
-        {
+        let pictures = with_state(|s| s.form_tool == "images-to-pdf");
+        let dialog = if pictures {
+            rfd::FileDialog::new().add_filter(
+                "Pictures",
+                &[
+                    "jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "gif", "JPG", "JPEG", "PNG",
+                ],
+            )
+        } else {
+            rfd::FileDialog::new().add_filter("PDF", &["pdf", "PDF"])
+        };
+        if let Some(picked) = dialog.pick_files() {
             with_state(|s| s.form_files.extend(picked));
             show_form_files(&ui);
         }
@@ -365,7 +373,11 @@ fn open_form(ui: &AppWindow, id: &str) {
     };
     let lang = language();
     let mut source = with_state(|s| s.file.clone().filter(|_| !s.sizes.is_empty()));
-    if source.is_none() && tool.id != "merge" {
+    let takes_files = matches!(tool.id, "merge" | "images-to-pdf");
+    if tool.id == "images-to-pdf" {
+        source = None;
+    }
+    if source.is_none() && !takes_files {
         source = rfd::FileDialog::new()
             .add_filter("PDF", &["pdf", "PDF"])
             .pick_file();
@@ -380,22 +392,34 @@ fn open_form(ui: &AppWindow, id: &str) {
         s.form_results.clear();
     });
     let fields = hc_ui::form::fields(tool.id);
-    use hc_ui::form::Field;
-    let order = [
-        Field::Pages,
-        Field::PagesOrAll,
-        Field::Degrees,
-        Field::SortOrder,
-        Field::PerSheet,
-        Field::Paper,
-        Field::Margins,
-        Field::SplitBy,
-        Field::Files,
-    ];
-    let flags: Vec<bool> = order.iter().map(|f| fields.contains(f)).collect();
+    let flags: Vec<bool> = hc_ui::form::Field::ALL
+        .iter()
+        .map(|f| fields.contains(f))
+        .collect();
     ui.set_form_fields(ModelRc::new(VecModel::from(flags)));
     ui.set_form_title(tool.name(lang).into());
     ui.set_form_source(source.as_deref().map(file_name).unwrap_or_default().into());
+    // Never carry a password from one sheet to the next.
+    ui.set_form_password(SharedString::new());
+    ui.set_form_owner_password(SharedString::new());
+    if tool.id == "metadata" {
+        let fields = source
+            .as_deref()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| hc_pdf::secure::metadata(&b).ok())
+            .unwrap_or_default();
+        let get = |k: &str| -> SharedString {
+            fields
+                .iter()
+                .find(|(f, _)| f == k)
+                .map(|(_, v)| v.as_str().into())
+                .unwrap_or_default()
+        };
+        ui.set_form_meta_title(get("Title"));
+        ui.set_form_meta_author(get("Author"));
+        ui.set_form_meta_subject(get("Subject"));
+        ui.set_form_meta_keywords(get("Keywords"));
+    }
     ui.set_form_status(SharedString::new());
     ui.set_form_failed(false);
     ui.set_form_has_result(false);
@@ -421,6 +445,22 @@ fn run_form(ui: &AppWindow) {
         margins: ui.get_form_margins().into(),
         split_mode: ui.get_form_split_mode().max(0) as usize,
         split_text: ui.get_form_split_text().into(),
+        text: ui.get_form_text().into(),
+        password: ui.get_form_password().into(),
+        owner_password: ui.get_form_owner_password().into(),
+        allow_print: ui.get_form_allow_print(),
+        allow_copy: ui.get_form_allow_copy(),
+        position: ui.get_form_position().max(0) as usize,
+        number_style: ui.get_form_number_style().max(0) as usize,
+        meta: [
+            ui.get_form_meta_title().into(),
+            ui.get_form_meta_author().into(),
+            ui.get_form_meta_subject().into(),
+            ui.get_form_meta_keywords().into(),
+        ],
+        picture_paper: ui.get_form_picture_paper().max(0) as usize,
+        dpi: ui.get_form_dpi().max(0) as usize,
+        image_format: ui.get_form_image_format().max(0) as usize,
     };
     let (tool, source, files) =
         with_state(|s| (s.form_tool, s.form_source.clone(), s.form_files.clone()));
@@ -571,9 +611,18 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
     let path = with_state(|s| s.file.clone()).unwrap_or_default();
     match result {
         Err(e) => {
-            let text = match language() {
-                Language::English => format!("Could not open {}: {e}", file_name(&path)),
-                Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
+            let locked = std::fs::read(&path).is_ok_and(|b| hc_pdf::secure::is_protected(&b));
+            let text = match (language(), locked) {
+                (Language::English, true) => format!(
+                    "{} has a password. Use Unlock PDF in All Tools to make an open copy.",
+                    file_name(&path)
+                ),
+                (Language::Arabic, true) => format!(
+                    "{} محمي بكلمة سر. استخدم «فتح قفل PDF» في كل الأدوات لعمل نسخة مفتوحة.",
+                    file_name(&path)
+                ),
+                (Language::English, false) => format!("Could not open {}: {e}", file_name(&path)),
+                (Language::Arabic, false) => format!("تعذّر فتح {}: {e}", file_name(&path)),
             };
             ui.set_message(text.into());
             with_state(|s| s.file = None);

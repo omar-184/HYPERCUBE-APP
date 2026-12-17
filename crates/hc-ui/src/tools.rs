@@ -59,6 +59,15 @@ pub const READY: &[&str] = &[
     "crop",
     "n-up",
     "page-size",
+    "page-numbers",
+    "watermark",
+    "flatten",
+    "protect",
+    "unlock",
+    "metadata",
+    "remove-metadata",
+    "images-to-pdf",
+    "pdf-to-images",
 ];
 
 const fn t(

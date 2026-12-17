@@ -5,7 +5,7 @@
 // is set: Slint does not mirror layouts by itself, so components here place
 // their children from the reading-direction start.
 
-import { LineEdit, ScrollView, ListView, Palette, ComboBox } from "std-widgets.slint";
+import { LineEdit, ScrollView, ListView, Palette, ComboBox, CheckBox } from "std-widgets.slint";
 
 export global Theme {
     in-out property <bool> dark;
@@ -480,7 +480,32 @@ component ToolForm inherits Rectangle {
     in property <bool> show-margins;
     in property <bool> show-split;
     in property <bool> show-files;
+    in property <bool> show-text;
+    in property <bool> show-password;
+    in property <bool> show-owner;
+    in property <bool> show-allow;
+    in property <bool> show-position;
+    in property <bool> show-number-style;
+    in property <bool> show-meta;
+    in property <bool> show-pictures;
+    in property <bool> show-picture-paper;
+    in property <bool> show-dpi;
+    in property <bool> show-image-format;
     in property <[string]> files;
+    in-out property <string> text;
+    in-out property <string> password;
+    in-out property <string> owner-password;
+    in-out property <bool> allow-print: true;
+    in-out property <bool> allow-copy: true;
+    in-out property <int> position;
+    in-out property <int> number-style;
+    in-out property <string> meta-title;
+    in-out property <string> meta-author;
+    in-out property <string> meta-subject;
+    in-out property <string> meta-keywords;
+    in-out property <int> picture-paper;
+    in-out property <int> dpi: 1;
+    in-out property <int> image-format;
     in-out property <string> pages;
     in-out property <int> degrees: 0;
     in-out property <int> sort: 0;
@@ -496,6 +521,17 @@ component ToolForm inherits Rectangle {
     callback move-file(int, int);
     callback open-result;
     background: Theme.scrim;
+    // Esc closes the sheet from any of its fields.
+    form-keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape && !root.busy) {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    init => { form-keys.focus(); }
     TouchArea {
         clicked => { if (!root.busy) { root.close(); } }
     }
@@ -525,7 +561,8 @@ component ToolForm inherits Rectangle {
                 horizontal-alignment: Theme.rtl ? right : left;
             }
             if root.show-files: FieldLabel { text: @tr("Files, joined in this order"); }
-            if root.show-files: Group {
+            if root.show-pictures: FieldLabel { text: @tr("Pictures, one per page, in this order"); }
+            if root.show-files || root.show-pictures: Group {
                 height: max(1, root.files.length) * 44px;
                 for f[i] in root.files: Rectangle {
                     y: i * 44px;
@@ -548,9 +585,65 @@ component ToolForm inherits Rectangle {
                     }
                 }
             }
-            if root.show-files: HorizontalLayout {
+            if root.show-files || root.show-pictures: HorizontalLayout {
                 alignment: Theme.rtl ? end : start;
-                TextButton { text: @tr("Add PDF files"); clicked => { root.add-file(); } }
+                TextButton {
+                    text: root.show-pictures ? @tr("Add pictures") : @tr("Add PDF files");
+                    clicked => { root.add-file(); }
+                }
+            }
+            if root.show-picture-paper: FieldLabel { text: @tr("Page size"); }
+            if root.show-picture-paper: ComboBox {
+                model: [@tr("Same as each picture"), "A4", "Letter"];
+                current-index <=> root.picture-paper;
+            }
+            if root.show-text: FieldLabel { text: @tr("Watermark text (Latin letters in this beta)"); }
+            if root.show-text: LineEdit {
+                text <=> root.text;
+                placeholder-text: "CONFIDENTIAL";
+                horizontal-alignment: left;
+            }
+            if root.show-password: FieldLabel { text: root.show-owner ? @tr("Password to open the file") : @tr("The file's password"); }
+            if root.show-password: LineEdit {
+                input-type: InputType.password;
+                text <=> root.password;
+                horizontal-alignment: left;
+            }
+            if root.show-owner: FieldLabel { text: @tr("Owner password, to change the file later (optional)"); }
+            if root.show-owner: LineEdit {
+                input-type: InputType.password;
+                text <=> root.owner-password;
+                horizontal-alignment: left;
+            }
+            if root.show-allow: CheckBox { text: @tr("Allow printing"); checked <=> root.allow-print; }
+            if root.show-allow: CheckBox { text: @tr("Allow copying text"); checked <=> root.allow-copy; }
+            if root.show-position: FieldLabel { text: @tr("Place"); }
+            if root.show-position: ComboBox {
+                model: [@tr("Bottom, middle"), @tr("Bottom, right"), @tr("Bottom, left"), @tr("Top, middle"), @tr("Top, right"), @tr("Top, left")];
+                current-index <=> root.position;
+            }
+            if root.show-number-style: FieldLabel { text: @tr("Style"); }
+            if root.show-number-style: ComboBox {
+                model: ["1", "1 / 12", "- 1 -"];
+                current-index <=> root.number-style;
+            }
+            if root.show-meta: FieldLabel { text: @tr("Title"); }
+            if root.show-meta: LineEdit { text <=> root.meta-title; horizontal-alignment: Theme.rtl ? right : left; }
+            if root.show-meta: FieldLabel { text: @tr("Author"); }
+            if root.show-meta: LineEdit { text <=> root.meta-author; horizontal-alignment: Theme.rtl ? right : left; }
+            if root.show-meta: FieldLabel { text: @tr("Subject"); }
+            if root.show-meta: LineEdit { text <=> root.meta-subject; horizontal-alignment: Theme.rtl ? right : left; }
+            if root.show-meta: FieldLabel { text: @tr("Keywords"); }
+            if root.show-meta: LineEdit { text <=> root.meta-keywords; horizontal-alignment: Theme.rtl ? right : left; }
+            if root.show-dpi: FieldLabel { text: @tr("Sharpness"); }
+            if root.show-dpi: ComboBox {
+                model: [@tr("72 dpi (screen)"), @tr("150 dpi"), @tr("300 dpi (print)")];
+                current-index <=> root.dpi;
+            }
+            if root.show-image-format: FieldLabel { text: @tr("Format"); }
+            if root.show-image-format: ComboBox {
+                model: ["PNG", "JPG"];
+                current-index <=> root.image-format;
             }
             if root.show-degrees: FieldLabel { text: @tr("Turn"); }
             if root.show-degrees: ComboBox {
@@ -948,7 +1041,8 @@ export component AppWindow inherits Window {
     in property <string> form-status;
     in property <bool> form-failed;
     in property <bool> form-has-result;
-    in property <[bool]> form-fields: [false, false, false, false, false, false, false, false, false];
+    // One flag per hc_ui::form::Field::ALL entry.
+    in property <[bool]> form-fields: [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false];
     in property <[string]> form-files;
     in-out property <string> form-pages;
     in-out property <int> form-degrees;
@@ -958,6 +1052,20 @@ export component AppWindow inherits Window {
     in-out property <string> form-margins: "10, 10, 10, 10";
     in-out property <int> form-split-mode;
     in-out property <string> form-split-text;
+    in-out property <string> form-text;
+    in-out property <string> form-password;
+    in-out property <string> form-owner-password;
+    in-out property <bool> form-allow-print: true;
+    in-out property <bool> form-allow-copy: true;
+    in-out property <int> form-position;
+    in-out property <int> form-number-style;
+    in-out property <string> form-meta-title;
+    in-out property <string> form-meta-author;
+    in-out property <string> form-meta-subject;
+    in-out property <string> form-meta-keywords;
+    in-out property <int> form-picture-paper;
+    in-out property <int> form-dpi: 1;
+    in-out property <int> form-image-format;
     callback form-run;
     callback form-add-file;
     callback form-remove-file(int);
@@ -1096,7 +1204,32 @@ export component AppWindow inherits Window {
             show-margins: root.form-fields[6];
             show-split: root.form-fields[7];
             show-files: root.form-fields[8];
+            show-text: root.form-fields[9];
+            show-password: root.form-fields[10];
+            show-owner: root.form-fields[11];
+            show-allow: root.form-fields[12];
+            show-position: root.form-fields[13];
+            show-number-style: root.form-fields[14];
+            show-meta: root.form-fields[15];
+            show-pictures: root.form-fields[16];
+            show-picture-paper: root.form-fields[17];
+            show-dpi: root.form-fields[18];
+            show-image-format: root.form-fields[19];
             files: root.form-files;
+            text <=> root.form-text;
+            password <=> root.form-password;
+            owner-password <=> root.form-owner-password;
+            allow-print <=> root.form-allow-print;
+            allow-copy <=> root.form-allow-copy;
+            position <=> root.form-position;
+            number-style <=> root.form-number-style;
+            meta-title <=> root.form-meta-title;
+            meta-author <=> root.form-meta-author;
+            meta-subject <=> root.form-meta-subject;
+            meta-keywords <=> root.form-meta-keywords;
+            picture-paper <=> root.form-picture-paper;
+            dpi <=> root.form-dpi;
+            image-format <=> root.form-image-format;
             pages <=> root.form-pages;
             degrees <=> root.form-degrees;
             sort <=> root.form-sort;
