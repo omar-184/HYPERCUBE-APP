@@ -55,6 +55,10 @@ pub struct Number {
     pub bbox: [f32; 4],
     /// Which of [`Page::lines`] it is in.
     pub line: usize,
+    /// Where it is in that line's text: character offsets `start..end`.
+    pub start: usize,
+    /// End of the character range.
+    pub end: usize,
     /// The engine's score for that line.
     pub score: f32,
     /// The line's whole text, to show around it.
@@ -381,6 +385,8 @@ pub fn numbers(page: &Page) -> Vec<Number> {
                 },
                 bbox,
                 line: l,
+                start: t.start,
+                end: t.end,
                 score: line.score,
                 context: line.text.clone(),
                 flags,
@@ -450,6 +456,36 @@ fn table_flags(tables: &[&Table], per_line: &mut [Vec<Token>]) {
             }
         }
     }
+}
+
+/// The page with corrected numbers put into its lines, grouped again.
+/// Each fix is a number as listed by [`numbers`] for this page and the
+/// text that replaces it.
+pub fn apply_fixes(page: &Page, fixes: &[(&Number, &str)]) -> Page {
+    let mut lines = page.lines.clone();
+    let mut by_line: Vec<Vec<(usize, usize, &str)>> = vec![Vec::new(); lines.len()];
+    for (n, new) in fixes {
+        if n.line < lines.len() {
+            by_line[n.line].push((n.start, n.end, new));
+        }
+    }
+    for (line, mut edits) in lines.iter_mut().zip(by_line) {
+        // from the end, so earlier offsets stay right
+        edits.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut chars: Vec<char> = line.text.chars().collect();
+        for (start, end, new) in edits {
+            if start <= end && end <= chars.len() {
+                chars.splice(start..end, new.chars());
+            }
+        }
+        let text: String = chars.into_iter().collect();
+        if text != line.text {
+            line.text = text;
+            // the word boxes no longer match the words
+            line.words.clear();
+        }
+    }
+    Page::build(lines, page.width, page.height)
 }
 
 /// The numbers to check first: flagged ones, then the rest, each group in

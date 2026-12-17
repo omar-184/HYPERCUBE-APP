@@ -16,6 +16,7 @@
 //! starts, and the engine calls it again (a no-op) before loading.
 
 mod engine;
+pub mod export;
 pub mod layout;
 pub mod numbers;
 pub mod ocria;

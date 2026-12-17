@@ -1892,6 +1892,7 @@ name = "hc-ocr"
 version = "0.0.3"
 dependencies = [
  "hc-core",
+ "hc-office",
  "hc-pdf",
  "image",
  "ort",

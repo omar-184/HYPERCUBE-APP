@@ -24,8 +24,7 @@ OCR, English and Arabic (models ship with Hypercube; nothing is downloaded):
   hc ocr numbers IN [--pages R] [--flagged]  Every number with its flags, flagged first
 ";
 
-/// The key a searchable PDF carries until its numbers are checked.
-pub const NOT_CHECKED_KEY: &str = "HypercubeOCR";
+use hc_ocr::export::NOT_CHECKED_KEY;
 
 fn ext(path: &str) -> String {
     Path::new(path)
@@ -118,83 +117,28 @@ fn read_pages(results: &[(usize, PageResult)]) -> Vec<(usize, &Page)> {
         .collect()
 }
 
-/// Write read pages as text, Markdown or Word, with the "numbers not
-/// checked" note on top.
-fn write_text(pages: &[(usize, &Page)], out: &str, input: &str) -> Result<String, String> {
+/// Write read pages as text, Markdown, Word or Excel, with the "numbers
+/// not checked" note on top of text.
+fn write_out(pages: &[(usize, &Page)], out: &str, input: &str) -> Result<String, String> {
+    use hc_ocr::export::{self, Format};
+    let format = Format::from_ext(&ext(out)).ok_or_else(|| {
+        format!(
+            "{out}: cannot write .{}; use .txt, .md, .docx or .xlsx\n",
+            ext(out)
+        )
+    })?;
     if pages.is_empty() {
         return Err(format!(
             "{input}: every page already has its own text; use --all to read them anyway\n"
         ));
     }
-    let only: Vec<&Page> = pages.iter().map(|(_, p)| *p).collect();
-    let note = source::not_checked_note(&only);
-    let many = pages.len() > 1;
-    let body = |md: bool| {
-        let mut parts = Vec::new();
-        if let Some(n) = &note {
-            parts.push(if md { format!("> {n}") } else { n.clone() });
-        }
-        for (n, p) in pages {
-            if many {
-                parts.push(if md {
-                    format!("<!-- page {n} -->")
-                } else {
-                    format!("--- {n} ---")
-                });
-            }
-            parts.push(if md { p.markdown() } else { p.text() });
-        }
-        parts.join("\n\n") + "\n"
-    };
-    let bytes = match ext(out).as_str() {
-        "txt" => body(false).into_bytes(),
-        "md" => body(true).into_bytes(),
-        "docx" => hc_office::docx::Docx::blank()
-            .with_markdown(&body(true), None)
-            .map_err(|e| format!("{out}: {e}\n"))?,
-        other => {
-            return Err(format!(
-                "{out}: cannot write .{other}; use .txt, .md or .docx\n"
-            ));
-        }
-    };
-    write_bytes(&bytes, out, &[input])
-}
-
-fn tables_to_xlsx(pages: &[(usize, &Page)], out: &str, input: &str) -> Result<String, String> {
-    let tables: Vec<(usize, &hc_ocr::Table)> = pages
-        .iter()
-        .flat_map(|(n, p)| p.tables().map(move |t| (*n, t)))
-        .collect();
-    if tables.is_empty() {
-        return Err(format!("{input}: no tables found\n"));
-    }
-    let name = |i: usize, page: usize| {
-        if pages.len() > 1 {
-            format!("Page {page} table {}", i + 1)
-        } else {
-            format!("Table {}", i + 1)
-        }
-    };
-    let mut wb = hc_office::sheet::Workbook::new(&name(0, tables[0].0));
-    for (i, (page, t)) in tables.iter().enumerate() {
-        let s = if i == 0 {
-            0
-        } else {
-            wb.add_sheet(&name(i, *page))
-        };
-        wb.sheets[s].rtl = t.rtl;
-        for (r, row) in t.rows.iter().enumerate() {
-            for (c, cell) in row.iter().enumerate() {
-                // typed as written: numbers become numbers, the rest text
-                wb.set(s, r as u32, c as u32, &cell.text)
-                    .map_err(|e| format!("{out}: {e}\n"))?;
-            }
-        }
-    }
-    let bytes = wb.to_xlsx().map_err(|e| format!("{out}: {e}\n"))?;
+    let bytes = export::bytes(pages, format, false).map_err(|e| format!("{input}: {e}\n"))?;
     let msg = write_bytes(&bytes, out, &[input])?;
-    Ok(format!("{} ({} tables)\n", msg.trim_end(), tables.len()))
+    if format == Format::Excel {
+        let n: usize = pages.iter().map(|(_, p)| p.tables().count()).sum();
+        return Ok(format!("{} ({n} tables)\n", msg.trim_end()));
+    }
+    Ok(msg)
 }
 
 fn rect(text: &str) -> Result<[f32; 4], String> {
@@ -323,13 +267,13 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let rec = engine()?;
             let o = opts(&[])?;
             let results = read_input(&rec, input, &o)?;
-            write_text(&read_pages(&results), out, input)
+            write_out(&read_pages(&results), out, input)
         }
         ["text", input, out, rest @ ..] => {
             let o = opts(rest)?;
             let rec = engine()?;
             let results = read_input(&rec, input, &o)?;
-            write_text(&read_pages(&results), out, input)
+            write_out(&read_pages(&results), out, input)
         }
         ["tables", input, out, rest @ ..] => {
             let o = opts(rest)?;
@@ -338,7 +282,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
             }
             let rec = engine()?;
             let results = read_input(&rec, input, &o)?;
-            tables_to_xlsx(&read_pages(&results), out, input)
+            write_out(&read_pages(&results), out, input)
         }
         ["area", input, page, r] => area(input, page, r),
         ["numbers", input, rest @ ..] => {

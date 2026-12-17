@@ -191,3 +191,23 @@ fn box_is_inside_its_line() {
     let b = n[0].bbox;
     assert!(b[0] >= 600.0 && b[2] <= 1200.0, "{b:?}");
 }
+
+#[test]
+fn fixes_go_back_into_the_page() {
+    let p = table(&[
+        &["Test", "Result", "Range"],
+        &["Glucose", "104", "799 - 70"],
+        &["Platelets", "250", "150 - 400"],
+        &["Urea", "30", "10 - 50"],
+    ]);
+    let n = numbers(&p);
+    let wrong = n.iter().find(|n| n.text == "799").unwrap();
+    let fixed = apply_fixes(&p, &[(wrong, "99")]);
+    assert!(
+        fixed.markdown().contains("| Glucose | 104 | 99 - 70 |"),
+        "{}",
+        fixed.markdown()
+    );
+    let again = numbers(&fixed);
+    assert!(again.iter().all(|n| n.flags.is_empty()), "{again:?}");
+}
