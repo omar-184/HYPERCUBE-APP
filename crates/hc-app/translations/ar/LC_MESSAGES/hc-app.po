@@ -8,8 +8,8 @@ msgstr ""
 msgid "All Tools"
 msgstr "كل الأدوات"
 
-msgid "Click here or press Ctrl+O"
-msgstr "انقر هنا أو اضغط Ctrl+O"
+msgid "PDF or Markdown. Click here or press Ctrl+O"
+msgstr "PDF أو Markdown. انقر هنا أو اضغط Ctrl+O"
 
 msgid "Fit width"
 msgstr "ملاءمة العرض"
@@ -23,8 +23,8 @@ msgstr "الرئيسية"
 msgid "Light or dark"
 msgstr "فاتح أو داكن"
 
-msgid "Open a PDF"
-msgstr "افتح ملف PDF"
+msgid "Open a file"
+msgstr "افتح ملفًا"
 
 msgid "Page tools (merge, split, rotate, crop and more) work on this file from All Tools. Editing, office and OCR tools are coming in the next betas."
 msgstr "أدوات الصفحات (الدمج والتقسيم والتدوير والقص وغيرها) تعمل على هذا الملف من كل الأدوات. أدوات التحرير والمكتب والتعرّف على النص قادمة في الإصدارات التجريبية التالية."
@@ -358,3 +358,21 @@ msgstr "اسمك"
 
 msgid "This file has no form fields. Use Create Fillable Form to add some."
 msgstr "لا يحتوي هذا الملف على حقول نموذج. استخدم أداة إنشاء نموذج قابل للتعبئة لإضافتها."
+
+msgid "Link"
+msgstr "رابط"
+
+msgid "Text"
+msgstr "نص"
+
+msgid "Preview"
+msgstr "معاينة"
+
+msgid "Edit"
+msgstr "تحرير"
+
+msgid "Save"
+msgstr "حفظ"
+
+msgid "Export"
+msgstr "تصدير"

@@ -1835,6 +1835,7 @@ version = "0.0.2"
 dependencies = [
  "dirs",
  "hc-core",
+ "hc-office",
  "hc-pdf",
  "hc-ui",
  "rfd",

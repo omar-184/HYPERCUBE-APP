@@ -1,4 +1,5 @@
-//! Office documents: view first, then edit, and convert to and from PDF.
+//! Office documents and Markdown: read, edit, and convert to and from PDF.
+//! Markdown is ready; Word, Excel and PowerPoint come next.
 
 pub mod markdown;
 
@@ -8,9 +9,9 @@ use hc_core::{ComponentInfo, Readiness};
 pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-office",
-        purpose: "read, write and convert Word, Excel and PowerPoint files",
+        purpose: "Markdown now; Word, Excel and PowerPoint next",
         phase: 6,
-        readiness: Readiness::Planned,
+        readiness: Readiness::Beta,
     }
 }
 

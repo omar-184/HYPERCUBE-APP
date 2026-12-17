@@ -25,6 +25,7 @@ mod ui {
     #![allow(missing_docs, clippy::all)]
     slint::include_modules!();
 }
+mod markdown;
 mod marking;
 mod run_tool;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
@@ -50,12 +51,21 @@ enum Job {
         page: usize,
         width: u32,
     },
+    /// Lay Markdown text out as pages (pictures found from `base`).
+    Typeset {
+        generation: u64,
+        text: String,
+        base: Option<PathBuf>,
+        /// The same file again after an edit: keep the place.
+        refresh: bool,
+    },
 }
 
 /// What the PDF thread found when it opened a file.
 struct Opened {
     sizes: Vec<(f32, f32)>,
     title: Option<String>,
+    refresh: bool,
 }
 
 /// State of the open window, owned by the interface thread.
@@ -82,6 +92,8 @@ struct State {
     form_other: Option<PathBuf>,
     /// Fill In a Form: each field's name, kind and (value now, value read).
     form_rows: Vec<(String, hc_pdf::forms::FieldKind, String, String)>,
+    /// The open Markdown file, if any.
+    md: markdown::MdState,
 }
 
 thread_local! {
@@ -137,6 +149,7 @@ fn main() -> Result<(), slint::PlatformError> {
             form_results: Vec::new(),
             form_other: None,
             form_rows: Vec::new(),
+            md: markdown::MdState::default(),
         })
     });
 
@@ -156,11 +169,20 @@ fn main() -> Result<(), slint::PlatformError> {
 /// Connects every callback of the window.
 fn wire(ui: &AppWindow) {
     marking::wire(ui);
+    markdown::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {
         let ui = w.unwrap();
         let picked = rfd::FileDialog::new()
+            .add_filter(
+                match language() {
+                    Language::English => "PDF and Markdown",
+                    Language::Arabic => "PDF و Markdown",
+                },
+                &["pdf", "PDF", "md", "MD", "markdown"],
+            )
             .add_filter("PDF", &["pdf", "PDF"])
+            .add_filter("Markdown", &["md", "MD", "markdown"])
             .pick_file();
         if let Some(path) = picked {
             open(&ui, path);
@@ -216,6 +238,7 @@ fn wire(ui: &AppWindow) {
             s.pages.set_vec(Vec::new());
             s.bars = Bars::default();
         });
+        markdown::close(&ui);
         ui.set_viewing(false);
         ui.set_message(SharedString::new());
         sync_bars(&ui);
@@ -414,7 +437,11 @@ fn open_form(ui: &AppWindow, id: &str) {
         return;
     };
     let lang = language();
-    let mut source = with_state(|s| s.file.clone().filter(|_| !s.sizes.is_empty()));
+    let mut source = with_state(|s| {
+        s.file
+            .clone()
+            .filter(|p| !s.sizes.is_empty() && !markdown::is_markdown(p))
+    });
     let takes_files = matches!(tool.id, "merge" | "images-to-pdf");
     if tool.id == "images-to-pdf" {
         source = None;
@@ -748,6 +775,11 @@ fn sync_bars(ui: &AppWindow) {
 fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
     let path = std::fs::canonicalize(&path).unwrap_or(path);
+    if markdown::is_markdown(&path) {
+        markdown::open(ui, path);
+        return;
+    }
+    markdown::close(ui);
     with_state(|s| {
         s.generation += 1;
         let _ = s.jobs.send(Job::Open {
@@ -765,6 +797,20 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
     }
     let path = with_state(|s| s.file.clone()).unwrap_or_default();
     match result {
+        Err(e) if markdown::is_markdown(&path) => {
+            ui.set_message(markdown::failed(&path, &e));
+            with_state(|s| s.file = None);
+            markdown::close(ui);
+            ui.set_viewing(false);
+        }
+        Ok(found) if found.refresh => {
+            with_state(|s| {
+                s.sizes = found.sizes;
+                s.asked = vec![0; s.sizes.len()];
+                s.current = s.current.min(s.sizes.len().saturating_sub(1));
+            });
+            relayout(ui);
+        }
         Err(e) => {
             let locked = std::fs::read(&path).is_ok_and(|b| hc_pdf::secure::is_protected(&b));
             let text = match (language(), locked) {
@@ -1020,7 +1066,37 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                                 .map_err(|e| e.to_string())?;
                             let title = d.title();
                             doc = Some(d);
-                            Ok(Opened { sizes, title })
+                            Ok(Opened {
+                                sizes,
+                                title,
+                                refresh: false,
+                            })
+                        });
+                    let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
+                }
+                Job::Typeset {
+                    generation: g,
+                    text,
+                    base,
+                    refresh,
+                } => {
+                    generation = g;
+                    queue.clear();
+                    let blocks = hc_office::markdown::blocks(&text);
+                    let layout = hc_pdf::typeset::Layout::default();
+                    let result = hc_pdf::Document::typeset(&blocks, &layout, base.as_deref())
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| {
+                            let sizes = (1..=d.page_count())
+                                .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
+                                .collect::<Result<Vec<_>, _>>()
+                                .map_err(|e| e.to_string())?;
+                            doc = Some(d);
+                            Ok(Opened {
+                                sizes,
+                                title: None,
+                                refresh,
+                            })
                         });
                     let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
                 }
