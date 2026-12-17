@@ -283,3 +283,151 @@ fn compare_finds_the_changed_page() {
     let (_, found) = compare(&a, &fewer).unwrap();
     assert!(found.changed.contains(&3));
 }
+
+#[test]
+fn form_fields_are_added_filled_and_drawn() {
+    use crate::forms::{FieldKind, NewKind, add_field, fields, fill};
+    use crate::markup::Area;
+    let mut d = a4(2);
+    d.rotate(&[2], 90).unwrap();
+    let bytes = d.to_bytes().unwrap();
+    assert!(fields(&bytes).unwrap().is_empty());
+    let area = |page, y| Area {
+        page,
+        x: 0.2,
+        y,
+        w: 0.5,
+        h: 0.05,
+    };
+    let bytes = add_field(&bytes, "name", &NewKind::Text(false), area(1, 0.1)).unwrap();
+    let bytes = add_field(
+        &bytes,
+        "agree",
+        &NewKind::Check,
+        Area {
+            w: 0.05,
+            ..area(1, 0.3)
+        },
+    )
+    .unwrap();
+    let options = vec!["Cairo".to_string(), "الإسكندرية".to_string()];
+    let bytes = add_field(
+        &bytes,
+        "city",
+        &NewKind::Choice(options.clone()),
+        area(2, 0.5),
+    )
+    .unwrap();
+    assert!(add_field(&bytes, "name", &NewKind::Check, area(1, 0.6)).is_err());
+
+    let list = fields(&bytes).unwrap();
+    let kinds: Vec<_> = list
+        .iter()
+        .map(|f| (f.name.as_str(), f.kind, f.page))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("name", FieldKind::Text, 1),
+            ("agree", FieldKind::Check, 1),
+            ("city", FieldKind::Choice, 2)
+        ]
+    );
+    assert_eq!(list[2].options, options);
+
+    let empty = Document::from_bytes(bytes.clone()).unwrap();
+    let before_text = ink(&empty, 1, 0.2, 0.1, 0.7, 0.15);
+    let before_check = ink(&empty, 1, 0.2, 0.3, 0.25, 0.35);
+    let values = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+        v.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    };
+    let filled = fill(
+        &bytes,
+        &values(&[
+            ("name", "Omar Hassan"),
+            ("agree", "نعم"),
+            ("city", "الإسكندرية"),
+        ]),
+    )
+    .unwrap();
+    let list = fields(&filled).unwrap();
+    assert_eq!(list[0].value, "Omar Hassan");
+    assert_eq!(list[1].value, "yes");
+    assert_eq!(list[2].value, "الإسكندرية");
+    let shown = Document::from_bytes(filled.clone()).unwrap();
+    assert!(
+        ink(&shown, 1, 0.2, 0.1, 0.7, 0.15) > before_text + 200,
+        "typed text drawn"
+    );
+    assert!(
+        ink(&shown, 1, 0.2, 0.3, 0.25, 0.35) > before_check + 10,
+        "check drawn"
+    );
+
+    // Wrong names and values are refused with a reason.
+    assert!(fill(&bytes, &values(&[("nope", "x")])).is_err());
+    assert!(fill(&bytes, &values(&[("agree", "maybe")])).is_err());
+    assert!(fill(&bytes, &values(&[("city", "Giza")])).is_err());
+    // Unchecking works.
+    let off = fill(&filled, &values(&[("agree", "no")])).unwrap();
+    assert_eq!(fields(&off).unwrap()[1].value, "no");
+}
+
+#[test]
+fn text_is_replaced_retyped_and_added() {
+    use crate::markup::Area;
+    let mut d = a4(2);
+    d.rotate(&[2], 90).unwrap();
+    let at = |page, x, y, w| Area {
+        page,
+        x,
+        y,
+        w,
+        h: 0.03,
+    };
+    d.add_text(at(1, 0.1, 0.1, 0.35), "Haemoglobin 12.0 g/dL", [0, 0, 0])
+        .unwrap();
+    d.add_text(at(1, 0.6, 0.1, 0.2), "ref 13.0-17.0", [0, 0, 0])
+        .unwrap();
+    d.add_text(at(2, 0.1, 0.1, 0.4), "Page two", [0, 0, 0])
+        .unwrap();
+    assert!(
+        d.add_text(at(1, 0.1, 0.5, 0.3), "مرحبا", [0, 0, 0])
+            .is_err()
+    );
+    let mut d = reopen(&d);
+
+    assert_eq!(d.replace_text(&[1, 2], "12.0", "11.5").unwrap(), 1);
+    let mut d = reopen(&d);
+    let text = d.page_text(1).unwrap();
+    assert!(text.contains("Haemoglobin 11.5 g/dL"), "{text}");
+    assert!(text.contains("ref 13.0-17.0"), "{text}");
+    assert!(!text.contains("12.0"), "{text}");
+
+    // Retype the reference cell only.
+    d.retype(at(1, 0.58, 0.09, 0.3), "ref 12.0-16.0").unwrap();
+    // On the turned page too.
+    d.retype(
+        Area {
+            h: 0.08,
+            ..at(2, 0.05, 0.07, 0.5)
+        },
+        "Second page",
+    )
+    .unwrap();
+    assert!(
+        d.retype(at(1, 0.1, 0.6, 0.3), "x").is_err(),
+        "nothing there"
+    );
+    let mut d = reopen(&d);
+    let one = d.page_text(1).unwrap();
+    assert!(
+        one.contains("ref 12.0-16.0") && one.contains("Haemoglobin 11.5"),
+        "{one}"
+    );
+    assert!(!one.contains("13.0"), "{one}");
+    assert!(d.page_text(2).unwrap().contains("Second page"));
+    assert_eq!(d.replace_text(&[1], "nothing like this", "x").unwrap(), 0);
+}

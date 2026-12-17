@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use hc_core::ComponentInfo;
 
 mod edit_tools;
+mod form_tools;
 mod markup_tools;
 mod page_tools;
 mod structure_tools;
@@ -110,13 +111,15 @@ fn pdf(args: &[String]) -> Result<String, String> {
             .or_else(|| edit_tools::run(args))
             .or_else(|| structure_tools::run(args))
             .or_else(|| markup_tools::run(args))
+            .or_else(|| form_tools::run(args))
             .unwrap_or_else(|| {
                 Err(format!(
-                    "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}\n{}\n{}\n{}",
+                    "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}\n{}\n{}\n{}\n{}",
                     page_tools::HELP,
                     edit_tools::HELP,
                     structure_tools::HELP,
-                    markup_tools::HELP
+                    markup_tools::HELP,
+                    form_tools::HELP
                 ))
             }),
     }
@@ -125,11 +128,12 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}",
             page_tools::HELP,
             edit_tools::HELP,
             structure_tools::HELP,
-            markup_tools::HELP
+            markup_tools::HELP,
+            form_tools::HELP
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),

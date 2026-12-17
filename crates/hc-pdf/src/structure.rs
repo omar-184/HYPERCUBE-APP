@@ -8,11 +8,11 @@ use lopdf::{Dictionary, Object, ObjectId, SaveOptions};
 
 use crate::{PdfError, Result};
 
-fn fail(e: impl std::fmt::Display) -> PdfError {
+pub(crate) fn fail(e: impl std::fmt::Display) -> PdfError {
     PdfError::Render(e.to_string())
 }
 
-fn load(bytes: &[u8]) -> Result<lopdf::Document> {
+pub(crate) fn load(bytes: &[u8]) -> Result<lopdf::Document> {
     let doc = lopdf::Document::load_mem(bytes).map_err(|e| PdfError::Open(e.to_string()))?;
     if doc.is_encrypted() {
         return Err(PdfError::Open(
@@ -22,7 +22,7 @@ fn load(bytes: &[u8]) -> Result<lopdf::Document> {
     Ok(doc)
 }
 
-fn write(doc: &mut lopdf::Document) -> Result<Vec<u8>> {
+pub(crate) fn write(doc: &mut lopdf::Document) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     doc.save_to(&mut out).map_err(fail)?;
     Ok(out)
@@ -30,7 +30,7 @@ fn write(doc: &mut lopdf::Document) -> Result<Vec<u8>> {
 
 /// Decodes a PDF text string: UTF-16 with a byte-order mark, UTF-8 with
 /// one, or PDFDocEncoding (read as Latin-1, which matches it for letters).
-fn text_string(bytes: &[u8]) -> String {
+pub(crate) fn text_string(bytes: &[u8]) -> String {
     let utf16 = |be: bool| {
         let units: Vec<u16> = bytes[2..]
             .chunks_exact(2)

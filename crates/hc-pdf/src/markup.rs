@@ -32,7 +32,7 @@ pub struct Area {
 
 impl Area {
     /// The area clipped to the page; `None` when nothing of it is left.
-    fn clipped(self) -> Option<Area> {
+    pub(crate) fn clipped(self) -> Option<Area> {
         let x0 = self.x.clamp(0.0, 1.0);
         let y0 = self.y.clamp(0.0, 1.0);
         let x1 = (self.x + self.w).clamp(0.0, 1.0);
@@ -76,7 +76,7 @@ impl Area {
 }
 
 /// The visible frame of a page: its box and its turn (as in `edit`).
-struct Frame {
+pub(crate) struct Frame {
     left: f32,
     bottom: f32,
     width: f32,
@@ -85,7 +85,32 @@ struct Frame {
 }
 
 impl Frame {
-    fn of(page: &PdfPage) -> Result<Frame> {
+    /// A frame from a page box (left, bottom, width, height) and its turn
+    /// in degrees (0, 90, 180 or 270).
+    pub(crate) fn new(left: f32, bottom: f32, width: f32, height: f32, turn: i32) -> Frame {
+        Frame {
+            left,
+            bottom,
+            width,
+            height,
+            turn: turn.rem_euclid(360) / 90 * 90,
+        }
+    }
+
+    /// The page's turn in degrees.
+    pub(crate) fn turn(&self) -> i32 {
+        self.turn
+    }
+
+    /// An area as [left, bottom, right, top] in page space.
+    pub(crate) fn corners(&self, a: &Area) -> [f32; 4] {
+        let (vw, vh) = self.visible();
+        let (x0, y0) = self.to_page(a.x * vw, vh - (a.y + a.h) * vh);
+        let (x1, y1) = self.to_page((a.x + a.w) * vw, vh - a.y * vh);
+        [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
+    }
+
+    pub(crate) fn of(page: &PdfPage) -> Result<Frame> {
         let bounds = page
             .boundaries()
             .crop()
@@ -107,7 +132,7 @@ impl Frame {
         })
     }
 
-    fn visible(&self) -> (f32, f32) {
+    pub(crate) fn visible(&self) -> (f32, f32) {
         if self.turn % 180 == 0 {
             (self.width, self.height)
         } else {
@@ -128,10 +153,25 @@ impl Frame {
 
     /// An area as a rectangle in page space (for comments).
     fn rect(&self, a: &Area) -> PdfRect {
-        let (vw, vh) = self.visible();
-        let (x0, y0) = self.to_page(a.x * vw, vh - (a.y + a.h) * vh);
-        let (x1, y1) = self.to_page((a.x + a.w) * vw, vh - a.y * vh);
-        PdfRect::new_from_values(y0.min(y1), x0.min(x1), y0.max(y1), x0.max(x1))
+        let [l, b, r, t] = self.corners(a);
+        PdfRect::new_from_values(b, l, t, r)
+    }
+
+    /// Like [`Frame::place`], but the object starts at the area's left
+    /// edge instead of its middle (text written left to right).
+    pub(crate) fn place_left(
+        &self,
+        obj: &mut PdfPageObject,
+        w: f32,
+        h: f32,
+        a: &Area,
+    ) -> Result<()> {
+        let (vw, _) = self.visible();
+        let shifted = Area {
+            x: a.x + (w / vw - a.w) / 2.0,
+            ..*a
+        };
+        self.place(obj, w, h, &shifted)
     }
 
     /// Moves an object of size (w, h) drawn at the origin so that, as the

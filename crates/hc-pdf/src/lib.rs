@@ -16,11 +16,13 @@ use pdfium_render::prelude::*;
 
 pub mod edit;
 pub mod extract;
+pub mod forms;
 pub mod markup;
 pub mod pages;
 pub mod ranges;
 pub mod secure;
 pub mod structure;
+pub mod textedit;
 
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {
