@@ -318,7 +318,7 @@ impl Document {
             return Err(PdfError::Render("the watermark text is empty".into()));
         }
         if !standard_font_can_write(&mark.text) {
-            return Err(PdfError::Render(
+            return Err(PdfError::Invalid(
                 "text watermarks take Latin letters in this beta; Arabic text comes in a later beta"
                     .into(),
             ));

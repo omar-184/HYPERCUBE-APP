@@ -50,6 +50,8 @@ pub enum PdfError {
     },
     /// PDFium failed while drawing or writing.
     Render(String),
+    /// The request cannot be done as asked; the text says why, for people.
+    Invalid(String),
 }
 
 impl std::fmt::Display for PdfError {
@@ -61,6 +63,7 @@ impl std::fmt::Display for PdfError {
                 write!(f, "page {page} does not exist (the document has {pages})")
             }
             PdfError::Render(s) => write!(f, "PDFium failed: {s}"),
+            PdfError::Invalid(s) => f.write_str(s),
         }
     }
 }

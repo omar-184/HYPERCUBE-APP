@@ -44,7 +44,9 @@ export struct PageItem {
 }
 
 // A box drawn in markup mode; kind follows hc_ui::marks::MarkKind order:
-// 0 blacken, 1 highlight, 2 underline, 3 strike out, 4 box, 5 note, 6 sign.
+// 0 blacken, 1 highlight, 2 underline, 3 strike out, 4 box, 5 note, 6 sign,
+// 7 text box, 8 check box, 9 dropdown, 10 add text, 11 change text,
+// 12 picture. `label` is what the box shows (a field name, new text).
 export struct MarkItem {
     page: int,
     x: float,
@@ -52,6 +54,18 @@ export struct MarkItem {
     w: float,
     h: float,
     kind: int,
+    label: string,
+}
+
+// One field of the Fill in a form sheet: kind 0 text, 1 check box,
+// 2 choice (dropdown or round buttons).
+export struct FormRow {
+    name: string,
+    kind: int,
+    value: string,
+    checked: bool,
+    options: [string],
+    read-only: bool,
 }
 
 export struct RecentItem {
@@ -509,6 +523,10 @@ component ToolForm inherits Rectangle {
     in property <bool> show-text-format;
     in property <bool> show-other;
     in property <bool> show-stamp-place;
+    in property <bool> show-form-values;
+    in property <[FormRow]> form-rows;
+    callback form-row-text(int, string);
+    callback form-row-check(int, bool);
     in property <string> other-name;
     in property <bool> other-is-compare;
     in property <[string]> files;
@@ -723,6 +741,45 @@ component ToolForm inherits Rectangle {
                 }
                 if Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
             }
+            if root.show-form-values && root.form-rows.length == 0: Text {
+                text: @tr("This file has no form fields. Use Create Fillable Form to add some.");
+                color: Theme.label2;
+                font-size: Theme.subhead;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            if root.show-form-values && root.form-rows.length > 0: ScrollView {
+                height: min(root.form-rows.length * 70px, 380px);
+                VerticalLayout {
+                    spacing: 4px;
+                    for row[i] in root.form-rows: VerticalLayout {
+                        spacing: 4px;
+                        padding-bottom: 6px;
+                        if row.kind != 1: FieldLabel { text: row.name; }
+                        if row.kind == 0: LineEdit {
+                            text: row.value;
+                            enabled: !row.read-only;
+                            horizontal-alignment: Theme.rtl ? right : left;
+                            edited(t) => { root.form-row-text(i, t); }
+                        }
+                        if row.kind == 1: HorizontalLayout {
+                            alignment: Theme.rtl ? end : start;
+                            CheckBox {
+                                text: row.name;
+                                checked: row.checked;
+                                enabled: !row.read-only;
+                                toggled => { root.form-row-check(i, self.checked); }
+                            }
+                        }
+                        if row.kind == 2: ComboBox {
+                            model: row.options;
+                            current-value: row.value;
+                            enabled: !row.read-only;
+                            selected(v) => { root.form-row-text(i, v); }
+                        }
+                    }
+                }
+            }
             if root.show-stamp-place: FieldLabel { text: @tr("Put it"); }
             if root.show-stamp-place: ComboBox {
                 model: [@tr("On top of the pages (a stamp)"), @tr("Underneath the pages (a letterhead)")];
@@ -814,6 +871,7 @@ component MarkBar inherits Rectangle {
     in property <[string]> kinds;
     in-out property <int> kind;
     in property <bool> note;
+    in property <string> prompt;
     in-out property <string> note-text;
     in property <string> status;
     in property <bool> busy;
@@ -859,7 +917,7 @@ component MarkBar inherits Rectangle {
         }
         if root.note: LineEdit {
             text <=> root.note-text;
-            placeholder-text: @tr("Note text, then click on the page");
+            placeholder-text: root.prompt;
             horizontal-alignment: Theme.rtl ? right : left;
         }
         HorizontalLayout {
@@ -1077,14 +1135,19 @@ component Viewer inherits Rectangle {
                     y: m.kind == 2 ? (m.y + m.h) * parent.height - 2px : m.kind == 3 ? (m.y + m.h / 2) * parent.height - 1px : m.y * parent.height;
                     width: m.w * parent.width;
                     height: m.kind == 2 || m.kind == 3 ? 2px : m.h * parent.height;
-                    background: m.kind == 0 ? #000000e0 : m.kind == 1 ? #ffd60a66 : m.kind == 2 ? #0a84ff : m.kind == 3 ? #ff3b30 : m.kind == 5 ? #ffd60a : m.kind == 6 ? #0071e314 : transparent;
-                    border-width: m.kind == 4 || m.kind == 6 ? 2px : m.kind == 5 ? 1px : 0;
-                    border-color: m.kind == 4 ? #ff3b30 : m.kind == 5 ? #b38f00 : #0071e3;
+                    background: m.kind == 0 ? #000000e0 : m.kind == 1 ? #ffd60a66 : m.kind == 2 ? #0a84ff : m.kind == 3 ? #ff3b30 : m.kind == 5 ? #ffd60a : m.kind == 6 ? #0071e314 : m.kind >= 7 && m.kind <= 9 ? #0071e31f : m.kind == 11 ? #fffffff2 : m.kind == 12 ? #34c75922 : transparent;
+                    border-width: m.kind == 4 || m.kind == 6 ? 2px : m.kind == 5 || m.kind >= 7 ? 1px : 0;
+                    border-color: m.kind == 4 ? #ff3b30 : m.kind == 5 ? #b38f00 : m.kind == 12 ? #248a3d : #0071e3;
                     border-radius: m.kind == 5 ? 3px : 0;
-                    if m.kind == 6: Text {
-                        text: @tr("Signature");
-                        color: #0071e3;
-                        font-size: 11px;
+                    if m.kind == 6 || m.kind >= 7: Text {
+                        x: 3px;
+                        width: parent.width - 6px;
+                        height: parent.height;
+                        text: m.kind == 6 ? @tr("Signature") : m.kind == 12 ? @tr("Picture") : m.label;
+                        color: m.kind == 10 || m.kind == 11 ? #000000 : m.kind == 12 ? #248a3d : #0071e3;
+                        font-size: m.kind == 10 || m.kind == 11 ? max(9px, min(parent.height * 0.75, 40px)) : 11px;
+                        vertical-alignment: m.kind == 10 || m.kind == 11 ? center : top;
+                        overflow: elide;
                     }
                 }
                 if root.mark-mode: draw := TouchArea {
@@ -1425,6 +1488,9 @@ export component AppWindow inherits Window {
     in-out property <int> form-strength: 1;
     in-out property <int> form-text-format;
     in-out property <string> form-other-name;
+    in property <[FormRow]> form-rows;
+    callback form-row-text(int, string);
+    callback form-row-check(int, bool);
     in-out property <bool> form-under;
     in-out property <string> form-tool-id;
     callback form-pick-other;
@@ -1438,7 +1504,9 @@ export component AppWindow inherits Window {
     in property <string> mark-title;
     in property <[string]> mark-kinds;
     in-out property <int> mark-kind;
-    in property <bool> mark-note;
+    // Per kind, in bar order: whether it takes text, and what to type.
+    in property <[bool]> mark-takes-text;
+    in property <[string]> mark-prompts;
     in-out property <string> mark-note-text;
     in property <string> mark-status;
     in property <bool> mark-busy;
@@ -1580,7 +1648,8 @@ export component AppWindow inherits Window {
             title: root.mark-title;
             kinds: root.mark-kinds;
             kind <=> root.mark-kind;
-            note: root.mark-note;
+            note: root.mark-takes-text[root.mark-kind];
+            prompt: root.mark-prompts[root.mark-kind];
             note-text <=> root.mark-note-text;
             status: root.mark-status;
             busy: root.mark-busy;
@@ -1645,6 +1714,10 @@ export component AppWindow inherits Window {
             show-text-format: root.form-fields[23];
             show-other: root.form-fields[24];
             show-stamp-place: root.form-fields[25];
+            show-form-values: root.form-fields[26];
+            form-rows: root.form-rows;
+            form-row-text(i, t) => { root.form-row-text(i, t); }
+            form-row-check(i, c) => { root.form-row-check(i, c); }
             other-name: root.form-other-name;
             other-is-compare: root.form-tool-id == "compare";
             under <=> root.form-under;

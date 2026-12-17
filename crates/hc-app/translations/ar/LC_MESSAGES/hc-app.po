@@ -355,3 +355,6 @@ msgstr "تراجع"
 
 msgid "Your name (Latin letters in this beta)"
 msgstr "اسمك (بحروف لاتينية في هذا الإصدار التجريبي)"
+
+msgid "This file has no form fields. Use Create Fillable Form to add some."
+msgstr "لا يحتوي هذا الملف على حقول نموذج. استخدم أداة إنشاء نموذج قابل للتعبئة لإضافتها."

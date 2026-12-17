@@ -84,6 +84,8 @@ pub struct Options {
     pub other: Option<PathBuf>,
     /// Overlay underneath the pages instead of on top.
     pub under: bool,
+    /// Form fields to fill: (full name, value), changed ones only.
+    pub values: Vec<(String, String)>,
 }
 
 /// Fills the viewer-preference values of `o` from what a file has stored.
@@ -306,6 +308,16 @@ fn run_files(
             let raw = std::fs::read(source).map_err(err)?;
             let list = parse_bookmarks(&o.bookmarks)?;
             return bytes_tool(set_bookmarks(&raw, &list).map_err(err)?);
+        }
+        "fill-form" => {
+            if o.values.is_empty() {
+                return Err(match lang {
+                    Language::English => "Change a field first.".into(),
+                    Language::Arabic => "غيّر حقلًا أولًا.".into(),
+                });
+            }
+            let raw = std::fs::read(source).map_err(err)?;
+            return bytes_tool(hc_pdf::forms::fill(&raw, &o.values).map_err(err)?);
         }
         "viewer-prefs" => {
             let raw = std::fs::read(source).map_err(err)?;
@@ -620,6 +632,41 @@ mod tests {
         let (files, note) = run_with_note("compare", Some(&src), &[], &o, en).unwrap();
         assert_eq!(files, vec![dir.join("letter (compared).pdf")]);
         assert_eq!(note.as_deref(), Some("Pages that differ: 1, 2"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn fill_form_writes_the_changed_values() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let dir = std::env::temp_dir().join(format!("hc-app-fill-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a4 = PageSize {
+            width: 595.0,
+            height: 842.0,
+        };
+        let blank = Document::blank(&[a4]).unwrap().to_bytes().unwrap();
+        let area = hc_pdf::markup::Area {
+            page: 1,
+            x: 0.1,
+            y: 0.1,
+            w: 0.4,
+            h: 0.04,
+        };
+        let form =
+            hc_pdf::forms::add_field(&blank, "الاسم", &hc_pdf::forms::NewKind::Text(false), area)
+                .unwrap();
+        let src = dir.join("form.pdf");
+        std::fs::write(&src, form).unwrap();
+        let ar = Language::Arabic;
+        assert!(run("fill-form", Some(&src), &[], &Options::default(), ar).is_err());
+        let o = Options {
+            values: vec![("الاسم".into(), "عمر".into())],
+            ..Options::default()
+        };
+        let out = run("fill-form", Some(&src), &[], &o, ar).unwrap();
+        assert_eq!(out, vec![dir.join("form (معبأ).pdf")]);
+        let filled = hc_pdf::forms::fields(&std::fs::read(&out[0]).unwrap()).unwrap();
+        assert_eq!(filled[0].value, "عمر");
         std::fs::remove_dir_all(&dir).ok();
     }
 

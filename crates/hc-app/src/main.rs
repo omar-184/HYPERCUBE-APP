@@ -27,7 +27,7 @@ mod ui {
 }
 mod marking;
 mod run_tool;
-use ui::{AppWindow, PageItem, RecentItem, Theme, ToolItem};
+use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
 
 /// Widest a page is drawn at 100 % zoom, in logical pixels, so lines of text
 /// stay readable on wide screens.
@@ -80,6 +80,8 @@ struct State {
     form_files: Vec<PathBuf>,
     form_results: Vec<PathBuf>,
     form_other: Option<PathBuf>,
+    /// Fill In a Form: each field's name, kind and (value now, value read).
+    form_rows: Vec<(String, hc_pdf::forms::FieldKind, String, String)>,
 }
 
 thread_local! {
@@ -134,6 +136,7 @@ fn main() -> Result<(), slint::PlatformError> {
             form_files: Vec::new(),
             form_results: Vec::new(),
             form_other: None,
+            form_rows: Vec::new(),
         })
     });
 
@@ -297,6 +300,9 @@ fn wire(ui: &AppWindow) {
     ui.on_pick_tool(move |id| {
         let ui = w.unwrap();
         ui.set_tools_open(false);
+        // The next search starts empty.
+        ui.set_tool_query(SharedString::new());
+        show_tools(&ui, "");
         if id == "read" {
             ui.invoke_open_file();
         } else if let Some(tool) = tools::TOOLS
@@ -348,6 +354,21 @@ fn wire(ui: &AppWindow) {
             ui.set_form_other_name(file_name(&picked).into());
             with_state(|s| s.form_other = Some(picked));
         }
+    });
+
+    ui.on_form_row_text(move |i, text| {
+        with_state(|s| {
+            if let Some(row) = s.form_rows.get_mut(i as usize) {
+                row.2 = text.into();
+            }
+        });
+    });
+    ui.on_form_row_check(move |i, on| {
+        with_state(|s| {
+            if let Some(row) = s.form_rows.get_mut(i as usize) {
+                row.2 = if on { "yes" } else { "no" }.into();
+            }
+        });
     });
 
     let w = ui.as_weak();
@@ -466,12 +487,56 @@ fn open_form(ui: &AppWindow, id: &str) {
         ui.set_form_show_title(o.show_title);
         ui.set_form_right_to_left(o.right_to_left);
     }
+    if tool.id == "fill-form" {
+        let found = raw()
+            .and_then(|b| hc_pdf::forms::fields(&b).ok())
+            .unwrap_or_default();
+        show_form_rows(ui, &found);
+    }
     ui.set_form_status(SharedString::new());
     ui.set_form_failed(false);
     ui.set_form_has_result(false);
     ui.set_form_busy(false);
     show_form_files(ui);
     ui.set_form_open(true);
+}
+
+/// Lists a file's fields on the Fill In a Form sheet.
+fn show_form_rows(ui: &AppWindow, found: &[hc_pdf::forms::Field]) {
+    use hc_pdf::forms::FieldKind;
+    let shown: Vec<&hc_pdf::forms::Field> = found
+        .iter()
+        .filter(|f| f.kind != FieldKind::Other)
+        .collect();
+    let rows: Vec<FormRow> = shown
+        .iter()
+        .map(|f| {
+            let mut options: Vec<SharedString> = f.options.iter().map(|o| o.into()).collect();
+            if f.kind == FieldKind::Radio {
+                // Round buttons can also be left unchosen.
+                options.insert(0, SharedString::new());
+            }
+            FormRow {
+                name: f.name.as_str().into(),
+                kind: match f.kind {
+                    FieldKind::Text => 0,
+                    FieldKind::Check => 1,
+                    _ => 2,
+                },
+                value: f.value.as_str().into(),
+                checked: f.value == "yes",
+                options: ModelRc::new(VecModel::from(options)),
+                read_only: f.read_only,
+            }
+        })
+        .collect();
+    with_state(|s| {
+        s.form_rows = shown
+            .iter()
+            .map(|f| (f.name.clone(), f.kind, f.value.clone(), f.value.clone()))
+            .collect();
+    });
+    ui.set_form_rows(ModelRc::new(VecModel::from(rows)));
 }
 
 /// A file size for people: "840 KB", "2.4 MB".
@@ -528,6 +593,13 @@ fn run_form(ui: &AppWindow) {
         text_format: ui.get_form_text_format().max(0) as usize,
         other: with_state(|s| s.form_other.clone()),
         under: ui.get_form_under(),
+        values: with_state(|s| {
+            s.form_rows
+                .iter()
+                .filter(|(_, _, now, read)| now != read)
+                .map(|(name, _, now, _)| (name.clone(), now.clone()))
+                .collect()
+        }),
     };
     let (tool, source, files) =
         with_state(|s| (s.form_tool, s.form_source.clone(), s.form_files.clone()));

@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use hc_pdf::Document;
+use hc_pdf::forms::NewKind;
 use hc_pdf::markup::{Area, Comment, Strokes};
 use hc_ui::Language;
 use hc_ui::form::{copy_path, suffix};
@@ -46,7 +47,8 @@ pub fn is_marking_tool(tool: &str) -> bool {
     !marks::kinds(tool).is_empty()
 }
 
-const ALL: [MarkKind; 7] = [
+/// Every kind, in the order the interface numbers them.
+const ALL: [MarkKind; 13] = [
     MarkKind::Blacken,
     MarkKind::Highlight,
     MarkKind::Underline,
@@ -54,6 +56,12 @@ const ALL: [MarkKind; 7] = [
     MarkKind::Box,
     MarkKind::Note,
     MarkKind::Sign,
+    MarkKind::TextField,
+    MarkKind::CheckBox,
+    MarkKind::Dropdown,
+    MarkKind::AddText,
+    MarkKind::Retype,
+    MarkKind::Picture,
 ];
 
 fn kind_index(k: MarkKind) -> i32 {
@@ -75,6 +83,18 @@ fn title(tool: &str, lang: Language) -> &'static str {
         ("redact", Language::Arabic) => "اسحب فوق ما تريد تسويده. يُزال من النسخة، لا يُغطى فقط.",
         ("sign", Language::English) => "Drag a box where the signature goes.",
         ("sign", Language::Arabic) => "اسحب مربعًا حيث تريد التوقيع.",
+        ("form", Language::English) => {
+            "Pick a kind of field, then drag a box where it goes. Fill it in later with Fill In a Form."
+        }
+        ("form", Language::Arabic) => {
+            "اختر نوع الحقل، ثم اسحب مربعًا حيث تريده. عبّئه لاحقًا بأداة تعبئة نموذج."
+        }
+        ("edit", Language::English) => {
+            "Change text: type the new text, then drag over the old. Add text or a picture: drag a box."
+        }
+        ("edit", Language::Arabic) => {
+            "لتغيير نص: اكتب النص الجديد ثم اسحب فوق القديم. لإضافة نص أو صورة: اسحب مربعًا."
+        }
         (_, Language::English) => "Pick a kind, then drag over the text (click for a note).",
         (_, Language::Arabic) => "اختر النوع، ثم اسحب فوق النص (انقر لإضافة ملاحظة).",
     }
@@ -92,11 +112,15 @@ fn show(ui: &AppWindow) {
                 w: k.w,
                 h: k.h,
                 kind: kind_index(k.kind),
+                label: match k.kind {
+                    MarkKind::CheckBox => format!("☐ {}", k.text).into(),
+                    MarkKind::Picture => SharedString::new(),
+                    _ => k.text.as_str().into(),
+                },
             })
             .collect()
     });
     ui.set_marks(ModelRc::new(VecModel::from(items)));
-    ui.set_mark_note(current_kind(ui).is_some_and(MarkKind::takes_text));
 }
 
 /// Starts markup mode for `tool` on the open file (asking for one if none
@@ -121,6 +145,13 @@ pub fn start(ui: &AppWindow, tool: &'static str) {
         .map(|k| k.label(lang).into())
         .collect();
     ui.set_mark_kinds(ModelRc::new(VecModel::from(labels)));
+    let takes: Vec<bool> = marks::kinds(tool).iter().map(|k| k.takes_text()).collect();
+    let prompts: Vec<SharedString> = marks::kinds(tool)
+        .iter()
+        .map(|k| k.prompt(lang).into())
+        .collect();
+    ui.set_mark_takes_text(ModelRc::new(VecModel::from(takes)));
+    ui.set_mark_prompts(ModelRc::new(VecModel::from(prompts)));
     ui.set_mark_kind(0);
     ui.set_mark_title(title(tool, lang).into());
     ui.set_mark_status(SharedString::new());
@@ -163,7 +194,19 @@ pub fn wire(ui: &AppWindow) {
         let Some(kind) = current_kind(&ui) else {
             return;
         };
-        let text = ui.get_mark_note_text().to_string();
+        let mut text = ui.get_mark_note_text().to_string();
+        if kind == MarkKind::Picture {
+            let Some(p) = rfd::FileDialog::new()
+                .add_filter(
+                    "Pictures",
+                    &["png", "jpg", "jpeg", "webp", "bmp", "PNG", "JPG", "JPEG"],
+                )
+                .pick_file()
+            else {
+                return;
+            };
+            text = p.to_string_lossy().into_owned();
+        }
         let added = with(|m| {
             m.marks
                 .add(page.max(1) as usize, (x, y, width, height), kind, &text)
@@ -301,6 +344,10 @@ fn apply(ui: &AppWindow) {
         let result = (|| -> Result<PathBuf, String> {
             let mut doc = Document::open(&source).map_err(|e| e.to_string())?;
             let mut blacken = Vec::new();
+            let mut fields = Vec::new();
+            // Old text is changed before anything new is drawn over it.
+            let mut list = list;
+            list.sort_by_key(|m| m.kind != MarkKind::Retype);
             for m in &list {
                 let area = Area {
                     page: m.page,
@@ -321,6 +368,13 @@ fn apply(ui: &AppWindow) {
                     MarkKind::Note => {
                         doc.comment(area, &Comment::Note(m.text.clone()), [255, 214, 10])
                     }
+                    MarkKind::TextField | MarkKind::CheckBox | MarkKind::Dropdown => {
+                        fields.push((m.clone(), area));
+                        Ok(())
+                    }
+                    MarkKind::Retype => doc.retype(area, &m.text),
+                    MarkKind::AddText => doc.add_text(area, &m.text, [0, 0, 0]),
+                    MarkKind::Picture => doc.place_image_file(std::path::Path::new(&m.text), area),
                     MarkKind::Sign => match &signature {
                         Some(Signature::Drawn(s, ratio)) => doc.place_strokes(s, *ratio, area),
                         Some(Signature::Typed(name)) => doc.place_typed_signature(name, area),
@@ -335,7 +389,23 @@ fn apply(ui: &AppWindow) {
                 doc.redact(&blacken, 200).map_err(|e| e.to_string())?;
             }
             let out = copy_path(&source, suffix(tool, lang));
-            doc.save(&out).map_err(|e| e.to_string())?;
+            if fields.is_empty() {
+                doc.save(&out).map_err(|e| e.to_string())?;
+            } else {
+                let mut bytes = doc.to_bytes().map_err(|e| e.to_string())?;
+                let mut taken: Vec<String> = hc_pdf::forms::fields(&bytes)
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .map(|f| f.name)
+                    .collect();
+                for (m, area) in fields {
+                    let (name, kind) = field_spec(&m, &taken, lang);
+                    bytes = hc_pdf::forms::add_field(&bytes, &name, &kind, area)
+                        .map_err(|e| e.to_string())?;
+                    taken.push(name);
+                }
+                std::fs::write(&out, bytes).map_err(|e| e.to_string())?;
+            }
             Ok(out)
         })();
         let _ = weak.upgrade_in_event_loop(move |ui| {
@@ -351,4 +421,49 @@ fn apply(ui: &AppWindow) {
             }
         });
     });
+}
+
+/// A new field's name and kind from its box. Text and check boxes are
+/// named by the bar's text; a dropdown's text is its options, with an
+/// optional "Name:" first. Missing or taken names get a number.
+fn field_spec(m: &marks::Mark, taken: &[String], lang: Language) -> (String, NewKind) {
+    let (wanted, kind) = match m.kind {
+        MarkKind::Dropdown => {
+            let (name, options) = match m.text.split_once([':', '：']) {
+                Some((n, o)) => (n.trim().to_string(), o),
+                None => (String::new(), m.text.as_str()),
+            };
+            let options = options
+                .split([',', '،'])
+                .map(|o| o.trim().to_string())
+                .filter(|o| !o.is_empty())
+                .collect();
+            (name, NewKind::Choice(options))
+        }
+        MarkKind::CheckBox => (m.text.trim().to_string(), NewKind::Check),
+        _ => (m.text.trim().to_string(), NewKind::Text(m.h > 0.06)),
+    };
+    let named = wanted.replace('.', " ");
+    let base = if named.is_empty() {
+        let (en, ar) = match m.kind {
+            MarkKind::CheckBox => ("Check box", "مربع اختيار"),
+            MarkKind::Dropdown => ("Choice", "اختيار"),
+            _ => ("Text", "نص"),
+        };
+        match lang {
+            Language::English => en.to_string(),
+            Language::Arabic => ar.to_string(),
+        }
+    } else {
+        named.clone()
+    };
+    let name = if !named.is_empty() && !taken.contains(&base) {
+        base
+    } else {
+        (1..)
+            .map(|n| format!("{base} {n}"))
+            .find(|n| !taken.contains(n))
+            .expect("some number is free")
+    };
+    (name, kind)
 }

@@ -359,7 +359,7 @@ impl Document {
     pub fn place_image(&mut self, picture: &DynamicImage, area: Area) -> Result<()> {
         let area = area
             .clipped()
-            .ok_or_else(|| PdfError::Render("the area is off the page".into()))?;
+            .ok_or_else(|| PdfError::Invalid("the area is off the page".into()))?;
         let mut page = self.page(area.page)?;
         let frame = Frame::of(&page)?;
         let ratio = picture.width() as f32 / picture.height().max(1) as f32;
@@ -389,7 +389,7 @@ impl Document {
     /// wide as tall; the ink is trimmed to its own outline first.
     pub fn place_strokes(&mut self, strokes: &Strokes, ratio: f32, area: Area) -> Result<()> {
         let (trimmed, ratio) = trim_strokes(strokes, ratio)
-            .ok_or_else(|| PdfError::Render("draw a signature first".into()))?;
+            .ok_or_else(|| PdfError::Invalid("draw a signature first".into()))?;
         let picture = DynamicImage::ImageRgba8(draw_strokes(&trimmed, 900, ratio));
         self.place_image(&picture, area)
     }
@@ -399,17 +399,17 @@ impl Document {
     pub fn place_typed_signature(&mut self, name: &str, area: Area) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
-            return Err(PdfError::Render("type a name to sign with".into()));
+            return Err(PdfError::Invalid("type a name to sign with".into()));
         }
         if !crate::edit::standard_font_can_write(name) {
-            return Err(PdfError::Render(
+            return Err(PdfError::Invalid(
                 "typed signatures take Latin letters in this beta; draw or pick a picture instead"
                     .into(),
             ));
         }
         let area = area
             .clipped()
-            .ok_or_else(|| PdfError::Render("the area is off the page".into()))?;
+            .ok_or_else(|| PdfError::Invalid("the area is off the page".into()))?;
         let font = self.doc.fonts_mut().times_italic();
         let mut page = self.page(area.page)?;
         let frame = Frame::of(&page)?;
@@ -524,7 +524,7 @@ impl Document {
     pub fn comment(&mut self, area: Area, comment: &Comment, color: [u8; 3]) -> Result<()> {
         let area = area
             .clipped()
-            .ok_or_else(|| PdfError::Render("the area is off the page".into()))?;
+            .ok_or_else(|| PdfError::Invalid("the area is off the page".into()))?;
         let mut page = self.page(area.page)?;
         let frame = Frame::of(&page)?;
         let rect = frame.rect(&area);
@@ -582,7 +582,7 @@ impl Document {
             }
             Comment::Text(text) => {
                 if !crate::edit::standard_font_can_write(text) {
-                    return Err(PdfError::Render(
+                    return Err(PdfError::Invalid(
                         "text boxes take Latin letters in this beta; use a note for Arabic".into(),
                     ));
                 }

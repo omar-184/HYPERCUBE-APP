@@ -42,6 +42,25 @@ struct Piece {
     rect: [f32; 4],
     style: Style,
     color: PdfColor,
+    /// The letters, matching `text` one for one (spaces included).
+    glyphs: Vec<Glyph>,
+}
+
+/// One letter of a piece.
+#[derive(Debug, Clone, Copy)]
+struct Glyph {
+    c: char,
+    /// Its place on the baseline, in page space.
+    origin: (f32, f32),
+    /// The middle of its box, in page space.
+    centre: (f32, f32),
+}
+
+/// A change to a page's text: the pieces that go, and what is written
+/// in their place (with the look of the given piece, at the given place).
+struct Edit {
+    parts: Vec<(usize, usize)>,
+    writes: Vec<(Piece, String)>,
 }
 
 /// The built-in font closest to a piece's own.
@@ -131,6 +150,7 @@ fn pieces(page: &PdfPage) -> Result<Vec<Piece>> {
                 rect,
                 style,
                 color,
+                glyphs: Vec::new(),
             }
         };
         let mut parts: Vec<Piece> = Vec::new();
@@ -162,12 +182,20 @@ fn pieces(page: &PdfPage) -> Result<Vec<Piece>> {
                 if c.is_whitespace() {
                     continue;
                 }
+                let glyph = Glyph {
+                    c,
+                    origin: (ox.value, oy.value),
+                    centre: ((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0),
+                };
                 match parts.last_mut() {
                     Some(last) if start - last.end < 0.55 * size => {
+                        let mut glyphs = std::mem::take(&mut last.glyphs);
                         if start - last.end > 0.15 * size {
                             last.text.push(' ');
+                            glyphs.push(Glyph { c: ' ', ..glyph });
                         }
                         last.text.push(c);
+                        glyphs.push(glyph);
                         let r = &mut last.rect;
                         *r = [
                             r[0].min(rect[0]),
@@ -175,12 +203,15 @@ fn pieces(page: &PdfPage) -> Result<Vec<Piece>> {
                             r[2].max(rect[2]),
                             r[3].max(rect[3]),
                         ];
-                        let grown = piece(last.part, last.text.clone(), last.origin, *r);
+                        let mut grown = piece(last.part, last.text.clone(), last.origin, *r);
+                        grown.glyphs = glyphs;
                         *last = grown;
                     }
                     _ => {
                         let n = parts.len();
-                        parts.push(piece(n, c.to_string(), (ox.value, oy.value), rect));
+                        let mut first = piece(n, c.to_string(), (ox.value, oy.value), rect);
+                        first.glyphs.push(glyph);
+                        parts.push(first);
                     }
                 }
             }
@@ -198,6 +229,8 @@ fn pieces(page: &PdfPage) -> Result<Vec<Piece>> {
         for p in &mut parts {
             let trimmed = p.text.trim_end().len();
             p.text.truncate(trimmed);
+            let kept = p.text.chars().count();
+            p.glyphs.truncate(kept);
         }
         out.extend(parts);
     }
@@ -253,62 +286,59 @@ fn run_text(run: &[Piece]) -> String {
 }
 
 impl Document {
-    /// Rewrites runs of one page with new text (`all` is every piece of
-    /// the page). A run that is a whole object by itself, whose new text
-    /// uses only letters it already had, keeps its font. Otherwise each
-    /// object the edits touch is removed and its pieces are written again
-    /// with a built-in font, each at its own place: the edited runs with
-    /// their new text, the other pieces as they were.
-    fn rewrite(
-        &mut self,
-        page: usize,
-        all: &[Piece],
-        edits: &[(Vec<Piece>, String)],
-    ) -> Result<()> {
+    /// Applies edits to one page (`all` is every piece of the page). An
+    /// edit that rewrites a whole object in place, with only letters it
+    /// already had, keeps the object and its font. Otherwise each object
+    /// the edits touch is removed and written again with a built-in font,
+    /// piece by piece at their own places: the edits' new text, and the
+    /// object's other pieces as they were.
+    fn rewrite(&mut self, page: usize, all: &[Piece], edits: Vec<Edit>) -> Result<()> {
         let mut pg = self.page(page)?;
-        let parts_of = |index: usize| all.iter().filter(move |p| p.index == index);
-        let mut redo: Vec<&(Vec<Piece>, String)> = Vec::new();
+        let parts_of = |index: usize| all.iter().filter(move |p| p.index == index).count();
+        let mut redo: Vec<Edit> = Vec::new();
         for edit in edits {
-            let (run, text) = edit;
-            let whole_object = run.len() == 1 && parts_of(run[0].index).count() == 1;
-            let same_font = whole_object
-                && !text.is_empty()
-                && text.chars().all(|c| c == ' ' || run[0].text.contains(c))
-                && standard_font_can_write(text);
-            if same_font {
-                let mut obj = pg.objects().get(run[0].index).map_err(engine)?;
-                if let Some(t) = obj.as_text_object_mut() {
-                    t.set_text(text).map_err(engine)?;
-                    continue;
+            if let ([(index, _)], [(piece, text)]) = (edit.parts.as_slice(), edit.writes.as_slice())
+            {
+                let in_place = parts_of(*index) == 1
+                    && piece.index == *index
+                    && piece.origin
+                        == all
+                            .iter()
+                            .find(|p| p.index == *index)
+                            .map_or((0.0, 0.0), |p| p.origin)
+                    && !text.is_empty()
+                    && text.chars().all(|c| c == ' ' || piece.text.contains(c))
+                    && standard_font_can_write(text);
+                if in_place {
+                    let mut obj = pg.objects().get(*index).map_err(engine)?;
+                    if let Some(t) = obj.as_text_object_mut() {
+                        t.set_text(text).map_err(engine)?;
+                        continue;
+                    }
                 }
             }
             redo.push(edit);
         }
         let mut touched: Vec<usize> = redo
             .iter()
-            .flat_map(|(run, _)| run.iter().map(|p| p.index))
+            .flat_map(|e| e.parts.iter().map(|&(i, _)| i))
             .collect();
         touched.sort_unstable();
         touched.dedup();
-        // What to write: (piece whose place and look it takes, text).
-        let mut writes: Vec<(&Piece, &str)> = Vec::new();
-        for p in all.iter().filter(|p| touched.contains(&p.index)) {
-            let edit = redo
-                .iter()
-                .find(|(run, _)| run.iter().any(|q| q.index == p.index && q.part == p.part));
-            match edit {
-                Some((run, text)) if run[0].index == p.index && run[0].part == p.part => {
-                    writes.push((p, text.as_str()));
-                }
-                Some(_) => {}
-                None => writes.push((p, p.text.as_str())),
-            }
+        let edited = |p: &Piece| redo.iter().any(|e| e.parts.contains(&(p.index, p.part)));
+        let mut writes: Vec<(Piece, String)> = all
+            .iter()
+            .filter(|p| touched.contains(&p.index) && !edited(p))
+            .map(|p| (p.clone(), p.text.clone()))
+            .collect();
+        for e in redo {
+            writes.extend(e.writes);
         }
         if writes
             .iter()
             .any(|(_, text)| !standard_font_can_write(text))
         {
-            return Err(PdfError::Render(
+            return Err(PdfError::Invalid(
                 "this text has letters the built-in fonts cannot write (Arabic and others); \
                  editing them comes with Arabic text support in a later beta"
                     .into(),
@@ -319,7 +349,7 @@ impl Document {
             pg.objects_mut().remove_object_at_index(i).map_err(engine)?;
         }
         for (p, text) in writes {
-            if text.is_empty() {
+            if text.trim().is_empty() {
                 continue;
             }
             let font = p.style.token(&mut self.doc);
@@ -328,7 +358,7 @@ impl Document {
             let m = p.matrix;
             let scale = (m.a().powi(2) + m.b().powi(2)).sqrt().max(1e-3);
             let mut obj = PdfPageObject::from(
-                PdfPageTextObject::new(&self.doc, text, font, PdfPoints::new(p.size / scale))
+                PdfPageTextObject::new(&self.doc, &text, font, PdfPoints::new(p.size / scale))
                     .map_err(engine)?,
             );
             if let Some(t) = obj.as_text_object_mut() {
@@ -352,67 +382,109 @@ impl Document {
     /// Returns how many runs changed.
     pub fn replace_text(&mut self, pages: &[usize], old: &str, new: &str) -> Result<usize> {
         if old.trim().is_empty() {
-            return Err(PdfError::Render("type the text to find".into()));
+            return Err(PdfError::Invalid("type the text to find".into()));
         }
         let mut changed = 0;
         for &page in pages {
             let all = pieces(&self.page(page)?)?;
-            let edits: Vec<(Vec<Piece>, String)> = runs(all.clone())
+            let edits: Vec<Edit> = runs(all.clone())
                 .into_iter()
                 .filter_map(|run| {
                     let text = run_text(&run);
-                    text.contains(old).then(|| (run, text.replace(old, new)))
+                    text.contains(old).then(|| Edit {
+                        parts: run.iter().map(|p| (p.index, p.part)).collect(),
+                        writes: vec![(run[0].clone(), text.replace(old, new))],
+                    })
                 })
                 .collect();
             changed += edits.len();
-            self.rewrite(page, &all, &edits)?;
+            self.rewrite(page, &all, edits)?;
         }
         Ok(changed)
     }
 
-    /// Writes `text` in place of the text inside `area` (each piece whose
-    /// middle is in it), keeping the first piece's place and size. Empty
-    /// text deletes what is there.
+    /// Writes `text` in place of the letters inside `area`; the rest of
+    /// the line around them stays. Empty text deletes them.
     pub fn retype(&mut self, area: Area, text: &str) -> Result<()> {
         let area = area
             .clipped()
-            .ok_or_else(|| PdfError::Render("the area is off the page".into()))?;
+            .ok_or_else(|| PdfError::Invalid("the area is off the page".into()))?;
         let page = self.page(area.page)?;
         let [l, b, r, t] = Frame::of(&page)?.corners(&area);
+        let inside = |(x, y): (f32, f32)| (l..=r).contains(&x) && (b..=t).contains(&y);
         let all = pieces(&page)?;
-        let mut inside: Vec<Piece> = all
-            .iter()
-            .filter(|p| {
-                let (cx, cy) = ((p.rect[0] + p.rect[2]) / 2.0, (p.rect[1] + p.rect[3]) / 2.0);
-                (l..=r).contains(&cx) && (b..=t).contains(&cy)
-            })
-            .cloned()
-            .collect();
-        if inside.is_empty() {
-            return Err(PdfError::Render(
+        let touched: Vec<Piece> = runs(
+            all.iter()
+                .filter(|p| {
+                    if p.glyphs.is_empty() {
+                        inside(((p.rect[0] + p.rect[2]) / 2.0, (p.rect[1] + p.rect[3]) / 2.0))
+                    } else {
+                        p.glyphs.iter().any(|g| g.c != ' ' && inside(g.centre))
+                    }
+                })
+                .cloned()
+                .collect(),
+        )
+        .into_iter()
+        .flatten()
+        .collect();
+        let (Some(first), Some(last)) = (touched.first(), touched.last()) else {
+            return Err(PdfError::Invalid(
                 "there is no text inside the box; use Add text to write new text".into(),
             ));
+        };
+        // Letters before the first inside letter, and after the last one.
+        let span = |p: &Piece| -> Option<(usize, usize)> {
+            let hits: Vec<usize> = p
+                .glyphs
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.c != ' ' && inside(g.centre))
+                .map(|(i, _)| i)
+                .collect();
+            Some((*hits.first()?, *hits.last()?))
+        };
+        let text_of = |p: &Piece, from: usize, to: usize| -> String {
+            p.glyphs[from.min(to)..to].iter().map(|g| g.c).collect()
+        };
+        let before = span(first).map_or(String::new(), |(i, _)| text_of(first, 0, i));
+        let after_from = span(last).map_or(last.glyphs.len(), |(_, j)| j + 1);
+        let after = text_of(last, after_from, last.glyphs.len());
+        let new = text.trim();
+        let mut writes = Vec::new();
+        if touched.len() == 1 {
+            writes.push((first.clone(), format!("{before}{new}{after}")));
+        } else {
+            writes.push((first.clone(), format!("{before}{new}")));
+            let rest = after.trim_start();
+            if let Some(g) = last.glyphs[after_from..].iter().find(|g| g.c != ' ') {
+                let mut tail = last.clone();
+                tail.origin = g.origin;
+                writes.push((tail, rest.to_string()));
+            }
         }
-        // Reading order: top line first, then along the line.
-        inside = runs(inside).into_iter().flatten().collect();
-        self.rewrite(area.page, &all, &[(inside, text.trim().to_string())])
+        let edit = Edit {
+            parts: touched.iter().map(|p| (p.index, p.part)).collect(),
+            writes,
+        };
+        self.rewrite(area.page, &all, vec![edit])
     }
 
     /// Writes new text inside `area`, as large as fits (one line).
     pub fn add_text(&mut self, area: Area, text: &str, color: [u8; 3]) -> Result<()> {
         let text = text.trim();
         if text.is_empty() {
-            return Err(PdfError::Render("type the text to add".into()));
+            return Err(PdfError::Invalid("type the text to add".into()));
         }
         if !standard_font_can_write(text) {
-            return Err(PdfError::Render(
+            return Err(PdfError::Invalid(
                 "added text takes Latin letters in this beta; Arabic comes with Arabic text support"
                     .into(),
             ));
         }
         let area = area
             .clipped()
-            .ok_or_else(|| PdfError::Render("the area is off the page".into()))?;
+            .ok_or_else(|| PdfError::Invalid("the area is off the page".into()))?;
         let font = self.doc.fonts_mut().helvetica();
         let mut page = self.page(area.page)?;
         let frame = Frame::of(&page)?;
@@ -471,6 +543,7 @@ mod tests {
                 italic: false,
             },
             color: PdfColor::BLACK,
+            glyphs: Vec::new(),
         }
     }
 

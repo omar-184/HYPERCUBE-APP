@@ -12,6 +12,10 @@ use lopdf::{Dictionary, Object, ObjectId, Stream, StringFormat};
 
 use crate::markup::{Area, Frame};
 use crate::structure::{fail, load, text_string, write};
+
+fn refuse(why: impl Into<String>) -> PdfError {
+    PdfError::Invalid(why.into())
+}
 use crate::{PdfError, Result};
 
 /// What kind of field it is.
@@ -371,15 +375,15 @@ pub fn fill(bytes: &[u8], values: &[(String, String)]) -> Result<Vec<u8>> {
         let raw = raws
             .iter()
             .find(|r| r.name == *name)
-            .ok_or_else(|| fail(format!("the form has no field named `{name}`")))?;
+            .ok_or_else(|| refuse(format!("the form has no field named `{name}`")))?;
         if raw.ff & READ_ONLY != 0 {
-            return Err(fail(format!("`{name}` is read-only")));
+            return Err(refuse(format!("`{name}` is read-only")));
         }
         match kind_of(raw) {
             FieldKind::Text => changes.push((raw.id, b"V", pdf_text(value))),
             FieldKind::Check => {
                 let on = yes_no(value)
-                    .ok_or_else(|| fail(format!("`{name}` is a check box: use yes or no")))?;
+                    .ok_or_else(|| refuse(format!("`{name}` is a check box: use yes or no")))?;
                 let mut state = b"Off".to_vec();
                 for w in &raw.widgets {
                     let s = if on {
@@ -418,7 +422,7 @@ pub fn fill(bytes: &[u8], values: &[(String, String)]) -> Result<Vec<u8>> {
                         .filter_map(|w| on_state(&doc, *w))
                         .map(|n| name_text(&n))
                         .collect();
-                    return Err(fail(format!(
+                    return Err(refuse(format!(
                         "`{name}` takes one of: {}",
                         options.join(", ")
                     )));
@@ -442,13 +446,16 @@ pub fn fill(bytes: &[u8], values: &[(String, String)]) -> Result<Vec<u8>> {
                     None if wanted.is_empty() || raw.ff & EDITABLE != 0 => wanted.to_string(),
                     None => {
                         let shown: Vec<&str> = options.iter().map(|(_, s)| s.as_str()).collect();
-                        return Err(fail(format!("`{name}` takes one of: {}", shown.join(", "))));
+                        return Err(refuse(format!(
+                            "`{name}` takes one of: {}",
+                            shown.join(", ")
+                        )));
                     }
                 };
                 changes.push((raw.id, b"V", pdf_text(&export)));
             }
             FieldKind::Other => {
-                return Err(fail(format!(
+                return Err(refuse(format!(
                     "`{name}` is a button or signature box and cannot be filled"
                 )));
             }
@@ -632,11 +639,13 @@ fn check_look(w: f32, h: f32, turn: i32, checked: bool, zadb: ObjectId) -> Strea
 pub fn add_field(bytes: &[u8], name: &str, kind: &NewKind, area: Area) -> Result<Vec<u8>> {
     let name = name.trim();
     if name.is_empty() || name.contains('.') {
-        return Err(fail("give the field a name without dots"));
+        return Err(refuse("give the field a name without dots"));
     }
     let mut doc = load(bytes)?;
     if list(&doc).iter().any(|f| f.name == name) {
-        return Err(fail(format!("the form already has a field named `{name}`")));
+        return Err(refuse(format!(
+            "the form already has a field named `{name}`"
+        )));
     }
     let pages = doc.get_pages();
     let page_id = *pages.get(&(area.page as u32)).ok_or(PdfError::NoSuchPage {
@@ -645,7 +654,7 @@ pub fn add_field(bytes: &[u8], name: &str, kind: &NewKind, area: Area) -> Result
     })?;
     let area = area
         .clipped()
-        .ok_or_else(|| fail("the area is off the page"))?;
+        .ok_or_else(|| refuse("the area is off the page"))?;
     let frame = page_frame(&doc, page_id)?;
     let [l, b, r, t] = frame.corners(&area);
     let form = acro_form_id(&mut doc)?;
@@ -708,7 +717,7 @@ pub fn add_field(bytes: &[u8], name: &str, kind: &NewKind, area: Area) -> Result
                 .filter(|o| !o.is_empty())
                 .collect();
             if options.is_empty() {
-                return Err(fail("a dropdown needs at least one option"));
+                return Err(refuse("a dropdown needs at least one option"));
             }
             field.set("FT", Object::Name(b"Ch".to_vec()));
             field.set("Ff", Object::Integer(COMBO));

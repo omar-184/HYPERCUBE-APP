@@ -62,11 +62,13 @@ pub enum Field {
     OtherFile,
     /// On top of the pages or underneath them.
     StampPlace,
+    /// The file's form fields, each with its value to fill in.
+    FormValues,
 }
 
 impl Field {
     /// Every field, in the order the interface's flag list uses.
-    pub const ALL: [Field; 26] = [
+    pub const ALL: [Field; 27] = [
         Field::Pages,
         Field::PagesOrAll,
         Field::Degrees,
@@ -93,6 +95,7 @@ impl Field {
         Field::TextFormat,
         Field::OtherFile,
         Field::StampPlace,
+        Field::FormValues,
     ];
 }
 
@@ -123,6 +126,7 @@ pub fn fields(tool: &str) -> &'static [Field] {
         "from-pdf" => &[TextFormat, PagesOrAll],
         "overlay" => &[OtherFile, StampPlace, PagesOrAll],
         "compare" => &[OtherFile],
+        "fill-form" => &[FormValues],
         _ => &[],
     }
 }
@@ -160,6 +164,9 @@ pub fn suffix(tool: &str, lang: Language) -> &'static str {
         "annotate" => ("commented", "مع تعليقات"),
         "sign" => ("signed", "موقع"),
         "compare" => ("compared", "مقارنة"),
+        "form" => ("form", "نموذج"),
+        "fill-form" => ("filled", "معبأ"),
+        "edit" => ("changed", "معدل"),
         _ => ("edited", "معدل"),
     };
     match lang {

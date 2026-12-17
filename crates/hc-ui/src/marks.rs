@@ -23,6 +23,18 @@ pub enum MarkKind {
     Note,
     /// The signature, fitted inside.
     Sign,
+    /// A form text box (the bar's text names it).
+    TextField,
+    /// A form check box (the bar's text names it).
+    CheckBox,
+    /// A form dropdown: the bar's text gives its options.
+    Dropdown,
+    /// New text written in the box.
+    AddText,
+    /// The text in the box written again with the bar's text.
+    Retype,
+    /// A picture fitted inside (its file is the mark's text).
+    Picture,
 }
 
 impl MarkKind {
@@ -36,6 +48,12 @@ impl MarkKind {
             MarkKind::Box => ("Box", "مربع"),
             MarkKind::Note => ("Note", "ملاحظة"),
             MarkKind::Sign => ("Signature", "توقيع"),
+            MarkKind::TextField => ("Text box", "مربع نص"),
+            MarkKind::CheckBox => ("Check box", "مربع اختيار"),
+            MarkKind::Dropdown => ("Dropdown", "قائمة منسدلة"),
+            MarkKind::AddText => ("Add text", "إضافة نص"),
+            MarkKind::Retype => ("Change text", "تغيير النص"),
+            MarkKind::Picture => ("Picture", "صورة"),
         };
         match lang {
             Language::English => en,
@@ -45,7 +63,49 @@ impl MarkKind {
 
     /// Whether the mark carries text typed on the bar.
     pub fn takes_text(self) -> bool {
-        self == MarkKind::Note
+        use MarkKind::*;
+        matches!(
+            self,
+            Note | TextField | CheckBox | Dropdown | AddText | Retype
+        )
+    }
+
+    /// Whether the bar's text must be filled in first.
+    pub fn needs_text(self) -> bool {
+        use MarkKind::*;
+        matches!(self, Note | Dropdown | AddText)
+    }
+
+    /// What the bar's text box asks for.
+    pub fn prompt(self, lang: Language) -> &'static str {
+        use MarkKind::*;
+        let (en, ar) = match self {
+            Note => (
+                "Note text, then click on the page",
+                "نص الملاحظة، ثم انقر على الصفحة",
+            ),
+            TextField | CheckBox => (
+                "Field name (optional), then drag a box",
+                "اسم الحقل (اختياري)، ثم اسحب مربعًا",
+            ),
+            Dropdown => (
+                "Name: options separated by commas, e.g. City: Cairo, Giza",
+                "الاسم: الخيارات مفصولة بفواصل، مثل المدينة: القاهرة، الجيزة",
+            ),
+            AddText => (
+                "Text to add, then drag a box",
+                "النص المراد إضافته، ثم اسحب مربعًا",
+            ),
+            Retype => (
+                "New text (empty deletes), then drag over the old text",
+                "النص الجديد (فارغ للحذف)، ثم اسحب فوق النص القديم",
+            ),
+            _ => ("", ""),
+        };
+        match lang {
+            Language::English => en,
+            Language::Arabic => ar,
+        }
     }
 }
 
@@ -56,6 +116,8 @@ pub fn kinds(tool: &str) -> &'static [MarkKind] {
         "redact" => &[Blacken],
         "annotate" => &[Highlight, Underline, StrikeOut, Box, Note],
         "sign" => &[Sign],
+        "form" => &[TextField, CheckBox, Dropdown],
+        "edit" => &[Retype, AddText, Picture],
         _ => &[],
     }
 }
@@ -92,10 +154,8 @@ impl Refused {
     /// What to tell the user.
     pub fn message(self, lang: Language) -> &'static str {
         match (self, lang) {
-            (Refused::NoText, Language::English) => {
-                "Type the note's text first, then click where it goes."
-            }
-            (Refused::NoText, Language::Arabic) => "اكتب نص الملاحظة أولًا، ثم انقر حيث تريدها.",
+            (Refused::NoText, Language::English) => "Type the text in the bar first.",
+            (Refused::NoText, Language::Arabic) => "اكتب النص في الشريط أولًا.",
             (Refused::TooSmall, Language::English) => "Drag to draw a box.",
             (Refused::TooSmall, Language::Arabic) => "اسحب لرسم مربع.",
         }
@@ -122,7 +182,7 @@ impl Marks {
         text: &str,
     ) -> Result<(), Refused> {
         let text = text.trim();
-        if kind.takes_text() && text.is_empty() {
+        if kind.needs_text() && text.is_empty() {
             return Err(Refused::NoText);
         }
         let (mut w, mut h) = (w.abs(), h.abs());
@@ -145,7 +205,7 @@ impl Marks {
             w: w.min(1.0),
             h: h.min(1.0),
             kind,
-            text: if kind.takes_text() {
+            text: if kind.takes_text() || kind == MarkKind::Picture {
                 text.to_string()
             } else {
                 String::new()
@@ -185,6 +245,10 @@ mod tests {
         assert_eq!(kinds("annotate").len(), 5);
         assert_eq!(kinds("sign"), &[MarkKind::Sign]);
         assert!(kinds("merge").is_empty());
+        assert_eq!(kinds("form").len(), 3);
+        assert_eq!(kinds("edit")[0], MarkKind::Retype);
+        assert!(MarkKind::Retype.takes_text() && !MarkKind::Retype.needs_text());
+        assert_ne!(MarkKind::Dropdown.prompt(Language::Arabic), "");
         for k in kinds("annotate") {
             assert_ne!(k.label(Language::Arabic), k.label(Language::English));
         }

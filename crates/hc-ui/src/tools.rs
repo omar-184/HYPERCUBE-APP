@@ -78,6 +78,9 @@ pub const READY: &[&str] = &[
     "compare",
     "redact",
     "annotate",
+    "form",
+    "fill-form",
+    "edit",
     "sign",
 ];
 
@@ -184,6 +187,7 @@ pub const TOOLS: &[Tool] = &[
         Group::Edit,
         4,
     ),
+    t("fill-form", "Fill In a Form", "تعبئة نموذج", Group::Edit, 4),
     t(
         "metadata",
         "Edit Metadata",
@@ -289,8 +293,9 @@ mod tests {
     #[test]
     fn covers_pdf24s_list_but_the_two_form_builders() {
         // PDF24 shows 37 tools; this catalogue leaves out "Create invoice" and
-        // "Create PDF job application", and adds Read PDF and Office files.
-        assert_eq!(TOOLS.len(), 37);
+        // "Create PDF job application", and adds Read PDF, Office files and
+        // Fill In a Form (PDF24 fills forms inside its viewer).
+        assert_eq!(TOOLS.len(), 38);
     }
 
     #[test]
