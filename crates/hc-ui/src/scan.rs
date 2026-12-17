@@ -7,6 +7,16 @@ use hc_imaging::{Colours, Filter, Quad, Settings};
 
 use crate::Language;
 
+/// Picture files the Scan screen takes, by extension.
+pub const PICTURE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp"];
+
+/// Whether `path` is a picture the Scan screen takes.
+pub fn is_picture(path: &std::path::Path) -> bool {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .is_some_and(|e| PICTURE_EXTENSIONS.contains(&e.as_str()))
+}
+
 /// One photo on the Scan screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScanPage {
@@ -91,9 +101,42 @@ impl ScanSession {
         self.current
     }
 
-    /// True when the page was added as a screenshot (kept whole, not
-    /// flattened).
-    pub fn is_screenshot(s: &Settings) -> bool {
+    /// Adds pages that are already flat (pages of a PDF): not flattened,
+    /// but levelled, with the look of the page shown. Shows the first.
+    pub fn add_flat(&mut self, paths: impl IntoIterator<Item = PathBuf>) -> std::ops::Range<usize> {
+        let range = self.add(paths);
+        for p in &mut self.pages[range.clone()] {
+            p.settings.flatten = false;
+        }
+        range
+    }
+
+    /// Puts the page shown's corners, as shares of its photo, on every
+    /// page. `size` gives each photo's size in pixels (None while it is
+    /// still loading: that page is left as it is).
+    pub fn corners_to_all(&mut self, size: impl Fn(&std::path::Path) -> Option<(u32, u32)>) {
+        let Some(here) = self.pages.get(self.current) else {
+            return;
+        };
+        let (Some(q), Some((w, h))) = (here.settings.corners, size(&here.path)) else {
+            return;
+        };
+        let share = q.0.map(|c| [c[0] / w as f32, c[1] / h as f32]);
+        for p in &mut self.pages {
+            if let Some((pw, ph)) = size(&p.path) {
+                let mine = Quad(share.map(|c| [c[0] * pw as f32, c[1] * ph as f32]));
+                if p.settings.corners != Some(mine) {
+                    p.settings.corners = Some(mine);
+                    p.settings.erase.clear();
+                }
+                p.settings.flatten = true;
+            }
+        }
+    }
+
+    /// True when the page is kept whole rather than found in a photo (a
+    /// screenshot or a PDF page, until it is cropped).
+    pub fn is_kept_whole(s: &Settings) -> bool {
         !s.flatten
     }
 
@@ -232,12 +275,46 @@ pub fn filter_label(f: Filter, lang: Language) -> &'static str {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn pictures_are_known_by_extension() {
+        assert!(is_picture(std::path::Path::new("a/B.JPG")));
+        assert!(is_picture(std::path::Path::new("scan.webp")));
+        assert!(!is_picture(std::path::Path::new("a.pdf")));
+        assert!(!is_picture(std::path::Path::new("noext")));
+    }
+
+    #[test]
+    fn one_pages_corners_go_on_every_page() {
+        let mut s = ScanSession::new();
+        s.add(["a.jpg", "b.jpg", "c.jpg"].map(PathBuf::from));
+        s.select(0);
+        s.set_corners(Quad([
+            [10.0, 20.0],
+            [90.0, 20.0],
+            [90.0, 180.0],
+            [10.0, 180.0],
+        ]));
+        // a is 100 x 200, b is 200 x 400, c still loading.
+        let size = |p: &std::path::Path| match p.to_str() {
+            Some("a.jpg") => Some((100, 200)),
+            Some("b.jpg") => Some((200, 400)),
+            _ => None,
+        };
+        s.corners_to_all(size);
+        assert_eq!(s.pages()[1].settings.corners.unwrap().0[2], [180.0, 360.0]);
+        assert_eq!(s.pages()[2].settings.corners, None);
+        // Pages of a PDF stay flat.
+        let r = s.add_flat([PathBuf::from("p1.png")]);
+        assert!(!s.pages()[r.start].settings.flatten);
+        assert!(s.pages()[r.start].settings.straighten);
+    }
+
+    #[test]
     fn screenshots_stay_as_they_are_until_cropped() {
         let mut s = ScanSession::new();
         s.add([PathBuf::from("a.jpg")]);
         assert_eq!(s.add_screenshot(PathBuf::from("shot.png")), 1);
         let shot = s.settings().unwrap().clone();
-        assert!(ScanSession::is_screenshot(&shot));
+        assert!(ScanSession::is_kept_whole(&shot));
         assert_eq!(shot.filter, Filter::Original);
         assert!(!shot.straighten);
         s.set_corners(Quad([

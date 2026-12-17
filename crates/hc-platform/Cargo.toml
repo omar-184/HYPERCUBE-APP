@@ -15,6 +15,13 @@ image = { version = "0.25", default-features = false }
 # D-Bus, so other systems say screenshots are not there yet.
 [target.'cfg(windows)'.dependencies]
 xcap = "0.10"
+# Printing: the Windows print dialog and printer drawing (same version xcap uses).
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_UI_Controls_Dialogs",
+] }
 
 [lints]
 workspace = true

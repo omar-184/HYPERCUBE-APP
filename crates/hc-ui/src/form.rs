@@ -225,9 +225,10 @@ mod tests {
     use crate::tools::READY;
 
     #[test]
-    fn every_ready_tool_but_read_has_a_form_or_needs_none() {
+    fn every_ready_tool_with_a_form_names_its_result() {
         for id in READY {
-            if *id != "read" {
+            // These open a file picker instead of a form.
+            if !["read", "office", "to-pdf"].contains(id) {
                 assert_ne!(suffix(id, Language::English), "edited", "{id}");
             }
         }

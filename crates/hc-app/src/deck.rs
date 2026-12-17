@@ -110,7 +110,7 @@ fn open_old(ui: &AppWindow, path: PathBuf) {
 
 /// Names the things slides keep but do not draw, in `lang`. (Takes the
 /// language up front: the drawing happens while the state is borrowed.)
-fn labels(lang: Language) -> impl Fn(Kept) -> String {
+pub(crate) fn labels(lang: Language) -> impl Fn(Kept) -> String {
     move |k| match lang {
         Language::English => k.english().to_string(),
         Language::Arabic => match k {

@@ -26,6 +26,7 @@ mod ui {
     slint::include_modules!();
 }
 mod deck;
+mod files;
 mod markdown;
 mod marking;
 mod ocr;
@@ -211,6 +212,14 @@ fn wire(ui: &AppWindow) {
     marking::wire(ui);
     ocr::wire(ui);
     scan::wire(ui);
+    files::wire_drop(ui);
+    ui.set_can_print(hc_platform::print::available());
+    let w = ui.as_weak();
+    ui.on_print_doc(move || {
+        let ui = w.unwrap();
+        let file = with_state(|s| s.file.clone());
+        files::print(&ui, file);
+    });
     markdown::wire(ui);
     sheet::wire(ui);
     deck::wire(ui);
@@ -236,6 +245,13 @@ fn wire(ui: &AppWindow) {
                 &["xlsx", "XLSX", "xlsm", "csv", "CSV", "xls", "XLS"],
             )
             .add_filter("PowerPoint", &["pptx", "PPTX", "ppt", "PPT"])
+            .add_filter(
+                match language() {
+                    Language::English => "Pictures (to scan)",
+                    Language::Arabic => "صور (للمسح)",
+                },
+                hc_ui::scan::PICTURE_EXTENSIONS,
+            )
             .pick_file();
         if let Some(path) = picked {
             open(&ui, path);
@@ -383,6 +399,10 @@ fn wire(ui: &AppWindow) {
         show_tools(&ui, "");
         if id == "read" {
             ui.invoke_open_file();
+        } else if id == "office" {
+            files::open_office(&ui);
+        } else if id == "to-pdf" {
+            files::convert_to_pdf(&ui);
         } else if let Some(tool) = tools::TOOLS
             .iter()
             .find(|t| t.id == id.as_str() && marking::is_marking_tool(t.id))
@@ -845,6 +865,11 @@ fn sync_bars(ui: &AppWindow) {
 pub(crate) fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
     let path = std::fs::canonicalize(&path).unwrap_or(path);
+    // Pictures go to the Scan screen.
+    if hc_ui::scan::is_picture(&path) {
+        scan::open_with(ui, vec![path]);
+        return;
+    }
     sheet::close(ui);
     deck::close(ui);
     if deck::is_slides(&path) {

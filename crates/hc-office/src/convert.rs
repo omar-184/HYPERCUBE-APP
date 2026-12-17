@@ -124,3 +124,89 @@ pub fn slides_to_pdf(
 ) -> hc_pdf::Result<Document> {
     Document::draw_canvases(&p.canvases(label))
 }
+
+/// Whether [`file_to_pdf`] takes this file, by its extension.
+pub fn can_make_pdf(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "docx" | "xlsx" | "xlsm" | "csv" | "pptx" | "doc" | "xls" | "ppt" | "md" | "markdown"
+    )
+}
+
+/// Any office file or Markdown file as a PDF: Word at its paper size,
+/// workbooks sheet by sheet, slides each on a page of its own size.
+/// `label` names what a slide keeps but does not draw (a chart, ...).
+pub fn file_to_pdf(
+    path: &Path,
+    label: &dyn Fn(crate::slides::Kept) -> String,
+) -> crate::Result<Document> {
+    use crate::OfficeError;
+    let err = |e: &dyn std::fmt::Display| OfficeError(format!("{}: {e}", path.display()));
+    let bytes = std::fs::read(path).map_err(|e| err(&e))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let base = path.parent();
+    let pdf = match ext.as_str() {
+        "docx" => docx_to_pdf(&Docx::open(&bytes).map_err(|e| err(&e))?, base),
+        "xlsx" | "xlsm" | "csv" => {
+            workbook_to_pdf(&crate::sheet::Workbook::open(&bytes, &name).map_err(|e| err(&e))?)
+        }
+        "pptx" => slides_to_pdf(
+            &crate::slides::Presentation::open(&bytes).map_err(|e| err(&e))?,
+            label,
+        ),
+        "doc" => markdown_to_pdf(
+            &crate::legacy::doc_markdown(&bytes).map_err(|e| err(&e))?,
+            base,
+        ),
+        "xls" => workbook_to_pdf(&crate::legacy::xls_workbook(&bytes).map_err(|e| err(&e))?),
+        "ppt" => {
+            let (list, size) = crate::legacy::ppt_slides(&bytes).map_err(|e| err(&e))?;
+            Document::draw_canvases(&crate::legacy::ppt_canvases(&list, size))
+        }
+        "md" | "markdown" => {
+            let text = String::from_utf8_lossy(&bytes);
+            markdown_to_pdf(&text, base)
+        }
+        _ => {
+            return Err(OfficeError(format!(
+                "{name}: not an office or Markdown file"
+            )));
+        }
+    };
+    pdf.map_err(|e| err(&e))
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn markdown_and_csv_files_become_pdfs() {
+        let dir = std::env::temp_dir().join(format!("hc-office-any-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("n.md");
+        std::fs::write(&md, "# Hello\n\nالنتيجة طبيعية.\n").unwrap();
+        let csv = dir.join("t.csv");
+        std::fs::write(&csv, "Test,Value\nHb,12.0\n").unwrap();
+        let label = |_| String::from("kept");
+        for f in [&md, &csv] {
+            assert!(can_make_pdf(f));
+            let doc = file_to_pdf(f, &label).unwrap();
+            assert!(doc.page_count() >= 1);
+        }
+        assert!(!can_make_pdf(Path::new("a.pdf")));
+        assert!(file_to_pdf(&dir.join("x.png"), &label).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

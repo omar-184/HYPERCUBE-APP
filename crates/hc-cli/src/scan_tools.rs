@@ -24,7 +24,9 @@ Scanner (photos of pages; everything stays on this computer):
   hc scan remove-faint IN OUT                Faint grey marks become paper
   hc scan erase IN OUT X,Y,W,H               Paint an area with the paper around it
   hc scan pdf OUT.pdf PIC... [--filter F] [--colors C] [--faint] [--whole] [--searchable]
-                                             Photos to one PDF: found, flattened, cleaned
+                                             Photos to one PDF: found, flattened, cleaned.
+                                             A PIC may be a PDF: its pages are levelled
+                                             and cleaned, not flattened
   hc scan id-card OUT FRONT [BACK] [--filter F]
                                              An ID card's sides on one A4 page at real size
                                              (OUT .pdf, or a picture); F defaults to auto
@@ -327,6 +329,23 @@ fn id_card(o: &Opts) -> Result<String, String> {
     }
 }
 
+/// Each page of a PDF drawn at 200 dots per inch.
+fn pdf_pictures(path: &str) -> Result<Vec<image::RgbImage>, String> {
+    let doc = hc_pdf::Document::open(Path::new(path)).map_err(|e| format!("{path}: {e}\n"))?;
+    (1..=doc.page_count())
+        .map(|page| {
+            let size = doc.page_size(page).map_err(|e| format!("{path}: {e}\n"))?;
+            let width = (size.width / 72.0 * 200.0).round().clamp(16.0, 4000.0) as u32;
+            let bmp = doc
+                .render(page, width)
+                .map_err(|e| format!("{path}: {e}\n"))?;
+            image::RgbaImage::from_raw(bmp.width, bmp.height, bmp.rgba)
+                .map(|img| image::DynamicImage::ImageRgba8(img).to_rgb8())
+                .ok_or_else(|| format!("{path}: page {page} could not be drawn\n"))
+        })
+        .collect()
+}
+
 fn pdf(o: &Opts) -> Result<String, String> {
     let [out, pics @ ..] = o.rest.as_slice() else {
         return Err(format!("usage: hc scan pdf OUT.pdf PIC...\n\n{HELP}"));
@@ -346,20 +365,39 @@ fn pdf(o: &Opts) -> Result<String, String> {
     };
     let mut pages = Vec::new();
     let mut notes = String::new();
-    for (i, pic) in pics.iter().enumerate() {
-        if pics.len() > 1 {
-            eprint!("\rpage {} of {}   ", i + 1, pics.len());
+    // PDF inputs become one picture per page, already flat.
+    let mut photos: Vec<(String, Option<image::RgbImage>)> = Vec::new();
+    for pic in pics.iter() {
+        if pic.to_ascii_lowercase().ends_with(".pdf") {
+            for img in pdf_pictures(pic)? {
+                photos.push((pic.to_string(), Some(img)));
+            }
+        } else {
+            photos.push((pic.to_string(), None));
         }
-        let img = open(pic)?;
-        let done = hc_imaging::scan(&img, &settings);
-        if done.whole && !o.whole {
+    }
+    let total = photos.len();
+    for (i, (pic, page)) in photos.into_iter().enumerate() {
+        if total > 1 {
+            eprint!("\rpage {} of {}   ", i + 1, total);
+        }
+        let (img, flat) = match page {
+            Some(img) => (img, true),
+            None => (open(&pic)?, false),
+        };
+        let mine = Settings {
+            flatten: settings.flatten && !flat,
+            ..settings.clone()
+        };
+        let done = hc_imaging::scan(&img, &mine);
+        if done.whole && !o.whole && !flat {
             notes.push_str(&format!(
                 "{pic}: no page stood out; the whole picture was kept\n"
             ));
         }
         pages.push(pdf_page(&done));
     }
-    if pics.len() > 1 {
+    if total > 1 {
         eprintln!();
     }
     let mut bytes = scan_pdf(&pages).map_err(|e| format!("{out}: {e}\n"))?;
@@ -475,6 +513,20 @@ mod tests {
             assert_eq!(r.unwrap_err(), "screenshots work on Windows for now\n");
             assert!(hc(&["windows"]).is_err());
         }
+    }
+
+    #[test]
+    fn pdf_pages_can_be_scanned_too() {
+        let dir = std::env::temp_dir().join(format!("hc-scan-pdfin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pic = photo();
+        let first = dir.join("first.pdf").display().to_string();
+        hc(&["pdf", first.as_str(), pic.as_str(), "--filter", "bw"]).unwrap();
+        // The scanned PDF and a photo again, into a second PDF.
+        let second = dir.join("second.pdf").display().to_string();
+        let msg = hc(&["pdf", second.as_str(), first.as_str(), pic.as_str()]).unwrap();
+        assert!(msg.contains("2 pages"), "{msg}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

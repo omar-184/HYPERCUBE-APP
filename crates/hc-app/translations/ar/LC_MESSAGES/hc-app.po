@@ -519,8 +519,8 @@ msgstr "العلامات الباهتة"
 msgid "Find the page"
 msgstr "إيجاد الصفحة"
 
-msgid "JPG, PNG, WebP, TIFF or BMP. Each photo becomes a flat, clean page."
-msgstr "JPG أو PNG أو WebP أو TIFF أو BMP. تصبح كل صورة صفحة مستوية ونظيفة."
+msgid "Pictures or PDF pages. Each photo becomes a flat, clean page. You can also drop or paste them here."
+msgstr "صور أو صفحات PDF. تصبح كل صورة صفحة مستوية ونظيفة. يمكنك أيضًا إفلاتها أو لصقها هنا."
 
 msgid "Later"
 msgstr "بعدها"
@@ -566,3 +566,9 @@ msgstr "بطاقة هوية: الوجهان على صفحة A4 واحدة بال
 
 msgid "Screenshot"
 msgstr "لقطة شاشة"
+
+msgid "Print"
+msgstr "طباعة"
+
+msgid "All pages"
+msgstr "كل الصفحات"

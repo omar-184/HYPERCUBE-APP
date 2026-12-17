@@ -1778,6 +1778,8 @@ component Viewer inherits Rectangle {
     callback zoom-in;
     callback zoom-out;
     callback zoom-fit;
+    callback print;
+    in property <bool> can-print;
     callback hover(int, bool);
     callback pin(int);
     callback go-to(int);
@@ -2112,6 +2114,12 @@ component Viewer inherits Rectangle {
             x: Theme.rtl ? 8px : parent.width - self.width - 8px;
             width: self.preferred-width;
             spacing: 4px;
+            if root.can-print && !root.markdown && !DeckBridge.open && !SheetBridge.open: IconButton {
+                y: 8px;
+                icon: "M7 9V4h10v5 M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2 M7 14h10v6H7z";
+                label: @tr("Print");
+                clicked => { root.print(); }
+            }
             if DeckBridge.open: IconButton {
                 y: 8px;
                 icon: "M8 5v14l11-7z";
@@ -2457,6 +2465,10 @@ component ScanView inherits Rectangle {
                 else { ScanBridge.action("close"); }
                 return accept;
             }
+            if (event.modifiers.control && (event.text == "v" || event.text == "V")) {
+                ScanBridge.action("paste");
+                return accept;
+            }
             reject
         }
     }
@@ -2576,7 +2588,7 @@ component ScanView inherits Rectangle {
                 horizontal-alignment: center;
             }
             Text {
-                text: @tr("JPG, PNG, WebP, TIFF or BMP. Each photo becomes a flat, clean page.");
+                text: @tr("Pictures or PDF pages. Each photo becomes a flat, clean page. You can also drop or paste them here.");
                 font-size: Theme.subhead;
                 color: Theme.label2;
                 horizontal-alignment: center;
@@ -2830,8 +2842,9 @@ component ScanView inherits Rectangle {
             padding-right: 8px;
             spacing: 2px;
             alignment: Theme.rtl ? end : start;
-            for n[i] in 9: ScanTool {
-                property <int> k: Theme.rtl ? 8 - i : i;
+            // In crop mode only Crop and the turns are shown.
+            for n[i] in (ScanBridge.cropping ? 3 : 9): ScanTool {
+                property <int> k: Theme.rtl ? (ScanBridge.cropping ? 2 : 8) - i : i;
                 icon: tools.icons[self.k];
                 text: tools.names[self.k];
                 on: (self.k == 0 && ScanBridge.cropping) || (self.k == 6 && ScanBridge.ink) || (self.k == 7 && ScanBridge.faint) || (self.k == 8 && ScanBridge.erasing);
@@ -2883,9 +2896,11 @@ component ScanView inherits Rectangle {
             width: self.preferred-width;
             height: 44px;
             spacing: 8px;
+            if Theme.rtl && ScanBridge.thumbs.length > 1: TextButton { text: @tr("All pages"); clicked => { ScanBridge.action("corners-all"); } }
             if Theme.rtl: TextButton { text: @tr("Whole photo"); clicked => { ScanBridge.action("whole"); } }
             TextButton { text: @tr("Find the page"); clicked => { ScanBridge.action("auto"); } }
             if !Theme.rtl: TextButton { text: @tr("Whole photo"); clicked => { ScanBridge.action("whole"); } }
+            if !Theme.rtl && ScanBridge.thumbs.length > 1: TextButton { text: @tr("All pages"); clicked => { ScanBridge.action("corners-all"); } }
         }
         if ScanBridge.erasing && ScanBridge.erased > 0: TextButton {
             width: self.min-width;
@@ -3098,6 +3113,8 @@ export component AppWindow inherits Window {
     callback sign-place;
     // Markdown files.
     in property <bool> md-open;
+    in property <bool> can-print;
+    callback print-doc;
     in-out property <bool> md-editing;
     in property <bool> md-unsaved;
     in property <bool> md-rtl;
@@ -3176,6 +3193,10 @@ export component AppWindow inherits Window {
                 root.md-save();
                 return accept;
             }
+            if (root.viewing && !root.md-open && root.can-print && event.modifiers.control && (event.text == "p" || event.text == "P")) {
+                root.print-doc();
+                return accept;
+            }
             if (event.modifiers.control && (event.text == "o" || event.text == "O")) {
                 root.open-file();
                 return accept;
@@ -3231,6 +3252,8 @@ export component AppWindow inherits Window {
             zoom-in => { root.zoom-in(); }
             zoom-out => { root.zoom-out(); }
             zoom-fit => { root.zoom-fit(); }
+            print => { root.print-doc(); }
+            can-print: root.can-print;
             hover(e, on) => { root.hover(e, on); }
             pin(e) => { root.pin(e); }
             go-to(i) => { root.go-to(i); }

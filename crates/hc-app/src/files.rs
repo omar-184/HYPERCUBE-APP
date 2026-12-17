@@ -1,0 +1,224 @@
+//! Getting files in and pages out: files dropped on the window, the
+//! "Open Office Files" and "Convert to PDF" tools, and printing.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+use hc_ui::Language;
+use hc_ui::scan::is_picture;
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+use slint::{ComponentHandle, SharedString};
+
+use crate::ui::{AppWindow, ScanBridge};
+use crate::{language, open, scan};
+
+thread_local! {
+    /// Files dropped in the last moment; one drop of several files
+    /// arrives as one event per file.
+    static DROPPED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What a drop of `files` does: pictures go to the Scan screen (all of
+/// them), and the first other file opens.
+pub(crate) fn sort_drop(files: &[PathBuf]) -> (Vec<PathBuf>, Option<PathBuf>) {
+    let pictures = files.iter().filter(|f| is_picture(f)).cloned().collect();
+    let other = files.iter().find(|f| !is_picture(f)).cloned();
+    (pictures, other)
+}
+
+fn take_drop(ui: &AppWindow) {
+    let files = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    let (pictures, other) = sort_drop(&files);
+    if !pictures.is_empty() {
+        if ui.global::<ScanBridge>().get_open() {
+            scan::add_paths(ui, pictures);
+        } else {
+            scan::open_with(ui, pictures);
+        }
+    } else if let Some(file) = other {
+        ui.global::<ScanBridge>().set_open(false);
+        open(ui, file);
+    }
+}
+
+/// Lets files be dropped on the window.
+pub(crate) fn wire_drop(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    ui.window().on_winit_window_event(move |_, event| {
+        if let winit::event::WindowEvent::DroppedFile(path) = event {
+            let first = DROPPED.with(|d| {
+                let mut d = d.borrow_mut();
+                d.push(path.clone());
+                d.len() == 1
+            });
+            if first {
+                let weak = weak.clone();
+                slint::Timer::single_shot(std::time::Duration::from_millis(150), move || {
+                    if let Some(ui) = weak.upgrade() {
+                        take_drop(&ui);
+                    }
+                });
+            }
+            return EventResult::PreventDefault;
+        }
+        EventResult::Propagate
+    });
+}
+
+const OFFICE: &[&str] = &[
+    "docx", "DOCX", "xlsx", "XLSX", "xlsm", "csv", "CSV", "pptx", "PPTX", "doc", "DOC", "xls",
+    "XLS", "ppt", "PPT",
+];
+
+/// "Open Office Files": pick a Word, Excel or PowerPoint file and open it.
+pub(crate) fn open_office(ui: &AppWindow) {
+    let picked = rfd::FileDialog::new()
+        .add_filter("Word, Excel, PowerPoint", OFFICE)
+        .pick_file();
+    if let Some(path) = picked {
+        open(ui, path);
+    }
+}
+
+/// Where a converted file goes: `name.pdf` next to it, or
+/// `name (2).pdf` and so on when that exists.
+pub(crate) fn pdf_name(input: &Path) -> PathBuf {
+    let plain = input.with_extension("pdf");
+    if !plain.exists() {
+        return plain;
+    }
+    let stem = input
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    (2..)
+        .map(|n| input.with_file_name(format!("{stem} ({n}).pdf")))
+        .find(|p| !p.exists())
+        .unwrap_or(plain)
+}
+
+/// "Convert to PDF": office files, Markdown and pictures become a PDF next
+/// to them, which then opens.
+pub(crate) fn convert_to_pdf(ui: &AppWindow) {
+    let lang = language();
+    let mut all: Vec<&str> = OFFICE.to_vec();
+    all.extend(["md", "MD", "markdown"]);
+    all.extend(hc_ui::scan::PICTURE_EXTENSIONS);
+    let Some(input) = rfd::FileDialog::new()
+        .add_filter(
+            match lang {
+                Language::English => "Office files, Markdown and pictures",
+                Language::Arabic => "ملفات أوفيس و Markdown والصور",
+            },
+            &all,
+        )
+        .pick_file()
+    else {
+        return;
+    };
+    ui.set_message(
+        match lang {
+            Language::English => "Making the PDF…",
+            Language::Arabic => "جارٍ إنشاء ملف PDF…",
+        }
+        .into(),
+    );
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let out = pdf_name(&input);
+        let done = to_pdf(&input, &out, lang).map(|()| out);
+        let _ = weak.upgrade_in_event_loop(move |ui| match done {
+            Ok(out) => open(&ui, out),
+            Err(e) => ui.set_message(e.into()),
+        });
+    });
+}
+
+/// Writes `input` (office, Markdown or picture) as a PDF to `out`.
+pub(crate) fn to_pdf(input: &Path, out: &Path, lang: Language) -> Result<(), String> {
+    let doc = if is_picture(input) {
+        hc_pdf::Document::from_images(&[input], None, 0.0).map_err(|e| e.to_string())?
+    } else {
+        hc_office::convert::file_to_pdf(input, &crate::deck::labels(lang))
+            .map_err(|e| e.to_string())?
+    };
+    doc.save(out).map_err(|e| e.to_string())
+}
+
+/// Prints the open PDF through the system's print dialog.
+pub(crate) fn print(ui: &AppWindow, file: Option<PathBuf>) {
+    let lang = language();
+    if !hc_platform::print::available() {
+        ui.set_message(
+            match lang {
+                Language::English => "Printing works on Windows for now.",
+                Language::Arabic => "الطباعة متاحة على Windows حاليًا.",
+            }
+            .into(),
+        );
+        return;
+    }
+    let Some(file) = file else { return };
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = (|| {
+            let doc = hc_pdf::Document::open(&file).map_err(|e| e.to_string())?;
+            let title = file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mut draw = |page: usize, width: u32| {
+                let bmp = doc.render(page + 1, width).ok()?;
+                image::RgbaImage::from_raw(bmp.width, bmp.height, bmp.rgba.clone())
+                    .map(|img| image::DynamicImage::ImageRgba8(img).to_rgb8())
+            };
+            hc_platform::print::print(&title, doc.page_count(), &mut draw)
+                .map_err(|e| e.to_string())
+        })();
+        let text: SharedString = match (result, lang) {
+            (Ok(hc_platform::print::Printed::Pages(n)), Language::English) => {
+                format!("Sent {n} page(s) to the printer.").into()
+            }
+            (Ok(hc_platform::print::Printed::Pages(n)), Language::Arabic) => {
+                format!("أُرسلت {n} صفحة إلى الطابعة.").into()
+            }
+            (Ok(hc_platform::print::Printed::Cancelled), _) => SharedString::new(),
+            (Err(e), _) => e.into(),
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| ui.set_message(text));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drops_send_pictures_to_scan_and_open_the_first_file() {
+        let files: Vec<PathBuf> = ["a.pdf", "b.JPG", "c.docx", "d.png"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let (pics, other) = sort_drop(&files);
+        assert_eq!(pics, vec![PathBuf::from("b.JPG"), PathBuf::from("d.png")]);
+        assert_eq!(other, Some(PathBuf::from("a.pdf")));
+    }
+
+    #[test]
+    fn converted_files_never_overwrite() {
+        let dir = std::env::temp_dir().join(format!("hc-conv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("notes.md");
+        std::fs::write(&md, "# Hi\n\nنص عربي.\n").unwrap();
+        let out = pdf_name(&md);
+        assert_eq!(out, dir.join("notes.pdf"));
+        to_pdf(&md, &out, Language::English).unwrap();
+        assert_eq!(pdf_name(&md), dir.join("notes (2).pdf"));
+        let pic =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../hc-imaging/tests/data/tilted-photo.jpg");
+        let out2 = dir.join("photo.pdf");
+        to_pdf(&pic, &out2, Language::English).unwrap();
+        assert_eq!(hc_pdf::Document::open(&out2).unwrap().page_count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

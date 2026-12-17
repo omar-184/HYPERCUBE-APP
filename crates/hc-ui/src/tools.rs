@@ -84,6 +84,8 @@ pub const READY: &[&str] = &[
     "fill-form",
     "edit",
     "sign",
+    "office",
+    "to-pdf",
 ];
 
 const fn t(

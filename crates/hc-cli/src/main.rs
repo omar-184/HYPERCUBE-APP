@@ -31,9 +31,30 @@ Usage:
                  Pages, page sizes and title of a PDF
   hc pdf render FILE PAGE OUT.png [--width N]
                  Draw one page (counted from 1) to a PNG, N pixels wide (default 1200)
+  hc pdf print FILE
+                 Print through the system's print dialog (Windows for now)
   hc --version   Print the version
   hc --help      Print this help
 ";
+
+/// `hc pdf print FILE`: the system's print dialog, then the pages.
+fn print(file: &str) -> Result<String, String> {
+    use hc_platform::print::{Printed, available};
+    if !available() {
+        return Err("printing works on Windows for now\n".into());
+    }
+    let doc = hc_pdf::Document::open(Path::new(file)).map_err(|e| format!("{file}: {e}\n"))?;
+    let mut draw = |page: usize, width: u32| {
+        let bmp = doc.render(page + 1, width).ok()?;
+        image::RgbaImage::from_raw(bmp.width, bmp.height, bmp.rgba.clone())
+            .map(|img| image::DynamicImage::ImageRgba8(img).to_rgb8())
+    };
+    match hc_platform::print::print(file, doc.page_count(), &mut draw) {
+        Ok(Printed::Pages(n)) => Ok(format!("sent {n} pages to the printer\n")),
+        Ok(Printed::Cancelled) => Ok("not printed\n".into()),
+        Err(e) => Err(format!("{e}\n")),
+    }
+}
 
 fn components() -> Vec<ComponentInfo> {
     vec![
@@ -93,6 +114,7 @@ fn pdf(args: &[String]) -> Result<String, String> {
             }
             Ok(out)
         }
+        [cmd, file] if cmd == "print" => print(file),
         [cmd, file, page, out, rest @ ..] if cmd == "render" => {
             let page: usize = page
                 .parse()
@@ -195,6 +217,15 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn printing_says_where_it_works() {
+        assert_eq!(
+            run(&args(&["pdf", "print", "x.pdf"])).unwrap_err(),
+            "printing works on Windows for now\n"
+        );
     }
 
     #[test]
