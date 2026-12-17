@@ -74,6 +74,7 @@ pub const READY: &[&str] = &[
     "viewer-prefs",
     "compress",
     "repair",
+    "web-optimize",
     "extract-images",
     "from-pdf",
     "overlay",
@@ -321,12 +322,5 @@ mod tests {
                 .expect("ready tool is listed");
             assert!(tool.available());
         }
-        assert!(
-            !TOOLS
-                .iter()
-                .find(|t| t.id == "web-optimize")
-                .unwrap()
-                .available()
-        );
     }
 }

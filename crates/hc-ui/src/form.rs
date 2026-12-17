@@ -161,6 +161,7 @@ pub fn suffix(tool: &str, lang: Language) -> &'static str {
         "viewer-prefs" => ("view settings", "إعدادات العرض"),
         "compress" => ("compressed", "مضغوط"),
         "repair" => ("repaired", "مُصلح"),
+        "web-optimize" => ("web", "للويب"),
         "extract-images" => ("pictures", "صور"),
         "from-pdf" => ("text", "نص"),
         "ocr" => ("searchable", "قابل للبحث"),

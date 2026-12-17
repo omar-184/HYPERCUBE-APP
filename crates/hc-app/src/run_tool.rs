@@ -340,6 +340,10 @@ fn run_files(
             let raw = std::fs::read(source).map_err(err)?;
             return bytes_tool(repair(&raw).map_err(err)?);
         }
+        "web-optimize" => {
+            let raw = std::fs::read(source).map_err(err)?;
+            return bytes_tool(hc_pdf::linearize::linearize(&raw).map_err(err)?);
+        }
         _ => {}
     }
     let mut doc = Document::open(source).map_err(err)?;
@@ -452,7 +456,11 @@ fn run_files(
         }
         "from-pdf" => {
             let pages = page_list(&o.pages, count, true)?;
-            let page_word = if lang == Language::Arabic { "صفحة" } else { "Page" };
+            let page_word = if lang == Language::Arabic {
+                "صفحة"
+            } else {
+                "Page"
+            };
             let (bytes, ext) = match o.text_format {
                 1 => (doc.to_markdown(&pages).map_err(err)?.into_bytes(), "md"),
                 2 => (
@@ -602,6 +610,10 @@ mod tests {
         assert!(back.right_to_left);
 
         run("repair", Some(&src), &[], &o, en).unwrap();
+        let web = run("web-optimize", Some(&src), &[], &o, en).unwrap();
+        assert!(hc_pdf::linearize::is_linearized(
+            &std::fs::read(&web[0]).unwrap()
+        ));
         // Packing alone makes PDFium's output smaller; never larger.
         let c = run("compress", Some(&src), &[], &o, en).unwrap();
         assert!(std::fs::metadata(&c[0]).unwrap().len() < std::fs::metadata(&src).unwrap().len());

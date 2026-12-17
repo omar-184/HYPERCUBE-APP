@@ -24,6 +24,7 @@ Structure and extraction tools (nothing overwrites IN):
                 [--fit] [--center] [--hide-toolbar] [--hide-menu] [--title] [--rtl]
   hc pdf compress IN OUT [--level lossless|balanced|strong]   (default balanced)
   hc pdf repair IN OUT                Re-read a damaged file, write a clean copy
+  hc pdf web-optimize IN OUT          Linearize: page one shows before the rest arrives
   hc pdf images IN OUTDIR [--pages PAGES]   Save the pictures in the file
   hc pdf text IN OUT [--pages PAGES] [--markdown]   OUT.md gives Markdown,
                                     OUT.docx a Word file, OUT.xlsx a workbook
@@ -109,10 +110,12 @@ pub fn convert(args: &[String]) -> Option<Result<String, String>> {
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default()
     };
-    if ext(input) != "pdf" || !matches!(
+    if ext(input) != "pdf"
+        || !matches!(
             ext(out).as_str(),
             "txt" | "md" | "markdown" | "docx" | "xlsx"
-        ) {
+        )
+    {
         return None;
     }
     let none: [&str; 0] = [];
@@ -126,7 +129,7 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
     let (&tool, rest) = all.split_first()?;
     if !matches!(
         tool,
-        "bookmarks" | "prefs" | "compress" | "repair" | "images" | "text"
+        "bookmarks" | "prefs" | "compress" | "repair" | "images" | "text" | "web-optimize"
     ) {
         return None;
     }
@@ -222,6 +225,11 @@ fn run_tool(tool: &str, args: &[&str]) -> Result<String, String> {
             Ok(format!("saved {} pictures in {folder}\n", files.len()))
         }
         ("text", [input, out]) => text_out(input, out, &f),
+        ("web-optimize", [input, out]) => {
+            let bytes = hc_pdf::linearize::linearize(&read(input)?).map_err(err)?;
+            write_bytes(&bytes, out, &[input])
+                .map(|s| format!("{s}first page first, for fast showing on the web\n"))
+        }
         _ => usage(),
     }
 }
@@ -274,6 +282,10 @@ mod tests {
         assert!(ok(&["compress", &p("in.pdf"), &p("c.pdf"), "--level", "lossless"]).contains("->"));
         ok(&["repair", &p("in.pdf"), &p("r.pdf")]);
         assert!(ok(&["images", &p("in.pdf"), &p("pics")]).starts_with("saved 0"));
+        ok(&["web-optimize", &p("in.pdf"), &p("w.pdf")]);
+        assert!(hc_pdf::linearize::is_linearized(
+            &std::fs::read(p("w.pdf")).unwrap()
+        ));
 
         ok(&["text", &p("in.pdf"), &p("t.txt")]);
         assert!(std::fs::read_to_string(p("t.txt")).unwrap().contains('3'));

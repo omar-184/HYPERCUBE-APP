@@ -67,18 +67,20 @@ struct Line {
 /// (next to a mark): kept only when the letters around it do not touch.
 fn spurious_space(c: &PdfPageTextChar) -> bool {
     c.is_generated().unwrap_or(false)
-        || c
-            .loose_bounds()
+        || c.loose_bounds()
             .is_ok_and(|b| b.right().value - b.left().value < 0.01)
 }
 
 /// Whether `c` touches the letter before it, whose left and right ends
 /// are `last`, on either side, so right-to-left runs count too.
 fn touches(c: &PdfPageTextChar, last: Option<(f32, f32)>) -> bool {
-    c.loose_bounds().ok().zip(last).is_some_and(|(b, (pl, pr))| {
-        let size = c.scaled_font_size().value.max(1.0);
-        (b.left().value - pr).max(pl - b.right().value) < size * 0.1
-    })
+    c.loose_bounds()
+        .ok()
+        .zip(last)
+        .is_some_and(|(b, (pl, pr))| {
+            let size = c.scaled_font_size().value.max(1.0);
+            (b.left().value - pr).max(pl - b.right().value) < size * 0.1
+        })
 }
 
 fn is_bold(c: &PdfPageTextChar) -> bool {

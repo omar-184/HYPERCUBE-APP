@@ -18,6 +18,7 @@ pub mod edit;
 pub mod extract;
 pub mod forms;
 pub mod hidden;
+pub mod linearize;
 pub mod markup;
 pub mod pages;
 pub mod ranges;

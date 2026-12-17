@@ -258,7 +258,8 @@ pub fn pdf_to_xlsx(
             }
         }
     }
-    wb.unwrap_or_else(|| Workbook::new(&sheet_name(1))).to_xlsx()
+    wb.unwrap_or_else(|| Workbook::new(&sheet_name(1)))
+        .to_xlsx()
 }
 
 #[cfg(test)]

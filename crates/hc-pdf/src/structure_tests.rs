@@ -434,3 +434,45 @@ fn text_is_replaced_retyped_and_added() {
     assert!(crate::letters(&one).contains("النتيجة"), "{one}");
     assert_eq!(d.replace_text(&[1], "nothing like this", "x").unwrap(), 0);
 }
+
+#[test]
+fn web_optimized_files_open_with_the_same_pages() {
+    let mut doc = a4(5);
+    doc.number_pages(&[1, 2, 3, 4, 5], Numbering::default())
+        .unwrap();
+    // Pages that share a font, a picture page and bookmarks.
+    let dir = temp("linearize");
+    let pic = Document::from_bytes(picture_pdf(&dir)).unwrap();
+    let mut bytes = Document::merge(&[&doc, &pic]).unwrap().to_bytes().unwrap();
+    let list = vec![Bookmark {
+        title: "Two".into(),
+        page: 2,
+        level: 1,
+    }];
+    bytes = set_bookmarks(&bytes, &list).unwrap();
+    assert!(!crate::linearize::is_linearized(&bytes));
+
+    let web = crate::linearize::linearize(&bytes).unwrap();
+    std::fs::write(dir.join("web.pdf"), &web).unwrap();
+    assert!(crate::linearize::is_linearized(&web));
+    let back = Document::from_bytes(web.clone()).unwrap();
+    assert_eq!(back.page_count(), 6);
+    for p in 1..=6 {
+        assert_eq!(
+            back.page_text(p).unwrap(),
+            Document::from_bytes(bytes.clone())
+                .unwrap()
+                .page_text(p)
+                .unwrap()
+        );
+    }
+    assert_eq!(bookmarks(&web).unwrap(), list);
+    // lopdf reads it too, through either cross-reference table.
+    assert_eq!(
+        lopdf::Document::load_mem(&web).unwrap().get_pages().len(),
+        6
+    );
+    if std::env::var_os("HC_KEEP").is_none() {
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
