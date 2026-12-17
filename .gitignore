@@ -3,3 +3,4 @@
 .DS_Store
 # Model files are downloaded, never committed
 /models/
+/ocr-models/

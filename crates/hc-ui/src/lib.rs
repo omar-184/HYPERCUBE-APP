@@ -6,6 +6,7 @@
 use hc_core::{ComponentInfo, Readiness};
 
 pub mod bars;
+pub mod checks;
 pub mod form;
 pub mod grid;
 pub mod marks;

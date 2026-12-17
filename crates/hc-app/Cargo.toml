@@ -16,6 +16,8 @@ hc-core.workspace = true
 hc-pdf.workspace = true
 hc-office.workspace = true
 hc-ui.workspace = true
+hc-ocr.workspace = true
+arboard = { version = "3", default-features = false }
 slint = "1.19"
 rfd = "0.18"
 dirs = "6"

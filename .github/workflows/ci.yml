@@ -56,9 +56,25 @@ jobs:
           dir="$PWD/.pdfium/$lib"
           if [ "$RUNNER_OS" = Windows ]; then dir=$(cygpath -w "$dir"); fi
           echo "HC_PDFIUM_DIR=$dir" >> "$GITHUB_ENV"
+      - name: Cache the OCR models
+        uses: actions/cache@v4
+        with:
+          path: ocr-models
+          key: ocr-models-${{ runner.os }}-${{ hashFiles('scripts/fetch-ocr-models.sh') }}
+      - name: Fetch the OCR models (checked against pinned checksums)
+        shell: bash
+        run: |
+          scripts/fetch-ocr-models.sh ocr-models
+          dir="$PWD/ocr-models"
+          if [ "$RUNNER_OS" = Windows ]; then dir=$(cygpath -w "$dir"); fi
+          echo "HC_OCR_MODELS=$dir" >> "$GITHUB_ENV"
+          # the OCR pass-mark tests must run here, never skip
+          echo "HC_OCR_REQUIRE=1" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
       - name: Run the CLI
-        run: cargo run --locked --bin hc -- doctor
+        run: |
+          cargo run --locked --bin hc -- doctor
+          cargo run --locked --bin hc -- ocr info
 
   windows-beta:
     name: Windows beta build
@@ -69,21 +85,31 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Build the app and the hc command
         run: cargo build --release --locked -p hc-app -p hc-cli
-      - name: Put the app, hc and PDFium in one folder
+      - name: Cache the OCR models
+        uses: actions/cache@v4
+        with:
+          path: ocr-models
+          key: ocr-models-${{ runner.os }}-${{ hashFiles('scripts/fetch-ocr-models.sh') }}
+      - name: Put the app, hc, PDFium and the OCR models in one folder
         shell: bash
         run: |
-          out=Hypercube-beta-0.0.2-preview-windows-x64
+          out=Hypercube-beta-0.0.3-preview-windows-x64
+          scripts/fetch-ocr-models.sh ocr-models
           mkdir -p "$out" .pdfium
+          cp -r ocr-models "$out/ocr-models"
           curl -fsSL -o .pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE/\//%2F}/pdfium-win-x64.tgz"
           tar -xzf .pdfium.tgz -C .pdfium
           cp target/release/hypercube.exe target/release/hc.exe .pdfium/bin/pdfium.dll "$out/"
           cp LICENSE "$out/LICENSE.txt"
           cp .pdfium/LICENSE "$out/PDFIUM-LICENSE.txt"
           "$out/hc.exe" doctor
+          "$out/hc.exe" ocr info
+          "$out/hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-ar__clean.png lab-ar.md
+          grep -q "البوتاسيوم" lab-ar.md
       - uses: actions/upload-artifact@v4
         with:
-          name: Hypercube-beta-0.0.2-preview-windows-x64
-          path: Hypercube-beta-0.0.2-preview-windows-x64
+          name: Hypercube-beta-0.0.3-preview-windows-x64
+          path: Hypercube-beta-0.0.3-preview-windows-x64
           if-no-files-found: error
 
   android:

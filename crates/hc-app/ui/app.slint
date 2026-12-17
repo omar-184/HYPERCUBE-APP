@@ -489,6 +489,30 @@ component FieldLabel inherits Text {
     horizontal-alignment: Theme.rtl ? right : left;
 }
 
+// Reading text (OCR): the job, the "page is a picture" bar and the
+// number check view.
+export global OcrBridge {
+    in property <bool> picture-page;
+    in property <bool> stoppable;
+    in property <bool> can-check;
+    in property <bool> check-open;
+    in property <image> crop;
+    in property <string> read;
+    in property <string> context;
+    in property <string> flags;
+    in property <string> page-label;
+    in property <string> place;
+    in property <string> counts;
+    in property <bool> flagged-only;
+    in property <bool> done;
+    // 0 open, 1 confirmed, 2 fixed.
+    in property <int> state;
+    in property <string> status;
+    in-out property <string> value;
+    callback action(string);
+    callback accept(string);
+}
+
 // One tool's options, its source file and the button that runs it.
 component ToolForm inherits Rectangle {
     in property <string> title;
@@ -524,6 +548,8 @@ component ToolForm inherits Rectangle {
     in property <bool> show-other;
     in property <bool> show-stamp-place;
     in property <bool> show-form-values;
+    in property <bool> show-ocr-output;
+    in-out property <int> ocr-output;
     in property <[FormRow]> form-rows;
     callback form-row-text(int, string);
     callback form-row-check(int, bool);
@@ -786,6 +812,11 @@ component ToolForm inherits Rectangle {
                 current-index: root.under ? 1 : 0;
                 selected => { root.under = self.current-index == 1; }
             }
+            if root.show-ocr-output: FieldLabel { text: @tr("Save the text as"); }
+            if root.show-ocr-output: ComboBox {
+                model: [@tr("Searchable PDF (looks the same)"), @tr("Text (.txt)"), @tr("Markdown (.md)"), @tr("Word (.docx)"), @tr("Tables to Excel (.xlsx)")];
+                current-index <=> root.ocr-output;
+            }
             if root.show-text-format: FieldLabel { text: @tr("Convert to"); }
             if root.show-text-format: ComboBox {
                 model: [@tr("Plain text (.txt)"), @tr("Markdown (.md), headings guessed")];
@@ -841,6 +872,10 @@ component ToolForm inherits Rectangle {
                 color: root.failed ? Theme.red-text : Theme.label2;
                 horizontal-alignment: Theme.rtl ? right : left;
             }
+            if root.has-result && OcrBridge.can-check: HorizontalLayout {
+                alignment: Theme.rtl ? end : start;
+                TextButton { text: @tr("Check numbers"); clicked => { OcrBridge.action("check"); } }
+            }
             Rectangle { height: 4px; }
             HorizontalLayout {
                 spacing: 8px;
@@ -851,6 +886,7 @@ component ToolForm inherits Rectangle {
                     enabled: !root.busy;
                     clicked => { root.run(); }
                 }
+                if root.busy && OcrBridge.stoppable: TextButton { text: @tr("Stop"); clicked => { OcrBridge.action("stop"); } }
                 if root.has-result: TextButton { text: @tr("Open result"); clicked => { root.open-result(); } }
                 TextButton { text: @tr("Close"); enabled: !root.busy; clicked => { root.close(); } }
                 if !Theme.rtl: TextButton {
@@ -876,6 +912,8 @@ component MarkBar inherits Rectangle {
     in property <string> status;
     in property <bool> busy;
     in property <int> count;
+    // False for tools that only read the page, such as copying text.
+    in property <bool> saves: true;
     callback undo;
     callback cancel;
     callback apply;
@@ -923,15 +961,15 @@ component MarkBar inherits Rectangle {
         HorizontalLayout {
             spacing: 8px;
             alignment: Theme.rtl ? start : end;
-            if Theme.rtl: TextButton {
+            if Theme.rtl && root.saves: TextButton {
                 text: root.busy ? @tr("Working…") : @tr("Save as a copy");
                 filled: true;
                 enabled: !root.busy && root.count > 0;
                 clicked => { root.apply(); }
             }
-            TextButton { text: @tr("Undo"); enabled: !root.busy && root.count > 0; clicked => { root.undo(); } }
-            TextButton { text: @tr("Cancel"); enabled: !root.busy; clicked => { root.cancel(); } }
-            if !Theme.rtl: TextButton {
+            if root.saves: TextButton { text: @tr("Undo"); enabled: !root.busy && root.count > 0; clicked => { root.undo(); } }
+            TextButton { text: root.saves ? @tr("Cancel") : @tr("Done"); enabled: !root.busy; clicked => { root.cancel(); } }
+            if !Theme.rtl && root.saves: TextButton {
                 text: root.busy ? @tr("Working…") : @tr("Save as a copy");
                 filled: true;
                 enabled: !root.busy && root.count > 0;
@@ -2107,6 +2145,170 @@ component Viewer inherits Rectangle {
         }
         }
     }
+    // A page with no text: offer to read it.
+    if OcrBridge.picture-page && !root.markdown && !SheetBridge.open && !DeckBridge.open: Rectangle {
+        width: min(parent.width - 24px, pill.preferred-width);
+        height: 52px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px;
+        border-radius: 26px;
+        background: Theme.sheet;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000040;
+        // Laid out by hand for right-to-left: Slint does not mirror rows.
+        pill := HorizontalLayout {
+            padding-left: Theme.rtl ? 6px : 18px;
+            padding-right: Theme.rtl ? 18px : 6px;
+            spacing: 6px;
+            alignment: center;
+            if Theme.rtl: IconButton { y: 4px; icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Not now"); clicked => { OcrBridge.action("dismiss"); } }
+            if Theme.rtl: TextButton { y: 4px; text: @tr("Read text"); filled: true; clicked => { OcrBridge.action("read-page"); } }
+            Text {
+                text: @tr("This page is a picture. Read its text?");
+                color: Theme.label;
+                font-size: Theme.subhead;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if !Theme.rtl: TextButton { y: 4px; text: @tr("Read text"); filled: true; clicked => { OcrBridge.action("read-page"); } }
+            if !Theme.rtl: IconButton { y: 4px; icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Not now"); clicked => { OcrBridge.action("dismiss"); } }
+        }
+    }
+}
+
+// Check the numbers OCR read, one at a time, against the picture.
+component NumberCheck inherits Rectangle {
+    background: Theme.scrim;
+    init => { value-edit.focus(); }
+    TouchArea { }
+    // Holds the whole card, so Esc closes it from any field.
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { OcrBridge.action("close"); return accept; }
+            reject
+        }
+        Rectangle {
+            width: min(parent.width - 32px, 640px);
+            height: min(parent.height - 48px, col.preferred-height);
+            border-radius: 18px;
+            background: Theme.bg;
+            drop-shadow-blur: 40px;
+            drop-shadow-color: #00000066;
+            TouchArea { }
+            col := VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                // Title at the start, place at the end, in either direction.
+                Rectangle {
+                    height: title-text.preferred-height;
+                    title-text := Text {
+                        width: parent.width;
+                        text: @tr("Check numbers");
+                        font-size: 22px;
+                        font-weight: 700;
+                        color: Theme.label;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    Text {
+                        width: parent.width;
+                        text: OcrBridge.place;
+                        font-size: Theme.subhead;
+                        color: Theme.label2;
+                        vertical-alignment: center;
+                        horizontal-alignment: Theme.rtl ? left : right;
+                    }
+                }
+                Text {
+                    text: OcrBridge.counts;
+                    font-size: Theme.footnote;
+                    color: Theme.label2;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                if OcrBridge.read == "": Text {
+                    text: OcrBridge.flagged-only ? @tr("No flagged numbers left.") : @tr("No numbers to check.");
+                    font-size: Theme.body;
+                    color: Theme.label;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                if OcrBridge.read != "": Rectangle {
+                    height: min(220px, max(60px, self.width * OcrBridge.crop.height / max(1, OcrBridge.crop.width)));
+                    border-radius: 10px;
+                    background: Theme.paper;
+                    clip: true;
+                    Image {
+                        source: OcrBridge.crop;
+                        width: parent.width;
+                        height: parent.height;
+                        image-fit: contain;
+                    }
+                }
+                if OcrBridge.read != "": Text {
+                    text: OcrBridge.page-label + " · " + OcrBridge.context;
+                    font-size: Theme.footnote;
+                    color: Theme.label2;
+                    wrap: word-wrap;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                if OcrBridge.read != "" && OcrBridge.flags != "": Text {
+                    text: OcrBridge.flags;
+                    font-size: Theme.footnote;
+                    color: Theme.orange;
+                    wrap: word-wrap;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                FieldLabel {
+                    visible: OcrBridge.read != "";
+                    text: OcrBridge.state == 2 ? @tr("Fixed; OCR read: ") + OcrBridge.read : OcrBridge.state == 1 ? @tr("Confirmed") : @tr("Fix it if the picture shows something else, then press Enter");
+                }
+                value-edit := LineEdit {
+                    visible: OcrBridge.read != "";
+                    text <=> OcrBridge.value;
+                    horizontal-alignment: left;
+                    font-size: 20px;
+                    accepted => { OcrBridge.accept(self.text); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: Theme.rtl ? end : start;
+                    TextButton {
+                        text: OcrBridge.flagged-only ? @tr("Show all numbers") : @tr("Show flagged only");
+                        clicked => { OcrBridge.action(OcrBridge.flagged-only ? "all" : "flagged-only"); }
+                    }
+                }
+                if OcrBridge.status != "": Text {
+                    text: OcrBridge.status;
+                    wrap: word-wrap;
+                    font-size: Theme.subhead;
+                    color: Theme.label2;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: Theme.rtl ? start : end;
+                    // Mirrored by hand for right-to-left: Confirm sits at the end.
+                    if Theme.rtl: TextButton {
+                        text: @tr("Confirm");
+                        filled: true;
+                        enabled: OcrBridge.read != "";
+                        clicked => { OcrBridge.accept(OcrBridge.value); value-edit.focus(); }
+                    }
+                    if Theme.rtl: TextButton { text: @tr("Close"); clicked => { OcrBridge.action("close"); } }
+                    if Theme.rtl: TextButton { text: @tr("Save checked copy"); clicked => { OcrBridge.action("save"); } }
+                    if Theme.rtl: TextButton { text: @tr("Next"); clicked => { OcrBridge.action("next"); value-edit.focus(); } }
+                    TextButton { text: @tr("Previous"); clicked => { OcrBridge.action("prev"); value-edit.focus(); } }
+                    if !Theme.rtl: TextButton { text: @tr("Next"); clicked => { OcrBridge.action("next"); value-edit.focus(); } }
+                    if !Theme.rtl: TextButton { text: @tr("Save checked copy"); clicked => { OcrBridge.action("save"); } }
+                    if !Theme.rtl: TextButton { text: @tr("Close"); clicked => { OcrBridge.action("close"); } }
+                    if !Theme.rtl: TextButton {
+                        text: @tr("Confirm");
+                        filled: true;
+                        enabled: OcrBridge.read != "";
+                        clicked => { OcrBridge.accept(OcrBridge.value); value-edit.focus(); }
+                    }
+                }
+            }
+        }
+    }
 }
 
 export component AppWindow inherits Window {
@@ -2166,6 +2368,7 @@ export component AppWindow inherits Window {
     in-out property <int> form-picture-paper;
     in-out property <int> form-dpi: 1;
     in-out property <int> form-image-format;
+    in-out property <int> form-ocr-output;
     in-out property <string> form-bookmarks;
     in-out property <string> form-open-page;
     in-out property <int> form-layout;
@@ -2199,6 +2402,7 @@ export component AppWindow inherits Window {
     in-out property <string> mark-note-text;
     in property <string> mark-status;
     in property <bool> mark-busy;
+    in property <bool> mark-saves: true;
     in property <[MarkItem]> marks;
     callback mark-add(int, float, float, float, float);
     callback mark-undo;
@@ -2382,6 +2586,7 @@ export component AppWindow inherits Window {
             note-text <=> root.mark-note-text;
             status: root.mark-status;
             busy: root.mark-busy;
+            saves: root.mark-saves;
             count: root.marks.length;
             undo => { root.mark-undo(); }
             cancel => { root.mark-cancel(); keys.focus(); }
@@ -2448,6 +2653,8 @@ export component AppWindow inherits Window {
             show-other: root.form-fields[24];
             show-stamp-place: root.form-fields[25];
             show-form-values: root.form-fields[26];
+            show-ocr-output: root.form-fields[27];
+            ocr-output <=> root.form-ocr-output;
             form-rows: root.form-rows;
             form-row-text(i, t) => { root.form-row-text(i, t); }
             form-row-check(i, c) => { root.form-row-check(i, c); }
@@ -2495,6 +2702,7 @@ export component AppWindow inherits Window {
             move-file(a, b) => { root.form-move-file(a, b); }
             open-result => { root.form-open-result(); keys.focus(); }
         }
+        if OcrBridge.check-open: NumberCheck { }
     }
     init => {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;

@@ -14,6 +14,7 @@ mod form_tools;
 mod legacy_tools;
 mod markup_tools;
 mod md_tools;
+mod ocr_tools;
 mod office_tools;
 mod page_tools;
 mod sheet_tools;
@@ -133,7 +134,7 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             page_tools::HELP,
             edit_tools::HELP,
             structure_tools::HELP,
@@ -143,12 +144,14 @@ fn run(args: &[String]) -> Result<String, String> {
             office_tools::HELP,
             sheet_tools::HELP,
             slide_tools::HELP,
-            legacy_tools::HELP
+            legacy_tools::HELP,
+            ocr_tools::HELP
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
         Some("pdf") => pdf(&args[1..]),
         Some("md") => md_tools::run(&args[1..]),
+        Some("ocr") => ocr_tools::run(&args[1..]),
         Some("office") => office_tools::run(&args[1..]),
         Some("convert") => office_tools::convert(&args[1..])
             .or_else(|| md_tools::convert(&args[1..]))
@@ -168,6 +171,8 @@ fn run(args: &[String]) -> Result<String, String> {
 }
 
 fn main() -> ExitCode {
+    // before any thread starts: keeps ONNX Runtime from reporting usage
+    hc_ocr::offline();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
         Ok(text) => {

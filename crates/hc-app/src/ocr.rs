@@ -1,0 +1,584 @@
+//! OCR in the app: the Read Text tool (background job with progress and
+//! stop), the "this page is a picture" bar, copying text from a box drawn
+//! on a page, and the number check.
+//!
+//! The engine is loaded once, on first use, from the models that ship next
+//! to the program. Nothing is downloaded.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use hc_ocr::export::{self, Format};
+use hc_ocr::source::{Picture, is_picture_page};
+use hc_ocr::{Models, Number, Ocria, Page};
+use hc_pdf::Document;
+use hc_ui::Language;
+use hc_ui::checks::{self, Checks, Item, Status};
+use hc_ui::form::{copy_path_as, suffix};
+use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, SharedString};
+
+use crate::ui::{AppWindow, OcrBridge};
+use crate::{file_name, language, with_state};
+
+/// Picture files the Read Text tool takes besides PDFs.
+pub const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "tif", "tiff", "webp", "bmp"];
+
+/// What the Read Text tool writes, in the sheet's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    /// The same pages with an invisible text layer.
+    Searchable,
+    /// A text, Markdown, Word or Excel file.
+    File(Format),
+}
+
+impl Output {
+    /// From the sheet's choice.
+    pub fn from_index(i: usize) -> Self {
+        match i {
+            1 => Self::File(Format::Text),
+            2 => Self::File(Format::Markdown),
+            3 => Self::File(Format::Word),
+            4 => Self::File(Format::Excel),
+            _ => Self::Searchable,
+        }
+    }
+}
+
+static ENGINE: Mutex<Option<Arc<Ocria>>> = Mutex::new(None);
+static STOP: AtomicBool = AtomicBool::new(false);
+
+fn engine(lang: Language) -> Result<Arc<Ocria>, String> {
+    let mut slot = ENGINE
+        .lock()
+        .map_err(|_| "OCR engine unavailable".to_string())?;
+    if let Some(e) = slot.as_ref() {
+        return Ok(e.clone());
+    }
+    let models = Models::find().map_err(|e| match lang {
+        Language::English => format!("The OCR models are missing ({e})."),
+        Language::Arabic => format!("ملفات نماذج التعرّف الضوئي غير موجودة ({e})."),
+    })?;
+    let e = Arc::new(Ocria::load(&models, 0).map_err(|e| e.to_string())?);
+    *slot = Some(e.clone());
+    Ok(e)
+}
+
+/// A small picture of where a number is, with the number boxed.
+pub struct Crop {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+/// Widest a crop is kept, in pixels.
+const CROP_W: u32 = 1100;
+
+fn crop(pic: &Picture, line: [f32; 4], number: [f32; 4]) -> Crop {
+    let pad = ((line[3] - line[1]) * 0.6).max(8.0);
+    let x0 = (line[0] - pad).max(0.0) as u32;
+    let y0 = (line[1] - pad).max(0.0) as u32;
+    let x1 = ((line[2] + pad) as u32).min(pic.width);
+    let y1 = ((line[3] + pad) as u32).min(pic.height);
+    let (w, h) = (x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1));
+    let k = (w as f32 / CROP_W as f32).max(1.0);
+    let (ow, oh) = ((w as f32 / k) as u32, (h as f32 / k).max(1.0) as u32);
+    let mut rgba = Vec::with_capacity((ow * oh * 4) as usize);
+    for oy in 0..oh {
+        for ox in 0..ow {
+            let x = x0 + ((ox as f32 * k) as u32).min(w - 1);
+            let y = y0 + ((oy as f32 * k) as u32).min(h - 1);
+            let i = ((y * pic.width + x) * 3) as usize;
+            let (px, py) = (x as f32, y as f32);
+            // a 3-pixel accent frame around the number
+            let t = 3.0 * k;
+            let inside = px >= number[0] - t
+                && px <= number[2] + t
+                && py >= number[1] - t
+                && py <= number[3] + t;
+            let core = px >= number[0] && px <= number[2] && py >= number[1] && py <= number[3];
+            if inside && !core {
+                rgba.extend_from_slice(&[0, 113, 227, 255]);
+            } else {
+                rgba.extend_from_slice(&[pic.rgb[i], pic.rgb[i + 1], pic.rgb[i + 2], 255]);
+            }
+        }
+    }
+    Crop {
+        width: ow,
+        height: oh,
+        rgba,
+    }
+}
+
+/// One finished OCR job, kept for the number check.
+pub struct Run {
+    source: PathBuf,
+    output: PathBuf,
+    kind: Output,
+    /// The PDF the searchable copy is built from (a new one for a picture).
+    base: Option<PathBuf>,
+    pages: Vec<(usize, Page)>,
+    numbers: Vec<Vec<Number>>,
+    crops: Vec<Vec<Crop>>,
+    checks: Checks,
+}
+
+thread_local! {
+    static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
+    static CLIPBOARD: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) };
+}
+
+fn is_pdf(p: &Path) -> bool {
+    p.extension()
+        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("pdf"))
+}
+
+fn progress_text(done: usize, total: usize, lang: Language) -> String {
+    match lang {
+        Language::English => format!("Reading page {} of {total}…", done + 1),
+        Language::Arabic => format!("قراءة الصفحة {} من {total}…", done + 1),
+    }
+}
+
+/// Write the run's output from `pages`; `checked` drops the "numbers not
+/// checked" note.
+fn write(run: &Run, pages: &[(usize, Page)], checked: bool) -> Result<(), String> {
+    let pages: Vec<(usize, &Page)> = pages.iter().map(|(n, p)| (*n, p)).collect();
+    let bytes = match run.kind {
+        Output::Searchable => {
+            let base = run.base.as_deref().unwrap_or(&run.source);
+            export::searchable_pdf(base, &pages, checked)?
+        }
+        Output::File(f) => export::bytes(&pages, f, checked)?,
+    };
+    std::fs::write(&run.output, bytes).map_err(|e| e.to_string())
+}
+
+/// The job itself, on its own thread.
+fn work(
+    source: PathBuf,
+    kind: Output,
+    pages_text: String,
+    lang: Language,
+    report: &dyn Fn(String),
+) -> Result<(Run, bool), String> {
+    let rec = engine(lang)?;
+    let mut read: Vec<(usize, Page, Picture)> = Vec::new();
+    let mut stopped = false;
+    let mut base = None;
+    if is_pdf(&source) {
+        let doc = Document::open(&source).map_err(|e| e.to_string())?;
+        let list = if pages_text.trim().is_empty() {
+            (1..=doc.page_count()).collect()
+        } else {
+            hc_pdf::ranges::parse(&pages_text, doc.page_count())?
+        };
+        for (i, &p) in list.iter().enumerate() {
+            if STOP.load(Ordering::Relaxed) {
+                stopped = true;
+                break;
+            }
+            // a searchable copy only needs the pages that are pictures
+            if kind == Output::Searchable && !is_picture_page(&doc, p) {
+                continue;
+            }
+            report(progress_text(i, list.len(), lang));
+            let pic = Picture::from_pdf(&doc, p).map_err(|e| e.to_string())?;
+            let page = pic.read(rec.as_ref()).map_err(|e| e.to_string())?;
+            read.push((p, page, pic));
+        }
+    } else {
+        report(progress_text(0, 1, lang));
+        let pic = Picture::open(&source).map_err(|e| e.to_string())?;
+        let page = pic.read(rec.as_ref()).map_err(|e| e.to_string())?;
+        if kind == Output::Searchable {
+            // the picture becomes a one-page PDF first
+            let doc =
+                Document::from_images(&[source.as_path()], None, 0.0).map_err(|e| e.to_string())?;
+            let tmp = std::env::temp_dir().join(format!("hc-ocr-{}.pdf", std::process::id()));
+            doc.save(&tmp).map_err(|e| e.to_string())?;
+            base = Some(tmp);
+        }
+        read.push((1, page, pic));
+    }
+    if read.is_empty() {
+        return Err(match (lang, stopped) {
+            (Language::English, true) => "Stopped before any page was read.".into(),
+            (Language::Arabic, true) => "توقف قبل قراءة أي صفحة.".into(),
+            (Language::English, false) => {
+                "Every page already has its own text, so there is nothing to read.".into()
+            }
+            (Language::Arabic, false) => "كل الصفحات فيها نص بالفعل، فلا شيء للقراءة.".into(),
+        });
+    }
+    let output = match kind {
+        Output::Searchable => copy_path_as(&source, suffix("ocr", lang), Some("pdf")),
+        Output::File(f) => copy_path_as(&source, suffix("ocr-text", lang), Some(f.ext())),
+    };
+    let mut pages = Vec::new();
+    let mut numbers = Vec::new();
+    let mut crops = Vec::new();
+    let mut items = Vec::new();
+    for (pi, (n, page, pic)) in read.into_iter().enumerate() {
+        let nums = hc_ocr::numbers(&page);
+        crops.push(
+            nums.iter()
+                .map(|x| crop(&pic, page.lines[x.line].bbox, x.bbox))
+                .collect(),
+        );
+        for (ni, x) in nums.iter().enumerate() {
+            items.push(Item {
+                page: pi,
+                number: ni,
+                read: x.text.clone(),
+                flags: x.flags.iter().map(|f| f.code()).collect(),
+                status: Status::Open,
+            });
+        }
+        numbers.push(nums);
+        pages.push((n, page));
+    }
+    let run = Run {
+        source,
+        output,
+        kind,
+        base,
+        pages,
+        numbers,
+        crops,
+        checks: Checks::new(items),
+    };
+    write(&run, &run.pages, false)?;
+    Ok((run, stopped))
+}
+
+/// Start the Read Text tool from its sheet.
+pub fn start(ui: &AppWindow, source: Option<PathBuf>, output: usize, pages: String) {
+    let lang = language();
+    let Some(source) = source else {
+        ui.set_form_failed(true);
+        ui.set_form_status("open a PDF or a picture first".into());
+        return;
+    };
+    STOP.store(false, Ordering::Relaxed);
+    ui.set_form_busy(true);
+    ui.set_form_failed(false);
+    ui.set_form_has_result(false);
+    ui.set_form_status(SharedString::new());
+    ui.global::<OcrBridge>().set_can_check(false);
+    ui.global::<OcrBridge>().set_stoppable(true);
+    let kind = Output::from_index(output);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let w = weak.clone();
+        let report = move |text: String| {
+            let _ = w.upgrade_in_event_loop(move |ui| ui.set_form_status(text.into()));
+        };
+        let result = work(source, kind, pages, lang, &report);
+        let _ = weak.upgrade_in_event_loop(move |ui| finished(&ui, result, lang));
+    });
+}
+
+fn finished(ui: &AppWindow, result: Result<(Run, bool), String>, lang: Language) {
+    ui.set_form_busy(false);
+    ui.global::<OcrBridge>().set_stoppable(false);
+    match result {
+        Ok((run, stopped)) => {
+            let name = file_name(&run.output);
+            let (_, all, flagged) = run.checks.counts();
+            let mut text = match (lang, stopped) {
+                (Language::English, false) => format!("Saved as {name}"),
+                (Language::Arabic, false) => format!("حُفظ باسم {name}"),
+                (Language::English, true) => format!(
+                    "Stopped. The {} pages read so far are saved as {name}",
+                    run.pages.len()
+                ),
+                (Language::Arabic, true) => format!(
+                    "توقف. حُفظت الصفحات المقروءة ({}) باسم {name}",
+                    run.pages.len()
+                ),
+            };
+            if all > 0 {
+                text.push('\n');
+                text.push_str(&checks::offer(flagged, all, lang));
+            }
+            ui.set_form_status(text.into());
+            ui.set_form_has_result(true);
+            ui.global::<OcrBridge>().set_can_check(all > 0);
+            with_state(|s| s.form_results = vec![run.output.clone()]);
+            RUN.with(|r| *r.borrow_mut() = Some(run));
+        }
+        Err(e) => {
+            ui.set_form_failed(true);
+            ui.set_form_status(e.into());
+        }
+    }
+}
+
+fn image_of(c: &Crop) -> Image {
+    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&c.rgba, c.width, c.height);
+    Image::from_rgba8(buf)
+}
+
+/// Fill the check view from the number on screen.
+fn show_check(ui: &AppWindow) {
+    let lang = language();
+    let b = ui.global::<OcrBridge>();
+    RUN.with(|r| {
+        let r = r.borrow();
+        let Some(run) = r.as_ref() else { return };
+        let c = &run.checks;
+        let (done, all, open_flagged) = c.counts();
+        let (at, shown) = c.place();
+        b.set_place(format!("{at} / {shown}").into());
+        b.set_counts(
+            match lang {
+                Language::English => {
+                    format!("{done} of {all} checked · {open_flagged} flagged left")
+                }
+                Language::Arabic => {
+                    format!("رُوجع {done} من {all} · بقي {open_flagged} مُعلَّم")
+                }
+            }
+            .into(),
+        );
+        b.set_flagged_only(c.flagged_only);
+        b.set_done(c.done());
+        let Some(i) = c.current() else {
+            b.set_read(SharedString::new());
+            b.set_value(SharedString::new());
+            b.set_context(SharedString::new());
+            b.set_flags(SharedString::new());
+            b.set_crop(Image::default());
+            return;
+        };
+        let item = &c.items()[i];
+        let n = &run.numbers[item.page][item.number];
+        b.set_read(item.read.as_str().into());
+        b.set_value(item.text().into());
+        b.set_context(n.context.as_str().into());
+        b.set_state(match item.status {
+            Status::Open => 0,
+            Status::Confirmed => 1,
+            Status::Fixed(_) => 2,
+        });
+        b.set_flags(
+            item.flags
+                .iter()
+                .map(|f| checks::flag_label(f, lang))
+                .collect::<Vec<_>>()
+                .join(" · ")
+                .into(),
+        );
+        b.set_page_label(
+            match lang {
+                Language::English => format!("Page {}", run.pages[item.page].0),
+                Language::Arabic => format!("صفحة {}", run.pages[item.page].0),
+            }
+            .into(),
+        );
+        b.set_crop(image_of(&run.crops[item.page][item.number]));
+    });
+}
+
+/// Save the run's output again with the fixes; without the note once
+/// every number is checked. The pages as read are kept, and every save
+/// applies all fixes to them, so the numbers' places never go stale.
+fn save_checked(ui: &AppWindow) {
+    let lang = language();
+    let result = RUN.with(|r| {
+        let r = r.borrow();
+        let run = r.as_ref().ok_or("nothing to save")?;
+        let fixes = run.checks.fixes();
+        let pages: Vec<(usize, Page)> = run
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(pi, (n, page))| {
+                let mine: Vec<(&Number, &str)> = fixes
+                    .iter()
+                    .filter(|(p, _, _)| *p == pi)
+                    .map(|(_, ni, t)| (&run.numbers[pi][*ni], t.as_str()))
+                    .collect();
+                let fixed = if mine.is_empty() {
+                    page.clone()
+                } else {
+                    hc_ocr::numbers::apply_fixes(page, &mine)
+                };
+                (*n, fixed)
+            })
+            .collect();
+        let done = run.checks.done();
+        write(run, &pages, done)?;
+        Ok::<_, String>((file_name(&run.output), done, fixes.len()))
+    });
+    let b = ui.global::<OcrBridge>();
+    match result {
+        Ok((name, done, fixed)) => b.set_status(
+            match (lang, done) {
+                (Language::English, true) => {
+                    format!("Saved {name}: all numbers checked, {fixed} fixed.")
+                }
+                (Language::Arabic, true) => {
+                    format!("حُفظ {name}: رُوجعت كل الأرقام، وصُحح {fixed}.")
+                }
+                (Language::English, false) => format!(
+                    "Saved {name} with {fixed} {}. It still notes that not every number is checked.",
+                    if fixed == 1 { "fix" } else { "fixes" }
+                ),
+                (Language::Arabic, false) => format!(
+                    "حُفظ {name} مع {fixed} تصحيحات. ما زال يذكر أن الأرقام لم تُراجع كلها."
+                ),
+            }
+            .into(),
+        ),
+        Err(e) => b.set_status(e.into()),
+    }
+}
+
+/// Copy text to the clipboard (kept alive for the app's lifetime, which
+/// some desktops need).
+fn copy(text: &str) -> bool {
+    CLIPBOARD.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.is_none() {
+            *c = arboard::Clipboard::new().ok();
+        }
+        c.as_mut()
+            .is_some_and(|c| c.set_text(text.to_string()).is_ok())
+    })
+}
+
+/// Read the text inside a box drawn on a page (fractions of the page) and
+/// copy it.
+pub fn read_area(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32)) {
+    let lang = language();
+    let Some(file) = with_state(|s| s.file.clone()) else {
+        return;
+    };
+    ui.set_mark_busy(true);
+    ui.set_mark_status(
+        match lang {
+            Language::English => "Reading…",
+            Language::Arabic => "جارٍ القراءة…",
+        }
+        .into(),
+    );
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = (|| {
+            let rec = engine(lang)?;
+            let doc = Document::open(&file).map_err(|e| e.to_string())?;
+            let pic = Picture::from_pdf(&doc, page).map_err(|e| e.to_string())?;
+            let read = pic.read(rec.as_ref()).map_err(|e| e.to_string())?;
+            let (w, h) = (pic.width as f32, pic.height as f32);
+            let (x, y, bw, bh) = rect;
+            Ok::<_, String>(read.area([x * w, y * h, bw * w, bh * h]).text())
+        })();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_mark_busy(false);
+            let status = match result {
+                Ok(t) if t.trim().is_empty() => match lang {
+                    Language::English => "No text found inside that box.".to_string(),
+                    Language::Arabic => "لا يوجد نص داخل هذا المربع.".to_string(),
+                },
+                Ok(t) => {
+                    let short: String = t.chars().take(120).collect();
+                    let more = if t.chars().count() > 120 { "…" } else { "" };
+                    match (lang, copy(&t)) {
+                        (Language::English, true) => format!("Copied: {short}{more}"),
+                        (Language::Arabic, true) => format!("نُسخ: {short}{more}"),
+                        (Language::English, false) => {
+                            format!("Could not reach the clipboard. Text: {short}{more}")
+                        }
+                        (Language::Arabic, false) => {
+                            format!("تعذّر الوصول إلى الحافظة. النص: {short}{more}")
+                        }
+                    }
+                }
+                Err(e) => e,
+            };
+            ui.set_mark_status(status.into());
+        });
+    });
+}
+
+/// Which pages of an open PDF are pictures (checked up to a limit, so
+/// large files open quickly).
+pub fn picture_pages(doc: &Document) -> Vec<bool> {
+    (1..=doc.page_count().min(300))
+        .map(|p| is_picture_page(doc, p))
+        .collect()
+}
+
+/// Connects the bridge's callbacks.
+pub fn wire(ui: &AppWindow) {
+    let w = ui.as_weak();
+    ui.global::<OcrBridge>().on_action(move |what| {
+        let ui = w.unwrap();
+        match what.as_str() {
+            "stop" => STOP.store(true, Ordering::Relaxed),
+            "check" => {
+                ui.global::<OcrBridge>().set_status(SharedString::new());
+                ui.global::<OcrBridge>().set_check_open(true);
+                show_check(&ui);
+            }
+            "close" => ui.global::<OcrBridge>().set_check_open(false),
+            "next" => {
+                RUN.with(|r| r.borrow_mut().as_mut().map(|r| r.checks.next()));
+                show_check(&ui);
+            }
+            "prev" => {
+                RUN.with(|r| r.borrow_mut().as_mut().map(|r| r.checks.previous()));
+                show_check(&ui);
+            }
+            "flagged-only" | "all" => {
+                let on = what.as_str() == "flagged-only";
+                RUN.with(|r| {
+                    r.borrow_mut()
+                        .as_mut()
+                        .map(|r| r.checks.set_flagged_only(on))
+                });
+                show_check(&ui);
+            }
+            "save" => save_checked(&ui),
+            "read-page" => crate::open_form(&ui, "ocr"),
+            "dismiss" => ui.global::<OcrBridge>().set_picture_page(false),
+            _ => {}
+        }
+    });
+    let w = ui.as_weak();
+    ui.global::<OcrBridge>().on_accept(move |typed| {
+        let ui = w.unwrap();
+        RUN.with(|r| r.borrow_mut().as_mut().map(|r| r.checks.accept(&typed)));
+        show_check(&ui);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_choices_match_the_sheet() {
+        assert_eq!(Output::from_index(0), Output::Searchable);
+        assert_eq!(Output::from_index(4), Output::File(Format::Excel));
+    }
+
+    #[test]
+    fn crop_frames_the_number() {
+        let pic = Picture {
+            rgb: vec![255; 200 * 100 * 3],
+            width: 200,
+            height: 100,
+        };
+        let c = crop(&pic, [20., 40., 180., 60.], [50., 40., 80., 60.]);
+        assert!(c.width <= CROP_W && c.height > 20);
+        // some accent pixels, the rest white
+        assert!(c.rgba.chunks(4).any(|p| p == [0, 113, 227, 255]));
+        assert!(c.rgba.chunks(4).any(|p| p == [255, 255, 255, 255]));
+    }
+}

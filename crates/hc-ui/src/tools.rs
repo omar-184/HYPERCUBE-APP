@@ -49,6 +49,8 @@ impl Tool {
 /// Tools that work in this build. Each one is also an `hc` command.
 pub const READY: &[&str] = &[
     "read",
+    "ocr",
+    "ocr-area",
     "organize",
     "merge",
     "split",
@@ -146,10 +148,11 @@ pub const TOOLS: &[Tool] = &[
         2,
     ),
     t("overlay", "Overlay PDF", "تراكب PDF", Group::Pages, 2),
+    t("ocr", "Read Text (OCR)", "قراءة النص (OCR)", Group::Text, 3),
     t(
-        "ocr",
-        "Make Searchable (OCR)",
-        "اجعله قابلاً للبحث (OCR)",
+        "ocr-area",
+        "Copy Text from an Area",
+        "نسخ نص من منطقة",
         Group::Text,
         3,
     ),
@@ -294,8 +297,9 @@ mod tests {
     fn covers_pdf24s_list_but_the_two_form_builders() {
         // PDF24 shows 37 tools; this catalogue leaves out "Create invoice" and
         // "Create PDF job application", and adds Read PDF, Office files and
-        // Fill In a Form (PDF24 fills forms inside its viewer).
-        assert_eq!(TOOLS.len(), 38);
+        // Fill In a Form (PDF24 fills forms inside its viewer), and Copy Text
+        // from an Area.
+        assert_eq!(TOOLS.len(), 39);
     }
 
     #[test]
@@ -315,6 +319,12 @@ mod tests {
                 .expect("ready tool is listed");
             assert!(tool.available());
         }
-        assert!(!TOOLS.iter().find(|t| t.id == "ocr").unwrap().available());
+        assert!(
+            !TOOLS
+                .iter()
+                .find(|t| t.id == "web-optimize")
+                .unwrap()
+                .available()
+        );
     }
 }

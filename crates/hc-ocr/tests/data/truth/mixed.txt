@@ -1,0 +1,1 @@
+تقرير مختلط Mixed report يستخدم التطبيق محرك OCRia-nano-1 لقراءة الصفحات، ويعمل على المعالج (CPU) دون حاجة إلى GPU . This paragraph is English inside an Arabic document, with the number 3.14 and the date 2026-12-16. السعر: 1,250.75 جنيه — الكمية: 12 — الرمز: AB-17/x

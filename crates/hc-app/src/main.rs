@@ -28,6 +28,7 @@ mod ui {
 mod deck;
 mod markdown;
 mod marking;
+mod ocr;
 mod run_tool;
 mod sheet;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
@@ -81,6 +82,8 @@ enum Job {
 /// What the PDF thread found when it opened a file.
 struct Opened {
     sizes: Vec<(f32, f32)>,
+    /// Which pages are pictures with no text (PDF files only).
+    picture: Vec<bool>,
     title: Option<String>,
     refresh: bool,
 }
@@ -116,6 +119,8 @@ struct State {
     /// The open presentation, if any.
     deck: Option<deck::DeckState>,
     old_deck: Option<deck::OldDeck>,
+    /// Which pages of the open PDF are pictures with no text.
+    picture: Vec<bool>,
 }
 
 thread_local! {
@@ -135,6 +140,8 @@ fn language() -> Language {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // before any thread starts: keeps ONNX Runtime from reporting usage
+    hc_ocr::offline();
     let ui = AppWindow::new()?;
     let settings_path = dirs::config_dir().map(|d| d.join("Hypercube").join("settings.txt"));
     let settings = settings_path
@@ -175,6 +182,7 @@ fn main() -> Result<(), slint::PlatformError> {
             sheet: None,
             deck: None,
             old_deck: None,
+            picture: Vec::new(),
         })
     });
 
@@ -194,6 +202,7 @@ fn main() -> Result<(), slint::PlatformError> {
 /// Connects every callback of the window.
 fn wire(ui: &AppWindow) {
     marking::wire(ui);
+    ocr::wire(ui);
     markdown::wire(ui);
     sheet::wire(ui);
     deck::wire(ui);
@@ -470,7 +479,7 @@ fn wire(ui: &AppWindow) {
 }
 
 /// Shows a tool's sheet for the open file (or asks for one).
-fn open_form(ui: &AppWindow, id: &str) {
+pub(crate) fn open_form(ui: &AppWindow, id: &str) {
     let Some(tool) = tools::TOOLS.iter().find(|t| t.id == id) else {
         return;
     };
@@ -485,9 +494,15 @@ fn open_form(ui: &AppWindow, id: &str) {
         source = None;
     }
     if source.is_none() && !takes_files {
-        source = rfd::FileDialog::new()
-            .add_filter("PDF", &["pdf", "PDF"])
-            .pick_file();
+        let mut dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf", "PDF"]);
+        if tool.id == "ocr" {
+            let mut all = vec!["pdf"];
+            all.extend(ocr::PICTURES);
+            dialog = rfd::FileDialog::new()
+                .add_filter("PDF / pictures", &all)
+                .add_filter("Pictures", &ocr::PICTURES);
+        }
+        source = dialog.pick_file();
         if source.is_none() {
             return;
         }
@@ -668,6 +683,15 @@ fn run_form(ui: &AppWindow) {
     };
     let (tool, source, files) =
         with_state(|s| (s.form_tool, s.form_source.clone(), s.form_files.clone()));
+    if tool == "ocr" {
+        ocr::start(
+            ui,
+            source,
+            ui.get_form_ocr_output().max(0) as usize,
+            options.pages,
+        );
+        return;
+    }
     let lang = language();
     ui.set_form_busy(true);
     ui.set_form_failed(false);
@@ -891,6 +915,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             with_state(|s| {
                 s.settings.opened(&path);
                 s.sizes = found.sizes;
+                s.picture = found.picture;
                 s.asked = vec![0; s.sizes.len()];
                 s.current = 0;
                 s.scroll = 0.0;
@@ -1047,7 +1072,14 @@ fn refresh_view(ui: &AppWindow) {
 }
 
 fn update_page_label(ui: &AppWindow) {
-    let (current, count) = with_state(|s| (s.current, s.sizes.len()));
+    let (current, count, picture) = with_state(|s| {
+        (
+            s.current,
+            s.sizes.len(),
+            s.picture.get(s.current).copied().unwrap_or(false),
+        )
+    });
+    ui.global::<ui::OcrBridge>().set_picture_page(picture);
     if count == 0 {
         ui.set_page_label(SharedString::new());
         return;
@@ -1123,9 +1155,11 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                                 .collect::<Result<Vec<_>, _>>()
                                 .map_err(|e| e.to_string())?;
                             let title = d.title();
+                            let picture = ocr::picture_pages(&d);
                             doc = Some(d);
                             Ok(Opened {
                                 sizes,
+                                picture,
                                 title,
                                 refresh: false,
                             })
@@ -1168,6 +1202,7 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                         doc = Some(d);
                         Ok(Opened {
                             sizes,
+                            picture: Vec::new(),
                             title: None,
                             refresh,
                         })
@@ -1191,6 +1226,7 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                             doc = Some(d);
                             Ok(Opened {
                                 sizes,
+                                picture: Vec::new(),
                                 title: None,
                                 refresh,
                             })
