@@ -134,12 +134,20 @@ fn slides_draw_with_their_layouts_styles_and_kept_things() {
         })
         .unwrap();
     assert_eq!(boxed, ([0xFF, 0xCC, 0x00], [255, 255, 255]));
-    // Chart kept as a labelled box; table drawn cell by cell.
+    // The chart is drawn (bars, from the values kept in the file); the
+    // table cell by cell.
     let c = p.canvas(3, &english);
+    assert!(
+        !c.items
+            .iter()
+            .any(|i| matches!(i, Item::Placeholder { label, .. } if label == "Chart"))
+    );
     assert!(
         c.items
             .iter()
-            .any(|i| matches!(i, Item::Placeholder { label, .. } if label == "Chart"))
+            .filter(|i| matches!(i, Item::Shape { fill: Some(_), .. }))
+            .count()
+            >= 3
     );
     let texts = texts_of(&c);
     for want in ["Test", "Value", "Na", "140"] {

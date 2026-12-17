@@ -1296,8 +1296,18 @@ export struct SheetTab {
     on: bool,
 }
 
+// A chart on the sheet, drawn as a picture where the workbook puts it.
+export struct SheetChart {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    image: image,
+}
+
 export global SheetBridge {
     in-out property <bool> open;
+    in-out property <[SheetChart]> charts;
     in-out property <[SheetCell]> cells;
     in-out property <[SheetLine]> lines;
     in-out property <[SheetHead]> col-heads;
@@ -1744,6 +1754,14 @@ component SheetView inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+            }
+            for ch in SheetBridge.charts: Image {
+                x: ch.x;
+                y: ch.y;
+                width: ch.w;
+                height: ch.h;
+                source: ch.image;
+                image-fit: fill;
             }
             Rectangle {
                 x: SheetBridge.sel-x - 1px;

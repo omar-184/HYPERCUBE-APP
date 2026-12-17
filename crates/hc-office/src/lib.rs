@@ -1,6 +1,7 @@
 //! Office documents and Markdown: read, edit, and convert to and from PDF.
 //! Markdown, Word, Excel, CSV and PowerPoint are read and edited.
 
+pub mod chart;
 pub mod convert;
 pub mod docx;
 pub mod legacy;

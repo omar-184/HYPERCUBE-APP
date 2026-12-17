@@ -916,6 +916,49 @@ impl Workbook {
         }
     }
 
+    /// The charts on a sheet and where they sit, drawn from the current
+    /// cell values.
+    pub fn charts(&self, sheet: usize) -> Vec<(crate::chart::Chart, crate::chart::Place)> {
+        xlsx::charts(self, sheet)
+    }
+
+    /// Where a chart sits on its sheet, in points from the top-left corner
+    /// of cell A1 (from the top-right corner on a right-to-left sheet):
+    /// left, top, width, height.
+    pub fn chart_rect(&self, sheet: usize, place: &crate::chart::Place) -> [f32; 4] {
+        let Some(s) = self.sheets.get(sheet) else {
+            return [0.0, 0.0, 360.0, 216.0];
+        };
+        // Same sizes as the app's grid: characters * 7 + 5 pixels, rows
+        // 15 points, pixels at 96 per inch.
+        let col_w = |c: u32| -> f32 {
+            match s.width(c) {
+                None => 48.0,
+                Some(w) if w <= 0.0 => 0.0,
+                Some(w) => (w as f32 * 7.0 + 5.0).round() * 0.75,
+            }
+        };
+        let row_h = |r: u32| -> f32 {
+            match s.rows.get(&r) {
+                Some(info) if info.hidden => 0.0,
+                Some(RowInfo {
+                    height: Some(h), ..
+                }) => *h as f32,
+                _ => 15.0,
+            }
+        };
+        let x_of = |c: u32, off: f32| (0..c.min(16_384)).map(col_w).sum::<f32>() + off;
+        let y_of = |r: u32, off: f32| (0..r.min(1_048_576)).map(row_h).sum::<f32>() + off;
+        let (c0, r0, dx, dy) = place.from;
+        let (x, y) = (x_of(c0, dx), y_of(r0, dy));
+        let (w, h) = match (place.to, place.size) {
+            (Some((c1, r1, dx1, dy1)), _) => (x_of(c1, dx1) - x, y_of(r1, dy1) - y),
+            (None, Some(size)) => size,
+            (None, None) => (360.0, 216.0),
+        };
+        [x, y, w.max(20.0), h.max(20.0)]
+    }
+
     /// Writes the workbook as an Excel file.
     pub fn to_xlsx(&self) -> Result<Vec<u8>> {
         xlsx::write(self)

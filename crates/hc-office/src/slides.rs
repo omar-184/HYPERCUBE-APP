@@ -990,6 +990,25 @@ impl Presentation {
             .map(<[u8]>::to_vec)
     }
 
+    /// The chart a graphic frame shows, read with the values kept in the
+    /// file.
+    fn chart(&self, part: &str, frame: Node) -> Option<crate::chart::Chart> {
+        let c = frame.descendants().find(|d| {
+            d.tag_name().name() == "chart"
+                && d.tag_name()
+                    .namespace()
+                    .is_some_and(|ns| ns.ends_with("/chart"))
+        })?;
+        let id = c.attribute((R, "id"))?;
+        let rel = self
+            .package
+            .rels(part)
+            .into_iter()
+            .find(|r| r.id == id && !r.external)?;
+        let xml = self.package.text(&resolve(part, &rel.target))?;
+        crate::chart::parse(&xml, &|_| None)
+    }
+
     /// Draws the shapes of a slide, layout or master. Placeholders are only
     /// drawn from the slide itself.
     fn tree(
@@ -1053,6 +1072,8 @@ impl Presentation {
                         .unwrap_or_default();
                     if let Some(tbl) = n.descendants().find(|d| is_a(d, "tbl")) {
                         table(tbl, rect, layers, out);
+                    } else if let Some(chart) = self.chart(part, n) {
+                        out.extend(chart.draw(rect));
                     } else {
                         let kind = if data.ends_with("/chart") || data.contains("chartex") {
                             Kept::Chart
