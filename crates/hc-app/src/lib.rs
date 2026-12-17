@@ -33,6 +33,8 @@ mod marking;
 mod ocr;
 mod run_tool;
 mod scan;
+#[cfg(not(target_os = "android"))]
+mod scan_devices;
 mod sheet;
 mod updates;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};

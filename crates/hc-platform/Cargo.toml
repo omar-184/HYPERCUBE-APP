@@ -15,9 +15,20 @@ image = { version = "0.25", default-features = false }
 # D-Bus, so other systems say screenshots are not there yet.
 [target.'cfg(windows)'.dependencies]
 xcap = "0.10"
-# Printing (the Windows print dialog and printer drawing) and the update
-# check (WinHTTP); the same version xcap uses.
+# Printing (the Windows print dialog and printer drawing), the update
+# check (WinHTTP), the webcam (Windows.Media.Capture) and scanners
+# (Windows.Devices.Scanners, which is WIA); the same version xcap uses.
 windows = { version = "0.62", features = [
+    "Devices_Enumeration",
+    "Devices_Scanners",
+    "Foundation_Collections",
+    "Graphics_Imaging",
+    "Media_Capture",
+    "Media_Capture_Frames",
+    "Media_MediaProperties",
+    "Storage",
+    "Storage_Search",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Networking_WinHttp",

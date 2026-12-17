@@ -7,7 +7,7 @@ use std::path::Path;
 use hc_imaging::{Colours, Filter, Quad, Scanned, Settings, export, marks, warp};
 use hc_pdf::scan::{ScanPage, ScanPicture, scan_pdf};
 
-use hc_platform::screenshot;
+use hc_platform::{camera, scanner, screenshot};
 
 use crate::edit_tools::{guard, write_bytes};
 
@@ -37,6 +37,13 @@ Scanner (photos of pages; everything stays on this computer):
   hc scan screenshot OUT [--window NAME]     The main screen, or the first window whose title
                                              or program contains NAME (Windows for now)
   hc scan windows                            List the windows a screenshot can take
+  hc scan devices                            List the scanners and cameras (Windows for now)
+  hc scan from-scanner OUT.pdf [--scanner NAME] [--glass|--feeder] [--grey] [--dpi N]
+                [--filter F] [--searchable]
+                                             Scan with a flatbed or sheet feeder (every
+                                             sheet in it) into one PDF of clean pages;
+                                             300 dpi colour unless asked
+  hc scan from-camera OUT [--camera NAME]    Take one photo with the webcam
 ";
 
 struct Opts<'a> {
@@ -52,6 +59,10 @@ struct Opts<'a> {
     curved: Option<bool>,
     searchable: bool,
     window: Option<&'a str>,
+    device: Option<&'a str>,
+    source: hc_platform::scanner::Source,
+    grey: bool,
+    dpi: Option<u32>,
 }
 
 fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
@@ -68,6 +79,10 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
         curved: None,
         searchable: false,
         window: None,
+        device: None,
+        source: hc_platform::scanner::Source::Auto,
+        grey: false,
+        dpi: None,
     };
     let mut it = args.iter();
     while let Some(&a) = it.next() {
@@ -110,6 +125,17 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
             "--not-curved" => o.curved = Some(false),
             "--searchable" => o.searchable = true,
             "--window" => o.window = Some(value()?),
+            "--scanner" | "--camera" => o.device = Some(value()?),
+            "--glass" => o.source = hc_platform::scanner::Source::Glass,
+            "--feeder" => o.source = hc_platform::scanner::Source::Feeder,
+            "--grey" | "--gray" => o.grey = true,
+            "--dpi" => {
+                let v = value()?;
+                o.dpi = match v.parse::<u32>() {
+                    Ok(n) if (75..=1200).contains(&n) => Some(n),
+                    _ => return Err(format!("--dpi: `{v}` is not a number from 75 to 1200\n")),
+                };
+            }
             other if other.starts_with("--") => {
                 return Err(format!("unknown option `{other}`\n\n{HELP}"));
             }
@@ -254,8 +280,94 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 .map(|w| format!("{}\t{}\n", w.app, w.title))
                 .collect())
         }
+        "devices" => devices(),
+        "from-scanner" => from_scanner(&o),
+        "from-camera" => from_camera(&o),
         other => Err(format!("unknown scan command `{other}`\n\n{HELP}")),
     }
+}
+
+/// The scanners and cameras Windows knows.
+fn devices() -> Result<String, String> {
+    if !scanner::available() {
+        return Err(format!("{}\n", scanner::ScannerError::NotHere));
+    }
+    let mut out = String::new();
+    match scanner::scanners() {
+        Ok(list) if list.is_empty() => out.push_str("no scanner is connected\n"),
+        Ok(list) => {
+            for s in list {
+                out.push_str(&format!("scanner\t{}\n", s.name));
+            }
+        }
+        Err(e) => out.push_str(&format!("scanners: {e}\n")),
+    }
+    match camera::cameras() {
+        Ok(list) if list.is_empty() => out.push_str("no camera is connected\n"),
+        Ok(list) => {
+            for c in list {
+                out.push_str(&format!("camera\t{}\n", c.name));
+            }
+        }
+        Err(e) => out.push_str(&format!("cameras: {e}\n")),
+    }
+    Ok(out)
+}
+
+/// Scans with a scanner into one PDF. Scanned pages are already flat, so
+/// they are only levelled and cleaned.
+fn from_scanner(o: &Opts) -> Result<String, String> {
+    let [out] = o.rest.as_slice() else {
+        return Err(format!("usage: hc scan from-scanner OUT.pdf\n\n{HELP}"));
+    };
+    let list = scanner::scanners().map_err(|e| format!("{e}\n"))?;
+    let chosen = scanner::pick(&list, o.device.unwrap_or("")).map_err(|e| format!("{e}\n"))?;
+    eprintln!("scanning with {}…", chosen.name);
+    let settings = scanner::ScanSettings {
+        source: o.source,
+        grey: o.grey,
+        dpi: o.dpi.unwrap_or(300),
+    };
+    let scan = scanner::scan(&chosen.id, &settings).map_err(|e| format!("{e}\n"))?;
+    if scan.pages.is_empty() {
+        return Err("the scanner gave no pages (is there paper in it?)\n".into());
+    }
+    let paths: Vec<String> = scan.pages.iter().map(|p| p.display().to_string()).collect();
+    let mut rest = vec![*out];
+    rest.extend(paths.iter().map(String::as_str));
+    let again = Opts {
+        rest,
+        corners: None,
+        deg: None,
+        flip: false,
+        filter: o.filter,
+        colours: o.colours,
+        faint: o.faint,
+        whole: true,
+        straighten: o.straighten,
+        curved: Some(false),
+        searchable: o.searchable,
+        window: None,
+        device: None,
+        source: o.source,
+        grey: o.grey,
+        dpi: o.dpi,
+    };
+    pdf(&again)
+}
+
+/// Takes one photo with the webcam.
+fn from_camera(o: &Opts) -> Result<String, String> {
+    let [out] = o.rest.as_slice() else {
+        return Err(format!("usage: hc scan from-camera OUT\n\n{HELP}"));
+    };
+    let cam = camera::Camera::open(o.device.unwrap_or(""), |_| {}).map_err(|e| format!("{e}\n"))?;
+    // Let the camera settle its light and focus first.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let img = cam
+        .wait_for_picture(5000)
+        .ok_or("the camera gave no picture\n")?;
+    save(&hc_imaging::Page::Colour((*img).clone()), out, "")
 }
 
 fn area_of(text: &str) -> Result<[u32; 4], String> {
@@ -529,6 +641,32 @@ mod tests {
             assert_eq!(r.unwrap_err(), "screenshots work on Windows for now\n");
             assert!(hc(&["windows"]).is_err());
         }
+    }
+
+    #[test]
+    fn scanners_and_cameras_say_where_they_work() {
+        if scanner::available() {
+            // CI machines have neither; the listing still works.
+            assert!(hc(&["devices"]).is_ok());
+        } else {
+            assert_eq!(
+                hc(&["devices"]).unwrap_err(),
+                "scanners work on Windows for now\n"
+            );
+            let out = std::env::temp_dir()
+                .join(format!("hc-from-{}.pdf", std::process::id()))
+                .display()
+                .to_string();
+            assert_eq!(
+                hc(&["from-scanner", out.as_str(), "--feeder", "--grey"]).unwrap_err(),
+                "scanners work on Windows for now\n"
+            );
+            assert_eq!(
+                hc(&["from-camera", out.as_str()]).unwrap_err(),
+                "the webcam works on Windows for now\n"
+            );
+        }
+        assert!(hc(&["from-scanner", "x.pdf", "--dpi", "9000"]).is_err());
     }
 
     #[test]

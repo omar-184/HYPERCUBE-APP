@@ -617,3 +617,15 @@ msgstr "مشاركة"
 
 msgid "Curved page"
 msgstr "صفحة منحنية"
+
+msgid "Scanner"
+msgstr "الماسحة الضوئية"
+
+msgid "Scan from a scanner"
+msgstr "المسح من ماسحة ضوئية"
+
+msgid "Every sheet in the feeder (not the glass)"
+msgstr "كل الأوراق في وحدة التغذية (وليس الزجاج)"
+
+msgid "Grey (smaller files)"
+msgstr "رمادي (ملفات أصغر)"

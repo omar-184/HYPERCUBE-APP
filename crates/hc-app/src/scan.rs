@@ -79,7 +79,7 @@ fn buffer(img: &RgbImage) -> SharedPixelBuffer<Rgb8Pixel> {
     SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(img.as_raw(), img.width(), img.height())
 }
 
-fn shrink(img: &RgbImage, long: u32) -> RgbImage {
+pub(crate) fn shrink(img: &RgbImage, long: u32) -> RgbImage {
     let (w, h) = img.dimensions();
     if w.max(h) <= long {
         return img.clone();
@@ -125,7 +125,8 @@ fn start(ui: &AppWindow) {
     b.set_open(true);
     b.set_thumbs(ModelRc::from(with(|s| s.thumbs.clone())));
     b.set_can_screenshot(hc_platform::screenshot::available());
-    b.set_has_camera(cfg!(target_os = "android"));
+    b.set_has_camera(cfg!(target_os = "android") || hc_platform::camera::available());
+    b.set_can_scan(hc_platform::scanner::available());
     b.set_status("".into());
     let empty = with(|s| s.session.pages().is_empty());
     let looks: Vec<ScanLook> = Vec::new();
@@ -142,7 +143,8 @@ pub(crate) fn open_with(ui: &AppWindow, photos: Vec<PathBuf>) {
     let b = ui.global::<ScanBridge>();
     b.set_open(true);
     b.set_can_screenshot(hc_platform::screenshot::available());
-    b.set_has_camera(cfg!(target_os = "android"));
+    b.set_has_camera(cfg!(target_os = "android") || hc_platform::camera::available());
+    b.set_can_scan(hc_platform::scanner::available());
     b.set_thumbs(ModelRc::from(with(|s| s.thumbs.clone())));
     add_paths(ui, photos);
 }
@@ -182,7 +184,7 @@ fn add_picked(ui: &AppWindow, paths: Vec<PathBuf>) {
     }
 }
 
-/// Opens the camera (phones and tablets).
+/// Opens the camera: the phone's or tablet's, or the computer's webcam.
 fn camera_open(ui: &AppWindow) {
     #[cfg(target_os = "android")]
     {
@@ -192,12 +194,14 @@ fn camera_open(ui: &AppWindow) {
         b.set_camera_on(crate::android::camera_start());
     }
     #[cfg(not(target_os = "android"))]
-    let _ = ui;
+    crate::scan_devices::camera_open(ui);
 }
 
 fn camera_close(ui: &AppWindow) {
     #[cfg(target_os = "android")]
     crate::android::camera_stop();
+    #[cfg(not(target_os = "android"))]
+    crate::scan_devices::camera_close();
     ui.global::<ScanBridge>().set_camera_on(false);
 }
 
@@ -206,6 +210,8 @@ fn camera_shoot(ui: &AppWindow) {
     if b.get_camera_on() && !b.get_camera_busy() {
         #[cfg(target_os = "android")]
         b.set_camera_busy(crate::android::camera_capture());
+        #[cfg(not(target_os = "android"))]
+        crate::scan_devices::camera_shoot(ui);
     }
 }
 
@@ -245,13 +251,12 @@ pub(crate) fn camera_frame(ui: &AppWindow, rgba: Vec<u8>, width: u32, height: u3
 
 /// A photo the camera took (its path, or a message starting with `!`):
 /// added as a page; the camera stays open for the next one.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn camera_photo(ui: &AppWindow, path: String) {
     let b = ui.global::<ScanBridge>();
     b.set_camera_busy(false);
     match path.strip_prefix('!') {
         Some(why) => {
-            if why == "denied" || why == "none" {
+            if why == "denied" || why == "none" || why == "busy" {
                 b.set_camera_on(false);
             }
             b.set_status(camera_problem(why, language()).into());
@@ -264,12 +269,25 @@ pub(crate) fn camera_photo(ui: &AppWindow, path: String) {
 /// said plainly.
 fn camera_problem(code: &str, lang: Language) -> String {
     match (code, lang) {
-        ("denied", Language::English) => {
+        ("denied", Language::English) if cfg!(target_os = "android") => {
             "Hypercube may not use the camera. Allow it in Android's settings for this app.".into()
         }
-        ("denied", Language::Arabic) => {
+        ("denied", Language::Arabic) if cfg!(target_os = "android") => {
             "لا يُسمح لـ Hypercube باستخدام الكاميرا. اسمح بذلك من إعدادات أندرويد لهذا التطبيق."
                 .into()
+        }
+        ("denied", Language::English) => {
+            "Windows does not let apps use the camera. Turn on camera access in Settings, Privacy and security, Camera, including for desktop apps.".into()
+        }
+        ("denied", Language::Arabic) => {
+            "لا يسمح ويندوز للتطبيقات باستخدام الكاميرا. شغّل الوصول إلى الكاميرا من الإعدادات، الخصوصية والأمان، الكاميرا، بما في ذلك تطبيقات سطح المكتب."
+                .into()
+        }
+        ("busy", Language::English) => {
+            "Another app is using the camera. Close it and try again.".into()
+        }
+        ("busy", Language::Arabic) => {
+            "يستخدم تطبيق آخر الكاميرا. أغلقه ثم حاول مرة أخرى.".into()
         }
         ("none", Language::English) => "This device has no camera Hypercube can use.".into(),
         ("none", Language::Arabic) => {
@@ -282,7 +300,7 @@ fn camera_problem(code: &str, lang: Language) -> String {
 
 /// A folder for pictures the Scan screen makes (screenshots, pasted
 /// pictures, PDF pages).
-fn work_dir() -> Result<PathBuf, String> {
+pub(crate) fn work_dir() -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("Hypercube scan");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
@@ -321,7 +339,7 @@ fn add_pdf(ui: &AppWindow, pdf: PathBuf) {
 }
 
 /// Adds pictures that are already flat pages.
-fn add_kept(ui: &AppWindow, files: Vec<PathBuf>) {
+pub(crate) fn add_kept(ui: &AppWindow, files: Vec<PathBuf>) {
     let jobs: Vec<(usize, PathBuf, Settings)> = with(|s| {
         let range = s.session.add_flat(files);
         range
@@ -930,7 +948,7 @@ fn write_scan(
 }
 
 /// `path`, or `path (2)` and so on when it exists.
-fn unused(path: &Path) -> PathBuf {
+pub(crate) fn unused(path: &Path) -> PathBuf {
     if !path.exists() {
         return path.to_path_buf();
     }
@@ -961,6 +979,10 @@ pub(crate) fn wire(ui: &AppWindow) {
             "camera" => camera_open(&ui),
             "camera-close" => camera_close(&ui),
             "shoot" => camera_shoot(&ui),
+            #[cfg(not(target_os = "android"))]
+            "scanner" => crate::scan_devices::scanner_open(&ui),
+            #[cfg(not(target_os = "android"))]
+            "scanner-go" => crate::scan_devices::scanner_go(&ui),
             "corners-all" => {
                 corners_moved(&ui);
                 with(|s| {
@@ -1185,9 +1207,14 @@ mod tests {
 
     #[test]
     fn camera_problems_read_plainly() {
-        assert!(camera_problem("denied", Language::English).contains("settings"));
+        assert!(
+            camera_problem("denied", Language::English)
+                .to_lowercase()
+                .contains("settings")
+        );
         assert!(camera_problem("none", Language::Arabic).contains("كاميرا"));
-        assert!(camera_problem("busy", Language::English).ends_with("busy"));
+        assert!(camera_problem("busy", Language::English).contains("Another app"));
+        assert!(camera_problem("lens cap", Language::English).ends_with("lens cap"));
     }
 
     #[test]
