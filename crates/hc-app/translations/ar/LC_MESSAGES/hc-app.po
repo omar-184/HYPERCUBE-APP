@@ -572,3 +572,6 @@ msgstr "طباعة"
 
 msgid "All pages"
 msgstr "كل الصفحات"
+
+msgid "Excel (.xlsx), a sheet per page"
+msgstr "Excel ‏(.xlsx)، ورقة لكل صفحة"

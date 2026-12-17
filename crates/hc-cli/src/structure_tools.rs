@@ -25,8 +25,9 @@ Structure and extraction tools (nothing overwrites IN):
   hc pdf compress IN OUT [--level lossless|balanced|strong]   (default balanced)
   hc pdf repair IN OUT                Re-read a damaged file, write a clean copy
   hc pdf images IN OUTDIR [--pages PAGES]   Save the pictures in the file
-  hc pdf text IN OUT [--pages PAGES] [--markdown]   OUT.md gives Markdown
-  hc convert IN.pdf OUT.txt|OUT.md    The same as `hc pdf text`
+  hc pdf text IN OUT [--pages PAGES] [--markdown]   OUT.md gives Markdown,
+                                    OUT.docx a Word file, OUT.xlsx a workbook
+  hc convert IN.pdf OUT.txt|OUT.md|OUT.docx|OUT.xlsx   The same as `hc pdf text`
 ";
 
 fn size(bytes: usize) -> String {
@@ -67,6 +68,20 @@ fn text_out(input: &str, out: &str, f: &Flags) -> Result<String, String> {
     guard(out, &[input])?;
     let doc = open(input)?;
     let list = pages(&doc, f)?;
+    let ext = Path::new(out)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ext == "docx" || ext == "xlsx" {
+        let bytes = if ext == "docx" {
+            hc_office::convert::pdf_to_docx(&doc, &list)
+        } else {
+            hc_office::convert::pdf_to_xlsx(&doc, &list, &|n| format!("Page {n}"))
+        }
+        .map_err(|e| format!("{input}: {e}\n"))?;
+        std::fs::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
+        return Ok(format!("wrote {out} ({} pages)\n", list.len()));
+    }
     let markdown = f.has("--markdown")
         || Path::new(out)
             .extension()
@@ -94,7 +109,10 @@ pub fn convert(args: &[String]) -> Option<Result<String, String>> {
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default()
     };
-    if ext(input) != "pdf" || !matches!(ext(out).as_str(), "txt" | "md" | "markdown") {
+    if ext(input) != "pdf" || !matches!(
+            ext(out).as_str(),
+            "txt" | "md" | "markdown" | "docx" | "xlsx"
+        ) {
         return None;
     }
     let none: [&str; 0] = [];
@@ -262,6 +280,13 @@ mod tests {
         let args = vec![p("in.pdf"), p("t.md")];
         convert(&args).unwrap().unwrap();
         assert!(std::fs::read_to_string(p("t.md")).unwrap().contains('2'));
+        for out in ["t.docx", "t.xlsx"] {
+            let args = vec![p("in.pdf"), p(out)];
+            assert!(convert(&args).unwrap().unwrap().contains("3 pages"));
+        }
+        let wb = std::fs::read(p("t.xlsx")).unwrap();
+        let wb = hc_office::sheet::Workbook::open(&wb, "t.xlsx").unwrap();
+        assert!(wb.sheet_index("Page 3").is_some());
 
         // Never overwrite the input.
         let args: Vec<String> = ["repair", &p("in.pdf"), &p("in.pdf")]

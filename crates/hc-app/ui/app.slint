@@ -824,7 +824,7 @@ component ToolForm inherits Rectangle {
             }
             if root.show-text-format: FieldLabel { text: @tr("Convert to"); }
             if root.show-text-format: ComboBox {
-                model: [@tr("Plain text (.txt)"), @tr("Markdown (.md), headings guessed")];
+                model: [@tr("Plain text (.txt)"), @tr("Markdown (.md), headings guessed"), @tr("Word (.docx)"), @tr("Excel (.xlsx), a sheet per page")];
                 current-index <=> root.text-format;
             }
             if root.show-degrees: FieldLabel { text: @tr("Turn"); }
