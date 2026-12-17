@@ -23,6 +23,8 @@ pub struct ScanSession {
     current: usize,
     /// Crop mode: the whole photo with its corners is shown.
     pub cropping: bool,
+    /// Erase mode: boxes dragged on the page become paper.
+    pub erasing: bool,
 }
 
 impl ScanSession {
@@ -72,6 +74,29 @@ impl ScanSession {
         start..self.pages.len()
     }
 
+    /// Adds a screenshot after the last page and shows it: kept as it is
+    /// (whole, not flattened or levelled, original look). Crop picks an
+    /// area of it.
+    pub fn add_screenshot(&mut self, path: PathBuf) -> usize {
+        self.pages.push(ScanPage {
+            path,
+            settings: Settings {
+                flatten: false,
+                straighten: false,
+                filter: Filter::Original,
+                ..Settings::default()
+            },
+        });
+        self.current = self.pages.len() - 1;
+        self.current
+    }
+
+    /// True when the page was added as a screenshot (kept whole, not
+    /// flattened).
+    pub fn is_screenshot(s: &Settings) -> bool {
+        !s.flatten
+    }
+
     /// Shows page `i`.
     pub fn select(&mut self, i: usize) {
         if i < self.pages.len() {
@@ -102,18 +127,40 @@ impl ScanSession {
         true
     }
 
-    /// Sets the corners of the page shown, found or dragged.
+    /// Sets the corners of the page shown, found or dragged. Erased boxes
+    /// are dropped when the corners really change, as they no longer sit
+    /// on the same marks.
     pub fn set_corners(&mut self, q: Quad) {
         if let Some(s) = self.settings_mut() {
-            s.corners = Some(q);
+            if s.corners != Some(q) {
+                s.corners = Some(q);
+                s.erase.clear();
+            }
+            // A screenshot cropped to an area is cut out like a page.
+            s.flatten = true;
         }
     }
 
     /// Turns the page shown a quarter turn: clockwise when `right`.
+    /// Erased boxes are dropped (they were placed on the page as it lay).
     pub fn turn(&mut self, right: bool) {
         if let Some(s) = self.settings_mut() {
             s.quarter_turns = (s.quarter_turns + if right { 1 } else { 3 }) % 4;
+            s.erase.clear();
         }
+    }
+
+    /// Paints a box of the page shown (`[x, y, w, h]`, pixels of the
+    /// finished page) with the paper around it.
+    pub fn add_erase(&mut self, area: [u32; 4]) {
+        if let Some(s) = self.settings_mut() {
+            s.erase.push(area);
+        }
+    }
+
+    /// Takes back the last erased box; false when there was none.
+    pub fn undo_erase(&mut self) -> bool {
+        self.settings_mut().and_then(|s| s.erase.pop()).is_some()
     }
 
     /// Gives the page shown a look; with `all`, every page.
@@ -184,6 +231,41 @@ pub fn filter_label(f: Filter, lang: Language) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn screenshots_stay_as_they_are_until_cropped() {
+        let mut s = ScanSession::new();
+        s.add([PathBuf::from("a.jpg")]);
+        assert_eq!(s.add_screenshot(PathBuf::from("shot.png")), 1);
+        let shot = s.settings().unwrap().clone();
+        assert!(ScanSession::is_screenshot(&shot));
+        assert_eq!(shot.filter, Filter::Original);
+        assert!(!shot.straighten);
+        s.set_corners(Quad([
+            [10.0, 10.0],
+            [90.0, 10.0],
+            [90.0, 50.0],
+            [10.0, 50.0],
+        ]));
+        assert!(s.settings().unwrap().flatten);
+    }
+
+    #[test]
+    fn erased_boxes_go_with_the_page_as_it_lies() {
+        let mut s = ScanSession::new();
+        s.add([PathBuf::from("a.jpg")]);
+        let q = Quad([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+        s.set_corners(q);
+        s.add_erase([1, 2, 3, 4]);
+        s.add_erase([5, 5, 2, 2]);
+        assert!(s.undo_erase());
+        // The same corners again keep the box.
+        s.set_corners(q);
+        assert_eq!(s.settings().unwrap().erase, vec![[1, 2, 3, 4]]);
+        s.turn(true);
+        assert!(s.settings().unwrap().erase.is_empty());
+        assert!(!s.undo_erase());
+    }
+
     use super::*;
 
     fn three() -> ScanSession {

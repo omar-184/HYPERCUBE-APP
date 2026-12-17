@@ -557,3 +557,12 @@ msgstr "تطبيق على كل الصفحات"
 
 msgid "Whole photo"
 msgstr "الصورة كاملة"
+
+msgid "Erase marks"
+msgstr "محو العلامات"
+
+msgid "ID card: front and back on one A4 page, real size"
+msgstr "بطاقة هوية: الوجهان على صفحة A4 واحدة بالحجم الحقيقي"
+
+msgid "Screenshot"
+msgstr "لقطة شاشة"

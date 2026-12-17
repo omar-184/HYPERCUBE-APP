@@ -9,6 +9,12 @@ repository.workspace = true
 
 [dependencies]
 hc-core.workspace = true
+image = { version = "0.25", default-features = false }
+
+# Screenshots on Windows (Apache-2.0). Linux would pull in PipeWire and
+# D-Bus, so other systems say screenshots are not there yet.
+[target.'cfg(windows)'.dependencies]
+xcap = "0.10"
 
 [lints]
 workspace = true

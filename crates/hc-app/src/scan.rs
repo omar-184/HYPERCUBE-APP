@@ -47,6 +47,8 @@ struct Scan {
     thumbs: Rc<VecModel<ScanThumb>>,
     /// Bumped on every change to the page shown; late results are dropped.
     generation: u64,
+    /// Size of the result shown, in working-copy pixels.
+    shown: (u32, u32),
 }
 
 thread_local! {
@@ -61,6 +63,7 @@ fn with<R>(f: impl FnOnce(&mut Scan) -> R) -> R {
             previews: HashMap::new(),
             thumbs: Rc::new(VecModel::default()),
             generation: 0,
+            shown: (0, 0),
         });
         f(scan)
     })
@@ -121,6 +124,7 @@ fn start(ui: &AppWindow) {
     let b = ui.global::<ScanBridge>();
     b.set_open(true);
     b.set_thumbs(ModelRc::from(with(|s| s.thumbs.clone())));
+    b.set_can_screenshot(hc_platform::screenshot::available());
     b.set_status("".into());
     let empty = with(|s| s.session.pages().is_empty());
     let looks: Vec<ScanLook> = Vec::new();
@@ -136,6 +140,7 @@ fn start(ui: &AppWindow) {
 pub(crate) fn open_with(ui: &AppWindow, photos: Vec<PathBuf>) {
     let b = ui.global::<ScanBridge>();
     b.set_open(true);
+    b.set_can_screenshot(hc_platform::screenshot::available());
     b.set_thumbs(ModelRc::from(with(|s| s.thumbs.clone())));
     add_paths(ui, photos);
 }
@@ -158,6 +163,46 @@ fn add(ui: &AppWindow) {
     add_paths(ui, paths);
 }
 
+/// Hides the window, takes a screenshot of the screen, brings the window
+/// back and adds the screenshot as a page (Crop picks an area of it).
+fn screenshot(ui: &AppWindow) {
+    ui.window().set_minimized(true);
+    let weak = ui.as_weak();
+    // Give the window time to get out of the way.
+    slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let taken = hc_platform::screenshot::screen()
+                .map_err(|e| e.to_string())
+                .and_then(|img| {
+                    let dir = std::env::temp_dir().join("Hypercube screenshots");
+                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                    let file = unused(&dir.join("Screenshot.png"));
+                    img.save(&file).map_err(|e| e.to_string())?;
+                    Ok(file)
+                });
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                ui.window().set_minimized(false);
+                match taken {
+                    Ok(file) => {
+                        let job = with(|s| {
+                            let i = s.session.add_screenshot(file.clone());
+                            s.thumbs.push(ScanThumb {
+                                picture: Image::default(),
+                                ready: false,
+                            });
+                            (i, file, s.session.pages()[i].settings.clone())
+                        });
+                        show(&ui);
+                        load_in_background(&ui, vec![job]);
+                    }
+                    Err(e) => ui.global::<ScanBridge>().set_status(e.into()),
+                }
+            });
+        });
+    });
+}
+
 /// Adds photos and finds their pages in the background.
 pub(crate) fn add_paths(ui: &AppWindow, paths: Vec<PathBuf>) {
     if paths.is_empty() {
@@ -174,7 +219,6 @@ pub(crate) fn add_paths(ui: &AppWindow, paths: Vec<PathBuf>) {
         range
     });
     show(ui);
-    let weak = ui.as_weak();
     let todo: Vec<(usize, PathBuf, Settings)> = with(|s| {
         added
             .map(|i| {
@@ -186,10 +230,22 @@ pub(crate) fn add_paths(ui: &AppWindow, paths: Vec<PathBuf>) {
             })
             .collect()
     });
+    load_in_background(ui, todo);
+}
+
+/// Opens photos, finds their pages and draws their strip pictures, off
+/// the window's thread.
+fn load_in_background(ui: &AppWindow, todo: Vec<(usize, PathBuf, Settings)>) {
+    let weak = ui.as_weak();
     std::thread::spawn(move || {
         for (i, path, settings) in todo {
             let done = load(&path).map(|p| {
-                let found = hc_imaging::find_page(&p.picture);
+                // Screenshots are kept whole; photos have their page found.
+                let found = if ScanSession::is_screenshot(&settings) {
+                    None
+                } else {
+                    hc_imaging::find_page(&p.picture)
+                };
                 let k = p.scale();
                 let corners = found.map(|q| Quad(q.0.map(|c| [c[0] * k, c[1] * k])));
                 let mut s = settings.clone();
@@ -278,6 +334,7 @@ fn show(ui: &AppWindow) {
             s.session.cropping,
         ))
     });
+    b.set_erasing(with(|s| s.session.erasing));
     let Some((generation, current, page, preview, place, cropping)) = info else {
         b.set_place("".into());
         b.set_cropping(false);
@@ -296,6 +353,7 @@ fn show(ui: &AppWindow) {
     );
     b.set_ink(page.settings.remove_ink.is_some());
     b.set_faint(page.settings.remove_faint);
+    b.set_erased(page.settings.erase.len() as i32);
     let Some(preview) = preview else {
         b.set_working(true);
         return;
@@ -323,6 +381,7 @@ fn show(ui: &AppWindow) {
     let settings = for_preview(&page.settings, &preview);
     std::thread::spawn(move || {
         let done = hc_imaging::scan(&preview.picture, &settings);
+        let size = done.page.size();
         let result = buffer(&page_rgb(&done.page));
         let thumb = buffer(&shrink(&page_rgb(&done.page), THUMB));
         // The looks: the flat page in each, small.
@@ -349,6 +408,7 @@ fn show(ui: &AppWindow) {
             }
             let lang = language();
             let b = ui.global::<ScanBridge>();
+            with(|s| s.shown = size);
             b.set_result(Image::from_rgb8(result));
             b.set_working(false);
             let rows: Vec<ScanLook> = looks
@@ -386,6 +446,32 @@ fn page_settings(s: &Settings, p: &Preview) -> Settings {
             .map(|r| r.map(|v| (v as f32 * k).round() as u32))
             .collect(),
         ..s.clone()
+    }
+}
+
+/// A box dragged on the page shown (shares of it) becomes paper.
+fn erase_box(ui: &AppWindow, area: [f32; 4]) {
+    let done = with(|s| {
+        let i = s.session.current()?;
+        let p = s.previews.get(&s.session.pages()[i].path)?;
+        let (w, h) = s.shown;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        // Working-copy pixels, then the full photo's.
+        let k = p.scale();
+        let px = |v: f32, side: u32| (v.clamp(0.0, 1.0) * side as f32 * k).round() as u32;
+        let r = [
+            px(area[0], w),
+            px(area[1], h),
+            px(area[2], w).max(1),
+            px(area[3], h).max(1),
+        ];
+        s.session.add_erase(r);
+        Some(())
+    });
+    if done.is_some() {
+        show(ui);
     }
 }
 
@@ -524,6 +610,7 @@ fn save(ui: &AppWindow, pictures: bool) {
     };
     let Some(target) = target else { return };
     let searchable = !pictures && ui.global::<ScanBridge>().get_searchable();
+    let id_card = pages.len() > 1 && ui.global::<ScanBridge>().get_id_card();
     let b = ui.global::<ScanBridge>();
     b.set_saving(true);
     b.set_status("".into());
@@ -533,7 +620,7 @@ fn save(ui: &AppWindow, pictures: bool) {
             let _ = weak
                 .upgrade_in_event_loop(move |ui| ui.global::<ScanBridge>().set_status(text.into()));
         };
-        let result = write_scan(&pages, &target, pictures, searchable, lang, &say);
+        let result = write_scan(&pages, &target, pictures, searchable, id_card, lang, &say);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let b = ui.global::<ScanBridge>();
             b.set_saving(false);
@@ -562,18 +649,29 @@ fn write_scan(
     target: &Path,
     pictures: bool,
     searchable: bool,
+    id_card: bool,
     lang: Language,
     say: &dyn Fn(String),
 ) -> Result<Option<PathBuf>, String> {
     let total = pages.len();
-    let mut out = Vec::new();
+    let mut done_pages = Vec::new();
     for (i, (path, settings)) in pages.iter().enumerate() {
         say(match lang {
             Language::English => format!("Page {} of {total}…", i + 1),
             Language::Arabic => format!("صفحة {} من {total}…", i + 1),
         });
         let photo = hc_imaging::open(path).map_err(|e| e.to_string())?;
-        let done = hc_imaging::scan(&photo, settings);
+        done_pages.push(hc_imaging::scan(&photo, settings));
+    }
+    // ID cards: each two pages (front, back) on one A4 page.
+    if id_card {
+        done_pages = done_pages
+            .chunks(2)
+            .map(|pair| hc_imaging::layout::id_card(&pair[0].page, pair.get(1).map(|b| &b.page)))
+            .collect();
+    }
+    let mut out = Vec::new();
+    for (i, done) in done_pages.into_iter().enumerate() {
         if pictures {
             let ext = if matches!(done.page, Page::Bits(_)) {
                 "png"
@@ -637,6 +735,7 @@ pub(crate) fn wire(ui: &AppWindow) {
         match what.as_str() {
             "start" => start(&ui),
             "add" => add(&ui),
+            "screenshot" => screenshot(&ui),
             "close" => ui.global::<ScanBridge>().set_open(false),
             "crop" => {
                 with(|s| s.session.cropping = true);
@@ -645,6 +744,14 @@ pub(crate) fn wire(ui: &AppWindow) {
             "crop-done" => {
                 corners_moved(&ui);
                 with(|s| s.session.cropping = false);
+                show(&ui);
+            }
+            "erase" | "erase-done" => {
+                with(|s| s.session.erasing = what == "erase");
+                show(&ui);
+            }
+            "erase-undo" => {
+                with(|s| s.session.undo_erase());
                 show(&ui);
             }
             "auto" => find_again(&ui, false),
@@ -700,6 +807,12 @@ pub(crate) fn wire(ui: &AppWindow) {
             "save-pdf" => save(&ui, false),
             "save-pictures" => save(&ui, true),
             _ => {}
+        }
+    });
+    let w = ui.as_weak();
+    b.on_erase_box(move |x, y, bw, bh| {
+        if let Some(ui) = w.upgrade() {
+            erase_box(&ui, [x, y, bw, bh]);
         }
     });
     let w = ui.as_weak();
@@ -773,6 +886,7 @@ mod tests {
             &dir.join("Scan"),
             false,
             searchable,
+            false,
             Language::English,
             &say,
         )
@@ -793,9 +907,15 @@ mod tests {
             assert!(doc.page_text(1).unwrap().contains("Hypercube test page"));
         }
         assert_eq!(said.borrow()[0], "Page 1 of 2…");
-        write_scan(&pages, &dir, true, false, Language::English, &say).unwrap();
+        write_scan(&pages, &dir, true, false, false, Language::English, &say).unwrap();
         assert!(dir.join("Scan 01.jpg").exists());
         assert!(dir.join("Scan 02.png").exists());
+        // As an ID card: both sides on one A4 page.
+        let card = dir.join("Card.pdf");
+        write_scan(&pages, &card, false, false, true, Language::English, &say).unwrap();
+        let doc = hc_pdf::Document::open(&card).unwrap();
+        assert_eq!(doc.page_count(), 1);
+        assert!((doc.page_size(1).unwrap().width - 595.3).abs() < 1.5);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

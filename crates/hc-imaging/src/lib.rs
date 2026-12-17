@@ -10,6 +10,7 @@ mod background;
 pub mod edges;
 pub mod export;
 pub mod filters;
+pub mod layout;
 pub mod marks;
 pub mod warp;
 

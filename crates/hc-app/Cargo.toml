@@ -17,6 +17,7 @@ hc-pdf.workspace = true
 hc-office.workspace = true
 hc-ui.workspace = true
 hc-imaging.workspace = true
+hc-platform.workspace = true
 image = { version = "0.25", default-features = false }
 hc-ocr.workspace = true
 arboard = { version = "3", default-features = false }

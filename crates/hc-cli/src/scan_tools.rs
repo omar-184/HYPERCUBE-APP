@@ -7,6 +7,8 @@ use std::path::Path;
 use hc_imaging::{Colours, Filter, Quad, Scanned, Settings, export, marks, warp};
 use hc_pdf::scan::{ScanPage, ScanPicture, scan_pdf};
 
+use hc_platform::screenshot;
+
 use crate::edit_tools::{guard, write_bytes};
 
 pub const HELP: &str = "\
@@ -23,6 +25,12 @@ Scanner (photos of pages; everything stays on this computer):
   hc scan erase IN OUT X,Y,W,H               Paint an area with the paper around it
   hc scan pdf OUT.pdf PIC... [--filter F] [--colors C] [--faint] [--whole] [--searchable]
                                              Photos to one PDF: found, flattened, cleaned
+  hc scan id-card OUT FRONT [BACK] [--filter F]
+                                             An ID card's sides on one A4 page at real size
+                                             (OUT .pdf, or a picture); F defaults to auto
+  hc scan screenshot OUT [--window NAME]     The main screen, or the first window whose title
+                                             or program contains NAME (Windows for now)
+  hc scan windows                            List the windows a screenshot can take
 ";
 
 struct Opts<'a> {
@@ -36,6 +44,7 @@ struct Opts<'a> {
     whole: bool,
     straighten: bool,
     searchable: bool,
+    window: Option<&'a str>,
 }
 
 fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
@@ -50,6 +59,7 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
         whole: false,
         straighten: true,
         searchable: false,
+        window: None,
     };
     let mut it = args.iter();
     while let Some(&a) = it.next() {
@@ -89,6 +99,7 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
             "--whole" => o.whole = true,
             "--no-straighten" => o.straighten = false,
             "--searchable" => o.searchable = true,
+            "--window" => o.window = Some(value()?),
             other if other.starts_with("--") => {
                 return Err(format!("unknown option `{other}`\n\n{HELP}"));
             }
@@ -207,6 +218,27 @@ pub fn run(args: &[String]) -> Result<String, String> {
             save(&hc_imaging::Page::Colour(img), out, input)
         }
         "pdf" => pdf(&o),
+        "id-card" => id_card(&o),
+        "screenshot" => {
+            let [out] = o.rest.as_slice() else {
+                return Err(format!(
+                    "usage: hc scan screenshot OUT [--window NAME]\n\n{HELP}"
+                ));
+            };
+            let img = match o.window {
+                Some(name) => screenshot::window(name),
+                None => screenshot::screen(),
+            }
+            .map_err(|e| format!("{e}\n"))?;
+            save(&hc_imaging::Page::Colour(img), out, "")
+        }
+        "windows" => {
+            let list = screenshot::windows().map_err(|e| format!("{e}\n"))?;
+            Ok(list
+                .iter()
+                .map(|w| format!("{}\t{}\n", w.app, w.title))
+                .collect())
+        }
         other => Err(format!("unknown scan command `{other}`\n\n{HELP}")),
     }
 }
@@ -253,6 +285,45 @@ pub(crate) fn pdf_page(done: &Scanned) -> ScanPage {
         picture,
         width: points.0,
         height: points.1,
+    }
+}
+
+fn id_card(o: &Opts) -> Result<String, String> {
+    let (out, front, back) = match o.rest.as_slice() {
+        [out, front] => (*out, *front, None),
+        [out, front, back] => (*out, *front, Some(*back)),
+        _ => return Err(format!("usage: hc scan id-card OUT FRONT [BACK]\n\n{HELP}")),
+    };
+    let inputs: Vec<&str> = std::iter::once(front).chain(back).collect();
+    guard(out, &inputs)?;
+    let settings = Settings {
+        straighten: o.straighten,
+        remove_ink: o.colours,
+        filter: o.filter.unwrap_or(Filter::AutoColour),
+        ..Settings::default()
+    };
+    let mut sides = Vec::new();
+    let mut notes = String::new();
+    for pic in &inputs {
+        let done = hc_imaging::scan(&open(pic)?, &settings);
+        if done.whole {
+            notes.push_str(&format!(
+                "{pic}: no card stood out; the whole picture was kept\n"
+            ));
+        }
+        sides.push(done.page);
+    }
+    let sheet = hc_imaging::layout::id_card(&sides[0], sides.get(1));
+    if out.to_ascii_lowercase().ends_with(".pdf") {
+        let bytes = scan_pdf(&[pdf_page(&sheet)]).map_err(|e| format!("{out}: {e}\n"))?;
+        write_bytes(&bytes, out, &inputs)?;
+        Ok(format!(
+            "wrote {out} (A4, {} sides at real size)\n{notes}",
+            inputs.len()
+        ))
+    } else {
+        let msg = save(&sheet.page, out, front)?;
+        Ok(format!("{msg}{notes}"))
     }
 }
 
@@ -387,6 +458,40 @@ mod tests {
             (size.height - 841.9).abs() < 1.0 && size.width < size.height,
             "{size:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn screenshots_say_where_they_work() {
+        let out = std::env::temp_dir()
+            .join(format!("hc-shot-{}.png", std::process::id()))
+            .display()
+            .to_string();
+        let r = hc(&["screenshot", out.as_str()]);
+        if screenshot::available() {
+            assert!(r.unwrap().contains("wrote"));
+            let _ = std::fs::remove_file(&out);
+        } else {
+            assert_eq!(r.unwrap_err(), "screenshots work on Windows for now\n");
+            assert!(hc(&["windows"]).is_err());
+        }
+    }
+
+    #[test]
+    fn id_card_is_one_a4_page() {
+        let dir = std::env::temp_dir().join(format!("hc-scan-id-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pic = photo();
+        let out = dir.join("card.pdf").display().to_string();
+        let msg = hc(&["id-card", out.as_str(), pic.as_str(), pic.as_str()]).unwrap();
+        assert!(msg.contains("2 sides"), "{msg}");
+        let doc = hc_pdf::Document::open(Path::new(&out)).unwrap();
+        assert_eq!(doc.page_count(), 1);
+        let size = doc.page_size(1).unwrap();
+        assert!((size.width - 595.3).abs() < 1.0 && (size.height - 841.9).abs() < 1.0);
+        let png = dir.join("card.png").display().to_string();
+        hc(&["id-card", png.as_str(), pic.as_str()]).unwrap();
+        assert_eq!(image::image_dimensions(&png).unwrap(), (1654, 2339));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
