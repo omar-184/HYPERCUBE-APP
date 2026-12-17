@@ -37,3 +37,5 @@ strip = true
 opt-level = 3
 [profile.dev.package.image]
 opt-level = 3
+[profile.dev.package.hc-imaging]
+opt-level = 3

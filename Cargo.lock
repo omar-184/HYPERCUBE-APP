@@ -1876,6 +1876,7 @@ dependencies = [
  "hc-pdf",
  "hc-platform",
  "hc-ui",
+ "image",
 ]
 
 [[package]]
@@ -1887,6 +1888,7 @@ name = "hc-imaging"
 version = "0.0.3"
 dependencies = [
  "hc-core",
+ "image",
 ]
 
 [[package]]
@@ -1894,6 +1896,7 @@ name = "hc-ocr"
 version = "0.0.3"
 dependencies = [
  "hc-core",
+ "hc-imaging",
  "hc-office",
  "hc-pdf",
  "image",

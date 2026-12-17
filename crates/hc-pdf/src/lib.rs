@@ -21,6 +21,7 @@ pub mod hidden;
 pub mod markup;
 pub mod pages;
 pub mod ranges;
+pub mod scan;
 pub mod secure;
 pub mod structure;
 pub mod textedit;
