@@ -68,7 +68,9 @@ open the pull request's **Checks**, then the CI run, and download
 `Hypercube-<version>-windows-x64-installer` under Artifacts.
 
 To publish a release, update `version` in `Cargo.toml`, write `docs/releases/vX.Y.Z.md`, and push
-the tag `vX.Y.Z`: CI builds the installer and creates the GitHub release with it.
+the tag `vX.Y.Z`: CI builds the installer and the Android app and creates the GitHub release with
+them. Making the release on GitHub's Releases page instead (new tag `vX.Y.Z` on `main`) works
+too: CI then adds the files and notes to it.
 
 The Android app needs the Android SDK with its NDK (`ANDROID_HOME`), JDK 17, Gradle 8.9 or
 newer and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
