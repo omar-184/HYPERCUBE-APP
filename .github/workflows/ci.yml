@@ -164,7 +164,14 @@ jobs:
           notes="docs/releases/$tag.md"
           [ -f "$notes" ] || { echo "missing $notes"; exit 1; }
           7z a -tzip "$HC_OUT.zip" "$HC_OUT" > /dev/null
-          gh release create "$tag" "$HC_OUT.msi" "$HC_OUT.zip" --title "Hypercube $HC_VERSION" --notes-file "$notes"
+          # The release may already exist when it was made on GitHub's
+          # Releases page (which also makes the tag): then add the files.
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release edit "$tag" --title "Hypercube $HC_VERSION" --notes-file "$notes"
+            gh release upload "$tag" "$HC_OUT.msi" "$HC_OUT.zip" --clobber
+          else
+            gh release create "$tag" "$HC_OUT.msi" "$HC_OUT.zip" --title "Hypercube $HC_VERSION" --notes-file "$notes"
+          fi
 
   android:
     name: Android app (arm64 APK)
@@ -225,4 +232,4 @@ jobs:
       - name: Upload to the release the Windows job made
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${GITHUB_REF#refs/tags/}" out/*.apk --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "${GITHUB_REF#refs/tags/}" out/*.apk --clobber --repo "$GITHUB_REPOSITORY"
