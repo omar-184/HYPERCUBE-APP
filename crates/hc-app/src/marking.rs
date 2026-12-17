@@ -296,15 +296,15 @@ pub fn wire(ui: &AppWindow) {
             _ => None,
         });
         if let Some(Signature::Typed(name)) = &signature
-            && !hc_pdf::edit::standard_font_can_write(name)
+            && !hc_pdf::can_write(name)
         {
             ui.set_sign_status(
                 match lang {
                     Language::English => {
-                        "Typed signatures take Latin letters in this beta. Draw it instead."
+                        "Typed signatures take Arabic and Latin letters in this beta. Draw it instead."
                     }
                     Language::Arabic => {
-                        "التوقيع المكتوب يقبل الحروف اللاتينية فقط في هذا الإصدار. ارسمه بدلًا من ذلك."
+                        "التوقيع المكتوب يقبل الحروف العربية واللاتينية فقط في هذا الإصدار. ارسمه بدلًا من ذلك."
                     }
                 }
                 .into(),

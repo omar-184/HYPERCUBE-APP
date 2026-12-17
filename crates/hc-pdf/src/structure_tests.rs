@@ -202,10 +202,14 @@ fn signatures_land_in_their_area() {
     d.place_image(&pic, box1).unwrap();
     d.place_typed_signature("Omar F.", Area::parse("2:0.1,0.1,0.4,0.1").unwrap())
         .unwrap();
-    assert!(d.place_typed_signature("عمر", box1).is_err());
+    d.place_typed_signature("عمر فرغل", Area::parse("1:0.1,0.4,0.4,0.1").unwrap())
+        .unwrap();
     let d = reopen(&d);
+    assert!(ink(&d, 1, 0.1, 0.4, 0.5, 0.5) > 0, "Arabic typed signature");
+    assert!(crate::letters(&d.page_text(1).unwrap()).contains("عمرفرغل"));
     assert!(ink(&d, 1, 0.6, 0.8, 0.9, 0.9) > 0);
-    assert_eq!(ink(&d, 1, 0.0, 0.0, 1.0, 0.75), 0);
+    assert_eq!(ink(&d, 1, 0.0, 0.0, 1.0, 0.35), 0);
+    assert_eq!(ink(&d, 1, 0.0, 0.55, 1.0, 0.75), 0);
     assert!(
         ink(&d, 2, 0.1, 0.1, 0.5, 0.2) > 0,
         "typed, on a turned page"
@@ -393,10 +397,8 @@ fn text_is_replaced_retyped_and_added() {
         .unwrap();
     d.add_text(at(2, 0.1, 0.1, 0.4), "Page two", [0, 0, 0])
         .unwrap();
-    assert!(
-        d.add_text(at(1, 0.1, 0.5, 0.3), "مرحبا", [0, 0, 0])
-            .is_err()
-    );
+    d.add_text(at(1, 0.1, 0.5, 0.3), "النتيجة 11.5 g/dL", [0, 0, 0])
+        .unwrap();
     let mut d = reopen(&d);
 
     assert_eq!(d.replace_text(&[1, 2], "12.0", "11.5").unwrap(), 1);
@@ -429,5 +431,6 @@ fn text_is_replaced_retyped_and_added() {
     );
     assert!(!one.contains("13.0"), "{one}");
     assert!(d.page_text(2).unwrap().contains("Second page"));
+    assert!(crate::letters(&one).contains("النتيجة"), "{one}");
     assert_eq!(d.replace_text(&[1], "nothing like this", "x").unwrap(), 0);
 }

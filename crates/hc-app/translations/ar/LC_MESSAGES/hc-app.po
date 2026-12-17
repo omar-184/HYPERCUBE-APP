@@ -212,8 +212,8 @@ msgstr "أعلى، الوسط"
 msgid "Top, right"
 msgstr "أعلى، يمين"
 
-msgid "Watermark text (Latin letters in this beta)"
-msgstr "نص العلامة المائية (بحروف لاتينية في هذا الإصدار التجريبي)"
+msgid "Watermark text"
+msgstr "نص العلامة المائية"
 
 msgid "One bookmark per line: page number, then title. Indent two spaces to put it under the one above."
 msgstr "إشارة واحدة في كل سطر: رقم الصفحة ثم العنوان. أضف مسافتين في أول السطر لتجعلها تحت الإشارة التي فوقها."
@@ -353,8 +353,8 @@ msgstr "كتابة"
 msgid "Undo"
 msgstr "تراجع"
 
-msgid "Your name (Latin letters in this beta)"
-msgstr "اسمك (بحروف لاتينية في هذا الإصدار التجريبي)"
+msgid "Your name"
+msgstr "اسمك"
 
 msgid "This file has no form fields. Use Create Fillable Form to add some."
 msgstr "لا يحتوي هذا الملف على حقول نموذج. استخدم أداة إنشاء نموذج قابل للتعبئة لإضافتها."

@@ -81,7 +81,7 @@ pub struct Margins {
 impl Document {
     fn empty() -> Result<Self> {
         let doc = pdfium()?.create_new_pdf().map_err(engine)?;
-        Ok(Self { doc })
+        Ok(Self::from(doc))
     }
 
     fn check(&self, pages: &[usize]) -> Result<()> {

@@ -647,7 +647,7 @@ component ToolForm inherits Rectangle {
                 model: [@tr("Same as each picture"), "A4", "Letter"];
                 current-index <=> root.picture-paper;
             }
-            if root.show-text: FieldLabel { text: @tr("Watermark text (Latin letters in this beta)"); }
+            if root.show-text: FieldLabel { text: @tr("Watermark text"); }
             if root.show-text: LineEdit {
                 text <=> root.text;
                 placeholder-text: "CONFIDENTIAL";
@@ -1040,7 +1040,7 @@ component SignSheet inherits Rectangle {
                 alignment: Theme.rtl ? end : start;
                 TextButton { text: @tr("Clear"); clicked => { root.pad-clear(); } }
             }
-            if root.tab == 1: FieldLabel { text: @tr("Your name (Latin letters in this beta)"); }
+            if root.tab == 1: FieldLabel { text: @tr("Your name"); }
             if root.tab == 1: LineEdit {
                 text <=> root.typed;
                 horizontal-alignment: left;

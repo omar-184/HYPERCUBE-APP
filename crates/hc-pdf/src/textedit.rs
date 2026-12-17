@@ -7,7 +7,7 @@
 //! keeps its place, size, direction and colour. It keeps its font when the
 //! new text only uses letters the old run already had; otherwise it is
 //! written with the closest built-in font (sans, serif or fixed width,
-//! bold or not). Built-in fonts write Latin letters only in this beta.
+//! bold or not); Arabic is written with the bundled Arabic font, joined.
 
 use pdfium_render::prelude::*;
 
@@ -154,6 +154,10 @@ fn pieces(page: &PdfPage) -> Result<Vec<Piece>> {
             }
         };
         let mut parts: Vec<Piece> = Vec::new();
+        // PDFium lists a line's letters right to left when the line
+        // holds Arabic, even letters of a Latin object; a Latin object's
+        // letters are put back in the order they are drawn.
+        let mut letters = Vec::new();
         if let Ok(chars) = text_page.chars_for_object(t) {
             for ch in chars.iter() {
                 if ch.is_generated().unwrap_or(false) {
@@ -182,9 +186,17 @@ fn pieces(page: &PdfPage) -> Result<Vec<Piece>> {
                 if c.is_whitespace() {
                     continue;
                 }
+                letters.push((c, (ox.value, oy.value), rect, start));
+            }
+        }
+        if !letters.iter().any(|l| crate::writing::is_rtl(l.0)) {
+            letters.sort_by(|a, b| a.3.total_cmp(&b.3));
+        }
+        {
+            for (c, (ox, oy), rect, start) in letters {
                 let glyph = Glyph {
                     c,
-                    origin: (ox.value, oy.value),
+                    origin: (ox, oy),
                     centre: ((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0),
                 };
                 match parts.last_mut() {
@@ -209,7 +221,7 @@ fn pieces(page: &PdfPage) -> Result<Vec<Piece>> {
                     }
                     _ => {
                         let n = parts.len();
-                        let mut first = piece(n, c.to_string(), (ox.value, oy.value), rect);
+                        let mut first = piece(n, c.to_string(), (ox, oy), rect);
                         first.glyphs.push(glyph);
                         parts.push(first);
                     }
@@ -336,11 +348,11 @@ impl Document {
         }
         if writes
             .iter()
-            .any(|(_, text)| !standard_font_can_write(text))
+            .any(|(_, text)| !crate::writing::can_write(text))
         {
             return Err(PdfError::Invalid(
-                "this text has letters the built-in fonts cannot write (Arabic and others); \
-                 editing them comes with Arabic text support in a later beta"
+                "this text has letters Hypercube cannot write yet; \
+                 it writes Latin and Arabic letters"
                     .into(),
             ));
         }
@@ -357,23 +369,9 @@ impl Document {
             // is the piece's first letter.
             let m = p.matrix;
             let scale = (m.a().powi(2) + m.b().powi(2)).sqrt().max(1e-3);
-            let mut obj = PdfPageObject::from(
-                PdfPageTextObject::new(&self.doc, &text, font, PdfPoints::new(p.size / scale))
-                    .map_err(engine)?,
-            );
-            if let Some(t) = obj.as_text_object_mut() {
-                t.set_fill_color(p.color).map_err(engine)?;
-            }
-            obj.apply_matrix(PdfMatrix::new(
-                m.a(),
-                m.b(),
-                m.c(),
-                m.d(),
-                p.origin.0,
-                p.origin.1,
-            ))
-            .map_err(engine)?;
-            pg.objects_mut().add_object(obj).map_err(engine)?;
+            let mut line = self.write_line(&mut pg, &text, p.size / scale, font, p.color)?;
+            let place = PdfMatrix::new(m.a(), m.b(), m.c(), m.d(), p.origin.0, p.origin.1);
+            line.each(|o| o.apply_matrix(place))?;
         }
         Ok(())
     }
@@ -470,53 +468,32 @@ impl Document {
         self.rewrite(area.page, &all, vec![edit])
     }
 
-    /// Writes new text inside `area`, as large as fits (one line).
+    /// Writes new text inside `area`, as large as fits (one line), from
+    /// the start edge the text's direction gives.
     pub fn add_text(&mut self, area: Area, text: &str, color: [u8; 3]) -> Result<()> {
         let text = text.trim();
         if text.is_empty() {
             return Err(PdfError::Invalid("type the text to add".into()));
         }
-        if !standard_font_can_write(text) {
-            return Err(PdfError::Invalid(
-                "added text takes Latin letters in this beta; Arabic comes with Arabic text support"
-                    .into(),
-            ));
-        }
         let area = area
             .clipped()
             .ok_or_else(|| PdfError::Invalid("the area is off the page".into()))?;
         let font = self.doc.fonts_mut().helvetica();
+        let color = PdfColor::new(color[0], color[1], color[2], 255);
         let mut page = self.page(area.page)?;
         let frame = Frame::of(&page)?;
         let (vw, vh) = frame.visible();
-        let probe = page
-            .objects_mut()
-            .create_text_object(
-                PdfPoints::ZERO,
-                PdfPoints::ZERO,
-                text,
-                font,
-                PdfPoints::new(100.0),
-            )
-            .map_err(engine)?;
-        let pw = probe.width().map_err(engine)?.value.max(1.0);
-        page.objects_mut().remove_object(probe).map_err(engine)?;
-        // Font size from the box height (cap height about 0.7 of size),
-        // shrunk if the line would be wider than the box.
+        let probe = self.write_line(&mut page, text, 100.0, font, color)?;
+        let pw = probe.width.max(1.0);
+        for o in probe.objects {
+            page.objects_mut().remove_object(o).map_err(engine)?;
+        }
+        // Font size from the box height, shrunk if the line is too wide.
         let size = (area.h * vh / 1.2)
             .min(100.0 * area.w * vw / pw)
             .clamp(4.0, 400.0);
-        let mut obj = PdfPageObject::from(
-            PdfPageTextObject::new(&self.doc, text, font, PdfPoints::new(size)).map_err(engine)?,
-        );
-        if let Some(t) = obj.as_text_object_mut() {
-            t.set_fill_color(PdfColor::new(color[0], color[1], color[2], 255))
-                .map_err(engine)?;
-        }
-        let (w, h) = (pw * size / 100.0, size * 0.7);
-        frame.place_left(&mut obj, w, h, &area)?;
-        page.objects_mut().add_object(obj).map_err(engine)?;
-        Ok(())
+        let mut line = self.write_line(&mut page, text, size, font, color)?;
+        frame.place_line(&mut line, size * 0.7, &area, false)
     }
 }
 

@@ -23,6 +23,8 @@ pub mod ranges;
 pub mod secure;
 pub mod structure;
 pub mod textedit;
+mod writing;
+pub use writing::can_write;
 
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {
@@ -69,6 +71,13 @@ impl std::fmt::Display for PdfError {
 }
 
 impl std::error::Error for PdfError {}
+
+/// The letters of a text without spaces, to compare text read back from
+/// a page (PDFium may add or drop spaces between Arabic words).
+#[cfg(test)]
+pub(crate) fn letters(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
 
 /// Result type of this crate.
 pub type Result<T> = std::result::Result<T, PdfError>;
@@ -142,6 +151,17 @@ pub struct Bitmap {
 /// Page tools live in [`pages`]; page lists such as "1-3, 5" in [`ranges`].
 pub struct Document {
     doc: PdfDocument<'static>,
+    /// The Arabic font, once something Arabic has been written.
+    arabic: std::cell::Cell<Option<PdfFontToken>>,
+}
+
+impl From<PdfDocument<'static>> for Document {
+    fn from(doc: PdfDocument<'static>) -> Self {
+        Document {
+            doc,
+            arabic: std::cell::Cell::new(None),
+        }
+    }
 }
 
 impl Document {
@@ -150,7 +170,7 @@ impl Document {
         let doc = pdfium()?
             .load_pdf_from_file(path, None)
             .map_err(|e| PdfError::Open(e.to_string()))?;
-        Ok(Self { doc })
+        Ok(Self::from(doc))
     }
 
     /// Opens a password-protected PDF file.
@@ -158,7 +178,7 @@ impl Document {
         let doc = pdfium()?
             .load_pdf_from_file(path, Some(password))
             .map_err(|e| PdfError::Open(e.to_string()))?;
-        Ok(Self { doc })
+        Ok(Self::from(doc))
     }
 
     /// Opens a password-protected PDF held in memory.
@@ -166,7 +186,7 @@ impl Document {
         let doc = pdfium()?
             .load_pdf_from_byte_vec(bytes, Some(password))
             .map_err(|e| PdfError::Open(e.to_string()))?;
-        Ok(Self { doc })
+        Ok(Self::from(doc))
     }
 
     /// Opens a PDF held in memory.
@@ -174,7 +194,7 @@ impl Document {
         let doc = pdfium()?
             .load_pdf_from_byte_vec(bytes, None)
             .map_err(|e| PdfError::Open(e.to_string()))?;
-        Ok(Self { doc })
+        Ok(Self::from(doc))
     }
 
     /// Makes a new document of blank pages of the given sizes (used by tests
@@ -191,7 +211,7 @@ impl Document {
                 ))
                 .map_err(|e| PdfError::Render(e.to_string()))?;
         }
-        Ok(Self { doc })
+        Ok(Self::from(doc))
     }
 
     /// Number of pages.

@@ -157,21 +157,27 @@ impl Frame {
         PdfRect::new_from_values(b, l, t, r)
     }
 
-    /// Like [`Frame::place`], but the object starts at the area's left
-    /// edge instead of its middle (text written left to right).
-    pub(crate) fn place_left(
+    /// Places a written line inside `area`, upright for the reader: from
+    /// the area's start edge (the right edge for right-to-left lines), or
+    /// centred. `h` is the line's height above its baseline.
+    pub(crate) fn place_line(
         &self,
-        obj: &mut PdfPageObject,
-        w: f32,
+        line: &mut crate::writing::Line,
         h: f32,
         a: &Area,
+        centred: bool,
     ) -> Result<()> {
-        let (vw, _) = self.visible();
-        let shifted = Area {
-            x: a.x + (w / vw - a.w) / 2.0,
-            ..*a
+        let (vw, vh) = self.visible();
+        let w = line.width;
+        let u = if centred {
+            (a.x + a.w / 2.0) * vw
+        } else if line.rtl {
+            (a.x + a.w) * vw - w / 2.0
+        } else {
+            a.x * vw + w / 2.0
         };
-        self.place(obj, w, h, &shifted)
+        let (x, y) = self.to_page(u, vh - (a.y + a.h / 2.0) * vh);
+        line.centre_at(h, self.turn as f32, x, y)
     }
 
     /// Moves an object of size (w, h) drawn at the origin so that, as the
@@ -394,54 +400,32 @@ impl Document {
         self.place_image(&picture, area)
     }
 
-    /// Writes a typed signature in a handwriting-like italic inside `area`
-    /// (Latin letters in this beta).
+    /// Writes a typed signature inside `area`, as large as fits: Latin
+    /// letters in a handwriting-like italic, Arabic in the bundled font.
     pub fn place_typed_signature(&mut self, name: &str, area: Area) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
             return Err(PdfError::Invalid("type a name to sign with".into()));
         }
-        if !crate::edit::standard_font_can_write(name) {
-            return Err(PdfError::Invalid(
-                "typed signatures take Latin letters in this beta; draw or pick a picture instead"
-                    .into(),
-            ));
-        }
         let area = area
             .clipped()
             .ok_or_else(|| PdfError::Invalid("the area is off the page".into()))?;
         let font = self.doc.fonts_mut().times_italic();
+        let color = PdfColor::new(10, 20, 60, 255);
         let mut page = self.page(area.page)?;
         let frame = Frame::of(&page)?;
         let (vw, vh) = frame.visible();
         // Measure at 100 points, then size to fit the box.
-        let probe = page
-            .objects_mut()
-            .create_text_object(
-                PdfPoints::ZERO,
-                PdfPoints::ZERO,
-                name,
-                font,
-                PdfPoints::new(100.0),
-            )
-            .map_err(engine)?;
-        let (pw, ph) = (
-            probe.width().map_err(engine)?.value.max(1.0),
-            probe.height().map_err(engine)?.value.max(1.0),
-        );
-        page.objects_mut().remove_object(probe).map_err(engine)?;
-        let size = (100.0 * (area.w * vw / pw).min(area.h * vh / ph)).clamp(4.0, 400.0);
-        let mut obj = PdfPageObject::from(
-            PdfPageTextObject::new(&self.doc, name, font, PdfPoints::new(size)).map_err(engine)?,
-        );
-        let (w, h) = (pw * size / 100.0, ph * size / 100.0);
-        if let Some(t) = obj.as_text_object_mut() {
-            t.set_fill_color(PdfColor::new(10, 20, 60, 255))
-                .map_err(engine)?;
+        let probe = self.write_line(&mut page, name, 100.0, font, color)?;
+        let pw = probe.width.max(1.0);
+        for o in probe.objects {
+            page.objects_mut().remove_object(o).map_err(engine)?;
         }
-        frame.place(&mut obj, w, h, &area)?;
-        page.objects_mut().add_object(obj).map_err(engine)?;
-        Ok(())
+        let size = (100.0 * area.w * vw / pw)
+            .min(area.h * vh / 1.1)
+            .clamp(4.0, 400.0);
+        let mut line = self.write_line(&mut page, name, size, font, color)?;
+        frame.place_line(&mut line, size * 0.7, &area, true)
     }
 
     /// Blackens the areas so that nothing under them survives: each page
@@ -808,7 +792,7 @@ pub fn compare(a: &Document, b: &Document) -> Result<(Document, Comparison)> {
             )
             .map_err(engine)?;
     }
-    Ok((Document { doc: out }, result))
+    Ok((Document::from(out), result))
 }
 
 #[cfg(test)]

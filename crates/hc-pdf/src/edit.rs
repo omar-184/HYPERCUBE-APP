@@ -133,7 +133,7 @@ impl Default for Watermark {
 }
 
 /// Whether the built-in PDF fonts can write `text`. They cover Latin
-/// letters only; Arabic watermarks come with the font work in a later beta.
+/// letters only; [`crate::can_write`] also counts the bundled Arabic font.
 pub fn standard_font_can_write(text: &str) -> bool {
     text.chars()
         .all(|c| (' '..='~').contains(&c) || ('\u{a0}'..='\u{ff}').contains(&c))
@@ -317,10 +317,9 @@ impl Document {
         if mark.text.trim().is_empty() {
             return Err(PdfError::Render("the watermark text is empty".into()));
         }
-        if !standard_font_can_write(&mark.text) {
+        if !crate::writing::can_write(&mark.text) {
             return Err(PdfError::Invalid(
-                "text watermarks take Latin letters in this beta; Arabic text comes in a later beta"
-                    .into(),
+                "the watermark has letters that the fonts here cannot write".into(),
             ));
         }
         self.prepare_to_draw()?;
@@ -328,17 +327,18 @@ impl Document {
         let alpha = (mark.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
         let [r, g, b] = mark.color;
         for &page in pages {
-            let mut p = self.page_mut(page)?;
-            let (vw, vh) = Frame::of(&p)?.visible();
-            place_text(
+            let mut p = self.page(page)?;
+            let frame = Frame::of(&p)?;
+            let (vw, vh) = frame.visible();
+            let (x, y) = frame.to_page(vw / 2.0, vh / 2.0);
+            let mut line = self.write_line(
                 &mut p,
-                font,
-                &mark.text,
+                mark.text.trim(),
                 mark.size,
+                font,
                 PdfColor::new(r, g, b, alpha),
-                move |_, _| (vw / 2.0, vh / 2.0),
-                mark.angle,
             )?;
+            line.centre_at(mark.size * 0.7, mark.angle + frame.turn as f32, x, y)?;
         }
         Ok(())
     }
@@ -415,7 +415,7 @@ impl Document {
                 )
                 .map_err(engine)?;
         }
-        Ok(Document { doc })
+        Ok(Document::from(doc))
     }
 
     /// Draws a page at `dpi` dots per inch and saves it as PNG, or as JPEG
@@ -485,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn watermark_draws_in_the_middle_and_refuses_arabic() {
+    fn watermark_draws_in_the_middle_in_any_language() {
         let mut d = a4(1);
         let mark = Watermark {
             text: "COPY".into(),
@@ -495,10 +495,20 @@ mod tests {
         assert!(ink(&d, 1, 0.3, 0.3, 0.7, 0.7) > 0);
         assert_eq!(ink(&d, 1, 0.0, 0.0, 1.0, 0.15), 0);
         let arabic = Watermark {
-            text: "سري".into(),
+            text: "سري للغاية".into(),
             ..Watermark::default()
         };
-        assert!(d.watermark(&[1], &arabic).is_err());
+        let mut d = a4(1);
+        d.watermark(&[1], &arabic).unwrap();
+        let mut d = Document::from_bytes(d.to_bytes().unwrap()).unwrap();
+        assert!(ink(&d, 1, 0.3, 0.3, 0.7, 0.7) > 0);
+        let got = crate::letters(&d.page_text(1).unwrap());
+        assert!(got.contains("سريللغاية"), "{got:?}");
+        let chinese = Watermark {
+            text: "你好".into(),
+            ..Watermark::default()
+        };
+        assert!(d.watermark(&[1], &chinese).is_err());
     }
 
     #[test]

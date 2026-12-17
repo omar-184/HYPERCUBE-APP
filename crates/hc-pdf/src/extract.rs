@@ -101,7 +101,12 @@ impl Document {
     pub fn page_text(&self, page: usize) -> Result<String> {
         let p = self.page(page)?;
         let text = p.text().map_err(engine)?.all();
-        Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+        // Zero-width spaces stand for marks drawn apart from their letter
+        // (see `writing`); they are not text.
+        Ok(text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\u{200B}', ""))
     }
 
     /// The text of the given pages, pages separated by a form feed.
