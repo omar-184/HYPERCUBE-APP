@@ -115,6 +115,7 @@ struct State {
     sheet: Option<sheet::SheetState>,
     /// The open presentation, if any.
     deck: Option<deck::DeckState>,
+    old_deck: Option<deck::OldDeck>,
 }
 
 thread_local! {
@@ -173,6 +174,7 @@ fn main() -> Result<(), slint::PlatformError> {
             md: markdown::MdState::default(),
             sheet: None,
             deck: None,
+            old_deck: None,
         })
     });
 
@@ -206,14 +208,17 @@ fn wire(ui: &AppWindow) {
                 },
                 &[
                     "pdf", "PDF", "md", "MD", "markdown", "docx", "DOCX", "xlsx", "XLSX", "xlsm",
-                    "csv", "CSV", "pptx", "PPTX",
+                    "csv", "CSV", "pptx", "PPTX", "doc", "DOC", "xls", "XLS", "ppt", "PPT",
                 ],
             )
             .add_filter("PDF", &["pdf", "PDF"])
             .add_filter("Markdown", &["md", "MD", "markdown"])
-            .add_filter("Word", &["docx", "DOCX"])
-            .add_filter("Excel, CSV", &["xlsx", "XLSX", "xlsm", "csv", "CSV"])
-            .add_filter("PowerPoint", &["pptx", "PPTX"])
+            .add_filter("Word", &["docx", "DOCX", "doc", "DOC"])
+            .add_filter(
+                "Excel, CSV",
+                &["xlsx", "XLSX", "xlsm", "csv", "CSV", "xls", "XLS"],
+            )
+            .add_filter("PowerPoint", &["pptx", "PPTX", "ppt", "PPT"])
             .pick_file();
         if let Some(path) = picked {
             open(&ui, path);

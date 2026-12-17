@@ -26,11 +26,21 @@ fn ext(path: &Path) -> String {
 
 /// Whether a path is a file shown through the text editor: Markdown or Word.
 pub fn is_markdown(path: &Path) -> bool {
-    matches!(ext(path).as_str(), "md" | "markdown" | "docx")
+    matches!(ext(path).as_str(), "md" | "markdown" | "docx" | "doc")
 }
 
 fn is_word(path: &Path) -> bool {
-    ext(path) == "docx"
+    matches!(ext(path).as_str(), "docx" | "doc")
+}
+
+/// The extension a changed copy is saved with: old Office files are saved
+/// in the new format (.doc as .docx, .xls as .xlsx), never in their own.
+fn copy_ext(path: &Path) -> String {
+    match ext(path).as_str() {
+        "doc" => "docx".into(),
+        "xls" => "xlsx".into(),
+        other => other.to_string(),
+    }
 }
 
 /// The first free "name (changed).ext" beside a file.
@@ -51,10 +61,10 @@ pub(crate) fn copy_path(path: &Path) -> PathBuf {
             } else {
                 format!("{suffix} {n}")
             };
-            dir.join(format!("{stem} ({tag}).{}", ext(path)))
+            dir.join(format!("{stem} ({tag}).{}", copy_ext(path)))
         })
         .find(|p| !p.exists())
-        .unwrap_or_else(|| dir.join(format!("{stem} ({suffix}).{}", ext(path))))
+        .unwrap_or_else(|| dir.join(format!("{stem} ({suffix}).{}", copy_ext(path))))
 }
 
 /// Whether text reads right to left, by its first strong letter.
@@ -78,7 +88,23 @@ pub struct MdState {
 /// Opens a Markdown file: shows its text (or the unsaved draft) and asks
 /// the PDF thread to lay it out.
 pub fn open(ui: &AppWindow, path: PathBuf) {
-    let read = if is_word(&path) {
+    let read = if ext(&path) == "doc" {
+        // An old Word file: its text becomes a new Word file in memory,
+        // which is what Save writes (as a .docx copy).
+        std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|b| hc_office::legacy::doc_markdown(&b).map_err(|e| e.to_string()))
+            .and_then(|md| {
+                Docx::blank()
+                    .with_markdown(&md, None)
+                    .and_then(|b| Docx::open(&b))
+                    .map_err(|e| e.to_string())
+            })
+            .map(|d| {
+                let text = d.markdown();
+                (text, Some(Arc::new(d)))
+            })
+    } else if is_word(&path) {
         std::fs::read(&path)
             .map_err(|e| e.to_string())
             .and_then(|b| Docx::open(&b).map_err(|e| e.to_string()))
@@ -129,6 +155,11 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
         });
     });
     mark_unsaved(ui);
+    if ext(&path) == "doc" {
+        // An old .doc file is never written; Save is ready to make the
+        // .docx copy.
+        ui.set_md_unsaved(true);
+    }
 }
 
 /// Lays the editor's text out again, keeping the place in the pages.

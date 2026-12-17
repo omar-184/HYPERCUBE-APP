@@ -31,13 +31,81 @@ pub struct DeckState {
     show_at: usize,
 }
 
+/// An old PowerPoint file (.ppt), shown read only: its slides' text,
+/// drawn plainly.
+pub struct OldDeck {
+    canvases: Vec<hc_pdf::typeset::Canvas>,
+    size: (f32, f32),
+    show_at: usize,
+}
+
 pub fn is_slides(path: &Path) -> bool {
+    path.extension().is_some_and(|e| {
+        e.to_string_lossy().eq_ignore_ascii_case("pptx")
+            || e.to_string_lossy().eq_ignore_ascii_case("ppt")
+    })
+}
+
+fn is_old(path: &Path) -> bool {
     path.extension()
-        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("pptx"))
+        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("ppt"))
 }
 
 pub fn is_open() -> bool {
-    with_state(|s| s.deck.is_some())
+    with_state(|s| s.deck.is_some() || s.old_deck.is_some())
+}
+
+fn old_open() -> bool {
+    with_state(|s| s.old_deck.is_some())
+}
+
+/// Says that an old file cannot be changed.
+fn read_only(ui: &AppWindow) {
+    say(
+        ui,
+        "Old PowerPoint files (.ppt) are read only. Export saves the slides as a PDF.".into(),
+        "ملفات PowerPoint القديمة (.ppt) للقراءة فقط. التصدير يحفظ الشرائح ملف PDF.".into(),
+    );
+}
+
+/// Opens an old .ppt file read only.
+fn open_old(ui: &AppWindow, path: PathBuf) {
+    let read = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| hc_office::legacy::ppt_slides(&b).map_err(|e| e.to_string()));
+    let (slides, size) = match read {
+        Ok(found) => found,
+        Err(e) => {
+            let text = match language() {
+                Language::English => format!("Could not open {}: {e}", file_name(&path)),
+                Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
+            };
+            ui.set_message(text.into());
+            ui.set_viewing(false);
+            return;
+        }
+    };
+    let canvases = hc_office::legacy::ppt_canvases(&slides, size);
+    with_state(|s| {
+        s.old_deck = Some(OldDeck {
+            canvases: canvases.clone(),
+            size,
+            show_at: 0,
+        });
+        s.generation += 1;
+        s.file = Some(path.clone());
+        let _ = s.jobs.send(Job::Slides {
+            generation: s.generation,
+            canvases,
+            refresh: false,
+        });
+    });
+    let bridge = ui.global::<DeckBridge>();
+    bridge.set_open(true);
+    bridge.set_can_undo(false);
+    ui.set_md_open(true);
+    ui.set_md_editing(false);
+    ui.set_md_unsaved(false);
 }
 
 /// Names the things slides keep but do not draw, in `lang`. (Takes the
@@ -67,6 +135,10 @@ fn say(ui: &AppWindow, english: String, arabic: String) {
 
 /// Opens a presentation and asks the PDF thread to draw its slides.
 pub fn open(ui: &AppWindow, path: PathBuf) {
+    if is_old(&path) {
+        open_old(ui, path);
+        return;
+    }
     let read = std::fs::read(&path)
         .map_err(|e| e.to_string())
         .and_then(|b| Presentation::open(&b).map_err(|e| e.to_string()));
@@ -118,7 +190,10 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
 }
 
 pub fn close(ui: &AppWindow) {
-    with_state(|s| s.deck = None);
+    with_state(|s| {
+        s.deck = None;
+        s.old_deck = None;
+    });
     let bridge = ui.global::<DeckBridge>();
     bridge.set_open(false);
     bridge.set_showing(false);
@@ -317,6 +392,10 @@ fn edited(ui: &AppWindow, id: i32, text: &str, timer: &Timer) {
 
 /// Saves a copy beside the file (later saves go to the same copy).
 pub fn save(ui: &AppWindow) {
+    if old_open() {
+        read_only(ui);
+        return;
+    }
     let Some(file) = with_state(|s| s.deck.as_ref().and(s.file.clone())) else {
         return;
     };
@@ -352,7 +431,11 @@ pub fn save(ui: &AppWindow) {
 
 /// Exports the slides as a PDF.
 pub fn export(ui: &AppWindow) {
-    let Some(path) = with_state(|s| s.deck.as_ref().and(s.file.clone())) else {
+    let Some(path) = with_state(|s| {
+        (s.deck.is_some() || s.old_deck.is_some())
+            .then(|| s.file.clone())
+            .flatten()
+    }) else {
         return;
     };
     let stem = path
@@ -367,7 +450,11 @@ pub fn export(ui: &AppWindow) {
         return;
     };
     let label = labels(language());
-    let canvases = with_state(|s| s.deck.as_ref().map(|d| d.pres.canvases(&label)));
+    let canvases = with_state(|s| match (&s.deck, &s.old_deck) {
+        (Some(d), _) => Some(d.pres.canvases(&label)),
+        (None, Some(o)) => Some(o.canvases.clone()),
+        (None, None) => None,
+    });
     let Some(canvases) = canvases else { return };
     let done = hc_pdf::Document::draw_canvases(&canvases)
         .and_then(|d| d.save(&out))
@@ -388,6 +475,10 @@ pub fn export(ui: &AppWindow) {
 
 /// Starts editing: pins the toolbar and fills the panel.
 pub fn toggle_edit(ui: &AppWindow) {
+    if old_open() {
+        read_only(ui);
+        return;
+    }
     let editing = !ui.get_md_editing();
     if editing {
         with_state(|s| {
@@ -410,6 +501,9 @@ pub fn toggle_edit(ui: &AppWindow) {
 /// The slides the show goes through: all but the hidden ones.
 fn shown_slides() -> Vec<usize> {
     with_state(|s| {
+        if let Some(o) = &s.old_deck {
+            return (0..o.canvases.len()).collect();
+        }
         s.deck
             .as_ref()
             .map(|d| (0..d.pres.count()).filter(|&i| !d.pres.hidden(i)).collect())
@@ -435,9 +529,16 @@ fn show_slide(ui: &AppWindow, i: usize) {
         if let Some(d) = s.deck.as_mut() {
             d.show_at = i;
         }
+        if let Some(o) = s.old_deck.as_mut() {
+            o.show_at = i;
+        }
     });
     let size = ui.window().size();
-    let (w, h) = with_state(|s| s.deck.as_ref().map_or((16.0, 9.0), |d| d.pres.size()));
+    let (w, h) = with_state(|s| match (&s.deck, &s.old_deck) {
+        (Some(d), _) => d.pres.size(),
+        (None, Some(o)) => o.size,
+        (None, None) => (16.0, 9.0),
+    });
     // As wide as the screen allows without the slide running off it.
     let width = (size.width as f32).min(size.height as f32 * w / h.max(1.0));
     with_state(|s| {
@@ -452,7 +553,9 @@ fn show_slide(ui: &AppWindow, i: usize) {
 /// The PDF thread drew a slide for the show.
 pub fn show_drawn(ui: &AppWindow, generation: u64, page: usize, image: Image) {
     let fresh = with_state(|s| {
-        s.generation == generation && s.deck.as_ref().is_some_and(|d| d.show_at == page)
+        s.generation == generation
+            && (s.deck.as_ref().is_some_and(|d| d.show_at == page)
+                || s.old_deck.as_ref().is_some_and(|o| o.show_at == page))
     });
     if fresh {
         ui.global::<DeckBridge>().set_show_image(image);
@@ -460,7 +563,12 @@ pub fn show_drawn(ui: &AppWindow, generation: u64, page: usize, image: Image) {
 }
 
 fn end_show(ui: &AppWindow) {
-    let at = with_state(|s| s.deck.as_ref().map(|d| d.show_at));
+    let at = with_state(|s| {
+        s.deck
+            .as_ref()
+            .map(|d| d.show_at)
+            .or(s.old_deck.as_ref().map(|o| o.show_at))
+    });
     let bridge = ui.global::<DeckBridge>();
     bridge.set_showing(false);
     bridge.set_show_image(Image::default());
@@ -473,7 +581,13 @@ fn end_show(ui: &AppWindow) {
 
 fn show_key(ui: &AppWindow, key: &str) {
     let list = shown_slides();
-    let at = with_state(|s| s.deck.as_ref().map_or(0, |d| d.show_at));
+    let at = with_state(|s| {
+        s.deck
+            .as_ref()
+            .map(|d| d.show_at)
+            .or(s.old_deck.as_ref().map(|o| o.show_at))
+            .unwrap_or(0)
+    });
     let pos = list.iter().position(|&i| i == at).unwrap_or(0);
     let next = match key {
         "next" if pos + 1 < list.len() => Some(list[pos + 1]),
@@ -508,7 +622,9 @@ mod tests {
     #[test]
     fn presentations_are_recognised() {
         assert!(is_slides(Path::new("/a/Talk.PPTX")));
-        assert!(!is_slides(Path::new("/a/talk.ppt")));
+        assert!(is_slides(Path::new("/a/talk.ppt")));
+        assert!(is_old(Path::new("/a/talk.PPT")));
+        assert!(!is_old(Path::new("/a/talk.pptx")));
         assert!(!is_slides(Path::new("/a/notes.md")));
         assert!(reads_rtl("  النتيجة"));
         assert!(!reads_rtl("1. Result"));

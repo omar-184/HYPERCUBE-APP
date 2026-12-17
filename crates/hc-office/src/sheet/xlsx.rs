@@ -632,6 +632,67 @@ fn blank_package() -> Package {
     p
 }
 
+/// A styles part for a workbook made here (from CSV or an old .xls file):
+/// one cell look per style, with its number format and bold.
+fn styles_xml(styles: &Styles) -> String {
+    let mut custom: Vec<&str> = Vec::new();
+    let mut xfs = String::new();
+    let count = styles.formats.len().max(2);
+    for i in 0..count {
+        let code = styles.formats.get(i).map_or("General", String::as_str);
+        let id = (0..50)
+            .find(|&id| super::format::builtin(id) == Some(code))
+            .unwrap_or_else(|| {
+                let at = custom.iter().position(|c| *c == code).unwrap_or_else(|| {
+                    custom.push(code);
+                    custom.len() - 1
+                });
+                164 + at as u32
+            });
+        // Style 1 stays bold, as in a new workbook, unless the file says.
+        let bold = styles.bold.get(i).copied().unwrap_or(i == 1);
+        let align = match styles.align.get(i).copied().flatten() {
+            Some(Align::Start) => "<alignment horizontal=\"left\"/>",
+            Some(Align::Center) => "<alignment horizontal=\"center\"/>",
+            Some(Align::End) => "<alignment horizontal=\"right\"/>",
+            None => "",
+        };
+        let (open, close) = if align.is_empty() {
+            ("/>".to_string(), String::new())
+        } else {
+            (
+                format!(" applyAlignment=\"1\">{align}"),
+                "</xf>".to_string(),
+            )
+        };
+        xfs.push_str(&format!(
+            "<xf numFmtId=\"{id}\" fontId=\"{}\" fillId=\"0\" borderId=\"0\" xfId=\"0\"{}{}{open}{close}",
+            u8::from(bold),
+            if id > 0 { " applyNumberFormat=\"1\"" } else { "" },
+            if bold { " applyFont=\"1\"" } else { "" },
+        ));
+    }
+    let fmts = if custom.is_empty() {
+        String::new()
+    } else {
+        let list: String = custom
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                format!(
+                    "<numFmt numFmtId=\"{}\" formatCode=\"{}\"/>",
+                    164 + i,
+                    escape(c)
+                )
+            })
+            .collect();
+        format!("<numFmts count=\"{}\">{list}</numFmts>", custom.len())
+    };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"{MAIN}\">{fmts}<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"{count}\">{xfs}</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
+    )
+}
+
 fn blank_sheet(rtl: bool) -> String {
     let dir = if rtl { " rightToLeft=\"1\"" } else { "" };
     format!(
@@ -764,7 +825,11 @@ fn fix_part(xml: &str, changes: &[Change], own: Option<u32>, home: &str, names: 
 pub fn write(wb: &Workbook) -> Result<Vec<u8>> {
     let mut pkg = match &wb.package {
         Some(p) => (**p).clone(),
-        None => blank_package(),
+        None => {
+            let mut p = blank_package();
+            p.set("xl/styles.xml", styles_xml(&wb.styles).into_bytes());
+            p
+        }
     };
     let book = if wb.workbook_part.is_empty() {
         "xl/workbook.xml".to_string()

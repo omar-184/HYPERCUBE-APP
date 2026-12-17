@@ -11,6 +11,7 @@ use hc_core::ComponentInfo;
 
 mod edit_tools;
 mod form_tools;
+mod legacy_tools;
 mod markup_tools;
 mod md_tools;
 mod office_tools;
@@ -132,7 +133,7 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             page_tools::HELP,
             edit_tools::HELP,
             structure_tools::HELP,
@@ -141,7 +142,8 @@ fn run(args: &[String]) -> Result<String, String> {
             md_tools::HELP,
             office_tools::HELP,
             sheet_tools::HELP,
-            slide_tools::HELP
+            slide_tools::HELP,
+            legacy_tools::HELP
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
@@ -153,7 +155,7 @@ fn run(args: &[String]) -> Result<String, String> {
             .or_else(|| structure_tools::convert(&args[1..]))
             .unwrap_or_else(|| {
                 Err(format!(
-                    "usage: hc convert IN.pdf OUT.txt|OUT.md, IN.md OUT.html|OUT.pdf|OUT.docx, IN.docx OUT.pdf|OUT.txt|OUT.md, IN.xlsx|IN.csv OUT.pdf|OUT.txt|OUT.csv|OUT.xlsx, or IN.pptx OUT.pdf|OUT.txt\n\n{}\n{}\n{}\n{}\n{}",
+                    "usage: hc convert IN.pdf OUT.txt|OUT.md, IN.md OUT.html|OUT.pdf|OUT.docx, IN.docx OUT.pdf|OUT.txt|OUT.md, IN.xlsx|IN.csv OUT.pdf|OUT.txt|OUT.csv|OUT.xlsx, IN.pptx OUT.pdf|OUT.txt, or old IN.doc|IN.xls|IN.ppt (see hc office)\n\n{}\n{}\n{}\n{}\n{}",
                     structure_tools::HELP,
                     md_tools::HELP,
                     office_tools::HELP,

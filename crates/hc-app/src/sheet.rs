@@ -30,7 +30,7 @@ pub fn is_sheet(path: &Path) -> bool {
     path.extension().is_some_and(|e| {
         matches!(
             e.to_string_lossy().to_lowercase().as_str(),
-            "xlsx" | "xlsm" | "csv" | "tsv"
+            "xlsx" | "xlsm" | "csv" | "tsv" | "xls"
         )
     })
 }
@@ -68,7 +68,15 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
     let name = file_name(&path);
     let read = std::fs::read(&path)
         .map_err(|e| e.to_string())
-        .and_then(|b| Workbook::open(&b, &name).map_err(|e| e.0));
+        .and_then(|b| {
+            // An old Excel file is read into a new workbook; Save writes
+            // it as an .xlsx copy.
+            if name.to_lowercase().ends_with(".xls") {
+                hc_office::legacy::xls_workbook(&b).map_err(|e| e.0)
+            } else {
+                Workbook::open(&b, &name).map_err(|e| e.0)
+            }
+        });
     let wb = match read {
         Ok(wb) => wb,
         Err(e) => {
@@ -104,8 +112,9 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
         });
     });
     save_settings();
-    ui.set_file_name(name.into());
-    ui.set_md_unsaved(false);
+    ui.set_file_name(name.clone().into());
+    // An old .xls file is never written; Save is ready to make the .xlsx copy.
+    ui.set_md_unsaved(name.to_lowercase().ends_with(".xls"));
     ui.global::<SheetBridge>().set_open(true);
     ui.set_viewing(true);
     sync_bars(ui);

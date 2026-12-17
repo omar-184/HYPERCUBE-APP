@@ -28,9 +28,7 @@ fn ext(path: &str) -> String {
 
 fn open(path: &str) -> Result<Docx, String> {
     if ext(path) != "docx" {
-        return Err(format!(
-            "{path}: only Word files (.docx) are read in this beta; old .doc files open in Word or LibreOffice first\n"
-        ));
+        return Err(format!("{path}: not a Word file (.docx)\n"));
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}\n"))?;
     Docx::open(&bytes).map_err(|e| format!("{path}: {e}\n"))
@@ -45,6 +43,9 @@ fn write(out: &str, data: &[u8], inputs: &[&str]) -> Result<String, String> {
 /// Runs `hc office ...`.
 pub fn run(args: &[String]) -> Result<String, String> {
     let all: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(done) = crate::legacy_tools::run(&all) {
+        return done;
+    }
     if let Some(done) = crate::sheet_tools::run(&all) {
         return done;
     }
@@ -94,9 +95,10 @@ pub fn run(args: &[String]) -> Result<String, String> {
         }
         ["new", md, out] => new(md, out),
         _ => Err(format!(
-            "wrong arguments for `hc office`\n\n{HELP}\n{}\n{}",
+            "wrong arguments for `hc office`\n\n{HELP}\n{}\n{}\n{}",
             crate::sheet_tools::HELP,
-            crate::slide_tools::HELP
+            crate::slide_tools::HELP,
+            crate::legacy_tools::HELP
         )),
     }
 }
@@ -112,6 +114,9 @@ fn new(md: &str, out: &str) -> Result<String, String> {
 /// `hc convert` for Word files and Markdown to Word; `None` otherwise.
 pub fn convert(args: &[String]) -> Option<Result<String, String>> {
     let [input, out] = args else { return None };
+    if let Some(done) = crate::legacy_tools::convert(input, out) {
+        return Some(done);
+    }
     if let Some(done) = crate::sheet_tools::convert(input, out) {
         return Some(done);
     }
