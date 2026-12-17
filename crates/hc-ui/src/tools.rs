@@ -76,6 +76,9 @@ pub const READY: &[&str] = &[
     "from-pdf",
     "overlay",
     "compare",
+    "redact",
+    "annotate",
+    "sign",
 ];
 
 const fn t(

@@ -88,7 +88,8 @@ fn run_tool(tool: &str, args: &[&str]) -> Result<String, String> {
                 (None, Some(name), None) => doc.place_typed_signature(name, place).map_err(err)?,
                 (None, None, Some(strokes)) => {
                     let strokes = parse_strokes(strokes).map_err(|e| format!("{e}\n"))?;
-                    doc.place_strokes(&strokes, place).map_err(err)?;
+                    // Points given on the command line are fractions of a square.
+                    doc.place_strokes(&strokes, 1.0, place).map_err(err)?;
                 }
                 _ => return Err("give one of --image, --text or --strokes\n".into()),
             }

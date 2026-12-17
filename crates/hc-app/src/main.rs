@@ -25,6 +25,7 @@ mod ui {
     #![allow(missing_docs, clippy::all)]
     slint::include_modules!();
 }
+mod marking;
 mod run_tool;
 use ui::{AppWindow, PageItem, RecentItem, Theme, ToolItem};
 
@@ -151,6 +152,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
 /// Connects every callback of the window.
 fn wire(ui: &AppWindow) {
+    marking::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {
         let ui = w.unwrap();
@@ -297,6 +299,11 @@ fn wire(ui: &AppWindow) {
         ui.set_tools_open(false);
         if id == "read" {
             ui.invoke_open_file();
+        } else if let Some(tool) = tools::TOOLS
+            .iter()
+            .find(|t| t.id == id.as_str() && marking::is_marking_tool(t.id))
+        {
+            marking::start(&ui, tool.id);
         } else {
             open_form(&ui, &id);
         }

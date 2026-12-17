@@ -43,6 +43,17 @@ export struct PageItem {
     loaded: bool,
 }
 
+// A box drawn in markup mode; kind follows hc_ui::marks::MarkKind order:
+// 0 blacken, 1 highlight, 2 underline, 3 strike out, 4 box, 5 note, 6 sign.
+export struct MarkItem {
+    page: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    kind: int,
+}
+
 export struct RecentItem {
     name: string,
     folder: string,
@@ -797,6 +808,217 @@ component ToolForm inherits Rectangle {
 }
 
 // The document viewer: pages fill the window; bars appear at the edges.
+// Bottom bar while drawing boxes on the pages (Blacken, Annotate, Sign).
+component MarkBar inherits Rectangle {
+    in property <string> title;
+    in property <[string]> kinds;
+    in-out property <int> kind;
+    in property <bool> note;
+    in-out property <string> note-text;
+    in property <string> status;
+    in property <bool> busy;
+    in property <int> count;
+    callback undo;
+    callback cancel;
+    callback apply;
+    height: bar.preferred-height;
+    border-radius: 18px;
+    background: Theme.bg;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000044;
+    TouchArea { }
+    bar := VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text {
+            text: root.status != "" ? root.status : root.title;
+            color: Theme.label2;
+            font-size: Theme.footnote;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: Theme.rtl ? end : start;
+            // Right to left, the first kind sits at the right.
+            for k[i] in root.kinds: Rectangle {
+                property <int> real: Theme.rtl ? root.kinds.length - 1 - i : i;
+                height: 36px;
+                min-width: kt.preferred-width + 24px;
+                border-radius: 10px;
+                background: real == root.kind ? Theme.accent : kta.has-hover ? Theme.fill4 : Theme.fill3;
+                kt := Text {
+                    text: root.kinds[real];
+                    color: real == root.kind ? white : Theme.label;
+                    font-size: Theme.subhead;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                kta := TouchArea { clicked => { root.kind = real; } mouse-cursor: pointer; }
+            }
+        }
+        if root.note: LineEdit {
+            text <=> root.note-text;
+            placeholder-text: @tr("Note text, then click on the page");
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: Theme.rtl ? start : end;
+            if Theme.rtl: TextButton {
+                text: root.busy ? @tr("Working…") : @tr("Save as a copy");
+                filled: true;
+                enabled: !root.busy && root.count > 0;
+                clicked => { root.apply(); }
+            }
+            TextButton { text: @tr("Undo"); enabled: !root.busy && root.count > 0; clicked => { root.undo(); } }
+            TextButton { text: @tr("Cancel"); enabled: !root.busy; clicked => { root.cancel(); } }
+            if !Theme.rtl: TextButton {
+                text: root.busy ? @tr("Working…") : @tr("Save as a copy");
+                filled: true;
+                enabled: !root.busy && root.count > 0;
+                clicked => { root.apply(); }
+            }
+        }
+    }
+}
+
+// Making a signature: draw it, type it, or pick a picture.
+component SignSheet inherits Rectangle {
+    in-out property <int> tab;
+    in property <string> pad-path;
+    in-out property <string> typed;
+    in property <string> picture-name;
+    in property <string> status;
+    callback pad-down(float, float, float);
+    callback pad-move(float, float);
+    callback pad-clear;
+    callback pick-picture;
+    callback place;
+    callback close;
+    background: Theme.scrim;
+    sign-keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { root.close(); return accept; }
+            reject
+        }
+    }
+    init => { sign-keys.focus(); }
+    TouchArea { clicked => { root.close(); } }
+    Rectangle {
+        width: min(parent.width - 32px, 560px);
+        height: min(parent.height - 48px, col.preferred-height);
+        border-radius: 18px;
+        background: Theme.bg;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000066;
+        TouchArea { }
+        col := VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            Text {
+                text: @tr("Sign PDF");
+                font-size: 22px;
+                font-weight: 700;
+                color: Theme.label;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: Theme.rtl ? end : start;
+                for t[i] in [@tr("Draw"), @tr("Type"), @tr("Picture")]: Rectangle {
+                    property <int> real: Theme.rtl ? 2 - i : i;
+                    property <[string]> names: [@tr("Draw"), @tr("Type"), @tr("Picture")];
+                    height: 36px;
+                    min-width: tt.preferred-width + 28px;
+                    border-radius: 10px;
+                    background: real == root.tab ? Theme.accent : tta.has-hover ? Theme.fill4 : Theme.fill3;
+                    tt := Text {
+                        text: names[real];
+                        color: real == root.tab ? white : Theme.label;
+                        font-size: Theme.subhead;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    tta := TouchArea { clicked => { root.tab = real; } mouse-cursor: pointer; }
+                }
+            }
+            if root.tab == 0: FieldLabel { text: @tr("Sign inside the box with the mouse, a pen or a finger."); }
+            if root.tab == 0: Rectangle {
+                height: 170px;
+                border-radius: 12px;
+                background: #ffffff;
+                border-width: 1px;
+                border-color: Theme.separator;
+                Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 1000;
+                    viewbox-height: 1000 * self.height / self.width;
+                    commands: root.pad-path;
+                    stroke: #0a143c;
+                    stroke-width: 2.5px;
+                    fill: transparent;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                pad := TouchArea {
+                    mouse-cursor: crosshair;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            root.pad-down(self.mouse-x / self.width, self.mouse-y / self.height, self.width / self.height);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.pad-move(
+                                clamp(self.mouse-x / self.width, 0, 1),
+                                clamp(self.mouse-y / self.height, 0, 1));
+                        }
+                    }
+                }
+            }
+            if root.tab == 0: HorizontalLayout {
+                alignment: Theme.rtl ? end : start;
+                TextButton { text: @tr("Clear"); clicked => { root.pad-clear(); } }
+            }
+            if root.tab == 1: FieldLabel { text: @tr("Your name (Latin letters in this beta)"); }
+            if root.tab == 1: LineEdit {
+                text <=> root.typed;
+                horizontal-alignment: left;
+            }
+            if root.tab == 2: FieldLabel { text: @tr("A picture of your signature or stamp (PNG with a clear background works best)"); }
+            if root.tab == 2: HorizontalLayout {
+                spacing: 8px;
+                alignment: Theme.rtl ? end : start;
+                if !Theme.rtl: TextButton { text: @tr("Choose picture…"); clicked => { root.pick-picture(); } }
+                Text {
+                    text: root.picture-name == "" ? @tr("No picture chosen") : root.picture-name;
+                    color: Theme.label2;
+                    font-size: Theme.subhead;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if Theme.rtl: TextButton { text: @tr("Choose picture…"); clicked => { root.pick-picture(); } }
+            }
+            if root.status != "": Text {
+                text: root.status;
+                color: Theme.red-text;
+                font-size: Theme.subhead;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: Theme.rtl ? start : end;
+                if Theme.rtl: TextButton { text: @tr("Place on the page"); filled: true; clicked => { root.place(); } }
+                TextButton { text: @tr("Close"); clicked => { root.close(); } }
+                if !Theme.rtl: TextButton { text: @tr("Place on the page"); filled: true; clicked => { root.place(); } }
+            }
+        }
+    }
+}
+
 component Viewer inherits Rectangle {
     in property <[PageItem]> pages;
     in property <string> file-name;
@@ -809,6 +1031,9 @@ component Viewer inherits Rectangle {
     in property <bool> top-pinned;
     in property <bool> start-pinned;
     in property <bool> end-pinned;
+    in property <bool> mark-mode;
+    in property <[MarkItem]> marks;
+    callback add-mark(int, float, float, float, float);
     in-out property <length> scroll-y <=> list.content-y;
     out property <length> view-width: list.visible-width;
     callback go-home;
@@ -845,6 +1070,51 @@ component Viewer inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     image-fit: fill;
+                }
+                for m in root.marks: Rectangle {
+                    visible: m.page == i + 1;
+                    x: m.x * parent.width;
+                    y: m.kind == 2 ? (m.y + m.h) * parent.height - 2px : m.kind == 3 ? (m.y + m.h / 2) * parent.height - 1px : m.y * parent.height;
+                    width: m.w * parent.width;
+                    height: m.kind == 2 || m.kind == 3 ? 2px : m.h * parent.height;
+                    background: m.kind == 0 ? #000000e0 : m.kind == 1 ? #ffd60a66 : m.kind == 2 ? #0a84ff : m.kind == 3 ? #ff3b30 : m.kind == 5 ? #ffd60a : m.kind == 6 ? #0071e314 : transparent;
+                    border-width: m.kind == 4 || m.kind == 6 ? 2px : m.kind == 5 ? 1px : 0;
+                    border-color: m.kind == 4 ? #ff3b30 : m.kind == 5 ? #b38f00 : #0071e3;
+                    border-radius: m.kind == 5 ? 3px : 0;
+                    if m.kind == 6: Text {
+                        text: @tr("Signature");
+                        color: #0071e3;
+                        font-size: 11px;
+                    }
+                }
+                if root.mark-mode: draw := TouchArea {
+                    mouse-cursor: crosshair;
+                    property <length> sx;
+                    property <length> sy;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                            self.sx = self.mouse-x;
+                            self.sy = self.mouse-y;
+                        }
+                        if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                            root.add-mark(
+                                i + 1,
+                                min(self.sx, self.mouse-x) / self.width,
+                                min(self.sy, self.mouse-y) / self.height,
+                                abs(self.mouse-x - self.sx) / self.width,
+                                abs(self.mouse-y - self.sy) / self.height);
+                        }
+                    }
+                    Rectangle {
+                        visible: draw.pressed;
+                        x: min(draw.sx, draw.mouse-x);
+                        y: min(draw.sy, draw.mouse-y);
+                        width: abs(draw.mouse-x - draw.sx);
+                        height: abs(draw.mouse-y - draw.sy);
+                        border-width: 1.5px;
+                        border-color: Theme.accent;
+                        background: #0071e322;
+                    }
                 }
             }
         }
@@ -1163,6 +1433,32 @@ export component AppWindow inherits Window {
     callback form-remove-file(int);
     callback form-move-file(int, int);
     callback form-open-result;
+    // Markup mode: boxes drawn on the pages.
+    in-out property <bool> mark-mode;
+    in property <string> mark-title;
+    in property <[string]> mark-kinds;
+    in-out property <int> mark-kind;
+    in property <bool> mark-note;
+    in-out property <string> mark-note-text;
+    in property <string> mark-status;
+    in property <bool> mark-busy;
+    in property <[MarkItem]> marks;
+    callback mark-add(int, float, float, float, float);
+    callback mark-undo;
+    callback mark-cancel;
+    callback mark-apply;
+    // The signature sheet.
+    in-out property <bool> sign-open;
+    in-out property <int> sign-tab;
+    in property <string> sign-pad-path;
+    in-out property <string> sign-typed;
+    in property <string> sign-picture-name;
+    in property <string> sign-status;
+    callback sign-pad-down(float, float, float);
+    callback sign-pad-move(float, float);
+    callback sign-pad-clear;
+    callback sign-pick-picture;
+    callback sign-place;
     in-out property <string> tool-query;
     in-out property <length> scroll-y;
     out property <length> view-width: viewer.view-width;
@@ -1188,6 +1484,8 @@ export component AppWindow inherits Window {
     callback view-resized(length);
 
     changed view-width => { root.view-resized(self.view-width); }
+    // Leaving markup mode (saved, cancelled) gives the keys back to the window.
+    changed mark-mode => { if (!self.mark-mode) { keys.focus(); } }
 
     // The standard widgets (search box, scroll bars) follow the theme.
     property <bool> dark: Theme.dark;
@@ -1200,6 +1498,8 @@ export component AppWindow inherits Window {
                     if (!root.form-busy) { root.form-open = false; }
                 } else if (root.tools-open) {
                     root.tools-open = false;
+                } else if (root.mark-mode) {
+                    if (!root.mark-busy) { root.mark-cancel(); }
                 } else {
                     root.escape();
                 }
@@ -1269,6 +1569,38 @@ export component AppWindow inherits Window {
             go-to(i) => { root.go-to(i); }
             scrolled(y) => { root.scrolled(y); }
             show-tools => { root.tools-open = true; }
+            mark-mode: root.mark-mode;
+            marks: root.marks;
+            add-mark(p, x, y, w, h) => { root.mark-add(p, x, y, w, h); }
+        }
+        if root.mark-mode && root.viewing: MarkBar {
+            width: min(parent.width - 24px, 760px);
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 16px;
+            title: root.mark-title;
+            kinds: root.mark-kinds;
+            kind <=> root.mark-kind;
+            note: root.mark-note;
+            note-text <=> root.mark-note-text;
+            status: root.mark-status;
+            busy: root.mark-busy;
+            count: root.marks.length;
+            undo => { root.mark-undo(); }
+            cancel => { root.mark-cancel(); keys.focus(); }
+            apply => { root.mark-apply(); }
+        }
+        if root.sign-open: SignSheet {
+            tab <=> root.sign-tab;
+            pad-path: root.sign-pad-path;
+            typed <=> root.sign-typed;
+            picture-name: root.sign-picture-name;
+            status: root.sign-status;
+            pad-down(x, y, r) => { root.sign-pad-down(x, y, r); }
+            pad-move(x, y) => { root.sign-pad-move(x, y); }
+            pad-clear => { root.sign-pad-clear(); }
+            pick-picture => { root.sign-pick-picture(); }
+            place => { root.sign-place(); }
+            close => { root.sign-open = false; keys.focus(); }
         }
         sheet := ToolsSheet {
             visible: root.tools-open;

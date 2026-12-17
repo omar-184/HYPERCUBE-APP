@@ -156,6 +156,9 @@ pub fn suffix(tool: &str, lang: Language) -> &'static str {
         "extract-images" => ("pictures", "صور"),
         "from-pdf" => ("text", "نص"),
         "overlay" => ("overlaid", "مع تراكب"),
+        "redact" => ("blackened", "مسود"),
+        "annotate" => ("commented", "مع تعليقات"),
+        "sign" => ("signed", "موقع"),
         "compare" => ("compared", "مقارنة"),
         _ => ("edited", "معدل"),
     };

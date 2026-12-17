@@ -310,3 +310,48 @@ msgstr "فوق الصفحات (ختم)"
 
 msgid "Underneath the pages (a letterhead)"
 msgstr "تحت الصفحات (ترويسة)"
+
+msgid "A picture of your signature or stamp (PNG with a clear background works best)"
+msgstr "صورة توقيعك أو ختمك (الأفضل PNG بخلفية شفافة)"
+
+msgid "Cancel"
+msgstr "إلغاء"
+
+msgid "Choose picture…"
+msgstr "اختر صورة…"
+
+msgid "Clear"
+msgstr "مسح"
+
+msgid "Draw"
+msgstr "رسم"
+
+msgid "No picture chosen"
+msgstr "لم تُختر صورة"
+
+msgid "Note text, then click on the page"
+msgstr "نص الملاحظة، ثم انقر على الصفحة"
+
+msgid "Picture"
+msgstr "صورة"
+
+msgid "Place on the page"
+msgstr "ضعه على الصفحة"
+
+msgid "Sign PDF"
+msgstr "توقيع PDF"
+
+msgid "Sign inside the box with the mouse, a pen or a finger."
+msgstr "وقّع داخل المربع بالفأرة أو القلم أو الإصبع."
+
+msgid "Signature"
+msgstr "توقيع"
+
+msgid "Type"
+msgstr "كتابة"
+
+msgid "Undo"
+msgstr "تراجع"
+
+msgid "Your name (Latin letters in this beta)"
+msgstr "اسمك (بحروف لاتينية في هذا الإصدار التجريبي)"

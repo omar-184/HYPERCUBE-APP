@@ -240,6 +240,36 @@ pub fn draw_strokes(strokes: &Strokes, width: u32, ratio: f32) -> RgbaImage {
     img
 }
 
+/// Fits strokes drawn on a pad `ratio` times as wide as tall to their own
+/// outline (with a little room for the pen), returning the new strokes and
+/// the outline's ratio; `None` when nothing was drawn.
+pub fn trim_strokes(strokes: &Strokes, ratio: f32) -> Option<(Strokes, f32)> {
+    let points = strokes.iter().flatten();
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in points {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    if x0 > x1 {
+        return None;
+    }
+    let ratio = ratio.max(0.05);
+    // Room for the pen, in pad heights, on every side.
+    let pad = 0.04;
+    let (w, h) = ((x1 - x0) * ratio + 2.0 * pad, (y1 - y0) + 2.0 * pad);
+    let out = strokes
+        .iter()
+        .map(|s| {
+            s.iter()
+                .map(|&(x, y)| (((x - x0) * ratio + pad) / w, (y - y0 + pad) / h))
+                .collect()
+        })
+        .collect();
+    Some((out, w / h))
+}
+
 impl Document {
     /// Draws page `stamp_page` of `stamp` on the given pages, scaled to fit
     /// each page and centred. With `under`, it goes beneath the page's own
@@ -314,20 +344,13 @@ impl Document {
         self.place_image(&picture, area)
     }
 
-    /// Places a drawn signature (strokes in fractions of `area`) inside it.
-    pub fn place_strokes(&mut self, strokes: &Strokes, area: Area) -> Result<()> {
-        if strokes.iter().all(Vec::is_empty) {
-            return Err(PdfError::Render("draw a signature first".into()));
-        }
-        let size = self.page_size(area.page)?;
-        let turned = self.rotation(area.page)? % 180 != 0;
-        let (vw, vh) = if turned {
-            (size.height, size.width)
-        } else {
-            (size.width, size.height)
-        };
-        let ratio = (area.w * vw) / (area.h * vh).max(1.0);
-        let picture = DynamicImage::ImageRgba8(draw_strokes(strokes, 900, ratio));
+    /// Places a drawn signature inside `area`, keeping its shape. The
+    /// strokes are fractions of the drawing pad, which was `ratio` times as
+    /// wide as tall; the ink is trimmed to its own outline first.
+    pub fn place_strokes(&mut self, strokes: &Strokes, ratio: f32, area: Area) -> Result<()> {
+        let (trimmed, ratio) = trim_strokes(strokes, ratio)
+            .ok_or_else(|| PdfError::Render("draw a signature first".into()))?;
+        let picture = DynamicImage::ImageRgba8(draw_strokes(&trimmed, 900, ratio));
         self.place_image(&picture, area)
     }
 
@@ -791,6 +814,16 @@ mod tests {
             vec!["+ Hb 12.5", "- Hb 12.0", "+ K 4.1"]
         );
         assert!(text_changes("same", "same").is_empty());
+    }
+
+    #[test]
+    fn strokes_are_trimmed_to_their_ink() {
+        let s: Strokes = vec![vec![(0.4, 0.4), (0.6, 0.6)]];
+        let (t, r) = trim_strokes(&s, 3.0).unwrap();
+        // 0.2 of a 3:1 pad is 0.6 heights wide, 0.2 tall, plus the pen room.
+        assert!((r - (0.68 / 0.28)).abs() < 1e-3, "{r}");
+        assert!(t[0][0].0 > 0.0 && t[0][1].0 < 1.0);
+        assert!(trim_strokes(&vec![vec![]], 3.0).is_none());
     }
 
     #[test]
