@@ -28,6 +28,7 @@ mod ui {
 mod markdown;
 mod marking;
 mod run_tool;
+mod sheet;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
 
 /// Widest a page is drawn at 100 % zoom, in logical pixels, so lines of text
@@ -96,6 +97,8 @@ struct State {
     form_rows: Vec<(String, hc_pdf::forms::FieldKind, String, String)>,
     /// The open Markdown file, if any.
     md: markdown::MdState,
+    /// The open spreadsheet, if any.
+    sheet: Option<sheet::SheetState>,
 }
 
 thread_local! {
@@ -152,6 +155,7 @@ fn main() -> Result<(), slint::PlatformError> {
             form_other: None,
             form_rows: Vec::new(),
             md: markdown::MdState::default(),
+            sheet: None,
         })
     });
 
@@ -172,20 +176,25 @@ fn main() -> Result<(), slint::PlatformError> {
 fn wire(ui: &AppWindow) {
     marking::wire(ui);
     markdown::wire(ui);
+    sheet::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {
         let ui = w.unwrap();
         let picked = rfd::FileDialog::new()
             .add_filter(
                 match language() {
-                    Language::English => "PDF, Word and Markdown",
-                    Language::Arabic => "PDF و Word و Markdown",
+                    Language::English => "PDF, Word, Excel and Markdown",
+                    Language::Arabic => "PDF و Word و Excel و Markdown",
                 },
-                &["pdf", "PDF", "md", "MD", "markdown", "docx", "DOCX"],
+                &[
+                    "pdf", "PDF", "md", "MD", "markdown", "docx", "DOCX", "xlsx", "XLSX", "xlsm",
+                    "csv", "CSV",
+                ],
             )
             .add_filter("PDF", &["pdf", "PDF"])
             .add_filter("Markdown", &["md", "MD", "markdown"])
             .add_filter("Word", &["docx", "DOCX"])
+            .add_filter("Excel, CSV", &["xlsx", "XLSX", "xlsm", "csv", "CSV"])
             .pick_file();
         if let Some(path) = picked {
             open(&ui, path);
@@ -242,6 +251,7 @@ fn wire(ui: &AppWindow) {
             s.bars = Bars::default();
         });
         markdown::close(&ui);
+        sheet::close(&ui);
         ui.set_viewing(false);
         ui.set_message(SharedString::new());
         sync_bars(&ui);
@@ -778,6 +788,12 @@ fn sync_bars(ui: &AppWindow) {
 fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
     let path = std::fs::canonicalize(&path).unwrap_or(path);
+    sheet::close(ui);
+    if sheet::is_sheet(&path) {
+        markdown::close(ui);
+        sheet::open(ui, path);
+        return;
+    }
     if markdown::is_markdown(&path) {
         markdown::open(ui, path);
         return;

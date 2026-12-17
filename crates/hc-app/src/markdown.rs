@@ -33,8 +33,8 @@ fn is_word(path: &Path) -> bool {
     ext(path) == "docx"
 }
 
-/// The first free "name (changed).docx" beside a Word file.
-fn copy_path(path: &Path) -> PathBuf {
+/// The first free "name (changed).ext" beside a file.
+pub(crate) fn copy_path(path: &Path) -> PathBuf {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -51,10 +51,10 @@ fn copy_path(path: &Path) -> PathBuf {
             } else {
                 format!("{suffix} {n}")
             };
-            dir.join(format!("{stem} ({tag}).docx"))
+            dir.join(format!("{stem} ({tag}).{}", ext(path)))
         })
         .find(|p| !p.exists())
-        .unwrap_or_else(|| dir.join(format!("{stem} ({suffix}).docx")))
+        .unwrap_or_else(|| dir.join(format!("{stem} ({suffix}).{}", ext(path))))
 }
 
 /// Whether text reads right to left, by its first strong letter.
@@ -366,8 +366,9 @@ pub fn wire(ui: &AppWindow) {
     });
 }
 
-/// Whether `path` is itself a saved copy ("... (changed).docx").
-fn copy_path_of(path: &Path) -> PathBuf {
+/// `path` itself when it is a saved copy ("... (changed).docx"), else an
+/// empty path.
+pub(crate) fn copy_path_of(path: &Path) -> PathBuf {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())

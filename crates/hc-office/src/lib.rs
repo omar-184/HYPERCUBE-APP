@@ -30,7 +30,7 @@ use hc_core::{ComponentInfo, Readiness};
 pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-office",
-        purpose: "Markdown now; Word, Excel and PowerPoint next",
+        purpose: "Markdown, Word, Excel and CSV now; PowerPoint next",
         phase: 6,
         readiness: Readiness::Beta,
     }

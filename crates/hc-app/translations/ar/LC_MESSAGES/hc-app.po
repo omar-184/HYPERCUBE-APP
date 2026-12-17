@@ -376,3 +376,27 @@ msgstr "حفظ"
 
 msgid "Export"
 msgstr "تصدير"
+
+msgid "Insert row"
+msgstr "إدراج صف"
+
+msgid "Delete row"
+msgstr "حذف صف"
+
+msgid "Insert column"
+msgstr "إدراج عمود"
+
+msgid "Delete column"
+msgstr "حذف عمود"
+
+msgid "Sort A to Z"
+msgstr "فرز تصاعدي"
+
+msgid "Sort Z to A"
+msgstr "فرز تنازلي"
+
+msgid "Filter"
+msgstr "تصفية"
+
+msgid "Show all"
+msgstr "إظهار الكل"

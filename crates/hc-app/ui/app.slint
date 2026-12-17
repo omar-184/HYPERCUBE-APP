@@ -1152,6 +1152,369 @@ component MdEditor inherits Rectangle {
     }
 }
 
+// Spreadsheets: what Rust works out (visible cells, lines, headers, the
+// selection) and the callbacks back. Positions are in the grid's own
+// coordinates; Rust mirrors them for right-to-left sheets.
+export struct SheetCell {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    text: string,
+    // 0 left, 1 centre, 2 right (already mirrored).
+    align: int,
+    bold: bool,
+    error: bool,
+    // Merged cells and kept sheets cover the lines under them.
+    cover: bool,
+}
+
+export struct SheetLine {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
+export struct SheetHead {
+    pos: length,
+    size: length,
+    label: string,
+    on: bool,
+}
+
+export struct SheetTab {
+    name: string,
+    on: bool,
+}
+
+export global SheetBridge {
+    in-out property <bool> open;
+    in-out property <[SheetCell]> cells;
+    in-out property <[SheetLine]> lines;
+    in-out property <[SheetHead]> col-heads;
+    in-out property <[SheetHead]> row-heads;
+    in-out property <[SheetTab]> tabs;
+    in-out property <length> content-w;
+    in-out property <length> content-h;
+    in-out property <bool> rtl;
+    in-out property <length> sel-x;
+    in-out property <length> sel-y;
+    in-out property <length> sel-w;
+    in-out property <length> sel-h;
+    in-out property <string> address;
+    in-out property <string> entry;
+    in-out property <bool> entry-rtl;
+    in-out property <bool> filtered;
+    in-out property <bool> can-undo;
+    in-out property <length> scroll-x;
+    in-out property <length> scroll-y;
+    // Bumped by Rust to move the keyboard focus.
+    in-out property <int> focus-entry;
+    in-out property <int> focus-grid;
+    callback scrolled(length, length, length, length);
+    callback clicked(length, length, bool);
+    callback commit(string, int);
+    callback step(int, int);
+    callback action(string);
+    callback pick-tab(int);
+    callback typed(string) -> bool;
+    callback save;
+    callback export;
+}
+
+component ToolButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 32px;
+    min-width: txt.preferred-width + 20px;
+    border-radius: 8px;
+    background: ta.pressed ? Theme.fill3 : ta.has-hover && enabled ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    txt := Text {
+        text: root.text;
+        color: root.enabled ? Theme.link : Theme.label3;
+        font-size: Theme.subhead;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+component SheetView inherits Rectangle {
+    background: Theme.surface;
+    property <[string]> kinds: ["insert-row", "delete-row", "insert-col", "delete-col", "sort-up", "sort-down", "filter", "clear-filter", "undo"];
+    property <[string]> labels: [@tr("Insert row"), @tr("Delete row"), @tr("Insert column"), @tr("Delete column"), @tr("Sort A to Z"), @tr("Sort Z to A"), @tr("Filter"), @tr("Show all"), @tr("Undo")];
+    property <length> head-w: 48px;
+    property <length> head-h: 24px;
+    property <int> fe: SheetBridge.focus-entry;
+    property <int> fg: SheetBridge.focus-grid;
+    changed fe => {
+        entry.focus();
+        // Typing goes on after what is there.
+        entry.set-selection-offsets(entry.text.character-count * 4, entry.text.character-count * 4);
+    }
+    changed fg => { keys.focus(); }
+
+    // Tools, listed from the start edge.
+    tools := HorizontalLayout {
+        y: 0;
+        height: 44px;
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 2px;
+        alignment: Theme.rtl ? end : start;
+        for _[i] in 9: ToolButton {
+            property <int> k: Theme.rtl ? 8 - i : i;
+            text: root.labels[self.k];
+            enabled: root.kinds[self.k] == "clear-filter" ? SheetBridge.filtered : root.kinds[self.k] == "undo" ? SheetBridge.can-undo : true;
+            clicked => { SheetBridge.action(root.kinds[self.k]); keys.focus(); }
+        }
+    }
+    // The cell's address and what it holds (formula or value).
+    Rectangle {
+        y: 44px;
+        height: 40px;
+        background: Theme.surface;
+        Rectangle { y: 0; height: 0.5px; background: Theme.separator; }
+        Rectangle { y: parent.height - 0.5px; height: 0.5px; background: Theme.separator; }
+        addr := Text {
+            x: Theme.rtl ? parent.width - 72px : 8px;
+            width: 64px;
+            text: SheetBridge.address;
+            color: Theme.label;
+            font-size: Theme.subhead;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            x: Theme.rtl ? parent.width - 96px : 72px;
+            width: 24px;
+            text: "fx";
+            color: Theme.label2;
+            font-size: Theme.footnote;
+            font-italic: true;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+        entry-scope := FocusScope {
+            x: Theme.rtl ? 8px : 100px;
+            width: parent.width - 108px;
+            capture-key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    SheetBridge.commit("", -1);
+                    keys.focus();
+                    return accept;
+                }
+                if (event.text == Key.Tab) {
+                    SheetBridge.commit(entry.text, 2);
+                    keys.focus();
+                    return accept;
+                }
+                reject
+            }
+            entry := TextInput {
+                y: (parent.height - self.height) / 2;
+                height: 24px;
+                single-line: true;
+                text <=> SheetBridge.entry;
+                color: Theme.label;
+                font-size: Theme.subhead;
+                horizontal-alignment: SheetBridge.entry-rtl ? right : left;
+                selection-background-color: Theme.accent-tint;
+                accepted => { SheetBridge.commit(self.text, 1); keys.focus(); }
+            }
+        }
+    }
+    // The grid with its headers.
+    grid := Rectangle {
+        y: 84px;
+        height: parent.height - 84px - 36px;
+        clip: true;
+        keys := FocusScope {
+            key-pressed(event) => {
+                if (event.modifiers.control) {
+                    if (event.text == "z" || event.text == "Z") { SheetBridge.action("undo"); return accept; }
+                    if (event.text == "s" || event.text == "S") { SheetBridge.save(); return accept; }
+                    return reject;
+                }
+                if (event.text == Key.UpArrow) { SheetBridge.step(-1, 0); return accept; }
+                if (event.text == Key.DownArrow || event.text == Key.Return) { SheetBridge.step(1, 0); return accept; }
+                if (event.text == Key.LeftArrow) { SheetBridge.step(0, -1); return accept; }
+                if (event.text == Key.RightArrow) { SheetBridge.step(0, 1); return accept; }
+                if (event.text == Key.Tab) { SheetBridge.step(0, Theme.rtl || SheetBridge.rtl ? -1 : 1); return accept; }
+                if (event.text == Key.Delete || event.text == Key.Backspace) { SheetBridge.action("clear"); return accept; }
+                if (event.text == Key.F2) { SheetBridge.focus-entry += 1; return accept; }
+                if (SheetBridge.typed(event.text)) { return accept; }
+                reject
+            }
+        }
+        // Corner.
+        Rectangle {
+            x: SheetBridge.rtl ? parent.width - root.head-w : 0;
+            y: 0;
+            width: root.head-w;
+            height: root.head-h;
+            background: Theme.bg;
+        }
+        // Column letters, moving with the grid.
+        Rectangle {
+            x: SheetBridge.rtl ? 0 : root.head-w;
+            y: 0;
+            width: parent.width - root.head-w;
+            height: root.head-h;
+            clip: true;
+            background: Theme.bg;
+            for h in SheetBridge.col-heads: Rectangle {
+                x: h.pos + flick.content-x;
+                y: 0;
+                width: h.size;
+                height: parent.height;
+                background: h.on ? Theme.accent-tint : transparent;
+                Rectangle { x: SheetBridge.rtl ? 0 : parent.width - 1px; width: 1px; background: Theme.separator; }
+                Text {
+                    text: h.label;
+                    color: h.on ? Theme.link : Theme.label2;
+                    font-size: Theme.caption;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { y: parent.height - 0.5px; height: 0.5px; background: Theme.separator; }
+        }
+        // Row numbers, moving with the grid.
+        Rectangle {
+            x: SheetBridge.rtl ? parent.width - root.head-w : 0;
+            y: root.head-h;
+            width: root.head-w;
+            height: parent.height - root.head-h;
+            clip: true;
+            background: Theme.bg;
+            for h in SheetBridge.row-heads: Rectangle {
+                x: 0;
+                y: h.pos + flick.content-y;
+                width: parent.width;
+                height: h.size;
+                background: h.on ? Theme.accent-tint : transparent;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.separator; }
+                Text {
+                    text: h.label;
+                    color: h.on ? Theme.link : Theme.label2;
+                    font-size: Theme.caption;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        flick := Flickable {
+            x: SheetBridge.rtl ? 0 : root.head-w;
+            y: root.head-h;
+            width: parent.width - root.head-w;
+            height: parent.height - root.head-h;
+            content-width: max(self.width, SheetBridge.content-w);
+            content-height: max(self.height, SheetBridge.content-h);
+            content-x <=> SheetBridge.scroll-x;
+            content-y <=> SheetBridge.scroll-y;
+            changed content-x => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
+            changed content-y => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
+            changed width => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
+            changed height => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
+            for l in SheetBridge.lines: Rectangle {
+                x: l.x;
+                y: l.y;
+                width: l.w;
+                height: l.h;
+                background: Theme.separator;
+            }
+            for c in SheetBridge.cells: Rectangle {
+                x: c.x;
+                y: c.y;
+                width: c.w;
+                height: c.h;
+                background: c.cover ? Theme.surface : transparent;
+                Text {
+                    x: 4px;
+                    width: parent.width - 8px;
+                    text: c.text;
+                    color: c.error ? Theme.red-text : Theme.label;
+                    font-size: 13px;
+                    font-weight: c.bold ? 700 : 400;
+                    horizontal-alignment: c.align == 0 ? left : c.align == 1 ? center : right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Rectangle {
+                x: SheetBridge.sel-x - 1px;
+                y: SheetBridge.sel-y - 1px;
+                width: SheetBridge.sel-w + 2px;
+                height: SheetBridge.sel-h + 2px;
+                border-width: 2px;
+                border-color: Theme.accent;
+            }
+            TouchArea {
+                x: 0;
+                y: 0;
+                width: SheetBridge.content-w;
+                height: SheetBridge.content-h;
+                clicked => { SheetBridge.clicked(self.mouse-x, self.mouse-y, false); keys.focus(); }
+                double-clicked => { SheetBridge.clicked(self.mouse-x, self.mouse-y, true); SheetBridge.focus-entry += 1; }
+            }
+        }
+    }
+    // Sheet tabs.
+    Rectangle {
+        y: parent.height - 36px;
+        height: 36px;
+        background: Theme.bg;
+        Rectangle { y: 0; height: 0.5px; background: Theme.separator; }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 4px;
+            alignment: Theme.rtl ? end : start;
+            if Theme.rtl: ToolButton {
+                text: "+";
+                clicked => { SheetBridge.action("add-sheet"); keys.focus(); }
+            }
+            for t[i] in SheetBridge.tabs: Rectangle {
+                min-width: tab-text.preferred-width + 24px;
+                border-radius: 6px;
+                background: t.on ? Theme.surface : tab-ta.has-hover ? Theme.fill4 : transparent;
+                tab-text := Text {
+                    text: t.name;
+                    color: t.on ? Theme.label : Theme.label2;
+                    font-size: Theme.footnote;
+                    font-weight: t.on ? 600 : 400;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                tab-ta := TouchArea {
+                    clicked => { SheetBridge.pick-tab(i); keys.focus(); }
+                    mouse-cursor: pointer;
+                }
+            }
+            if !Theme.rtl: ToolButton {
+                text: "+";
+                clicked => { SheetBridge.action("add-sheet"); keys.focus(); }
+            }
+        }
+    }
+}
+
 component Viewer inherits Rectangle {
     in property <[PageItem]> pages;
     in property <string> file-name;
@@ -1204,7 +1567,7 @@ component Viewer inherits Rectangle {
     list := ListView {
         y: root.top-pinned ? 56px : 0;
         height: parent.height - self.y;
-        visible: !root.editing || root.side;
+        visible: (!root.editing || root.side) && !SheetBridge.open;
         x: Theme.rtl ? end-dock : (root.side ? parent.width - end-dock - root.pages-width : start-dock);
         width: root.pages-width;
         for p[i] in root.pages: Rectangle {
@@ -1278,8 +1641,15 @@ component Viewer inherits Rectangle {
     }
     changed scroll-y => { root.scrolled(-self.scroll-y); }
 
+    if SheetBridge.open: SheetView {
+        y: root.top-pinned ? 56px : 0;
+        height: parent.height - self.y;
+        width: parent.width - start-dock - end-dock;
+        x: Theme.rtl ? end-dock : start-dock;
+    }
+
     editor := MdEditor {
-        visible: root.editing;
+        visible: root.editing && !SheetBridge.open;
         y: root.top-pinned ? 56px : 0;
         height: parent.height - self.y;
         width: root.side ? root.pages-width : parent.width - start-dock - end-dock;
@@ -1492,9 +1862,9 @@ component Viewer inherits Rectangle {
                 font-size: Theme.subhead;
                 vertical-alignment: center;
             }
-            Rectangle { width: 12px; }
-            IconButton { y: 8px; icon: "M6 12h12"; label: @tr("Zoom out"); clicked => { root.zoom-out(); } }
-            Text {
+            if !SheetBridge.open: Rectangle { width: 12px; }
+            if !SheetBridge.open: IconButton { y: 8px; icon: "M6 12h12"; label: @tr("Zoom out"); clicked => { root.zoom-out(); } }
+            if !SheetBridge.open: Text {
                 text: root.zoom-label;
                 color: Theme.label2;
                 font-size: Theme.subhead;
@@ -1502,8 +1872,8 @@ component Viewer inherits Rectangle {
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            IconButton { y: 8px; icon: "M12 6v12 M6 12h12"; label: @tr("Zoom in"); clicked => { root.zoom-in(); } }
-            IconButton { y: 8px; icon: "M4 9V5h4 M20 9V5h-4 M4 15v4h4 M20 15v4h-4"; label: @tr("Fit width"); clicked => { root.zoom-fit(); } }
+            if !SheetBridge.open: IconButton { y: 8px; icon: "M12 6v12 M6 12h12"; label: @tr("Zoom in"); clicked => { root.zoom-in(); } }
+            if !SheetBridge.open: IconButton { y: 8px; icon: "M4 9V5h4 M20 9V5h-4 M4 15v4h4 M20 15v4h-4"; label: @tr("Fit width"); clicked => { root.zoom-fit(); } }
         }
         // End group: Markdown buttons, tools and pin.
         HorizontalLayout {
@@ -1515,16 +1885,16 @@ component Viewer inherits Rectangle {
                 text: root.editing ? @tr("Preview") : @tr("Edit");
                 clicked => { root.toggle-edit(); }
             }
-            if root.markdown: TextButton {
+            if root.markdown || SheetBridge.open: TextButton {
                 y: 6px;
                 text: @tr("Save");
                 enabled: root.unsaved;
-                clicked => { root.save-doc(); }
+                clicked => { if (SheetBridge.open) { SheetBridge.save(); } else { root.save-doc(); } }
             }
-            if root.markdown: TextButton {
+            if root.markdown || SheetBridge.open: TextButton {
                 y: 6px;
                 text: @tr("Export");
-                clicked => { root.export-doc(); }
+                clicked => { if (SheetBridge.open) { SheetBridge.export(); } else { root.export-doc(); } }
             }
             IconButton {
                 y: 8px;
