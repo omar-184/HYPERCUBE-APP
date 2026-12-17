@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 hc-core.workspace = true
+hc-imaging.workspace = true
 
 [lints]
 workspace = true

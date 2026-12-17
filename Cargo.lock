@@ -1856,10 +1856,12 @@ dependencies = [
  "arboard",
  "dirs",
  "hc-core",
+ "hc-imaging",
  "hc-ocr",
  "hc-office",
  "hc-pdf",
  "hc-ui",
+ "image",
  "rfd",
  "slint",
  "slint-build",
@@ -1943,6 +1945,7 @@ name = "hc-ui"
 version = "0.0.4"
 dependencies = [
  "hc-core",
+ "hc-imaging",
 ]
 
 [[package]]

@@ -209,12 +209,11 @@ pub fn flatten(img: &RgbImage, q: &Quad) -> (RgbImage, Option<Paper>) {
         }
     }
     let (ow, oh) = (w.round() as u32, h.round() as u32);
-    let to = [
-        [0.0, 0.0],
-        [ow as f32, 0.0],
-        [ow as f32, oh as f32],
-        [0.0, oh as f32],
-    ];
+    // The corners sit on the page's very edge, where a line of table or
+    // shadow often shows; reach a hair past them so it is left out.
+    let m = (0.003 * ow.min(oh) as f32).max(1.5);
+    let (fw, fh) = (ow as f32, oh as f32);
+    let to = [[-m, -m], [fw + m, -m], [fw + m, fh + m], [-m, fh + m]];
     let Some(back) = homography(to, q.0) else {
         return (img.clone(), None);
     };

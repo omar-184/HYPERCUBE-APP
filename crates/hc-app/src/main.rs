@@ -30,6 +30,7 @@ mod markdown;
 mod marking;
 mod ocr;
 mod run_tool;
+mod scan;
 mod sheet;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
 
@@ -193,8 +194,14 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_zoom_label(zoom::label(1.0).into());
     wire(&ui);
 
-    if let Some(arg) = std::env::args_os().nth(1) {
-        open(&ui, PathBuf::from(arg));
+    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    match args.split_first() {
+        // `hypercube --scan PHOTO...` opens the Scan screen with the photos.
+        Some((first, photos)) if first.as_os_str() == "--scan" => {
+            scan::open_with(&ui, photos.to_vec());
+        }
+        Some((first, _)) => open(&ui, first.clone()),
+        None => {}
     }
     ui.run()
 }
@@ -203,6 +210,7 @@ fn main() -> Result<(), slint::PlatformError> {
 fn wire(ui: &AppWindow) {
     marking::wire(ui);
     ocr::wire(ui);
+    scan::wire(ui);
     markdown::wire(ui);
     sheet::wire(ui);
     deck::wire(ui);
@@ -834,7 +842,7 @@ fn sync_bars(ui: &AppWindow) {
 }
 
 /// Opens a file: the PDF thread reads it and answers through `opened`.
-fn open(ui: &AppWindow, path: PathBuf) {
+pub(crate) fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
     let path = std::fs::canonicalize(&path).unwrap_or(path);
     sheet::close(ui);

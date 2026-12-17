@@ -490,3 +490,70 @@ msgstr "تأكيد"
 
 msgid "Done"
 msgstr "تم"
+
+# Scan screen
+msgid "1 page"
+msgstr "صفحة واحدة"
+
+msgid "Add photos"
+msgstr "إضافة صور"
+
+msgid "Add photos of the pages you want to scan."
+msgstr "أضف صور الصفحات التي تريد مسحها."
+
+msgid "Coloured ink"
+msgstr "الحبر الملوّن"
+
+msgid "Crop"
+msgstr "قصّ"
+
+msgid "Delete"
+msgstr "حذف"
+
+msgid "Earlier"
+msgstr "قبلها"
+
+msgid "Faint marks"
+msgstr "العلامات الباهتة"
+
+msgid "Find the page"
+msgstr "إيجاد الصفحة"
+
+msgid "JPG, PNG, WebP, TIFF or BMP. Each photo becomes a flat, clean page."
+msgstr "JPG أو PNG أو WebP أو TIFF أو BMP. تصبح كل صورة صفحة مستوية ونظيفة."
+
+msgid "Later"
+msgstr "بعدها"
+
+msgid "Make searchable (read the text with OCR)"
+msgstr "قابل للبحث (قراءة النص بالتعرّف الضوئي)"
+
+msgid "Pages: {}"
+msgstr "عدد الصفحات: {}"
+
+msgid "Save as PDF"
+msgstr "حفظ كملف PDF"
+
+msgid "Save as pictures"
+msgstr "حفظ كصور"
+
+msgid "Save the scan"
+msgstr "حفظ المسح"
+
+msgid "Scan"
+msgstr "مسح ضوئي"
+
+msgid "Scan photos"
+msgstr "مسح الصور"
+
+msgid "Turn left"
+msgstr "تدوير لليسار"
+
+msgid "Turn right"
+msgstr "تدوير لليمين"
+
+msgid "Use on every page"
+msgstr "تطبيق على كل الصفحات"
+
+msgid "Whole photo"
+msgstr "الصورة كاملة"
