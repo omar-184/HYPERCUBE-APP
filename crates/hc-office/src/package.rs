@@ -166,6 +166,38 @@ impl Package {
         id
     }
 
+    /// Removes a relationship of `part` by its id.
+    pub fn remove_rel(&mut self, part: &str, id: &str) {
+        let name = Self::rels_name(part);
+        let Some(xml) = self.text(&name) else { return };
+        let needle = format!("Id=\"{id}\"");
+        let Some(at) = xml.find(&needle) else { return };
+        let Some(start) = xml[..at].rfind('<') else {
+            return;
+        };
+        let Some(len) = xml[start..].find("/>") else {
+            return;
+        };
+        let xml = format!("{}{}", &xml[..start], &xml[start + len + 2..]);
+        self.set(&name, xml.into_bytes());
+    }
+
+    /// Removes the content type entry of a removed part.
+    pub fn remove_override(&mut self, part: &str) {
+        let name = "[Content_Types].xml";
+        let Some(xml) = self.text(name) else { return };
+        let attr = format!("PartName=\"/{part}\"");
+        let Some(at) = xml.find(&attr) else { return };
+        let Some(start) = xml[..at].rfind('<') else {
+            return;
+        };
+        let Some(len) = xml[start..].find("/>") else {
+            return;
+        };
+        let xml = format!("{}{}", &xml[..start], &xml[start + len + 2..]);
+        self.set(name, xml.into_bytes());
+    }
+
     /// Makes sure files ending in `ext` have a content type.
     pub fn ensure_default_type(&mut self, ext: &str, content_type: &str) {
         let name = "[Content_Types].xml";

@@ -5,6 +5,7 @@ pub mod convert;
 pub mod docx;
 pub mod markdown;
 pub mod package;
+pub mod sheet;
 
 use std::fmt;
 

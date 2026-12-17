@@ -15,6 +15,7 @@ mod markup_tools;
 mod md_tools;
 mod office_tools;
 mod page_tools;
+mod sheet_tools;
 mod structure_tools;
 
 const HELP: &str = "\
@@ -130,14 +131,15 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             page_tools::HELP,
             edit_tools::HELP,
             structure_tools::HELP,
             markup_tools::HELP,
             form_tools::HELP,
             md_tools::HELP,
-            office_tools::HELP
+            office_tools::HELP,
+            sheet_tools::HELP
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
@@ -149,10 +151,11 @@ fn run(args: &[String]) -> Result<String, String> {
             .or_else(|| structure_tools::convert(&args[1..]))
             .unwrap_or_else(|| {
                 Err(format!(
-                    "usage: hc convert IN.pdf OUT.txt|OUT.md, IN.md OUT.html|OUT.pdf|OUT.docx, or IN.docx OUT.pdf|OUT.txt|OUT.md\n\n{}\n{}\n{}",
+                    "usage: hc convert IN.pdf OUT.txt|OUT.md, IN.md OUT.html|OUT.pdf|OUT.docx, IN.docx OUT.pdf|OUT.txt|OUT.md, or IN.xlsx|IN.csv OUT.pdf|OUT.txt|OUT.csv|OUT.xlsx\n\n{}\n{}\n{}\n{}",
                     structure_tools::HELP,
                     md_tools::HELP,
-                    office_tools::HELP
+                    office_tools::HELP,
+                    sheet_tools::HELP
                 ))
             }),
         Some(other) => Err(format!("unknown command `{other}`\n\n{HELP}")),

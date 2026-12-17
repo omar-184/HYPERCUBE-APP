@@ -1,4 +1,5 @@
-//! `hc office`: Word files shown, converted and edited through Markdown.
+//! `hc office`: Word files shown, converted and edited through Markdown;
+//! spreadsheets in `sheet_tools`.
 
 use std::path::Path;
 
@@ -44,6 +45,9 @@ fn write(out: &str, data: &[u8], inputs: &[&str]) -> Result<String, String> {
 /// Runs `hc office ...`.
 pub fn run(args: &[String]) -> Result<String, String> {
     let all: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(done) = crate::sheet_tools::run(&all) {
+        return done;
+    }
     match all.as_slice() {
         ["info", input] => {
             let d = open(input)?;
@@ -86,7 +90,10 @@ pub fn run(args: &[String]) -> Result<String, String> {
             write(out, &bytes, &[input, md])
         }
         ["new", md, out] => new(md, out),
-        _ => Err(format!("wrong arguments for `hc office`\n\n{HELP}")),
+        _ => Err(format!(
+            "wrong arguments for `hc office`\n\n{HELP}\n{}",
+            crate::sheet_tools::HELP
+        )),
     }
 }
 
@@ -101,6 +108,9 @@ fn new(md: &str, out: &str) -> Result<String, String> {
 /// `hc convert` for Word files and Markdown to Word; `None` otherwise.
 pub fn convert(args: &[String]) -> Option<Result<String, String>> {
     let [input, out] = args else { return None };
+    if let Some(done) = crate::sheet_tools::convert(input, out) {
+        return Some(done);
+    }
     match (ext(input).as_str(), ext(out).as_str()) {
         ("docx", "pdf") => Some(run(&["to-pdf".into(), input.clone(), out.clone()])),
         ("docx", "txt") => Some(run(&["to-text".into(), input.clone(), out.clone()])),
