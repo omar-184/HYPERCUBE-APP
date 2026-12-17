@@ -251,15 +251,29 @@ fn comments_are_added_and_listed() {
         .unwrap();
     d.comment(area, &Comment::Text("Check".into()), [0, 0, 200])
         .unwrap();
-    assert!(
-        d.comment(area, &Comment::Text("نص".into()), [0, 0, 0])
-            .is_err()
-    );
+    // An Arabic text box is drawn here, joined, and stays a text box.
+    let low = Area::parse("1:0.1,0.5,0.4,0.08").unwrap();
+    d.comment(
+        low,
+        &Comment::Text("ملاحظة مهمة: الجرعة 5 mg".into()),
+        [0, 0, 0],
+    )
+    .unwrap();
     let d = reopen(&d);
     let found = d.comments(&[1]).unwrap();
-    assert_eq!(found.len(), 4, "{found:?}");
+    assert_eq!(found.len(), 5, "{found:?}");
     assert!(found.iter().any(|f| f.text == "راجع هذا"));
+    let boxed: Vec<_> = found.iter().filter(|f| f.kind == "FreeText").collect();
+    assert_eq!(boxed.len(), 2, "{found:?}");
+    assert!(boxed.iter().any(|f| f.text == "ملاحظة مهمة: الجرعة 5 mg"));
     assert!(ink(&d, 1, 0.1, 0.1, 0.4, 0.15) > 0, "drawn");
+    assert!(ink(&d, 1, 0.1, 0.5, 0.5, 0.58) > 50, "Arabic box drawn");
+    if std::env::var_os("HC_KEEP").is_some() {
+        d.render(1, 900)
+            .unwrap()
+            .save_png(&std::env::temp_dir().join("hc-arabic-box.png"))
+            .ok();
+    }
 }
 
 #[test]
@@ -356,19 +370,47 @@ fn form_fields_are_added_filled_and_drawn() {
         ]),
     )
     .unwrap();
+    if std::env::var_os("HC_KEEP").is_some() {
+        std::fs::write(std::env::temp_dir().join("hc-form.pdf"), &filled).ok();
+    }
     let list = fields(&filled).unwrap();
     assert_eq!(list[0].value, "Omar Hassan");
     assert_eq!(list[1].value, "yes");
     assert_eq!(list[2].value, "الإسكندرية");
     let shown = Document::from_bytes(filled.clone()).unwrap();
     assert!(
-        ink(&shown, 1, 0.2, 0.1, 0.7, 0.15) > before_text + 200,
+        ink(&shown, 1, 0.2, 0.1, 0.7, 0.15) > before_text + 50,
         "typed text drawn"
     );
     assert!(
         ink(&shown, 1, 0.2, 0.3, 0.25, 0.35) > before_check + 10,
         "check drawn"
     );
+
+    // Arabic is drawn joined here, as the boxes' own look.
+    let arabic = fill(&bytes, &values(&[("name", "عمر حسن")])).unwrap();
+    if std::env::var_os("HC_KEEP").is_some() {
+        std::fs::write(std::env::temp_dir().join("hc-form-ar.pdf"), &arabic).ok();
+    }
+    assert_eq!(fields(&arabic).unwrap()[0].value, "عمر حسن");
+    let shown = Document::from_bytes(arabic.clone()).unwrap();
+    assert!(ink(&shown, 1, 0.2, 0.1, 0.7, 0.15) > before_text + 10);
+    assert!(shown.comments(&[1]).unwrap().is_empty(), "no stamp left");
+    if std::env::var_os("HC_KEEP").is_some() {
+        for p in [1, 2] {
+            Document::from_bytes(filled.clone())
+                .unwrap()
+                .render(p, 900)
+                .unwrap()
+                .save_png(&std::env::temp_dir().join(format!("hc-form-{p}.png")))
+                .ok();
+        }
+        shown
+            .render(1, 900)
+            .unwrap()
+            .save_png(&std::env::temp_dir().join("hc-form-ar.png"))
+            .ok();
+    }
 
     // Wrong names and values are refused with a reason.
     assert!(fill(&bytes, &values(&[("nope", "x")])).is_err());

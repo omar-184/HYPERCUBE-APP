@@ -221,8 +221,34 @@ pub enum Comment {
     Rectangle,
     /// A note icon at the area's top-left; the text opens in a pop-up.
     Note(String),
-    /// Text written in a box (Latin letters in this beta).
+    /// Text written in a box, in any mix of Latin and Arabic.
     Text(String),
+}
+
+/// How [`Document::text_look`] lays text out.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Look {
+    /// Text size; `None` to fit the box.
+    pub size: Option<f32>,
+    /// One line, in the middle of the box's height.
+    pub one_line: bool,
+    /// Where lines go side to side; `None` follows each line's direction.
+    pub align: Option<Align>,
+    /// A box drawn first: its fill and its edge colours, if any.
+    pub frame: Option<(Option<PdfColor>, Option<PdfColor>)>,
+    /// Degrees the page is turned for the reader (0, 90, 180 or 270), so
+    /// the text reads upright.
+    pub turn: i32,
+}
+
+/// Side-to-side placement of text in a box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Align {
+    /// Left for left-to-right text, right for right-to-left text.
+    Start,
+    Centre,
+    /// The right side.
+    End,
 }
 
 /// A comment found on a page.
@@ -564,18 +590,178 @@ impl Document {
                 a.set_fill_color(PdfColor::new(r, g, b, 255))
                     .map_err(engine)?;
             }
+            Comment::Text(text) if !crate::edit::standard_font_can_write(text) => {
+                // Readers draw a text box with a built-in font, which has
+                // no Arabic; this one is drawn here, joined, and kept.
+                drop(page);
+                let look = Look {
+                    turn: frame.turn,
+                    ..Look::default()
+                };
+                return self.drawn_text_box(
+                    area.page,
+                    rect,
+                    text,
+                    PdfColor::new(r, g, b, 255),
+                    look,
+                );
+            }
             Comment::Text(text) => {
-                if !crate::edit::standard_font_can_write(text) {
-                    return Err(PdfError::Invalid(
-                        "text boxes take Latin letters in this beta; use a note for Arabic".into(),
-                    ));
-                }
                 let mut a = notes.create_free_text_annotation(text).map_err(engine)?;
                 a.set_bounds(rect).map_err(engine)?;
                 a.set_stroke_color(PdfColor::new(r, g, b, 255))
                     .map_err(engine)?;
             }
         }
+        Ok(())
+    }
+
+    /// Draws `text` inside `rect` of `page` (from 1) as the appearance of a
+    /// new stamp annotation, wrapped and made smaller until it fits, lines
+    /// that read right to left set to the right. Returns the mark left in
+    /// the annotation's author entry (`/T`) to find it by.
+    pub(crate) fn text_look(
+        &mut self,
+        page: usize,
+        rect: PdfRect,
+        text: &str,
+        color: PdfColor,
+        look: Look,
+    ) -> Result<String> {
+        const PAD: f32 = 3.0;
+        let latin = self.doc.fonts_mut().helvetica();
+        // Laid out in the box as the reader sees it (turned with the page),
+        // from its bottom-left corner, then turned onto the page.
+        let turn = look.turn.rem_euclid(360);
+        let (bw, bh) = if turn == 90 || turn == 270 {
+            (rect.height().value, rect.width().value)
+        } else {
+            (rect.width().value, rect.height().value)
+        };
+        let (w, h) = (bw - 2.0 * PAD, bh - 2.0 * PAD);
+        let mut size = look.size.unwrap_or(if look.one_line {
+            (h * 0.75).min(12.0)
+        } else {
+            12.0
+        });
+        let lines = loop {
+            let lines = if look.one_line {
+                vec![text.lines().collect::<Vec<_>>().join(" ")]
+            } else {
+                self.wrap(text, size, latin, w)?
+            };
+            let fits = if look.one_line {
+                self.measure(&lines[0], size, latin)? <= w
+            } else {
+                lines.len() as f32 * size * 1.2 <= h
+            };
+            if fits || look.size.is_some() || size <= if look.one_line { 4.0 } else { 6.0 } {
+                break lines;
+            }
+            size -= 0.5;
+        };
+        let mut built = Vec::new();
+        if let Some((fill, edge)) = look.frame
+            && (fill.is_some() || edge.is_some())
+        {
+            // The edge is drawn inside the box, a point wide.
+            let inner = PdfRect::new_from_values(0.5, 0.5, bh - 0.5, bw - 0.5);
+            let path = PdfPagePathObject::new_rect(
+                &self.doc,
+                inner,
+                edge,
+                edge.map(|_| PdfPoints::new(1.0)),
+                fill,
+            )
+            .map_err(engine)?;
+            built.push(PdfPageObject::from(path));
+        }
+        for (i, l) in lines.iter().enumerate() {
+            if l.is_empty() {
+                continue;
+            }
+            let mut line = self.build_line(l, size, latin, color)?;
+            let x = match look.align {
+                Some(Align::Centre) => (bw - line.width) / 2.0,
+                Some(Align::End) => bw - PAD - line.width,
+                Some(Align::Start) if !line.rtl => PAD,
+                _ if line.rtl => bw - PAD - line.width,
+                _ => PAD,
+            };
+            let y = if look.one_line {
+                (bh - size * 0.7) / 2.0
+            } else {
+                bh - PAD - size * 0.95 - i as f32 * size * 1.2
+            };
+            line.each(|o| o.translate(PdfPoints::new(x), PdfPoints::new(y)))?;
+            built.extend(line.objects);
+        }
+        let (tx, ty) = match turn {
+            90 => (rect.right().value, rect.bottom().value),
+            180 => (rect.right().value, rect.top().value),
+            270 => (rect.left().value, rect.top().value),
+            _ => (rect.left().value, rect.bottom().value),
+        };
+        for o in &mut built {
+            if turn != 0 {
+                o.rotate_counter_clockwise_degrees(turn as f32)
+                    .map_err(engine)?;
+            }
+            o.translate(PdfPoints::new(tx), PdfPoints::new(ty))
+                .map_err(engine)?;
+        }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("hc-text-{}-{n}", std::process::id());
+        let mut pg = self.page(page)?;
+        let mut a = pg
+            .annotations_mut()
+            .create_stamp_annotation()
+            .map_err(engine)?;
+        a.set_bounds(rect).map_err(engine)?;
+        a.set_contents(text).map_err(engine)?;
+        // Marked by its author entry until the file is tidied after.
+        a.set_creator(&name).map_err(engine)?;
+        for o in built {
+            a.objects_mut().add_object(o).map_err(engine)?;
+        }
+        Ok(name)
+    }
+
+    /// A text box comment drawn here (see [`Document::text_look`]): made as
+    /// a stamp, which can hold drawn letters, then turned into a text box.
+    fn drawn_text_box(
+        &mut self,
+        page: usize,
+        rect: PdfRect,
+        text: &str,
+        color: PdfColor,
+        look: Look,
+    ) -> Result<()> {
+        let name = self.text_look(page, rect, text, color, look)?;
+        let bytes = self.to_bytes()?;
+        let mut doc = crate::structure::load(&bytes)?;
+        let ids: Vec<lopdf::ObjectId> = doc
+            .objects
+            .iter()
+            .filter(|(_, o)| {
+                o.as_dict()
+                    .ok()
+                    .and_then(|d| d.get(b"T").ok())
+                    .and_then(|n| n.as_str().ok())
+                    .is_some_and(|n| n == name.as_bytes())
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Ok(d) = doc.get_object_mut(id).and_then(lopdf::Object::as_dict_mut) {
+                d.set("Subtype", lopdf::Object::Name(b"FreeText".to_vec()));
+                d.set("DA", lopdf::Object::string_literal("/Helv 12 Tf 0 g"));
+                d.remove(b"Name");
+                d.remove(b"T");
+            }
+        }
+        *self = Document::from_bytes(crate::structure::write(&mut doc)?)?;
         Ok(())
     }
 
