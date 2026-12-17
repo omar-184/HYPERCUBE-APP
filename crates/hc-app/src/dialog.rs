@@ -1,0 +1,172 @@
+//! Choosing files, the same way on every system.
+//!
+//! On desktops this is the system's file dialog (through `rfd`), which
+//! answers at once. On Android the system file picker answers later, after
+//! the app has gone to the background and come back, so picking takes what
+//! to do with the answer (`then`) instead of returning it. Saving on
+//! Android goes to the app's own Documents folder (shown in Recent, and
+//! sent elsewhere with Share), so it still answers at once.
+
+use std::path::{Path, PathBuf};
+
+/// A file dialog being set up.
+pub struct FileDialog {
+    #[cfg(not(target_os = "android"))]
+    inner: rfd::FileDialog,
+    #[cfg(target_os = "android")]
+    extensions: Vec<String>,
+    #[cfg(target_os = "android")]
+    name: Option<String>,
+}
+
+#[cfg(not(target_os = "android"))]
+impl FileDialog {
+    pub fn new() -> Self {
+        FileDialog {
+            inner: rfd::FileDialog::new(),
+        }
+    }
+
+    pub fn add_filter(self, name: &str, extensions: &[&str]) -> Self {
+        FileDialog {
+            inner: self.inner.add_filter(name, extensions),
+        }
+    }
+
+    pub fn set_directory(self, dir: &Path) -> Self {
+        FileDialog {
+            inner: self.inner.set_directory(dir),
+        }
+    }
+
+    pub fn set_file_name(self, name: impl Into<String>) -> Self {
+        FileDialog {
+            inner: self.inner.set_file_name(name),
+        }
+    }
+
+    pub fn set_title(self, title: &str) -> Self {
+        FileDialog {
+            inner: self.inner.set_title(title),
+        }
+    }
+
+    /// Where to save; `None` when cancelled.
+    pub fn save_file(self) -> Option<PathBuf> {
+        self.inner.save_file()
+    }
+
+    /// A folder to save into; `None` when cancelled.
+    pub fn pick_folder(self) -> Option<PathBuf> {
+        self.inner.pick_folder()
+    }
+
+    /// One file; `then` runs only if one was chosen.
+    pub fn pick_file(self, then: impl FnOnce(PathBuf) + 'static) {
+        if let Some(p) = self.inner.pick_file() {
+            then(p);
+        }
+    }
+
+    /// Several files; `then` runs only if some were chosen.
+    pub fn pick_files(self, then: impl FnOnce(Vec<PathBuf>) + 'static) {
+        if let Some(p) = self.inner.pick_files().filter(|p| !p.is_empty()) {
+            then(p);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+impl FileDialog {
+    pub fn new() -> Self {
+        FileDialog {
+            extensions: Vec::new(),
+            name: None,
+        }
+    }
+
+    pub fn add_filter(mut self, _name: &str, extensions: &[&str]) -> Self {
+        self.extensions
+            .extend(extensions.iter().map(|e| e.to_lowercase()));
+        self
+    }
+
+    pub fn set_directory(self, _dir: &Path) -> Self {
+        self
+    }
+
+    pub fn set_file_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn set_title(self, _title: &str) -> Self {
+        self
+    }
+
+    /// A free name in the app's Documents folder.
+    pub fn save_file(self) -> Option<PathBuf> {
+        let dir = crate::android::documents()?;
+        let name = self.name.unwrap_or_else(|| "Hypercube".into());
+        Some(free_name(&dir, &name))
+    }
+
+    /// The app's Documents folder.
+    pub fn pick_folder(self) -> Option<PathBuf> {
+        crate::android::documents()
+    }
+
+    pub fn pick_file(self, then: impl FnOnce(PathBuf) + 'static) {
+        crate::android::pick(&self.extensions, false, move |mut files| {
+            if !files.is_empty() {
+                then(files.remove(0));
+            }
+        });
+    }
+
+    pub fn pick_files(self, then: impl FnOnce(Vec<PathBuf>) + 'static) {
+        crate::android::pick(&self.extensions, true, move |files| {
+            if !files.is_empty() {
+                then(files);
+            }
+        });
+    }
+}
+
+/// `dir/name`, or `dir/stem (2).ext` and so on when that exists.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn free_name(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let p = Path::new(name);
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = p
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (2..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_names_count_up() {
+        let dir = std::env::temp_dir().join(format!("hc-dialog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(free_name(&dir, "مسح.pdf"), dir.join("مسح.pdf"));
+        std::fs::write(dir.join("مسح.pdf"), b"x").unwrap();
+        std::fs::write(dir.join("مسح (2).pdf"), b"x").unwrap();
+        assert_eq!(free_name(&dir, "مسح.pdf"), dir.join("مسح (3).pdf"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

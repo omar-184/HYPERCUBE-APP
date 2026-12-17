@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "hypercube"
 path = "src/main.rs"
@@ -20,10 +23,21 @@ hc-imaging.workspace = true
 hc-platform.workspace = true
 image = { version = "0.25", default-features = false }
 hc-ocr.workspace = true
-arboard = { version = "3", default-features = false, features = ["image-data"] }
-slint = { version = "1.19", features = ["unstable-winit-030"] }
-rfd = "0.18"
+slint = "1.19"
 dirs = "6"
+
+# Desktops: the system's file dialogs and clipboard.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+rfd = "0.18"
+# full screen and window placement use winit directly
+slint = { version = "1.19", features = ["unstable-winit-030"] }
+
+# Android: Slint's Android backend, and JNI to reach the app's Java side
+# (file picker, share sheet, camera).
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", features = ["backend-android-activity-06"] }
+jni = "0.22"
 
 [build-dependencies]
 slint-build = "1.19"

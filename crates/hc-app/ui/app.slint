@@ -1843,87 +1843,106 @@ component Viewer inherits Rectangle {
     callback zoom-fit;
     callback print;
     in property <bool> can-print;
+    // Android: send the open file to another app.
+    callback share;
+    in property <bool> can-share;
     callback hover(int, bool);
     callback pin(int);
     callback go-to(int);
     callback scrolled(length);
     callback show-tools;
+    // Touch screens: a pinch ended at this scale; a tap on a page.
+    in property <bool> touch;
+    callback pinched(float);
+    callback tapped;
     background: Theme.canvas;
 
     // Pinned bars dock: the pages move out from under them.
     property <length> start-dock: root.start-pinned ? 168px : 0;
     property <length> end-dock: root.end-pinned ? 280px : 0;
     property <length> pages-width: root.side ? (root.width - start-dock - end-dock) / 2 : root.width - start-dock - end-dock;
-    list := ListView {
-        y: root.top-pinned ? 56px : 0;
-        height: parent.height - self.y;
-        visible: (!root.editing || root.side) && !SheetBridge.open;
-        x: Theme.rtl ? end-dock : (root.side ? parent.width - end-dock - root.pages-width : start-dock);
-        width: root.pages-width;
-        for p[i] in root.pages: Rectangle {
-            height: p.h + 16px;
-            Rectangle {
-                x: max(0, (parent.width - p.w) / 2);
-                y: 8px;
-                width: p.w;
-                height: p.h;
-                background: Theme.paper;
-                drop-shadow-blur: 8px;
-                drop-shadow-color: #00000033;
-                Image {
-                    source: p.image;
-                    width: parent.width;
-                    height: parent.height;
-                    image-fit: fill;
-                }
-                for m in root.marks: Rectangle {
-                    visible: m.page == i + 1;
-                    x: m.x * parent.width;
-                    y: m.kind == 2 ? (m.y + m.h) * parent.height - 2px : m.kind == 3 ? (m.y + m.h / 2) * parent.height - 1px : m.y * parent.height;
-                    width: m.w * parent.width;
-                    height: m.kind == 2 || m.kind == 3 ? 2px : m.h * parent.height;
-                    background: m.kind == 0 ? #000000e0 : m.kind == 1 ? #ffd60a66 : m.kind == 2 ? #0a84ff : m.kind == 3 ? #ff3b30 : m.kind == 5 ? #ffd60a : m.kind == 6 ? #0071e314 : m.kind >= 7 && m.kind <= 9 ? #0071e31f : m.kind == 11 ? #fffffff2 : m.kind == 12 ? #34c75922 : transparent;
-                    border-width: m.kind == 4 || m.kind == 6 ? 2px : m.kind == 5 || m.kind >= 7 ? 1px : 0;
-                    border-color: m.kind == 4 ? #ff3b30 : m.kind == 5 ? #b38f00 : m.kind == 12 ? #248a3d : #0071e3;
-                    border-radius: m.kind == 5 ? 3px : 0;
-                    if m.kind == 6 || m.kind >= 7: Text {
-                        x: 3px;
-                        width: parent.width - 6px;
+    // Phones and tablets: two fingers zoom the pages, a tap on a page
+    // shows or hides the bars.
+    pinch := ScaleRotateGestureHandler {
+        enabled: root.touch;
+        property <float> last: 1;
+        started => { self.last = 1; }
+        updated => { self.last = self.scale; }
+        ended => { root.pinched(self.last); }
+        list := ListView {
+            y: root.top-pinned ? 56px : 0;
+            height: parent.height - self.y;
+            visible: (!root.editing || root.side) && !SheetBridge.open;
+            x: Theme.rtl ? end-dock : (root.side ? parent.width - end-dock - root.pages-width : start-dock);
+            width: root.pages-width;
+            for p[i] in root.pages: Rectangle {
+                height: p.h + 16px;
+                Rectangle {
+                    x: max(0, (parent.width - p.w) / 2);
+                    y: 8px;
+                    width: p.w;
+                    height: p.h;
+                    background: Theme.paper;
+                    drop-shadow-blur: 8px;
+                    drop-shadow-color: #00000033;
+                    Image {
+                        source: p.image;
+                        width: parent.width;
                         height: parent.height;
-                        text: m.kind == 6 ? @tr("Signature") : m.kind == 12 ? @tr("Picture") : m.label;
-                        color: m.kind == 10 || m.kind == 11 ? #000000 : m.kind == 12 ? #248a3d : #0071e3;
-                        font-size: m.kind == 10 || m.kind == 11 ? max(9px, min(parent.height * 0.75, 40px)) : 11px;
-                        vertical-alignment: m.kind == 10 || m.kind == 11 ? center : top;
-                        overflow: elide;
+                        image-fit: fill;
                     }
-                }
-                if root.mark-mode: draw := TouchArea {
-                    mouse-cursor: crosshair;
-                    property <length> sx;
-                    property <length> sy;
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                            self.sx = self.mouse-x;
-                            self.sy = self.mouse-y;
-                        }
-                        if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
-                            root.add-mark(
-                                i + 1,
-                                min(self.sx, self.mouse-x) / self.width,
-                                min(self.sy, self.mouse-y) / self.height,
-                                abs(self.mouse-x - self.sx) / self.width,
-                                abs(self.mouse-y - self.sy) / self.height);
+                    for m in root.marks: Rectangle {
+                        visible: m.page == i + 1;
+                        x: m.x * parent.width;
+                        y: m.kind == 2 ? (m.y + m.h) * parent.height - 2px : m.kind == 3 ? (m.y + m.h / 2) * parent.height - 1px : m.y * parent.height;
+                        width: m.w * parent.width;
+                        height: m.kind == 2 || m.kind == 3 ? 2px : m.h * parent.height;
+                        background: m.kind == 0 ? #000000e0 : m.kind == 1 ? #ffd60a66 : m.kind == 2 ? #0a84ff : m.kind == 3 ? #ff3b30 : m.kind == 5 ? #ffd60a : m.kind == 6 ? #0071e314 : m.kind >= 7 && m.kind <= 9 ? #0071e31f : m.kind == 11 ? #fffffff2 : m.kind == 12 ? #34c75922 : transparent;
+                        border-width: m.kind == 4 || m.kind == 6 ? 2px : m.kind == 5 || m.kind >= 7 ? 1px : 0;
+                        border-color: m.kind == 4 ? #ff3b30 : m.kind == 5 ? #b38f00 : m.kind == 12 ? #248a3d : #0071e3;
+                        border-radius: m.kind == 5 ? 3px : 0;
+                        if m.kind == 6 || m.kind >= 7: Text {
+                            x: 3px;
+                            width: parent.width - 6px;
+                            height: parent.height;
+                            text: m.kind == 6 ? @tr("Signature") : m.kind == 12 ? @tr("Picture") : m.label;
+                            color: m.kind == 10 || m.kind == 11 ? #000000 : m.kind == 12 ? #248a3d : #0071e3;
+                            font-size: m.kind == 10 || m.kind == 11 ? max(9px, min(parent.height * 0.75, 40px)) : 11px;
+                            vertical-alignment: m.kind == 10 || m.kind == 11 ? center : top;
+                            overflow: elide;
                         }
                     }
-                    Rectangle {
-                        visible: draw.pressed;
-                        x: min(draw.sx, draw.mouse-x);
-                        y: min(draw.sy, draw.mouse-y);
-                        width: abs(draw.mouse-x - draw.sx);
-                        height: abs(draw.mouse-y - draw.sy);
-                        border-width: 1.5px;
-                        border-color: Theme.accent;
-                        background: #0071e322;
+                    if root.touch && !root.mark-mode: TouchArea {
+                        clicked => { root.tapped(); }
+                    }
+                    if root.mark-mode: draw := TouchArea {
+                        mouse-cursor: crosshair;
+                        property <length> sx;
+                        property <length> sy;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                self.sx = self.mouse-x;
+                                self.sy = self.mouse-y;
+                            }
+                            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                                root.add-mark(
+                                    i + 1,
+                                    min(self.sx, self.mouse-x) / self.width,
+                                    min(self.sy, self.mouse-y) / self.height,
+                                    abs(self.mouse-x - self.sx) / self.width,
+                                    abs(self.mouse-y - self.sy) / self.height);
+                            }
+                        }
+                        Rectangle {
+                            visible: draw.pressed;
+                            x: min(draw.sx, draw.mouse-x);
+                            y: min(draw.sy, draw.mouse-y);
+                            width: abs(draw.mouse-x - draw.sx);
+                            height: abs(draw.mouse-y - draw.sy);
+                            border-width: 1.5px;
+                            border-color: Theme.accent;
+                            background: #0071e322;
+                        }
                     }
                 }
             }
@@ -2177,6 +2196,12 @@ component Viewer inherits Rectangle {
             x: Theme.rtl ? 8px : parent.width - self.width - 8px;
             width: self.preferred-width;
             spacing: 4px;
+            if root.can-share: IconButton {
+                y: 8px;
+                icon: "M12 15V3 M8 7l4-4 4 4 M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7";
+                label: @tr("Share");
+                clicked => { root.share(); }
+            }
             if root.can-print && !root.markdown && !DeckBridge.open && !SheetBridge.open: IconButton {
                 y: 8px;
                 icon: "M7 9V4h10v5 M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2 M7 14h10v6H7z";
@@ -2432,6 +2457,14 @@ export global ScanBridge {
     in-out property <bool> id-card;
     // Screenshots can be taken on this system.
     in property <bool> can-screenshot;
+    // The camera (phones and tablets): its preview, the page outline found
+    // in it (path commands on a 1000 by 1000 box, empty when none), and
+    // whether a photo is being taken.
+    in property <bool> has-camera;
+    in property <bool> camera-on;
+    in property <bool> camera-busy;
+    in property <image> camera-frame;
+    in property <string> camera-outline;
     callback action(string);
     // A box dragged on the page, as shares of the page shown.
     callback erase-box(float, float, float, float);
@@ -2571,7 +2604,7 @@ component ScanView inherits Rectangle {
         height: parent.height - root.top;
         background: Theme.bg;
         Flickable {
-            height: parent.height - (ScanBridge.can-screenshot ? 108px : 64px);
+            height: parent.height - ((ScanBridge.can-screenshot || ScanBridge.has-camera) ? 108px : 64px);
             content-height: ScanBridge.thumbs.length * 166px + 12px;
             for t[i] in ScanBridge.thumbs: Rectangle {
                 x: 10px;
@@ -2619,6 +2652,13 @@ component ScanView inherits Rectangle {
             text: @tr("Screenshot");
             clicked => { ScanBridge.action("screenshot"); }
         }
+        if ScanBridge.has-camera: TextButton {
+            x: 8px;
+            y: parent.height - 100px;
+            width: parent.width - 16px;
+            text: @tr("Camera");
+            clicked => { ScanBridge.action("camera"); }
+        }
         TextButton {
             x: 8px;
             y: parent.height - 56px;
@@ -2659,7 +2699,9 @@ component ScanView inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: center;
-                TextButton { text: @tr("Add photos"); filled: true; clicked => { ScanBridge.action("add"); } }
+                spacing: 8px;
+                if ScanBridge.has-camera: TextButton { text: @tr("Camera"); filled: true; clicked => { ScanBridge.action("camera"); } }
+                TextButton { text: @tr("Add photos"); filled: !ScanBridge.has-camera; clicked => { ScanBridge.action("add"); } }
             }
         }
         if ScanBridge.thumbs.length > 0 && !ScanBridge.cropping: Rectangle {
@@ -3063,6 +3105,78 @@ component ScanView inherits Rectangle {
             }
         }
     }
+    // The camera, over everything: the live picture with the page outline,
+    // a shutter button, and Close. Each photo taken is added as a page.
+    if ScanBridge.camera-on: Rectangle {
+        background: black;
+        TouchArea { }
+        property <float> ratio: ScanBridge.camera-frame.width / max(1, ScanBridge.camera-frame.height);
+        property <length> room: self.height - 120px;
+        property <length> fw: min(self.width, self.room * self.ratio);
+        property <length> fh: self.fw / max(0.01, self.ratio);
+        property <length> fx: (self.width - self.fw) / 2;
+        property <length> fy: (self.room - self.fh) / 2;
+        Image {
+            x: parent.fx;
+            y: parent.fy;
+            width: parent.fw;
+            height: parent.fh;
+            source: ScanBridge.camera-frame;
+            image-fit: fill;
+        }
+        if ScanBridge.camera-outline != "": Path {
+            x: parent.fx;
+            y: parent.fy;
+            width: parent.fw;
+            height: parent.fh;
+            viewbox-width: 1000;
+            viewbox-height: 1000;
+            commands: ScanBridge.camera-outline;
+            stroke: Theme.accent;
+            stroke-width: 3px;
+            fill: Theme.accent.with-alpha(0.15);
+        }
+        Text {
+            x: 0;
+            y: 12px;
+            width: parent.width;
+            text: ScanBridge.camera-outline != "" ? @tr("Page found. Hold still and take the photo.") : @tr("Point the camera at the page.");
+            color: white;
+            font-size: Theme.subhead;
+            horizontal-alignment: center;
+        }
+        // shutter
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - 96px;
+            width: 72px;
+            height: 72px;
+            border-radius: 36px;
+            background: ScanBridge.camera-busy ? #888888 : (shutter.pressed ? #dddddd : white);
+            border-width: 4px;
+            border-color: Theme.accent;
+            accessible-role: button;
+            accessible-label: @tr("Take photo");
+            accessible-action-default => { ScanBridge.action("shoot"); }
+            shutter := TouchArea {
+                enabled: !ScanBridge.camera-busy;
+                clicked => { ScanBridge.action("shoot"); }
+            }
+        }
+        TextButton {
+            x: Theme.rtl ? parent.width - self.width - 16px : 16px;
+            y: parent.height - 82px;
+            text: @tr("Done");
+            clicked => { ScanBridge.action("camera-close"); }
+        }
+        Text {
+            x: Theme.rtl ? 16px : parent.width - self.width - 16px;
+            y: parent.height - 70px;
+            text: ScanBridge.thumbs.length == 1 ? @tr("1 page") : @tr("Pages: {}", ScanBridge.thumbs.length);
+            color: white;
+            font-size: Theme.subhead;
+        }
+    }
 }
 
 export component AppWindow inherits Window {
@@ -3179,6 +3293,11 @@ export component AppWindow inherits Window {
     in property <bool> md-open;
     in property <bool> can-print;
     callback print-doc;
+    in property <bool> can-share;
+    callback share-file;
+    in property <bool> touch;
+    callback pinched(float);
+    callback tapped;
     in-out property <bool> md-editing;
     in property <bool> md-unsaved;
     in property <bool> md-rtl;
@@ -3318,6 +3437,11 @@ export component AppWindow inherits Window {
             zoom-fit => { root.zoom-fit(); }
             print => { root.print-doc(); }
             can-print: root.can-print;
+            share => { root.share-file(); }
+            can-share: root.can-share;
+            touch: root.touch;
+            pinched(f) => { root.pinched(f); }
+            tapped => { root.tapped(); }
             hover(e, on) => { root.hover(e, on); }
             pin(e) => { root.pin(e); }
             go-to(i) => { root.go-to(i); }

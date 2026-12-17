@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use hc_ui::Language;
 use hc_ui::scan::is_picture;
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, SharedString};
 
@@ -26,9 +27,17 @@ pub(crate) fn sort_drop(files: &[PathBuf]) -> (Vec<PathBuf>, Option<PathBuf>) {
     (pictures, other)
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn take_drop(ui: &AppWindow) {
     let files = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
-    let (pictures, other) = sort_drop(&files);
+    open_files(ui, &files);
+}
+
+/// Opens files given to the app all at once (dropped on the window, or
+/// sent to it on a phone): pictures go to the Scan screen, else the first
+/// other file opens.
+pub(crate) fn open_files(ui: &AppWindow, files: &[PathBuf]) {
+    let (pictures, other) = sort_drop(files);
     if !pictures.is_empty() {
         if ui.global::<ScanBridge>().get_open() {
             scan::add_paths(ui, pictures);
@@ -41,7 +50,13 @@ fn take_drop(ui: &AppWindow) {
     }
 }
 
+/// Lets files be dropped on the window (phones have no dropping: files
+/// come through "Open with" and Share instead).
+#[cfg(target_os = "android")]
+pub(crate) fn wire_drop(_ui: &AppWindow) {}
+
 /// Lets files be dropped on the window.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn wire_drop(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.window().on_winit_window_event(move |_, event| {
@@ -72,12 +87,14 @@ const OFFICE: &[&str] = &[
 
 /// "Open Office Files": pick a Word, Excel or PowerPoint file and open it.
 pub(crate) fn open_office(ui: &AppWindow) {
-    let picked = rfd::FileDialog::new()
+    let w = ui.as_weak();
+    crate::dialog::FileDialog::new()
         .add_filter("Word, Excel, PowerPoint", OFFICE)
-        .pick_file();
-    if let Some(path) = picked {
-        open(ui, path);
-    }
+        .pick_file(move |path| {
+            if let Some(ui) = w.upgrade() {
+                open(&ui, path);
+            }
+        });
 }
 
 /// Where a converted file goes: `name.pdf` next to it, or
@@ -104,7 +121,8 @@ pub(crate) fn convert_to_pdf(ui: &AppWindow) {
     let mut all: Vec<&str> = OFFICE.to_vec();
     all.extend(["md", "MD", "markdown"]);
     all.extend(hc_ui::scan::PICTURE_EXTENSIONS);
-    let Some(input) = rfd::FileDialog::new()
+    let w = ui.as_weak();
+    crate::dialog::FileDialog::new()
         .add_filter(
             match lang {
                 Language::English => "Office files, Markdown and pictures",
@@ -112,10 +130,14 @@ pub(crate) fn convert_to_pdf(ui: &AppWindow) {
             },
             &all,
         )
-        .pick_file()
-    else {
-        return;
-    };
+        .pick_file(move |input| {
+            if let Some(ui) = w.upgrade() {
+                convert_picked(&ui, input, lang);
+            }
+        });
+}
+
+fn convert_picked(ui: &AppWindow, input: PathBuf, lang: Language) {
     ui.set_message(
         match lang {
             Language::English => "Making the PDF…",

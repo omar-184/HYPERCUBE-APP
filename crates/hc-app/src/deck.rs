@@ -327,30 +327,34 @@ fn action(ui: &AppWindow, kind: &str) {
         _ => {}
     }
     // The picture is chosen before the slides are touched.
-    let picture = if kind == "picture" {
+    if kind == "picture" {
         if old_open() {
             read_only(ui);
             return;
         }
-        let Some(file) = rfd::FileDialog::new()
+        let w = ui.as_weak();
+        crate::dialog::FileDialog::new()
             .add_filter("Pictures", &["png", "jpg", "jpeg", "gif"])
-            .pick_file()
-        else {
-            return;
-        };
-        match std::fs::read(&file) {
-            Ok(data) => {
-                let name = file
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                Some((data, name))
-            }
-            Err(e) => return say(ui, e.to_string(), e.to_string()),
-        }
-    } else {
-        None
-    };
+            .pick_file(move |file| {
+                let Some(ui) = w.upgrade() else { return };
+                match std::fs::read(&file) {
+                    Ok(data) => {
+                        let name = file
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        change(&ui, "picture", Some((data, name)));
+                    }
+                    Err(e) => say(&ui, e.to_string(), e.to_string()),
+                }
+            });
+        return;
+    }
+    change(ui, kind, None);
+}
+
+/// Changes the slides (`picture` is the bytes and name of a picture to add).
+fn change(ui: &AppWindow, kind: &str, picture: Option<(Vec<u8>, String)>) {
     let result = with_state(|s| {
         let current = s.current;
         let d = s.deck.as_mut()?;
@@ -471,7 +475,7 @@ pub fn export(ui: &AppWindow) {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "slides".into());
-    let mut dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]);
+    let mut dialog = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]);
     if let Some(dir) = path.parent() {
         dialog = dialog.set_directory(dir);
     }

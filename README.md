@@ -5,7 +5,7 @@ tablets and laptops. It replaces [Hypercube Office](https://github.com/omar-184/
 and [HYPER-OCR](https://github.com/omar-184/HYPER-OCR).
 
 > **Status:** version 0.1: PDF tools, OCR (English and Arabic), scanning, Word, Excel,
-> PowerPoint and Markdown on Windows.
+> PowerPoint and Markdown on Windows and Android.
 
 ## Install (Windows)
 
@@ -15,6 +15,12 @@ installer is not signed yet, so Windows SmartScreen may warn first: choose **Mor
 **Run anyway**. It adds Hypercube to the Start menu, offers it in **Open with** for PDF, Office,
 Markdown and picture files (it never takes a file type over), and puts `hc` on the PATH.
 Uninstall it from **Settings > Apps**.
+
+## Install (Android)
+
+Download `Hypercube-x.y.z-android-arm64.apk` from the same release on the phone or tablet
+(Android 10 or newer, 64-bit) and open it. Android asks once to allow installing apps from the
+browser or file manager you used. The APK is test-signed for now, so it is not in a store.
 
 ![Mind map of the plan](docs/assets/mindmap.png)
 
@@ -64,12 +70,17 @@ open the pull request's **Checks**, then the CI run, and download
 To publish a release, update `version` in `Cargo.toml`, write `docs/releases/vX.Y.Z.md`, and push
 the tag `vX.Y.Z`: CI builds the installer and creates the GitHub release with it.
 
-Android builds need the Android NDK and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
+The Android app needs the Android SDK with its NDK (`ANDROID_HOME`), JDK 17, Gradle 8.9 or
+newer and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
 
 ```bash
 rustup target add aarch64-linux-android
-cargo ndk --target arm64-v8a --platform 29 build --workspace --exclude hc-app --release
+cargo install cargo-ndk
+scripts/build-android.sh   # android/app/build/outputs/apk/release/app-release.apk
 ```
+
+CI builds the APK on every pull request (artifact `Hypercube-android-arm64`) and adds it to the
+release for a version tag.
 
 ## How work is reviewed
 

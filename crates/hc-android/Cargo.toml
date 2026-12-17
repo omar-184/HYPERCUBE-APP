@@ -1,0 +1,22 @@
+[package]
+name = "hc-android"
+description = "Hypercube: the app built as an Android library (libhypercube.so)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "hypercube"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[target.'cfg(target_os = "android")'.dependencies]
+hc-app = { path = "../hc-app" }
+slint = { version = "1.19", features = ["backend-android-activity-06"] }
+jni = "0.22"
+
+[lints]
+workspace = true

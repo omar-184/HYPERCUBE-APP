@@ -134,14 +134,21 @@ fn show(ui: &AppWindow) {
 /// is open). Sign first asks for the signature.
 pub fn start(ui: &AppWindow, tool: &'static str) {
     if with_state(|s| s.file.is_none() || s.sizes.is_empty()) {
-        let Some(path) = rfd::FileDialog::new()
+        let w = ui.as_weak();
+        crate::dialog::FileDialog::new()
             .add_filter("PDF", &["pdf", "PDF"])
-            .pick_file()
-        else {
-            return;
-        };
-        open(ui, path);
+            .pick_file(move |path| {
+                let Some(ui) = w.upgrade() else { return };
+                open(&ui, path);
+                begin(&ui, tool);
+            });
+        return;
     }
+    begin(ui, tool);
+}
+
+/// Markup mode for `tool` on the open file.
+fn begin(ui: &AppWindow, tool: &'static str) {
     let lang = language();
     with(|m| {
         m.tool = tool;
@@ -195,6 +202,21 @@ fn pad_path() -> String {
     })
 }
 
+/// Adds a mark of `kind` at `rect` on `page`, with its text (or picture).
+fn add_mark(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32), kind: MarkKind, text: &str) {
+    let added = with(|m| m.marks.add(page, rect, kind, text));
+    match added {
+        Ok(()) => {
+            ui.set_mark_status(SharedString::new());
+            if kind.takes_text() {
+                ui.set_mark_note_text(SharedString::new());
+            }
+        }
+        Err(why) => ui.set_mark_status(why.message(language()).into()),
+    }
+    show(ui);
+}
+
 /// Connects the markup and signature callbacks.
 pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
@@ -207,33 +229,24 @@ pub fn wire(ui: &AppWindow) {
             crate::ocr::read_area(&ui, page.max(1) as usize, (x, y, width, height));
             return;
         }
-        let mut text = ui.get_mark_note_text().to_string();
+        let rect = (x, y, width, height);
+        let page = page.max(1) as usize;
         if kind == MarkKind::Picture {
-            let Some(p) = rfd::FileDialog::new()
+            let w = ui.as_weak();
+            crate::dialog::FileDialog::new()
                 .add_filter(
                     "Pictures",
                     &["png", "jpg", "jpeg", "webp", "bmp", "PNG", "JPG", "JPEG"],
                 )
-                .pick_file()
-            else {
-                return;
-            };
-            text = p.to_string_lossy().into_owned();
+                .pick_file(move |p| {
+                    if let Some(ui) = w.upgrade() {
+                        add_mark(&ui, page, rect, kind, &p.to_string_lossy());
+                    }
+                });
+            return;
         }
-        let added = with(|m| {
-            m.marks
-                .add(page.max(1) as usize, (x, y, width, height), kind, &text)
-        });
-        match added {
-            Ok(()) => {
-                ui.set_mark_status(SharedString::new());
-                if kind.takes_text() {
-                    ui.set_mark_note_text(SharedString::new());
-                }
-            }
-            Err(why) => ui.set_mark_status(why.message(language()).into()),
-        }
-        show(&ui);
+        let text = ui.get_mark_note_text().to_string();
+        add_mark(&ui, page, rect, kind, &text);
     });
 
     let w = ui.as_weak();
@@ -283,17 +296,17 @@ pub fn wire(ui: &AppWindow) {
     });
     let w = ui.as_weak();
     ui.on_sign_pick_picture(move || {
-        let ui = w.unwrap();
-        if let Some(p) = rfd::FileDialog::new()
+        let w = w.clone();
+        crate::dialog::FileDialog::new()
             .add_filter(
                 "Pictures",
                 &["png", "jpg", "jpeg", "webp", "bmp", "PNG", "JPG", "JPEG"],
             )
-            .pick_file()
-        {
-            ui.set_sign_picture_name(file_name(&p).into());
-            with(|m| m.picture = Some(p));
-        }
+            .pick_file(move |p| {
+                let Some(ui) = w.upgrade() else { return };
+                ui.set_sign_picture_name(file_name(&p).into());
+                with(|m| m.picture = Some(p));
+            });
     });
     let w = ui.as_weak();
     ui.on_sign_place(move || {

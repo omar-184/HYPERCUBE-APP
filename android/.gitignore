@@ -1,0 +1,7 @@
+# made by scripts/build-android.sh and Gradle
+.gradle/
+build/
+app/build/
+app/src/main/jniLibs/
+app/src/main/assets/
+local.properties

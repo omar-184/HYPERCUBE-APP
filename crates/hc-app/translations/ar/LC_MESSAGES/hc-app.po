@@ -599,3 +599,18 @@ msgstr "إيقاف"
 
 msgid "Turn on"
 msgstr "تشغيل"
+
+msgid "Camera"
+msgstr "الكاميرا"
+
+msgid "Page found. Hold still and take the photo."
+msgstr "تم العثور على الصفحة. ثبّت الهاتف والتقط الصورة."
+
+msgid "Point the camera at the page."
+msgstr "وجّه الكاميرا إلى الصفحة."
+
+msgid "Take photo"
+msgstr "التقاط صورة"
+
+msgid "Share"
+msgstr "مشاركة"

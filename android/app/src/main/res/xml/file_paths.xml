@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Folders whose files the Share button may hand to other apps. -->
+<paths>
+    <external-files-path name="documents" path="." />
+    <files-path name="internal" path="." />
+    <cache-path name="cache" path="." />
+</paths>

@@ -736,7 +736,7 @@ fn export(ui: &AppWindow) {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]);
+    let mut dialog = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]);
     dialog = if csv {
         dialog.add_filter("Excel", &["xlsx"])
     } else {
