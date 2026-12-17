@@ -421,3 +421,72 @@ msgstr "عرض الشرائح"
 
 msgid "This slide has no text boxes."
 msgstr "لا مربعات نص في هذه الشريحة."
+
+msgid "Save the text as"
+msgstr "حفظ النص بصيغة"
+
+msgid "Searchable PDF (looks the same)"
+msgstr "PDF قابل للبحث (بنفس الشكل)"
+
+msgid "Text (.txt)"
+msgstr "نص (.txt)"
+
+msgid "Markdown (.md)"
+msgstr "ماركداون (.md)"
+
+msgid "Word (.docx)"
+msgstr "وورد (.docx)"
+
+msgid "Tables to Excel (.xlsx)"
+msgstr "الجداول إلى إكسل (.xlsx)"
+
+msgid "Stop"
+msgstr "إيقاف"
+
+msgid "Check numbers"
+msgstr "مراجعة الأرقام"
+
+msgid "This page is a picture. Read its text?"
+msgstr "هذه الصفحة صورة. هل تريد قراءة نصها؟"
+
+msgid "Read text"
+msgstr "قراءة النص"
+
+msgid "Not now"
+msgstr "ليس الآن"
+
+msgid "No flagged numbers left."
+msgstr "لم يبق أي رقم مُعلَّم."
+
+msgid "No numbers to check."
+msgstr "لا أرقام للمراجعة."
+
+msgid "Fixed; OCR read: "
+msgstr "صُحِّح؛ قرأه OCR: "
+
+msgid "Confirmed"
+msgstr "تم التأكيد"
+
+msgid "Fix it if the picture shows something else, then press Enter"
+msgstr "صحّحه إن كانت الصورة تُظهر غيره، ثم اضغط Enter"
+
+msgid "Show all numbers"
+msgstr "إظهار كل الأرقام"
+
+msgid "Show flagged only"
+msgstr "المُعلَّمة فقط"
+
+msgid "Previous"
+msgstr "السابق"
+
+msgid "Next"
+msgstr "التالي"
+
+msgid "Save checked copy"
+msgstr "حفظ نسخة مُراجَعة"
+
+msgid "Confirm"
+msgstr "تأكيد"
+
+msgid "Done"
+msgstr "تم"

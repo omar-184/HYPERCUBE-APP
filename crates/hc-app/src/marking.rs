@@ -48,7 +48,7 @@ pub fn is_marking_tool(tool: &str) -> bool {
 }
 
 /// Every kind, in the order the interface numbers them.
-const ALL: [MarkKind; 13] = [
+const ALL: [MarkKind; 14] = [
     MarkKind::Blacken,
     MarkKind::Highlight,
     MarkKind::Underline,
@@ -62,6 +62,7 @@ const ALL: [MarkKind; 13] = [
     MarkKind::AddText,
     MarkKind::Retype,
     MarkKind::Picture,
+    MarkKind::ReadText,
 ];
 
 fn kind_index(k: MarkKind) -> i32 {
@@ -94,6 +95,12 @@ fn title(tool: &str, lang: Language) -> &'static str {
         }
         ("edit", Language::Arabic) => {
             "لتغيير نص: اكتب النص الجديد ثم اسحب فوق القديم. لإضافة نص أو صورة: اسحب مربعًا."
+        }
+        ("ocr-area", Language::English) => {
+            "Drag a box over text on the page. Its text is read and copied, ready to paste."
+        }
+        ("ocr-area", Language::Arabic) => {
+            "اسحب مربعًا فوق نص في الصفحة. يُقرأ نصه ويُنسخ، جاهزًا للصق."
         }
         (_, Language::English) => "Pick a kind, then drag over the text (click for a note).",
         (_, Language::Arabic) => "اختر النوع، ثم اسحب فوق النص (انقر لإضافة ملاحظة).",
@@ -154,6 +161,8 @@ pub fn start(ui: &AppWindow, tool: &'static str) {
     ui.set_mark_prompts(ModelRc::new(VecModel::from(prompts)));
     ui.set_mark_kind(0);
     ui.set_mark_title(title(tool, lang).into());
+    // Copying text out of an area changes nothing in the file.
+    ui.set_mark_saves(tool != "ocr-area");
     ui.set_mark_status(SharedString::new());
     ui.set_mark_note_text(SharedString::new());
     ui.set_mark_busy(false);
@@ -194,6 +203,10 @@ pub fn wire(ui: &AppWindow) {
         let Some(kind) = current_kind(&ui) else {
             return;
         };
+        if kind == MarkKind::ReadText {
+            crate::ocr::read_area(&ui, page.max(1) as usize, (x, y, width, height));
+            return;
+        }
         let mut text = ui.get_mark_note_text().to_string();
         if kind == MarkKind::Picture {
             let Some(p) = rfd::FileDialog::new()
@@ -381,6 +394,8 @@ fn apply(ui: &AppWindow) {
                         Some(Signature::Picture(p)) => doc.place_image_file(p, area),
                         None => Ok(()),
                     },
+                    // Copied at once, never saved into the file.
+                    MarkKind::ReadText => Ok(()),
                 };
                 done.map_err(|e| e.to_string())?;
             }

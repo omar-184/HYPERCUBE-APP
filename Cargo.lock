@@ -1853,8 +1853,10 @@ dependencies = [
 name = "hc-app"
 version = "0.0.3"
 dependencies = [
+ "arboard",
  "dirs",
  "hc-core",
+ "hc-ocr",
  "hc-office",
  "hc-pdf",
  "hc-ui",

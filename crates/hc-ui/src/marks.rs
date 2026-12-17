@@ -35,6 +35,8 @@ pub enum MarkKind {
     Retype,
     /// A picture fitted inside (its file is the mark's text).
     Picture,
+    /// Read the text inside the box (OCR) and copy it.
+    ReadText,
 }
 
 impl MarkKind {
@@ -54,6 +56,7 @@ impl MarkKind {
             MarkKind::AddText => ("Add text", "إضافة نص"),
             MarkKind::Retype => ("Change text", "تغيير النص"),
             MarkKind::Picture => ("Picture", "صورة"),
+            MarkKind::ReadText => ("Copy text", "نسخ النص"),
         };
         match lang {
             Language::English => en,
@@ -118,6 +121,7 @@ pub fn kinds(tool: &str) -> &'static [MarkKind] {
         "sign" => &[Sign],
         "form" => &[TextField, CheckBox, Dropdown],
         "edit" => &[Retype, AddText, Picture],
+        "ocr-area" => &[ReadText],
         _ => &[],
     }
 }

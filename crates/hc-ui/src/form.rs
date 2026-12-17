@@ -64,11 +64,13 @@ pub enum Field {
     StampPlace,
     /// The file's form fields, each with its value to fill in.
     FormValues,
+    /// What OCR writes: a searchable PDF, text, Markdown, Word or Excel.
+    OcrOutput,
 }
 
 impl Field {
     /// Every field, in the order the interface's flag list uses.
-    pub const ALL: [Field; 27] = [
+    pub const ALL: [Field; 28] = [
         Field::Pages,
         Field::PagesOrAll,
         Field::Degrees,
@@ -96,6 +98,7 @@ impl Field {
         Field::OtherFile,
         Field::StampPlace,
         Field::FormValues,
+        Field::OcrOutput,
     ];
 }
 
@@ -127,6 +130,7 @@ pub fn fields(tool: &str) -> &'static [Field] {
         "overlay" => &[OtherFile, StampPlace, PagesOrAll],
         "compare" => &[OtherFile],
         "fill-form" => &[FormValues],
+        "ocr" => &[OcrOutput, PagesOrAll],
         _ => &[],
     }
 }
@@ -159,6 +163,9 @@ pub fn suffix(tool: &str, lang: Language) -> &'static str {
         "repair" => ("repaired", "مُصلح"),
         "extract-images" => ("pictures", "صور"),
         "from-pdf" => ("text", "نص"),
+        "ocr" => ("searchable", "قابل للبحث"),
+        "ocr-text" => ("read", "مقروء"),
+        "ocr-area" => ("text", "نص"),
         "overlay" => ("overlaid", "مع تراكب"),
         "redact" => ("blackened", "مسود"),
         "annotate" => ("commented", "مع تعليقات"),
