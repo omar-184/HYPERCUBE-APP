@@ -340,6 +340,10 @@ fn run_files(
             let raw = std::fs::read(source).map_err(err)?;
             return bytes_tool(repair(&raw).map_err(err)?);
         }
+        "web-optimize" => {
+            let raw = std::fs::read(source).map_err(err)?;
+            return bytes_tool(hc_pdf::linearize::linearize(&raw).map_err(err)?);
+        }
         _ => {}
     }
     let mut doc = Document::open(source).map_err(err)?;
@@ -452,13 +456,26 @@ fn run_files(
         }
         "from-pdf" => {
             let pages = page_list(&o.pages, count, true)?;
-            let (text, ext) = if o.text_format == 1 {
-                (doc.to_markdown(&pages).map_err(err)?, "md")
+            let page_word = if lang == Language::Arabic {
+                "صفحة"
             } else {
-                (doc.text(&pages).map_err(err)?, "txt")
+                "Page"
+            };
+            let (bytes, ext) = match o.text_format {
+                1 => (doc.to_markdown(&pages).map_err(err)?.into_bytes(), "md"),
+                2 => (
+                    hc_office::convert::pdf_to_docx(&doc, &pages).map_err(err)?,
+                    "docx",
+                ),
+                3 => (
+                    hc_office::convert::pdf_to_xlsx(&doc, &pages, &|n| format!("{page_word} {n}"))
+                        .map_err(err)?,
+                    "xlsx",
+                ),
+                _ => (doc.text(&pages).map_err(err)?.into_bytes(), "txt"),
             };
             let out = copy_path_as(source, suffix(tool, lang), Some(ext));
-            std::fs::write(&out, text).map_err(err)?;
+            std::fs::write(&out, bytes).map_err(err)?;
             return Ok(vec![out]);
         }
         "split" => {
@@ -593,6 +610,10 @@ mod tests {
         assert!(back.right_to_left);
 
         run("repair", Some(&src), &[], &o, en).unwrap();
+        let web = run("web-optimize", Some(&src), &[], &o, en).unwrap();
+        assert!(hc_pdf::linearize::is_linearized(
+            &std::fs::read(&web[0]).unwrap()
+        ));
         // Packing alone makes PDFium's output smaller; never larger.
         let c = run("compress", Some(&src), &[], &o, en).unwrap();
         assert!(std::fs::metadata(&c[0]).unwrap().len() < std::fs::metadata(&src).unwrap().len());
@@ -602,6 +623,16 @@ mod tests {
         let md = run("from-pdf", Some(&src), &[], &o, en).unwrap();
         assert_eq!(md, vec![dir.join("book (text).md")]);
         assert!(std::fs::read_to_string(&md[0]).unwrap().contains('3'));
+        for (format, name) in [(2, "book (text).docx"), (3, "book (text).xlsx")] {
+            let o = Options {
+                text_format: format,
+                ..o.clone()
+            };
+            assert_eq!(
+                run("from-pdf", Some(&src), &[], &o, en).unwrap(),
+                vec![dir.join(name)]
+            );
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -413,6 +413,24 @@ impl Document {
         latin: PdfFontToken,
         color: PdfColor,
     ) -> Result<Line> {
+        let mut line = self.build_line(text, size, latin, color)?;
+        let mut placed = Vec::with_capacity(line.objects.len());
+        for obj in line.objects.drain(..) {
+            placed.push(page.objects_mut().add_object(obj).map_err(engine)?);
+        }
+        line.objects = placed;
+        Ok(line)
+    }
+
+    /// Makes the objects of one line of text, on no page yet, placed from
+    /// x = 0 on the baseline (see [`Document::write_line`]).
+    pub(crate) fn build_line(
+        &mut self,
+        text: &str,
+        size: f32,
+        latin: PdfFontToken,
+        color: PdfColor,
+    ) -> Result<Line> {
         if !can_write(text) {
             return Err(PdfError::Invalid(
                 "the text has letters that the fonts here cannot write".into(),
@@ -426,17 +444,12 @@ impl Document {
         for run in runs {
             match run {
                 Run::Plain(s) => {
-                    let mut obj = page
-                        .objects_mut()
-                        .create_text_object(
-                            PdfPoints::new(x),
-                            PdfPoints::ZERO,
-                            &s,
-                            latin,
-                            PdfPoints::new(size),
-                        )
+                    let mut t = PdfPageTextObject::new(&self.doc, &s, latin, PdfPoints::new(size))
                         .map_err(engine)?;
-                    obj.set_fill_color(color).map_err(engine)?;
+                    t.set_fill_color(color).map_err(engine)?;
+                    let mut obj = PdfPageObject::from(t);
+                    obj.translate(PdfPoints::new(x), PdfPoints::ZERO)
+                        .map_err(engine)?;
                     x += self.advance(&s, latin, size)?;
                     objects.push(obj);
                 }
@@ -460,10 +473,7 @@ impl Document {
                         t.set_positions(&offsets).map_err(engine)?;
                     }
                     t.set_fill_color(color).map_err(engine)?;
-                    let mut obj = page
-                        .objects_mut()
-                        .add_object(PdfPageObject::from(t))
-                        .map_err(engine)?;
+                    let mut obj = PdfPageObject::from(t);
                     obj.translate(
                         PdfPoints::new(x + pens[0].0 as f32 * scale),
                         PdfPoints::ZERO,
@@ -479,6 +489,36 @@ impl Document {
             width: x,
             rtl,
         })
+    }
+
+    /// Breaks `text` into lines no wider than `width` at `size` points,
+    /// at spaces (and at its own line breaks). A word wider than `width`
+    /// stays whole on a line of its own.
+    pub(crate) fn wrap(
+        &self,
+        text: &str,
+        size: f32,
+        latin: PdfFontToken,
+        width: f32,
+    ) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for para in text.lines() {
+            let mut line = String::new();
+            for word in para.split_whitespace() {
+                let tried = if line.is_empty() {
+                    word.to_string()
+                } else {
+                    format!("{line} {word}")
+                };
+                if !line.is_empty() && self.measure(&tried, size, latin)? > width {
+                    out.push(std::mem::replace(&mut line, word.to_string()));
+                } else {
+                    line = tried;
+                }
+            }
+            out.push(line);
+        }
+        Ok(out)
     }
 }
 

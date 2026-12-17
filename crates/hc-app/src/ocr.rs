@@ -152,6 +152,7 @@ pub struct Run {
 
 thread_local! {
     static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
+    #[cfg(not(target_os = "android"))]
     static CLIPBOARD: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) };
 }
 
@@ -465,6 +466,7 @@ fn save_checked(ui: &AppWindow) {
 
 /// Copy text to the clipboard (kept alive for the app's lifetime, which
 /// some desktops need).
+#[cfg(not(target_os = "android"))]
 fn copy(text: &str) -> bool {
     CLIPBOARD.with(|c| {
         let mut c = c.borrow_mut();
@@ -474,6 +476,12 @@ fn copy(text: &str) -> bool {
         c.as_mut()
             .is_some_and(|c| c.set_text(text.to_string()).is_ok())
     })
+}
+
+/// Copy text to the clipboard, through Android's clipboard service.
+#[cfg(target_os = "android")]
+fn copy(text: &str) -> bool {
+    crate::android::copy_text(text)
 }
 
 /// Read the text inside a box drawn on a page (fractions of the page) and

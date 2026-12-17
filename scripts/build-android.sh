@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Build Hypercube for Android (arm64 phones and tablets) into
+# android/app/build/outputs/apk/release/app-release.apk.
+#
+# Needs: the Android SDK (ANDROID_HOME) with an NDK, JDK 17, Gradle 8.9 or
+# newer, `rustup target add aarch64-linux-android` and `cargo install
+# cargo-ndk`. Used by CI; the app itself never downloads anything.
+#
+# Steps: the Rust app as libhypercube.so; PDFium and ONNX Runtime for
+# Android (pinned, checked by SHA-256); the OCR models into the APK's
+# assets; then Gradle.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+app="$root/android/app/src/main"
+libs="$app/jniLibs/arm64-v8a"
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
+pdfium_release="chromium/8179"
+pdfium_sum=e74f8d3deb968dcf7e09a15152f19393df932ffc4e519149e61e8e0ee15c9753
+ort_version=1.31.1
+ort_sum=d4d50660300ed2c4f38ffdfd5ab5bfa3a22f995f282dda24f42ea3ea55467b49
+
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+fetch() { # url file sha
+  if [ -f "$2" ] && [ "$(sha "$2")" = "$3" ]; then return; fi
+  curl -fsSL --retry 3 -o "$2.part" "$1"
+  if [ "$(sha "$2.part")" != "$3" ]; then
+    echo "checksum mismatch: $1" >&2
+    rm -f "$2.part"
+    exit 1
+  fi
+  mv "$2.part" "$2"
+}
+
+mkdir -p "$libs" "$root/target/android-downloads"
+# Slint's Android backend compiles a Java helper against android.jar; use the
+# newest SDK platform (not the minimum, 29, which may not be installed).
+if [ -z "${ANDROID_JAR:-}" ]; then
+  ANDROID_JAR="$(ls -d "${ANDROID_HOME:?set ANDROID_HOME}"/platforms/android-*/android.jar | sort -V | tail -1)"
+  export ANDROID_JAR
+fi
+dl="$root/target/android-downloads"
+
+# 1. the app (16 KB pages, as Android 15 devices may use)
+RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384" \
+  cargo ndk --target arm64-v8a --platform 29 --output-dir "$app/jniLibs" \
+  build -p hc-android --release --locked
+
+# 2. PDFium for Android
+fetch "https://github.com/bblanchon/pdfium-binaries/releases/download/${pdfium_release/\//%2F}/pdfium-android-arm64.tgz" \
+  "$dl/pdfium-android-arm64.tgz" "$pdfium_sum"
+tar -xzf "$dl/pdfium-android-arm64.tgz" -C "$dl" lib/libpdfium.so
+cp "$dl/lib/libpdfium.so" "$libs/libpdfium.so"
+
+# 3. ONNX Runtime for Android (only the library; its Java part is not used)
+fetch "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$ort_version/onnxruntime-android-$ort_version.aar" \
+  "$dl/onnxruntime-android.aar" "$ort_sum"
+unzip -o -q -j "$dl/onnxruntime-android.aar" jni/arm64-v8a/libonnxruntime.so -d "$libs"
+
+# 4. the OCR models (and their licence) into the APK
+"$root/scripts/fetch-ocr-models.sh" "$dl/ocr-models"
+mkdir -p "$app/assets/ocr-models"
+for f in "$dl"/ocr-models/*; do
+  [ -f "$f" ] && cp "$f" "$app/assets/ocr-models/"
+done
+
+# 5. the APK
+gradle -p "$root/android" --no-daemon -PhcVersion="$version" assembleRelease
+ls -l "$root/android/app/build/outputs/apk/release/"

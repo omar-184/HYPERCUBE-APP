@@ -124,3 +124,183 @@ pub fn slides_to_pdf(
 ) -> hc_pdf::Result<Document> {
     Document::draw_canvases(&p.canvases(label))
 }
+
+/// Whether [`file_to_pdf`] takes this file, by its extension.
+pub fn can_make_pdf(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "docx" | "xlsx" | "xlsm" | "csv" | "pptx" | "doc" | "xls" | "ppt" | "md" | "markdown"
+    )
+}
+
+/// Any office file or Markdown file as a PDF: Word at its paper size,
+/// workbooks sheet by sheet, slides each on a page of its own size.
+/// `label` names what a slide keeps but does not draw (a chart, ...).
+pub fn file_to_pdf(
+    path: &Path,
+    label: &dyn Fn(crate::slides::Kept) -> String,
+) -> crate::Result<Document> {
+    use crate::OfficeError;
+    let err = |e: &dyn std::fmt::Display| OfficeError(format!("{}: {e}", path.display()));
+    let bytes = std::fs::read(path).map_err(|e| err(&e))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let base = path.parent();
+    let pdf = match ext.as_str() {
+        "docx" => docx_to_pdf(&Docx::open(&bytes).map_err(|e| err(&e))?, base),
+        "xlsx" | "xlsm" | "csv" => {
+            workbook_to_pdf(&crate::sheet::Workbook::open(&bytes, &name).map_err(|e| err(&e))?)
+        }
+        "pptx" => slides_to_pdf(
+            &crate::slides::Presentation::open(&bytes).map_err(|e| err(&e))?,
+            label,
+        ),
+        "doc" => markdown_to_pdf(
+            &crate::legacy::doc_markdown(&bytes).map_err(|e| err(&e))?,
+            base,
+        ),
+        "xls" => workbook_to_pdf(&crate::legacy::xls_workbook(&bytes).map_err(|e| err(&e))?),
+        "ppt" => {
+            let (list, size) = crate::legacy::ppt_slides(&bytes).map_err(|e| err(&e))?;
+            Document::draw_canvases(&crate::legacy::ppt_canvases(&list, size))
+        }
+        "md" | "markdown" => {
+            let text = String::from_utf8_lossy(&bytes);
+            markdown_to_pdf(&text, base)
+        }
+        _ => {
+            return Err(OfficeError(format!(
+                "{name}: not an office or Markdown file"
+            )));
+        }
+    };
+    pdf.map_err(|e| err(&e))
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn markdown_and_csv_files_become_pdfs() {
+        let dir = std::env::temp_dir().join(format!("hc-office-any-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("n.md");
+        std::fs::write(&md, "# Hello\n\nالنتيجة طبيعية.\n").unwrap();
+        let csv = dir.join("t.csv");
+        std::fs::write(&csv, "Test,Value\nHb,12.0\n").unwrap();
+        let label = |_| String::from("kept");
+        for f in [&md, &csv] {
+            assert!(can_make_pdf(f));
+            let doc = file_to_pdf(f, &label).unwrap();
+            assert!(doc.page_count() >= 1);
+        }
+        assert!(!can_make_pdf(Path::new("a.pdf")));
+        assert!(file_to_pdf(&dir.join("x.png"), &label).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// The text of PDF pages as a Word file: headings, paragraphs and lists
+/// as [`Document::to_markdown`] finds them.
+pub fn pdf_to_docx(doc: &Document, pages: &[usize]) -> crate::Result<Vec<u8>> {
+    let md = doc
+        .to_markdown(pages)
+        .map_err(|e| crate::OfficeError(e.to_string()))?;
+    Docx::blank().with_markdown(&md, None)
+}
+
+/// The text of PDF pages as a workbook, one sheet per page named by
+/// `sheet_name(page)`: each line a row, pieces split at wide gaps in
+/// their own columns (see [`Document::table`]). Numbers become numbers.
+pub fn pdf_to_xlsx(
+    doc: &Document,
+    pages: &[usize],
+    sheet_name: &dyn Fn(usize) -> String,
+) -> crate::Result<Vec<u8>> {
+    use crate::sheet::Workbook;
+    let mut wb: Option<Workbook> = None;
+    for &page in pages {
+        let rows = doc
+            .table(page)
+            .map_err(|e| crate::OfficeError(e.to_string()))?;
+        let name = sheet_name(page);
+        let sheet = match &mut wb {
+            None => {
+                wb = Some(Workbook::new(&name));
+                0
+            }
+            Some(wb) => wb.add_sheet(&name),
+        };
+        let wb = wb.as_mut().expect("made above");
+        for (r, row) in rows.iter().enumerate() {
+            for (c, text) in row.iter().enumerate() {
+                if text.is_empty() {
+                    continue;
+                }
+                // Text that looks like a formula stays text.
+                let typed = if text.starts_with('=') || text.starts_with('\'') {
+                    format!("'{text}")
+                } else {
+                    text.clone()
+                };
+                wb.set(sheet, r as u32, c as u32, &typed)?;
+            }
+        }
+    }
+    wb.unwrap_or_else(|| Workbook::new(&sheet_name(1)))
+        .to_xlsx()
+}
+
+#[cfg(test)]
+mod pdf_tests {
+    use super::*;
+
+    #[test]
+    fn pdf_text_becomes_word_and_excel() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let md = "# Results\n\nThe test went well.\n\n| Test | Value |\n|---|---|\n| Sodium | 140 |\n| Potassium | 4.5 |\n";
+        let pdf = markdown_to_pdf(md, None).unwrap();
+        let docx = pdf_to_docx(&pdf, &[1]).unwrap();
+        let text = Docx::open(&docx).unwrap().markdown();
+        assert!(text.contains("# Results"), "{text}");
+        assert!(text.contains("The test went well."), "{text}");
+
+        let xlsx = pdf_to_xlsx(&pdf, &[1], &|n| format!("Page {n}")).unwrap();
+        let wb = crate::sheet::Workbook::open(&xlsx, "t.xlsx").unwrap();
+        let all = workbook_text(&wb);
+        assert!(all.contains("Sodium"), "{all}");
+        // Each value sits in the column after its name.
+        let row = (0..20)
+            .find(|&r| wb.input(0, r, 0) == "Sodium")
+            .unwrap_or_else(|| panic!("no Sodium row:\n{all}"));
+        assert_eq!(wb.input(0, row, 1), "140", "{all}");
+    }
+
+    #[test]
+    fn arabic_tables_start_at_the_right() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let md = "| الفحص | القيمة |\n|---|---|\n| الصوديوم | 140 |\n| البوتاسيوم | 4.5 |\n";
+        let pdf = markdown_to_pdf(md, None).unwrap();
+        let rows = pdf.table(1).unwrap();
+        let row = rows
+            .iter()
+            .find(|r| r.iter().any(|c| c == "140"))
+            .unwrap_or_else(|| panic!("{rows:?}"));
+        assert_eq!(row.len(), 2, "{rows:?}");
+        assert_eq!(row[1], "140", "{rows:?}");
+        // No made-up space inside a joined word.
+        assert!(pdf.page_text(1).unwrap().contains("الفحص"));
+        assert_eq!(rows[0][0], "الفحص", "{rows:?}");
+    }
+}

@@ -125,6 +125,7 @@ fn start(ui: &AppWindow) {
     b.set_open(true);
     b.set_thumbs(ModelRc::from(with(|s| s.thumbs.clone())));
     b.set_can_screenshot(hc_platform::screenshot::available());
+    b.set_has_camera(cfg!(target_os = "android"));
     b.set_status("".into());
     let empty = with(|s| s.session.pages().is_empty());
     let looks: Vec<ScanLook> = Vec::new();
@@ -141,26 +142,246 @@ pub(crate) fn open_with(ui: &AppWindow, photos: Vec<PathBuf>) {
     let b = ui.global::<ScanBridge>();
     b.set_open(true);
     b.set_can_screenshot(hc_platform::screenshot::available());
+    b.set_has_camera(cfg!(target_os = "android"));
     b.set_thumbs(ModelRc::from(with(|s| s.thumbs.clone())));
     add_paths(ui, photos);
 }
 
 fn add(ui: &AppWindow) {
     let lang = language();
-    let picked = rfd::FileDialog::new()
+    let w = ui.as_weak();
+    crate::dialog::FileDialog::new()
         .set_title(match lang {
             Language::English => "Add photos of pages",
             Language::Arabic => "إضافة صور الصفحات",
         })
         .add_filter(
-            "Pictures",
+            match lang {
+                Language::English => "Pictures and PDF",
+                Language::Arabic => "الصور و PDF",
+            },
             &[
-                "jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "JPG", "JPEG", "PNG",
+                "jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "JPG", "JPEG", "PNG", "pdf",
+                "PDF",
             ],
         )
-        .pick_files();
-    let Some(paths) = picked else { return };
-    add_paths(ui, paths);
+        .pick_files(move |paths| {
+            if let Some(ui) = w.upgrade() {
+                add_picked(&ui, paths);
+            }
+        });
+}
+
+fn add_picked(ui: &AppWindow, paths: Vec<PathBuf>) {
+    let (pdfs, pictures): (Vec<PathBuf>, Vec<PathBuf>) = paths
+        .into_iter()
+        .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
+    add_paths(ui, pictures);
+    for pdf in pdfs {
+        add_pdf(ui, pdf);
+    }
+}
+
+/// Opens the camera (phones and tablets).
+fn camera_open(ui: &AppWindow) {
+    #[cfg(target_os = "android")]
+    {
+        let b = ui.global::<ScanBridge>();
+        b.set_camera_outline("".into());
+        b.set_camera_busy(false);
+        b.set_camera_on(crate::android::camera_start());
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = ui;
+}
+
+fn camera_close(ui: &AppWindow) {
+    #[cfg(target_os = "android")]
+    crate::android::camera_stop();
+    ui.global::<ScanBridge>().set_camera_on(false);
+}
+
+fn camera_shoot(ui: &AppWindow) {
+    let b = ui.global::<ScanBridge>();
+    if b.get_camera_on() && !b.get_camera_busy() {
+        #[cfg(target_os = "android")]
+        b.set_camera_busy(crate::android::camera_capture());
+    }
+}
+
+/// The page outline for a camera frame, as path commands on a 1000 by
+/// 1000 box; empty when no page is found.
+pub(crate) fn outline(frame: &RgbImage) -> String {
+    let (w, h) = frame.dimensions();
+    let Some(q) = hc_imaging::edges::find_page(frame) else {
+        return String::new();
+    };
+    let p = |i: usize| {
+        let [x, y] = q.0[i];
+        format!(
+            "{:.0} {:.0}",
+            x / w.max(1) as f32 * 1000.0,
+            y / h.max(1) as f32 * 1000.0
+        )
+    };
+    format!("M {} L {} L {} L {} Z", p(0), p(1), p(2), p(3))
+}
+
+/// A preview frame from the camera (RGBA): shown, with the page outline.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn camera_frame(ui: &AppWindow, rgba: Vec<u8>, width: u32, height: u32) {
+    let b = ui.global::<ScanBridge>();
+    if !b.get_camera_on() || rgba.len() != (width * height * 4) as usize {
+        return;
+    }
+    let rgb = RgbImage::from_fn(width, height, |x, y| {
+        let i = ((y * width + x) * 4) as usize;
+        image::Rgb([rgba[i], rgba[i + 1], rgba[i + 2]])
+    });
+    b.set_camera_outline(outline(&rgb).into());
+    let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(rgb.as_raw(), width, height);
+    b.set_camera_frame(Image::from_rgb8(buf));
+}
+
+/// A photo the camera took (its path, or a message starting with `!`):
+/// added as a page; the camera stays open for the next one.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn camera_photo(ui: &AppWindow, path: String) {
+    let b = ui.global::<ScanBridge>();
+    b.set_camera_busy(false);
+    match path.strip_prefix('!') {
+        Some(why) => {
+            if why == "denied" || why == "none" {
+                b.set_camera_on(false);
+            }
+            b.set_status(camera_problem(why, language()).into());
+        }
+        None => add_paths(ui, vec![PathBuf::from(path)]),
+    }
+}
+
+/// What the camera's Java side reports (`denied`, `none` or a reason),
+/// said plainly.
+fn camera_problem(code: &str, lang: Language) -> String {
+    match (code, lang) {
+        ("denied", Language::English) => {
+            "Hypercube may not use the camera. Allow it in Android's settings for this app.".into()
+        }
+        ("denied", Language::Arabic) => {
+            "لا يُسمح لـ Hypercube باستخدام الكاميرا. اسمح بذلك من إعدادات أندرويد لهذا التطبيق."
+                .into()
+        }
+        ("none", Language::English) => "This device has no camera Hypercube can use.".into(),
+        ("none", Language::Arabic) => {
+            "لا توجد كاميرا يمكن لـ Hypercube استخدامها في هذا الجهاز.".into()
+        }
+        (why, Language::English) => format!("The photo could not be taken: {why}"),
+        (why, Language::Arabic) => format!("تعذر التقاط الصورة: {why}"),
+    }
+}
+
+/// A folder for pictures the Scan screen makes (screenshots, pasted
+/// pictures, PDF pages).
+fn work_dir() -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join("Hypercube scan");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// Draws each page of a PDF at 200 dots per inch, as a picture.
+pub(crate) fn pdf_pages(pdf: &Path, dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let doc = hc_pdf::Document::open(pdf).map_err(|e| e.to_string())?;
+    let stem = pdf
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for page in 1..=doc.page_count() {
+        let size = doc.page_size(page).map_err(|e| e.to_string())?;
+        let width = (size.width / 72.0 * 200.0).round().clamp(16.0, 4000.0) as u32;
+        let bmp = doc.render(page, width).map_err(|e| e.to_string())?;
+        let file = unused(&dir.join(format!("{stem} {page:02}.png")));
+        bmp.save_png(&file).map_err(|e| e.to_string())?;
+        out.push(file);
+    }
+    Ok(out)
+}
+
+/// Adds the pages of a PDF as flat pages (levelled, not flattened).
+fn add_pdf(ui: &AppWindow, pdf: PathBuf) {
+    let weak = ui.as_weak();
+    ui.global::<ScanBridge>().set_working(true);
+    std::thread::spawn(move || {
+        let pages = work_dir().and_then(|dir| pdf_pages(&pdf, &dir));
+        let _ = weak.upgrade_in_event_loop(move |ui| match pages {
+            Ok(files) => add_kept(&ui, files),
+            Err(e) => ui.global::<ScanBridge>().set_status(e.into()),
+        });
+    });
+}
+
+/// Adds pictures that are already flat pages.
+fn add_kept(ui: &AppWindow, files: Vec<PathBuf>) {
+    let jobs: Vec<(usize, PathBuf, Settings)> = with(|s| {
+        let range = s.session.add_flat(files);
+        range
+            .map(|i| {
+                s.thumbs.push(ScanThumb {
+                    picture: Image::default(),
+                    ready: false,
+                });
+                (
+                    i,
+                    s.session.pages()[i].path.clone(),
+                    s.session.pages()[i].settings.clone(),
+                )
+            })
+            .collect()
+    });
+    show(ui);
+    load_in_background(ui, jobs);
+}
+
+/// Adds the picture on the clipboard (or picture files copied there).
+fn paste(ui: &AppWindow) {
+    let lang = language();
+    #[cfg(target_os = "android")]
+    let got: Result<Vec<PathBuf>, String> = Err(match lang {
+        Language::English => {
+            "Pictures cannot be pasted here yet: use Add photos or the camera.".into()
+        }
+        Language::Arabic => "لا يمكن لصق الصور هنا بعد: استخدم إضافة صور أو الكاميرا.".into(),
+    });
+    #[cfg(not(target_os = "android"))]
+    let got = (|| {
+        let mut clip = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+        if let Ok(files) = clip.get().file_list() {
+            let files: Vec<PathBuf> = files
+                .into_iter()
+                .filter(|f| hc_ui::scan::is_picture(f))
+                .collect();
+            if !files.is_empty() {
+                return Ok(files);
+            }
+        }
+        let img = clip.get_image().map_err(|_| match lang {
+            Language::English => "There is no picture to paste.".to_string(),
+            Language::Arabic => "لا توجد صورة للصق.".to_string(),
+        })?;
+        let rgba =
+            image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
+                .ok_or("The pasted picture could not be read.")?;
+        let file = unused(&work_dir()?.join("Pasted.png"));
+        image::DynamicImage::ImageRgba8(rgba)
+            .to_rgb8()
+            .save(&file)
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(vec![file])
+    })();
+    match got {
+        Ok(files) => add_paths(ui, files),
+        Err(e) => ui.global::<ScanBridge>().set_status(e.into()),
+    }
 }
 
 /// Hides the window, takes a screenshot of the screen, brings the window
@@ -175,9 +396,7 @@ fn screenshot(ui: &AppWindow) {
             let taken = hc_platform::screenshot::screen()
                 .map_err(|e| e.to_string())
                 .and_then(|img| {
-                    let dir = std::env::temp_dir().join("Hypercube screenshots");
-                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                    let file = unused(&dir.join("Screenshot.png"));
+                    let file = unused(&work_dir()?.join("Screenshot.png"));
                     img.save(&file).map_err(|e| e.to_string())?;
                     Ok(file)
                 });
@@ -241,7 +460,7 @@ fn load_in_background(ui: &AppWindow, todo: Vec<(usize, PathBuf, Settings)>) {
         for (i, path, settings) in todo {
             let done = load(&path).map(|p| {
                 // Screenshots are kept whole; photos have their page found.
-                let found = if ScanSession::is_screenshot(&settings) {
+                let found = if ScanSession::is_kept_whole(&settings) {
                     None
                 } else {
                     hc_imaging::find_page(&p.picture)
@@ -598,9 +817,9 @@ fn save(ui: &AppWindow, pictures: bool) {
         return;
     }
     let target = if pictures {
-        rfd::FileDialog::new().pick_folder()
+        crate::dialog::FileDialog::new().pick_folder()
     } else {
-        rfd::FileDialog::new()
+        crate::dialog::FileDialog::new()
             .add_filter("PDF", &["pdf"])
             .set_file_name(match lang {
                 Language::English => "Scan.pdf",
@@ -736,6 +955,23 @@ pub(crate) fn wire(ui: &AppWindow) {
             "start" => start(&ui),
             "add" => add(&ui),
             "screenshot" => screenshot(&ui),
+            "paste" => paste(&ui),
+            "camera" => camera_open(&ui),
+            "camera-close" => camera_close(&ui),
+            "shoot" => camera_shoot(&ui),
+            "corners-all" => {
+                corners_moved(&ui);
+                with(|s| {
+                    let sizes: HashMap<PathBuf, (u32, u32)> = s
+                        .previews
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.full))
+                        .collect();
+                    s.session.corners_to_all(|p| sizes.get(p).copied());
+                });
+                refresh_strip(&ui);
+                show(&ui);
+            }
             "close" => ui.global::<ScanBridge>().set_open(false),
             "crop" => {
                 with(|s| s.session.cropping = true);
@@ -917,6 +1153,58 @@ mod tests {
         assert_eq!(doc.page_count(), 1);
         assert!((doc.page_size(1).unwrap().width - 595.3).abs() < 1.5);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pdf_pages_become_pictures() {
+        let dir = std::env::temp_dir().join(format!("hc-scan-pdfpages-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("two.md");
+        std::fs::write(
+            &md,
+            "# One\n\n<div style=\"page-break-after: always\"></div>\n\nText\n",
+        )
+        .unwrap();
+        let pdf = dir.join("two.pdf");
+        crate::files::to_pdf(&md, &pdf, Language::English).unwrap();
+        let n = hc_pdf::Document::open(&pdf).unwrap().page_count();
+        let files = pdf_pages(&pdf, &dir).unwrap();
+        assert_eq!(files.len(), n);
+        // A4 at 200 dpi is about 1654 px across.
+        let (w, _) = image::image_dimensions(&files[0]).unwrap();
+        assert!((1640..1670).contains(&w), "{w}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn camera_problems_read_plainly() {
+        assert!(camera_problem("denied", Language::English).contains("settings"));
+        assert!(camera_problem("none", Language::Arabic).contains("كاميرا"));
+        assert!(camera_problem("busy", Language::English).ends_with("busy"));
+    }
+
+    #[test]
+    fn camera_outline_is_drawn_on_a_thousand_box() {
+        // a light page on a dark table
+        let img = RgbImage::from_fn(320, 240, |x, y| {
+            if (60..260).contains(&x) && (40..200).contains(&y) {
+                image::Rgb([235, 235, 230])
+            } else {
+                image::Rgb([40, 50, 60])
+            }
+        });
+        let path = outline(&img);
+        assert!(path.starts_with("M ") && path.ends_with(" Z"), "{path}");
+        let nums: Vec<f32> = path
+            .split(|c: char| !c.is_ascii_digit() && c != '.')
+            .filter_map(|t| t.parse().ok())
+            .collect();
+        assert_eq!(nums.len(), 8, "{path}");
+        assert!(
+            (nums[0] - 188.0).abs() < 25.0 && (nums[1] - 167.0).abs() < 25.0,
+            "{path}"
+        );
+        assert!(outline(&RgbImage::new(320, 240)).is_empty());
     }
 
     #[test]

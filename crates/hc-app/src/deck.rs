@@ -110,7 +110,7 @@ fn open_old(ui: &AppWindow, path: PathBuf) {
 
 /// Names the things slides keep but do not draw, in `lang`. (Takes the
 /// language up front: the drawing happens while the state is borrowed.)
-fn labels(lang: Language) -> impl Fn(Kept) -> String {
+pub(crate) fn labels(lang: Language) -> impl Fn(Kept) -> String {
     move |k| match lang {
         Language::English => k.english().to_string(),
         Language::Arabic => match k {
@@ -326,6 +326,35 @@ fn action(ui: &AppWindow, kind: &str) {
         "edit" => return toggle_edit(ui),
         _ => {}
     }
+    // The picture is chosen before the slides are touched.
+    if kind == "picture" {
+        if old_open() {
+            read_only(ui);
+            return;
+        }
+        let w = ui.as_weak();
+        crate::dialog::FileDialog::new()
+            .add_filter("Pictures", &["png", "jpg", "jpeg", "gif"])
+            .pick_file(move |file| {
+                let Some(ui) = w.upgrade() else { return };
+                match std::fs::read(&file) {
+                    Ok(data) => {
+                        let name = file
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        change(&ui, "picture", Some((data, name)));
+                    }
+                    Err(e) => say(&ui, e.to_string(), e.to_string()),
+                }
+            });
+        return;
+    }
+    change(ui, kind, None);
+}
+
+/// Changes the slides (`picture` is the bytes and name of a picture to add).
+fn change(ui: &AppWindow, kind: &str, picture: Option<(Vec<u8>, String)>) {
     let result = with_state(|s| {
         let current = s.current;
         let d = s.deck.as_mut()?;
@@ -339,6 +368,10 @@ fn action(ui: &AppWindow, kind: &str) {
         let done = match kind {
             "add" => next.add_slide(current),
             "copy" => next.duplicate(current),
+            "picture" => {
+                let (data, name) = picture.as_ref()?;
+                next.add_picture(current, data, name).map(|_| current)
+            }
             "up" if current > 0 => next.move_slide(current, current - 1).map(|()| current - 1),
             "down" if current + 1 < next.count() => {
                 next.move_slide(current, current + 1).map(|()| current + 1)
@@ -442,7 +475,7 @@ pub fn export(ui: &AppWindow) {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "slides".into());
-    let mut dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]);
+    let mut dialog = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]);
     if let Some(dir) = path.parent() {
         dialog = dialog.set_directory(dir);
     }

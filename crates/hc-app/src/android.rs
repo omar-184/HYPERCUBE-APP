@@ -1,0 +1,256 @@
+//! The app on Android: started by `hc-android`, and the bridge to the app's
+//! Java side (`android/app/src/main/java/.../HypercubeActivity.java`) for
+//! what only Android's own Java interfaces offer: the system file picker,
+//! the share sheet, the clipboard and the camera.
+//!
+//! Rust asks with a JNI call on the activity; Java answers later through
+//! the native methods in `hc-android`, which hand the answer to
+//! [`picked`], [`frame`] or [`photo`]. Those run the waiting work on the
+//! window's thread.
+//!
+//! This module uses `unsafe` in one place, [`with_activity`]: the Java VM
+//! and the activity reach Rust only as raw pointers (from the
+//! `android-activity` glue), which `jni` can wrap only in `unsafe`. Both
+//! pointers stay valid for the whole life of the process.
+
+#![allow(unsafe_code)]
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use jni::objects::{JObject, JValue};
+use jni::{Env, JavaVM, jni_sig, jni_str};
+use slint::ComponentHandle;
+use slint::android::AndroidApp;
+
+use crate::ui::AppWindow;
+
+static APP: OnceLock<AndroidApp> = OnceLock::new();
+
+type Waiting = Box<dyn FnOnce(Vec<PathBuf>)>;
+
+thread_local! {
+    /// What to do with each answer from the file picker, by request.
+    static WAITING: RefCell<HashMap<i32, Waiting>> = RefCell::new(HashMap::new());
+    static NEXT: RefCell<i32> = const { RefCell::new(1) };
+    /// The window, for files sent to the app ("Open with", Share to).
+    static WINDOW: RefCell<Option<slint::Weak<AppWindow>>> = const { RefCell::new(None) };
+}
+
+/// Runs the app until Android closes it.
+pub fn main(app: AndroidApp) {
+    hc_ocr::offline();
+    if let Err(e) = slint::android::init(app.clone()) {
+        eprintln!("Slint could not start on Android: {e}");
+        return;
+    }
+    let config = app.internal_data_path();
+    let _ = APP.set(app);
+    // files sent to the app before the window was there
+    let opened = take_opened();
+    if let Err(e) = crate::run(opened, config) {
+        eprintln!("the app stopped: {e}");
+    }
+}
+
+/// Remembers the window, so files sent to the app later can open.
+pub fn window_ready(ui: &AppWindow) {
+    WINDOW.with(|w| *w.borrow_mut() = Some(ui.as_weak()));
+}
+
+/// The app's Documents folder, where saved files go (visible to file
+/// managers under Android/data, and sent elsewhere with Share).
+pub fn documents() -> Option<PathBuf> {
+    let app = APP.get()?;
+    let base = app
+        .external_data_path()
+        .or_else(|| app.internal_data_path())?;
+    let dir = base.join("Documents");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// Runs `f` with the JNI environment and the activity object.
+fn with_activity<T>(f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>) -> Option<T> {
+    let app = APP.get()?;
+    // SAFETY: android-activity gives the process's Java VM and the
+    // activity's global reference; both live as long as the process.
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<T> {
+        // SAFETY: as above; the reference is global, so it is valid here.
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        // (a JObject never frees its reference: the global reference stays
+        // with android-activity)
+        f(env, &activity)
+    });
+    match result {
+        Ok(v) => Some(v),
+        Err(e) => {
+            eprintln!("Java call failed: {e}");
+            None
+        }
+    }
+}
+
+/// Calls a `void` method of the activity that takes one string.
+fn call_with_text(method: &'static str, text: &str) -> bool {
+    with_activity(|env, activity| {
+        let s = env.new_string(text)?;
+        let name = jni::strings::JNIString::from(method);
+        env.call_method(
+            activity,
+            &name,
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&s)],
+        )?;
+        Ok(())
+    })
+    .is_some()
+}
+
+/// Content types for file extensions, for the system file picker.
+fn mime_types(extensions: &[String]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for e in extensions {
+        let m = match e.as_str() {
+            "pdf" => "application/pdf",
+            "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "doc" => "application/msword",
+            "xlsx" | "xlsm" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "xls" => "application/vnd.ms-excel",
+            "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "ppt" => "application/vnd.ms-powerpoint",
+            "csv" => "text/*",
+            "md" | "markdown" => "text/*",
+            "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff" => "image/*",
+            _ => "*/*",
+        };
+        if !out.contains(&m) {
+            out.push(m);
+        }
+    }
+    // Markdown is often typed as anything at all
+    if (out.is_empty() || out.contains(&"text/*")) && !out.contains(&"*/*") {
+        out.push("*/*");
+    }
+    out.join(",")
+}
+
+/// Opens the system file picker; `then` gets copies of the chosen files
+/// (in the app's own folder) once the user has chosen.
+pub fn pick(extensions: &[String], multiple: bool, then: impl FnOnce(Vec<PathBuf>) + 'static) {
+    let id = NEXT.with(|n| {
+        let mut n = n.borrow_mut();
+        *n += 1;
+        *n
+    });
+    WAITING.with(|w| w.borrow_mut().insert(id, Box::new(then)));
+    let mimes = mime_types(extensions);
+    let asked = with_activity(|env, activity| {
+        let m = env.new_string(&mimes)?;
+        env.call_method(
+            activity,
+            jni_str!("pickFiles"),
+            jni_sig!("(Ljava/lang/String;ZI)V"),
+            &[JValue::Object(&m), JValue::Bool(multiple), JValue::Int(id)],
+        )?;
+        Ok(())
+    });
+    if asked.is_none() {
+        WAITING.with(|w| w.borrow_mut().remove(&id));
+    }
+}
+
+/// The picker's answer for request `id` (paths one per line; none when
+/// cancelled). Request 0 is files sent to the app: they open (pictures
+/// on the Scan screen).
+pub fn picked(id: i32, paths: String) {
+    let files: Vec<PathBuf> = paths
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    let _ = slint::invoke_from_event_loop(move || {
+        if id == 0 {
+            let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+            if let Some(ui) = ui {
+                crate::files::open_files(&ui, &files);
+            }
+            return;
+        }
+        if let Some(then) = WAITING.with(|w| w.borrow_mut().remove(&id)) {
+            then(files);
+        }
+    });
+}
+
+/// Files sent to the app when it started (paths, already copied).
+fn take_opened() -> Vec<PathBuf> {
+    with_activity(|env, activity| {
+        let s = env.call_method(
+            activity,
+            jni_str!("takeOpened"),
+            jni_sig!("()Ljava/lang/String;"),
+            &[],
+        )?;
+        let obj = s.l()?;
+        if obj.is_null() {
+            return Ok(String::new());
+        }
+        let js = env.cast_local::<jni::objects::JString>(obj)?;
+        js.try_to_string(env)
+    })
+    .unwrap_or_default()
+    .lines()
+    .filter(|l| !l.is_empty())
+    .map(PathBuf::from)
+    .collect()
+}
+
+/// Puts text on the clipboard.
+pub fn copy_text(text: &str) -> bool {
+    call_with_text("copyText", text)
+}
+
+/// Sends a file to another app through the share sheet.
+pub fn share(path: &std::path::Path) -> bool {
+    call_with_text("shareFile", &path.to_string_lossy())
+}
+
+/// Starts the camera preview; frames arrive in [`frame`].
+pub fn camera_start() -> bool {
+    call_with_text("cameraStart", "")
+}
+
+/// Stops the camera.
+pub fn camera_stop() {
+    call_with_text("cameraStop", "");
+}
+
+/// Takes a full-size photo; it arrives in [`photo`].
+pub fn camera_capture() -> bool {
+    call_with_text("cameraCapture", "")
+}
+
+/// A preview frame from the camera (RGBA, upright).
+pub fn frame(rgba: Vec<u8>, width: u32, height: u32) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+        if let Some(ui) = ui {
+            crate::scan::camera_frame(&ui, rgba, width, height);
+        }
+    });
+}
+
+/// A photo taken with [`camera_capture`], saved at `path` (or a message
+/// when it failed, starting with `!`).
+pub fn photo(path: String) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+        if let Some(ui) = ui {
+            crate::scan::camera_photo(&ui, path);
+        }
+    });
+}

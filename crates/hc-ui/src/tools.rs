@@ -74,6 +74,7 @@ pub const READY: &[&str] = &[
     "viewer-prefs",
     "compress",
     "repair",
+    "web-optimize",
     "extract-images",
     "from-pdf",
     "overlay",
@@ -84,6 +85,8 @@ pub const READY: &[&str] = &[
     "fill-form",
     "edit",
     "sign",
+    "office",
+    "to-pdf",
 ];
 
 const fn t(
@@ -319,12 +322,5 @@ mod tests {
                 .expect("ready tool is listed");
             assert!(tool.available());
         }
-        assert!(
-            !TOOLS
-                .iter()
-                .find(|t| t.id == "web-optimize")
-                .unwrap()
-                .available()
-        );
     }
 }

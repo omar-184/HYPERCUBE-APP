@@ -57,6 +57,9 @@ struct Unit {
     ppr: Vec<Prop>,
     /// Character settings of its first run, child by child.
     rpr: Vec<Prop>,
+    /// Each run's text and character settings, for a paragraph: a changed
+    /// paragraph takes each piece's look from the old text around it.
+    looks: Vec<(String, Vec<Prop>)>,
     /// For a list item: numbering id, level, numbered (not bullets).
     list: Option<(String, u8, bool)>,
     /// Table settings, for a table.
@@ -357,6 +360,136 @@ fn runs(n: Node, rels: &HashMap<String, String>, link: Option<&str>, out: &mut V
             runs(c, rels, link, out);
         }
     }
+}
+
+/// Each run's text (as [`runs`] reads it) and character settings, in
+/// order, through hyperlinks and the like.
+fn run_looks(n: Node, xml: &str) -> Vec<(String, Vec<Prop>)> {
+    let mut out = Vec::new();
+    for c in n.children().filter(|c| c.is_element()) {
+        if is_w(&c, "r") {
+            let mut text = String::new();
+            for t in c.children().filter(|t| t.is_element()) {
+                match t.tag_name().name() {
+                    "t" => text.push_str(t.text().unwrap_or_default()),
+                    "tab" | "ptab" => text.push('\t'),
+                    "br" | "cr" => text.push('\n'),
+                    "noBreakHyphen" => text.push('-'),
+                    _ => {}
+                }
+            }
+            if !text.is_empty() {
+                out.push((text, props(child(&c, "rPr"), xml)));
+            }
+        } else if matches!(
+            c.tag_name().name(),
+            "hyperlink" | "smartTag" | "customXml" | "ins" | "fldSimple"
+        ) {
+            out.extend(run_looks(c, xml));
+        }
+    }
+    out
+}
+
+/// Splits new spans where the old look under them changes: kept letters
+/// keep their own run's look, new letters take the look of the kept
+/// letter before them. Gives each piece with the old run's settings.
+fn looks_for(spans: &[Span], looks: &[(String, Vec<Prop>)]) -> Vec<(Span, Vec<Prop>)> {
+    // The old run of each old letter.
+    let old: Vec<(char, usize)> = looks
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (t, _))| t.chars().map(move |c| (c, i)))
+        .collect();
+    let new: Vec<char> = spans.iter().flat_map(|s| s.text.chars()).collect();
+    let mut owner = vec![usize::MAX; new.len()];
+    let (n, m) = (old.len(), new.len());
+    if n * m <= 4_000_000 {
+        // Letters kept, by longest common subsequence.
+        let mut len = vec![0u16; (n + 1) * (m + 1)];
+        let at = |i: usize, j: usize| i * (m + 1) + j;
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                len[at(i, j)] = if old[i].0 == new[j] {
+                    len[at(i + 1, j + 1)].saturating_add(1)
+                } else {
+                    len[at(i + 1, j)].max(len[at(i, j + 1)])
+                };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < n && j < m {
+            if old[i].0 == new[j] {
+                owner[j] = old[i].1;
+                i += 1;
+                j += 1;
+            } else if len[at(i + 1, j)] >= len[at(i, j + 1)] {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+    } else {
+        // Too long to compare letter by letter: the kept start and end.
+        let mut pre = 0;
+        while pre < n && pre < m && old[pre].0 == new[pre] {
+            owner[pre] = old[pre].1;
+            pre += 1;
+        }
+        let mut suf = 0;
+        while suf < n - pre && suf < m - pre && old[n - 1 - suf].0 == new[m - 1 - suf] {
+            owner[m - 1 - suf] = old[n - 1 - suf].1;
+            suf += 1;
+        }
+    }
+    // New letters take the look of the kept letter before them (or, at
+    // the start, after them).
+    let first_kept = owner
+        .iter()
+        .copied()
+        .find(|&o| o != usize::MAX)
+        .unwrap_or(0);
+    let mut last = first_kept;
+    for o in owner.iter_mut() {
+        if *o == usize::MAX {
+            *o = last;
+        } else {
+            last = *o;
+        }
+    }
+    let mut out: Vec<(Span, Vec<Prop>)> = Vec::new();
+    let mut at = 0;
+    for s in spans {
+        let mut piece = String::new();
+        let mut piece_owner = None;
+        for ch in s.text.chars() {
+            let o = owner[at];
+            at += 1;
+            if piece_owner.is_some_and(|p| p != o) {
+                let p = piece_owner.unwrap_or(0);
+                out.push((
+                    Span {
+                        text: std::mem::take(&mut piece),
+                        ..s.clone()
+                    },
+                    looks.get(p).map(|l| l.1.clone()).unwrap_or_default(),
+                ));
+            }
+            piece_owner = Some(o);
+            piece.push(ch);
+        }
+        if !piece.is_empty() {
+            let p = piece_owner.unwrap_or(0);
+            out.push((
+                Span {
+                    text: piece,
+                    ..s.clone()
+                },
+                looks.get(p).map(|l| l.1.clone()).unwrap_or_default(),
+            ));
+        }
+    }
+    out
 }
 
 /// What, if anything, makes a paragraph too rich to edit as text.
@@ -707,6 +840,7 @@ impl Docx {
                         preview: vec![preview],
                         ppr: props(ppr, &xml),
                         rpr: props(first_rpr, &xml),
+                        looks: run_looks(*c, &xml),
                         list,
                         tblpr: None,
                     }
@@ -732,6 +866,7 @@ impl Docx {
                     preview: Vec::new(),
                     ppr: Vec::new(),
                     rpr: Vec::new(),
+                    looks: Vec::new(),
                     list: None,
                     tblpr: None,
                 }
@@ -805,6 +940,7 @@ impl Docx {
             preview,
             ppr: Vec::new(),
             rpr: Vec::new(),
+            looks: Vec::new(),
             list: None,
             tblpr: None,
         }
@@ -896,6 +1032,7 @@ impl Docx {
             preview: vec![self.table_preview(t, rels)],
             ppr: Vec::new(),
             rpr: props(first_rpr, &self.xml),
+            looks: Vec::new(),
             list: None,
             tblpr,
         })
@@ -1205,7 +1342,7 @@ impl Writer {
                     add.push(prop("bidi", "<w:bidi/>"));
                 }
                 let ppr = build_props("pPr", &base, &["numPr"], add, PPR_ORDER);
-                format!("<w:p>{ppr}{}</w:p>", self.runs(spans, &rpr_base)?)
+                format!("<w:p>{ppr}{}</w:p>", self.para_runs(spans, like, &rpr_base)?)
             }
             Block::Paragraph { depth, quote, spans } => {
                 let text = hc_core::flow::text_of(spans);
@@ -1228,7 +1365,11 @@ impl Writer {
                     &["numPr"]
                 };
                 let ppr = build_props("pPr", &base, remove, add, PPR_ORDER);
-                let runs = if blank { String::new() } else { self.runs(spans, &rpr_base)? };
+                let runs = if blank {
+                    String::new()
+                } else {
+                    self.para_runs(spans, like, &rpr_base)?
+                };
                 format!("<w:p>{ppr}{runs}</w:p>")
             }
             Block::Item {
@@ -1256,7 +1397,7 @@ impl Writer {
                     add.push(prop("bidi", "<w:bidi/>"));
                 }
                 let ppr = build_props("pPr", &base, &[], add, PPR_ORDER);
-                format!("<w:p>{ppr}{}</w:p>", self.runs(spans, &rpr_base)?)
+                format!("<w:p>{ppr}{}</w:p>", self.para_runs(spans, like, &rpr_base)?)
             }
             Block::Code { text, .. } => {
                 let mono = vec![
@@ -1287,6 +1428,19 @@ impl Writer {
         self.heading_ids
             .keys()
             .any(|id| xml.contains(&format!("\"{id}\"")))
+    }
+
+    /// Runs for a changed paragraph: each piece on top of the look of the
+    /// old run it replaces (see [`looks_for`]), else of `base`.
+    fn para_runs(&mut self, spans: &[Span], like: Option<&Unit>, base: &[Prop]) -> Result<String> {
+        let Some(looks) = like.map(|u| &u.looks).filter(|l| !l.is_empty()) else {
+            return self.runs(spans, base);
+        };
+        let mut out = String::new();
+        for (span, look) in looks_for(spans, looks) {
+            out.push_str(&self.runs(std::slice::from_ref(&span), &look)?);
+        }
+        Ok(out)
     }
 
     /// Runs for spans, on top of the character settings in `base`.
@@ -1589,7 +1743,7 @@ impl Writer {
 }
 
 /// The kind and pixel size of a PNG, JPEG or GIF picture.
-fn picture_size(data: &[u8]) -> Option<(&'static str, u32, u32)> {
+pub(crate) fn picture_size(data: &[u8]) -> Option<(&'static str, u32, u32)> {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") && data.len() > 24 {
         let w = u32::from_be_bytes(data[16..20].try_into().ok()?);
         let h = u32::from_be_bytes(data[20..24].try_into().ok()?);

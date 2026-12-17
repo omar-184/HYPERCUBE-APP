@@ -4,13 +4,31 @@ One light, offline Rust app for PDF, OCR, scanning, screenshots and office files
 tablets and laptops. It replaces [Hypercube Office](https://github.com/omar-184/Hypercube-Office)
 and [HYPER-OCR](https://github.com/omar-184/HYPER-OCR).
 
-> **Status:** Phase 0 (foundations and spikes). Nothing user-facing yet.
+> **Status:** version 0.1: PDF tools, OCR (English and Arabic), scanning, Word, Excel,
+> PowerPoint and Markdown on Windows and Android.
+
+## Install (Windows)
+
+Download `Hypercube-x.y.z-windows-x64.msi` from the
+[latest release](https://github.com/omar-184/HYPERCUBE-APP/releases/latest) and open it. The
+installer is not signed yet, so Windows SmartScreen may warn first: choose **More info**, then
+**Run anyway**. It adds Hypercube to the Start menu, offers it in **Open with** for PDF, Office,
+Markdown and picture files (it never takes a file type over), and puts `hc` on the PATH.
+Uninstall it from **Settings > Apps**.
+
+## Install (Android)
+
+Download `Hypercube-x.y.z-android-arm64.apk` from the same release on the phone or tablet
+(Android 10 or newer, 64-bit) and open it. Android asks once to allow installing apps from the
+browser or file manager you used. The APK is test-signed for now, so it is not in a store.
 
 ![Mind map of the plan](docs/assets/mindmap.png)
 
 ## Goals
 
-- **Offline.** No accounts, no telemetry, no cloud. Only an opt-in update check goes online.
+- **Offline.** No accounts, no telemetry, no cloud. Only the update check goes online: each time
+  the app opens it reads the latest release number from this repository (switch it off on the
+  Home screen).
 - **Light.** Runs well on a 4 GB RAM laptop and a low-end Android phone. No GPU needed, including OCR.
 - **English and Arabic** first, with a full right-to-left interface.
 - **Platforms:** Windows, Android and Linux first; macOS, iPhone and iPad later.
@@ -44,16 +62,25 @@ cargo run --bin hc -- doctor
 cargo run --bin hypercube -- some.pdf   # the app
 ```
 
-Every pull request builds a Windows beta (app, `hc` and PDFium in one folder):
+Every pull request builds the Windows app (a folder with the app, `hc`, PDFium and the OCR
+models) and its installer, and checks that the installer installs and uninstalls cleanly:
 open the pull request's **Checks**, then the CI run, and download
-`Hypercube-beta-0.0.2-preview-windows-x64` under Artifacts.
+`Hypercube-<version>-windows-x64-installer` under Artifacts.
 
-Android builds need the Android NDK and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
+To publish a release, update `version` in `Cargo.toml`, write `docs/releases/vX.Y.Z.md`, and push
+the tag `vX.Y.Z`: CI builds the installer and creates the GitHub release with it.
+
+The Android app needs the Android SDK with its NDK (`ANDROID_HOME`), JDK 17, Gradle 8.9 or
+newer and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
 
 ```bash
 rustup target add aarch64-linux-android
-cargo ndk --target arm64-v8a --platform 29 build --workspace --exclude hc-app --release
+cargo install cargo-ndk
+scripts/build-android.sh   # android/app/build/outputs/apk/release/app-release.apk
 ```
+
+CI builds the APK on every pull request (artifact `Hypercube-android-arm64`) and adds it to the
+release for a version tag.
 
 ## How work is reviewed
 

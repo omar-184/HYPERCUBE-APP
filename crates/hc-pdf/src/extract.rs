@@ -58,6 +58,29 @@ struct Line {
     right: f32,
     /// The line has a wide gap inside it, like a table row.
     columns: bool,
+    /// The line's pieces split at wide gaps, each with its left and right
+    /// ends, in the order PDFium lists them.
+    cells: Vec<(f32, f32, String)>,
+}
+
+/// A space PDFium made up (where it saw a gap) or found with no width
+/// (next to a mark): kept only when the letters around it do not touch.
+fn spurious_space(c: &PdfPageTextChar) -> bool {
+    c.is_generated().unwrap_or(false)
+        || c.loose_bounds()
+            .is_ok_and(|b| b.right().value - b.left().value < 0.01)
+}
+
+/// Whether `c` touches the letter before it, whose left and right ends
+/// are `last`, on either side, so right-to-left runs count too.
+fn touches(c: &PdfPageTextChar, last: Option<(f32, f32)>) -> bool {
+    c.loose_bounds()
+        .ok()
+        .zip(last)
+        .is_some_and(|(b, (pl, pr))| {
+            let size = c.scaled_font_size().value.max(1.0);
+            (b.left().value - pr).max(pl - b.right().value) < size * 0.1
+        })
 }
 
 fn is_bold(c: &PdfPageTextChar) -> bool {
@@ -100,13 +123,38 @@ impl Document {
     /// The text of a page (from 1), in reading order as PDFium finds it.
     pub fn page_text(&self, page: usize) -> Result<String> {
         let p = self.page(page)?;
-        let text = p.text().map_err(engine)?.all();
-        // Zero-width spaces stand for marks drawn apart from their letter
-        // (see `writing`); they are not text.
-        Ok(text
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .replace('\u{200B}', ""))
+        let text = p.text().map_err(engine)?;
+        let mut out = String::new();
+        let mut last_box: Option<(f32, f32)> = None;
+        let mut pending_space = false;
+        for c in text.chars().iter() {
+            let Some(ch) = c.unicode_char() else { continue };
+            // Zero-width spaces stand for marks drawn apart from their
+            // letter (see `writing`); they are not text.
+            if ch == '\u{200B}' {
+                continue;
+            }
+            if ch == '\r' || ch == '\n' {
+                pending_space = false;
+                last_box = None;
+                out.push(ch);
+                continue;
+            }
+            if ch.is_whitespace() && spurious_space(&c) {
+                pending_space = true;
+                continue;
+            }
+            if std::mem::take(&mut pending_space) && !touches(&c, last_box) {
+                out.push(' ');
+            }
+            if !ch.is_whitespace()
+                && let Ok(b) = c.loose_bounds()
+            {
+                last_box = Some((b.left().value, b.right().value));
+            }
+            out.push(ch);
+        }
+        Ok(out.replace("\r\n", "\n").replace('\r', "\n"))
     }
 
     /// The text of the given pages, pages separated by a form feed.
@@ -128,6 +176,10 @@ impl Document {
         let (mut left, mut right) = (f32::MAX, f32::MIN);
         let mut columns = false;
         let mut last_right: Option<f32> = None;
+        let mut last_box: Option<(f32, f32)> = None;
+        let mut pending_space = false;
+        let mut cells: Vec<(f32, f32, String)> = Vec::new();
+        let mut cell = (f32::MAX, f32::MIN, String::new());
         let mut flush = |current: &mut String,
                          sizes: &mut f32,
                          bold: &mut usize,
@@ -135,7 +187,13 @@ impl Document {
                          top: &mut Option<f32>,
                          left: &mut f32,
                          right: &mut f32,
-                         columns: &mut bool| {
+                         columns: &mut bool,
+                         cells: &mut Vec<(f32, f32, String)>,
+                         cell: &mut (f32, f32, String)| {
+            if !cell.2.trim().is_empty() {
+                cells.push((cell.0, cell.1, cell.2.trim().to_string()));
+            }
+            *cell = (f32::MAX, f32::MIN, String::new());
             let t = current.trim();
             if !t.is_empty() && *chars > 0 {
                 lines.push(Line {
@@ -146,8 +204,10 @@ impl Document {
                     left: if *left == f32::MAX { 0.0 } else { *left },
                     right: if *right == f32::MIN { 0.0 } else { *right },
                     columns: *columns,
+                    cells: std::mem::take(cells),
                 });
             }
+            cells.clear();
             current.clear();
             *sizes = 0.0;
             *bold = 0;
@@ -169,10 +229,44 @@ impl Document {
                     &mut left,
                     &mut right,
                     &mut columns,
+                    &mut cells,
+                    &mut cell,
                 );
                 last_right = None;
+                last_box = None;
+                pending_space = false;
                 continue;
             }
+            // Zero-width spaces stand for marks drawn apart from their
+            // letter (see `writing`); they are not text.
+            if ch == '\u{200B}' {
+                continue;
+            }
+            if ch.is_whitespace() && spurious_space(&c) {
+                pending_space = true;
+                continue;
+            }
+            if std::mem::take(&mut pending_space) && !touches(&c, last_box) {
+                cell.2.push(' ');
+                current.push(' ');
+            }
+            if !ch.is_whitespace()
+                && let Ok(b) = c.loose_bounds()
+            {
+                let size = c.scaled_font_size().value.max(1.0);
+                let (l, r) = (b.left().value, b.right().value);
+                // A wide gap either way splits the cell, so right-to-left
+                // runs split too.
+                let gap = last_box.is_some_and(|(pl, pr)| (l - pr).max(pl - r) > size * 1.5);
+                if gap && !cell.2.trim().is_empty() {
+                    cells.push((cell.0, cell.1, cell.2.trim().to_string()));
+                    cell = (f32::MAX, f32::MIN, String::new());
+                }
+                cell.0 = cell.0.min(l);
+                cell.1 = cell.1.max(r);
+                last_box = Some((l, r));
+            }
+            cell.2.push(ch);
             current.push(ch);
             if !ch.is_whitespace() {
                 sizes += c.scaled_font_size().value;
@@ -205,6 +299,8 @@ impl Document {
             &mut left,
             &mut right,
             &mut columns,
+            &mut cells,
+            &mut cell,
         );
         Ok(lines)
     }
@@ -218,6 +314,85 @@ impl Document {
         }
         Ok(markdown(&all))
     }
+
+    /// A page's text as rows of cells for a spreadsheet: each line is a
+    /// row, pieces split at wide gaps are cells, and cells are put in
+    /// columns by where they start across the page. Columns run in the
+    /// page's reading direction, so on a mostly right-to-left page the
+    /// first column is the right-most one.
+    pub fn table(&self, page: usize) -> Result<Vec<Vec<String>>> {
+        Ok(grid(&self.lines(page)?))
+    }
+}
+
+/// Puts lines' cells in shared columns (see [`Document::table`]).
+fn grid(lines: &[Line]) -> Vec<Vec<String>> {
+    let rtl = {
+        let (mut r, mut l) = (0usize, 0usize);
+        for line in lines {
+            for ch in line.text.chars() {
+                match unicode_bidi::bidi_class(ch) {
+                    unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => r += 1,
+                    unicode_bidi::BidiClass::L => l += 1,
+                    _ => {}
+                }
+            }
+        }
+        r > l
+    };
+    // Columns are the page's spans that cells of table-like lines cover:
+    // cells that overlap side to side share a column.
+    let mut spans: Vec<(f32, f32)> = lines
+        .iter()
+        .filter(|l| l.cells.len() > 1)
+        .flat_map(|l| l.cells.iter().map(|c| (c.0, c.1)))
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut columns: Vec<(f32, f32)> = Vec::new();
+    for (l, r) in spans {
+        match columns.last_mut() {
+            Some(last) if l <= last.1 => last.1 = last.1.max(r),
+            _ => columns.push((l, r)),
+        }
+    }
+    if rtl {
+        columns.reverse();
+    }
+    let start = |c: &(f32, f32, String)| if rtl { -c.1 } else { c.0 };
+    let clean = |t: &str| t.replace('\u{200B}', "").trim().to_string();
+    let mut rows = Vec::new();
+    for line in lines {
+        if line.cells.len() <= 1 {
+            rows.push(vec![clean(&line.text)]);
+            continue;
+        }
+        let mut cells = line.cells.clone();
+        cells.sort_by(|a, b| start(a).total_cmp(&start(b)));
+        let mut row: Vec<String> = Vec::new();
+        for c in &cells {
+            // The column this cell overlaps most, never one before the
+            // cell to its reading-order side.
+            let overlap = |&(l, r): &(f32, f32)| (r.min(c.1) - l.max(c.0)).max(0.0);
+            let col = columns
+                .iter()
+                .enumerate()
+                .max_by(|a, b| overlap(a.1).total_cmp(&overlap(b.1)))
+                .map(|(i, _)| i)
+                .unwrap_or(0)
+                .max(row.len().saturating_sub(1));
+            let col = if col < row.len() && !row[col].is_empty() {
+                row.len()
+            } else {
+                col
+            };
+            if row.len() <= col {
+                row.resize(col + 1, String::new());
+            }
+            row[col] = clean(&c.2);
+        }
+        rows.push(row);
+    }
+    rows
 }
 
 fn collect_images(
@@ -385,6 +560,7 @@ mod tests {
             left: 50.0,
             right: 500.0,
             columns: false,
+            cells: Vec::new(),
         }
     }
 

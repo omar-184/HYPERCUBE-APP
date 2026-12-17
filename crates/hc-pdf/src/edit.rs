@@ -108,7 +108,7 @@ impl Default for Numbering {
 /// Options for a text watermark.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Watermark {
-    /// The text (Latin letters, digits and punctuation in this beta).
+    /// The text, in any mix of Latin and Arabic.
     pub text: String,
     /// Text size in points.
     pub size: f32,

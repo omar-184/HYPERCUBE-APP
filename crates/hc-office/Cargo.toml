@@ -17,5 +17,8 @@ roxmltree = "0.21"
 # Old Office files (.doc, .xls, .ppt) are compound files (OLE storage).
 cfb = "0.17"
 
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [lints]
 workspace = true

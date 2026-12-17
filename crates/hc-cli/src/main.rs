@@ -31,9 +31,54 @@ Usage:
                  Pages, page sizes and title of a PDF
   hc pdf render FILE PAGE OUT.png [--width N]
                  Draw one page (counted from 1) to a PNG, N pixels wide (default 1200)
+  hc pdf print FILE
+                 Print through the system's print dialog (Windows for now)
+  hc update      Ask GitHub for the latest release and say if it is newer
+                 (the only network call; the app does it each time it opens,
+                 unless switched off on its Home screen)
   hc --version   Print the version
   hc --help      Print this help
 ";
+
+/// `hc pdf print FILE`: the system's print dialog, then the pages.
+fn print(file: &str) -> Result<String, String> {
+    use hc_platform::print::{Printed, available};
+    if !available() {
+        return Err("printing works on Windows for now\n".into());
+    }
+    let doc = hc_pdf::Document::open(Path::new(file)).map_err(|e| format!("{file}: {e}\n"))?;
+    let mut draw = |page: usize, width: u32| {
+        let bmp = doc.render(page + 1, width).ok()?;
+        image::RgbaImage::from_raw(bmp.width, bmp.height, bmp.rgba.clone())
+            .map(|img| image::DynamicImage::ImageRgba8(img).to_rgb8())
+    };
+    match hc_platform::print::print(file, doc.page_count(), &mut draw) {
+        Ok(Printed::Pages(n)) => Ok(format!("sent {n} pages to the printer\n")),
+        Ok(Printed::Cancelled) => Ok("not printed\n".into()),
+        Err(e) => Err(format!("{e}\n")),
+    }
+}
+
+/// `hc update`: the update check, as the app does it.
+fn update() -> Result<String, String> {
+    use hc_platform::update;
+    let this = update::current();
+    match update::latest() {
+        Ok(Some(r)) if update::is_newer(&r.version, this) => Ok(format!(
+            "version {} is out (this is {this}): {}\n",
+            r.version, r.page
+        )),
+        Ok(Some(r)) => Ok(format!(
+            "this is {this}, the latest release is {}: up to date\n",
+            r.version
+        )),
+        Ok(None) => Ok(format!(
+            "this is {this}; {} has no release yet\n",
+            update::repository()
+        )),
+        Err(e) => Err(format!("{e}\n")),
+    }
+}
 
 fn components() -> Vec<ComponentInfo> {
     vec![
@@ -93,6 +138,7 @@ fn pdf(args: &[String]) -> Result<String, String> {
             }
             Ok(out)
         }
+        [cmd, file] if cmd == "print" => print(file),
         [cmd, file, page, out, rest @ ..] if cmd == "render" => {
             let page: usize = page
                 .parse()
@@ -151,6 +197,7 @@ fn run(args: &[String]) -> Result<String, String> {
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
+        Some("update") if args.len() == 1 => update(),
         Some("pdf") => pdf(&args[1..]),
         Some("md") => md_tools::run(&args[1..]),
         Some("ocr") => ocr_tools::run(&args[1..]),
@@ -161,7 +208,7 @@ fn run(args: &[String]) -> Result<String, String> {
             .or_else(|| structure_tools::convert(&args[1..]))
             .unwrap_or_else(|| {
                 Err(format!(
-                    "usage: hc convert IN.pdf OUT.txt|OUT.md, IN.md OUT.html|OUT.pdf|OUT.docx, IN.docx OUT.pdf|OUT.txt|OUT.md, IN.xlsx|IN.csv OUT.pdf|OUT.txt|OUT.csv|OUT.xlsx, IN.pptx OUT.pdf|OUT.txt, or old IN.doc|IN.xls|IN.ppt (see hc office)\n\n{}\n{}\n{}\n{}\n{}",
+                    "usage: hc convert IN.pdf OUT.txt|OUT.md|OUT.docx|OUT.xlsx, IN.md OUT.html|OUT.pdf|OUT.docx, IN.docx OUT.pdf|OUT.txt|OUT.md, IN.xlsx|IN.csv OUT.pdf|OUT.txt|OUT.csv|OUT.xlsx, IN.pptx OUT.pdf|OUT.txt, or old IN.doc|IN.xls|IN.ppt (see hc office)\n\n{}\n{}\n{}\n{}\n{}",
                     structure_tools::HELP,
                     md_tools::HELP,
                     office_tools::HELP,
@@ -195,6 +242,15 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn printing_says_where_it_works() {
+        assert_eq!(
+            run(&args(&["pdf", "print", "x.pdf"])).unwrap_err(),
+            "printing works on Windows for now\n"
+        );
     }
 
     #[test]
@@ -261,5 +317,18 @@ mod tests {
     #[test]
     fn unknown_command_is_an_error() {
         assert!(run(&args(&["frobnicate"])).is_err());
+    }
+
+    #[test]
+    fn update_check_is_offline_off_windows() {
+        // Tests never reach the network: off Windows the check says it is
+        // not there; on Windows only the help is checked.
+        if cfg!(windows) {
+            assert!(run(&args(&["--help"])).unwrap().contains("hc update"));
+        } else {
+            let e = run(&args(&["update"])).unwrap_err();
+            assert!(e.contains("not available on this system"), "{e}");
+        }
+        assert!(run(&args(&["update", "now"])).is_err());
     }
 }

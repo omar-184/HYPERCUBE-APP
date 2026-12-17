@@ -263,23 +263,34 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_md_format(move |kind| {
         let ui = w.unwrap();
-        let text = ui.get_md_text().to_string();
-        let cursor = usize::try_from(ui.get_md_cursor()).unwrap_or(0);
-        let anchor = usize::try_from(ui.get_md_anchor()).unwrap_or(0);
-        let (start, end) = (anchor.min(cursor), anchor.max(cursor));
-        let (out, a, c) = match kind.as_str() {
-            "bold" => markdown::toggle(&text, start, end, "**"),
-            "italic" => markdown::toggle(&text, start, end, "*"),
-            "link" => markdown::link(&text, start, end),
+        if kind == "picture" {
+            let w = ui.as_weak();
+            crate::dialog::FileDialog::new()
+                .add_filter("Pictures", &["png", "jpg", "jpeg", "gif"])
+                .pick_file(move |file| {
+                    let Some(ui) = w.upgrade() else { return };
+                    let alt = file
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let path = file.to_string_lossy().into_owned();
+                    format(&ui, |text, _, _, cursor| {
+                        markdown::insert_picture(text, cursor, &path, &alt)
+                    });
+                });
+            return;
+        }
+        format(&ui, |text, start, end, cursor| match kind.as_str() {
+            "bold" => markdown::toggle(text, start, end, "**"),
+            "italic" => markdown::toggle(text, start, end, "*"),
+            "link" => markdown::link(text, start, end),
+            "table" => markdown::insert_table(text, cursor, 3, 3),
             h => {
                 let level = h.trim_start_matches('h').parse().unwrap_or(0);
-                let (out, at) = markdown::set_heading(&text, cursor, level);
+                let (out, at) = markdown::set_heading(text, cursor, level);
                 (out, at, at)
             }
-        };
-        ui.set_md_text(out.into());
-        ui.invoke_md_select(i32::try_from(a).unwrap_or(0), i32::try_from(c).unwrap_or(0));
-        ui.invoke_md_edited();
+        });
     });
 
     let w = ui.as_weak();
@@ -362,7 +373,7 @@ pub fn wire(ui: &AppWindow) {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "document".into());
         let word = with_state(|s| s.md.word.clone());
-        let mut dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]);
+        let mut dialog = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]);
         if word.is_none() {
             dialog = dialog
                 .add_filter(
@@ -458,6 +469,19 @@ pub fn failed(path: &Path, e: &str) -> SharedString {
         Language::Arabic => format!("تعذّر عرض {}: {e}", file_name(path)),
     }
     .into()
+}
+
+/// Changes the editor's text with `edit(text, selection start, selection
+/// end, cursor)`, which gives the new text and the new selection.
+fn format(ui: &AppWindow, edit: impl FnOnce(&str, usize, usize, usize) -> (String, usize, usize)) {
+    let text = ui.get_md_text().to_string();
+    let cursor = usize::try_from(ui.get_md_cursor()).unwrap_or(0);
+    let anchor = usize::try_from(ui.get_md_anchor()).unwrap_or(0);
+    let (start, end) = (anchor.min(cursor), anchor.max(cursor));
+    let (out, a, c) = edit(&text, start, end, cursor);
+    ui.set_md_text(out.into());
+    ui.invoke_md_select(i32::try_from(a).unwrap_or(0), i32::try_from(c).unwrap_or(0));
+    ui.invoke_md_edited();
 }
 
 #[cfg(test)]

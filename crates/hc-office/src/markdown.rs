@@ -476,6 +476,56 @@ pub fn set_heading(text: &str, at: usize, level: u8) -> (String, usize) {
     (out, line_start + marks.len() + bare.len())
 }
 
+/// Puts `block` on lines of its own after the line holding byte `at`,
+/// with blank lines around it. Gives the new text and where `block` starts.
+fn insert_block(text: &str, at: usize, block: &str) -> (String, usize) {
+    let at = boundary(text, at);
+    let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let before = text[..line_end].trim_end_matches('\n');
+    let after = text[line_end..].trim_start_matches('\n');
+    let lead = if before.is_empty() { "" } else { "\n\n" };
+    let start = before.len() + lead.len();
+    let tail = if after.is_empty() { "\n" } else { "\n\n" };
+    (format!("{before}{lead}{block}{tail}{after}"), start)
+}
+
+/// Adds an empty table of `rows` by `cols` (the first row is the
+/// heading) after the line holding byte `at`, with the first cell
+/// selected for typing. Columns run from the start edge of the text, so
+/// a right-to-left page shows the first column on the right.
+pub fn insert_table(text: &str, at: usize, rows: usize, cols: usize) -> (String, usize, usize) {
+    let (rows, cols) = (rows.clamp(1, 50), cols.clamp(1, 20));
+    let line = |cells: &[String]| format!("| {} |", cells.join(" | "));
+    let head: Vec<String> = (1..=cols).map(|c| format!("Column {c}")).collect();
+    let mut block = vec![line(&head), line(&vec!["---".to_string(); cols])];
+    for _ in 1..rows {
+        block.push(line(&vec!["   ".to_string(); cols]));
+    }
+    let (out, start) = insert_block(text, at, &block.join("\n"));
+    (out, start + 2, start + 2 + "Column 1".len())
+}
+
+/// Adds a picture (`![alt](path)`) after the line holding byte `at`, with
+/// the alt text selected so a description can be typed over it.
+pub fn insert_picture(text: &str, at: usize, path: &str, alt: &str) -> (String, usize, usize) {
+    // Markdown reads a backslash before punctuation as an escape; Windows
+    // takes forward slashes too.
+    let path = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
+    // Spaces and brackets in a path need the <...> form.
+    let target = if path.contains([' ', '(', ')', '<', '>']) {
+        format!("<{}>", path.replace('<', "%3C").replace('>', "%3E"))
+    } else {
+        path
+    };
+    let alt = alt.replace(['[', ']'], "");
+    let (out, start) = insert_block(text, at, &format!("![{alt}]({target})"));
+    (out, start + 2, start + 2 + alt.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,5 +627,23 @@ mod tests {
         assert_eq!(t, "a\n## عنوان\nb");
         let (t, _) = set_heading(&t, 4, 0);
         assert_eq!(t, "a\nعنوان\nb");
+    }
+
+    #[test]
+    fn tables_and_pictures_go_after_the_line() {
+        let (t, a, c) = insert_table("one\ntwo", 1, 2, 2);
+        assert_eq!(
+            t,
+            "one\n\n| Column 1 | Column 2 |\n| --- | --- |\n|     |     |\n\ntwo"
+        );
+        assert_eq!(&t[a..c], "Column 1");
+        let b = blocks(&t);
+        assert!(matches!(&b[1], Block::Table { rows, .. } if rows.len() == 2));
+        let (t, a, c) = insert_picture("نص", 0, "C:/My pictures/x (1).png", "صورة");
+        assert_eq!(t, "نص\n\n![صورة](<C:/My pictures/x (1).png>)\n");
+        assert_eq!(&t[a..c], "صورة");
+        assert!(
+            matches!(&blocks(&t)[1], Block::Picture { source, .. } if source == "C:/My pictures/x (1).png")
+        );
     }
 }

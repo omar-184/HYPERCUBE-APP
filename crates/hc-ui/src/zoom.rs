@@ -23,6 +23,15 @@ pub fn zoom_out(zoom: f32) -> f32 {
         .unwrap_or(STEPS[0])
 }
 
+/// A zoom kept between the smallest and largest steps (after a pinch).
+pub fn clamp(zoom: f32) -> f32 {
+    if zoom.is_finite() {
+        zoom.clamp(STEPS[0], STEPS[STEPS.len() - 1])
+    } else {
+        1.0
+    }
+}
+
 /// Width in pixels to draw a page at, for a view `view_width` wide, a page
 /// `page_width` points wide and the zoom. Fit width at 1.0 is capped at
 /// `max_fit` so text lines stay readable on wide screens.
@@ -38,6 +47,14 @@ pub fn label(zoom: f32) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pinches_stay_within_the_steps() {
+        assert_eq!(super::clamp(1.3), 1.3);
+        assert_eq!(super::clamp(9.0), 3.0);
+        assert_eq!(super::clamp(0.1), 0.5);
+        assert_eq!(super::clamp(f32::NAN), 1.0);
+    }
+
     use super::*;
 
     #[test]

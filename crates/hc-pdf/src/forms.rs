@@ -70,6 +70,7 @@ const RADIO: i64 = 1 << 15;
 const PUSH_BUTTON: i64 = 1 << 16;
 const COMBO: i64 = 1 << 17;
 const EDITABLE: i64 = 1 << 18;
+const PASSWORD: i64 = 1 << 13;
 
 /// A field as found while walking the tree.
 struct Raw {
@@ -371,6 +372,10 @@ pub fn fill(bytes: &[u8], values: &[(String, String)]) -> Result<Vec<u8>> {
     let mut doc = load(bytes)?;
     let raws = raw_fields(&doc);
     let mut changes: Vec<(ObjectId, &'static [u8], Object)> = Vec::new();
+    // Text to draw into boxes here: (field, its boxes, text, several lines).
+    let mut drawn: Vec<(ObjectId, Vec<ObjectId>, String, bool)> = Vec::new();
+    // A change a reader must draw itself (a list, a password).
+    let mut reader_draws = false;
     for (name, value) in values {
         let raw = raws
             .iter()
@@ -380,7 +385,15 @@ pub fn fill(bytes: &[u8], values: &[(String, String)]) -> Result<Vec<u8>> {
             return Err(refuse(format!("`{name}` is read-only")));
         }
         match kind_of(raw) {
-            FieldKind::Text => changes.push((raw.id, b"V", pdf_text(value))),
+            FieldKind::Text => {
+                changes.push((raw.id, b"V", pdf_text(value)));
+                if raw.ff & PASSWORD != 0 {
+                    reader_draws = true;
+                } else {
+                    let several = raw.ff & MULTILINE != 0;
+                    drawn.push((raw.id, raw.widgets.clone(), value.clone(), several));
+                }
+            }
             FieldKind::Check => {
                 let on = yes_no(value)
                     .ok_or_else(|| refuse(format!("`{name}` is a check box: use yes or no")))?;
@@ -453,6 +466,15 @@ pub fn fill(bytes: &[u8], values: &[(String, String)]) -> Result<Vec<u8>> {
                     }
                 };
                 changes.push((raw.id, b"V", pdf_text(&export)));
+                if raw.ff & COMBO != 0 {
+                    let shown = options
+                        .iter()
+                        .find(|(e, _)| *e == export)
+                        .map_or(export.clone(), |(_, s)| s.clone());
+                    drawn.push((raw.id, raw.widgets.clone(), shown, false));
+                } else {
+                    reader_draws = true;
+                }
             }
             FieldKind::Other => {
                 return Err(refuse(format!(
@@ -468,6 +490,199 @@ pub fn fill(bytes: &[u8], values: &[(String, String)]) -> Result<Vec<u8>> {
             .set(key, value);
     }
     needs_appearances(&mut doc)?;
+    if drawn.is_empty() || !crate::available() {
+        return write(&mut doc);
+    }
+    if !reader_draws {
+        // Readers would redraw every box with a built-in font, which has
+        // no Arabic, over the looks drawn here.
+        let id = acro_form_id(&mut doc)?;
+        if let Ok(form) = doc.get_object_mut(id).and_then(Object::as_dict_mut) {
+            form.remove(b"NeedAppearances");
+        }
+    }
+    draw_values(doc, &drawn)
+}
+
+/// The text size a field asks for in its `/DA` ("/Helv 10 Tf 0 g"); `None`
+/// for 0 (fit the box) or none given.
+fn da_size(doc: &lopdf::Document, field: ObjectId, widget: ObjectId) -> Option<f32> {
+    let da = [widget, field].into_iter().find_map(|id| {
+        dict_of(doc, id)?
+            .get(b"DA")
+            .ok()
+            .and_then(|d| d.as_str().ok())
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+    })?;
+    let words: Vec<&str> = da.split_whitespace().collect();
+    let at = words.iter().position(|w| *w == "Tf")?;
+    let size: f32 = words.get(at.checked_sub(1)?)?.parse().ok()?;
+    (size > 0.0).then_some(size)
+}
+
+/// Draws each value into its boxes with the fonts here, so Arabic shows
+/// joined in every reader: the text is drawn as a stamp's look by PDFium,
+/// and that look then becomes the box's.
+fn draw_values(
+    mut doc: lopdf::Document,
+    drawn: &[(ObjectId, Vec<ObjectId>, String, bool)],
+) -> Result<Vec<u8>> {
+    use crate::markup::{Align, Look};
+    use pdfium_render::prelude::{PdfColor, PdfPoints, PdfRect};
+    let pages = annotation_pages(&doc);
+    // Boxes are found again after PDFium saves by a key of their own.
+    let mut jobs = Vec::new();
+    for (n, (field, widgets, text, several)) in drawn.iter().enumerate() {
+        for (k, w) in widgets.iter().enumerate() {
+            let Some(&page) = pages.get(w) else { continue };
+            let Some(d) = dict_of(&doc, *w) else { continue };
+            let rect: Vec<f32> = d
+                .get(b"Rect")
+                .ok()
+                .and_then(|r| deref(&doc, r).as_array().ok())
+                .map(|a| a.iter().filter_map(|v| v.as_float().ok()).collect())
+                .unwrap_or_default();
+            let [x0, y0, x1, y1] = rect[..] else { continue };
+            let q = [*w, *field]
+                .iter()
+                .find_map(|id| dict_of(&doc, *id)?.get(b"Q").ok()?.as_i64().ok())
+                .unwrap_or(0);
+            let colour = |key: &[u8]| -> Option<PdfColor> {
+                let mk = deref(&doc, d.get(b"MK").ok()?).as_dict().ok()?;
+                let c: Vec<f32> = deref(&doc, mk.get(key).ok()?)
+                    .as_array()
+                    .ok()?
+                    .iter()
+                    .filter_map(|v| v.as_float().ok())
+                    .collect();
+                let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                match c[..] {
+                    [g] => Some(PdfColor::new(b(g), b(g), b(g), 255)),
+                    [r, g, bl] => Some(PdfColor::new(b(r), b(g), b(bl), 255)),
+                    [c, m, y, k] => Some(PdfColor::new(
+                        b((1.0 - c) * (1.0 - k)),
+                        b((1.0 - m) * (1.0 - k)),
+                        b((1.0 - y) * (1.0 - k)),
+                        255,
+                    )),
+                    _ => None,
+                }
+            };
+            // The box's own turn, else its page's.
+            let turn = d
+                .get(b"MK")
+                .ok()
+                .and_then(|mk| deref(&doc, mk).as_dict().ok())
+                .and_then(|mk| mk.get(b"R").ok())
+                .and_then(|r| r.as_i64().ok())
+                .or_else(|| {
+                    let page_id = doc.get_pages().get(&(page as u32)).copied()?;
+                    inherited(&doc, page_id, b"Rotate")?.as_i64().ok()
+                })
+                .unwrap_or(0);
+            let look = Look {
+                turn: turn as i32,
+                frame: Some((colour(b"BG"), colour(b"BC"))),
+                size: da_size(&doc, *field, *w),
+                one_line: !several,
+                align: Some(match q {
+                    1 => Align::Centre,
+                    2 => Align::End,
+                    _ => Align::Start,
+                }),
+            };
+            let key = format!("{n}-{k}");
+            doc.get_object_mut(*w)
+                .and_then(Object::as_dict_mut)
+                .map_err(fail)?
+                .set("HCDraw", Object::string_literal(key.clone()));
+            jobs.push((
+                key,
+                page,
+                x0.min(x1),
+                y0.min(y1),
+                x0.max(x1),
+                y0.max(y1),
+                text,
+                look,
+            ));
+        }
+    }
+    let mut pdf = crate::Document::from_bytes(write(&mut doc)?)?;
+    let mut marks: HashMap<String, String> = HashMap::new();
+    for (key, page, l, b, r, t, text, look) in jobs {
+        let rect = PdfRect::new(
+            PdfPoints::new(b),
+            PdfPoints::new(l),
+            PdfPoints::new(t),
+            PdfPoints::new(r),
+        );
+        let mark = pdf.text_look(page, rect, text, PdfColor::new(0, 0, 0, 255), look)?;
+        marks.insert(mark, key);
+    }
+    let mut doc = load(&pdf.to_bytes()?)?;
+    // Stamps by their mark, boxes by their key.
+    let mut looks: HashMap<String, (ObjectId, Object)> = HashMap::new();
+    let mut boxes: HashMap<String, ObjectId> = HashMap::new();
+    for (id, obj) in &doc.objects {
+        let Ok(d) = obj.as_dict() else { continue };
+        let text = |k: &[u8]| {
+            d.get(k)
+                .ok()
+                .and_then(|v| v.as_str().ok())
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+        };
+        if let Some(key) = text(b"T").and_then(|m| marks.get(&m).cloned())
+            && let Ok(ap) = d.get(b"AP")
+        {
+            looks.insert(key, (*id, ap.clone()));
+        }
+        if let Some(key) = text(b"HCDraw") {
+            boxes.insert(key, *id);
+        }
+    }
+    for (key, w) in &boxes {
+        let Some((stamp, ap)) = looks.get(key) else {
+            continue;
+        };
+        let normal = deref(&doc, ap)
+            .as_dict()
+            .ok()
+            .and_then(|d| d.get(b"N").ok())
+            .cloned();
+        if let Ok(d) = doc.get_object_mut(*w).and_then(Object::as_dict_mut) {
+            d.remove(b"HCDraw");
+            if let Some(n) = normal {
+                let mut ap = Dictionary::new();
+                ap.set("N", n);
+                d.set("AP", Object::Dictionary(ap));
+            }
+        }
+        // The stamp itself goes.
+        let stamp = *stamp;
+        for (_, page_id) in doc.get_pages() {
+            let annots = doc
+                .get_dictionary(page_id)
+                .ok()
+                .and_then(|p| p.get(b"Annots").ok())
+                .cloned();
+            match annots {
+                Some(Object::Array(mut a)) => {
+                    a.retain(|o| o.as_reference().ok() != Some(stamp));
+                    if let Ok(p) = doc.get_dictionary_mut(page_id) {
+                        p.set("Annots", Object::Array(a));
+                    }
+                }
+                Some(Object::Reference(r)) => {
+                    if let Ok(Object::Array(a)) = doc.get_object_mut(r) {
+                        a.retain(|o| o.as_reference().ok() != Some(stamp));
+                    }
+                }
+                _ => {}
+            }
+        }
+        doc.objects.remove(&stamp);
+    }
     write(&mut doc)
 }
 

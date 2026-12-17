@@ -282,3 +282,78 @@ fn dump() {
     let csv = Workbook::open("الاسم,القيمة\nأ,1\nب,=2".as_bytes(), "a.csv").unwrap();
     std::fs::write(out.join("csv.xlsx"), csv.to_xlsx().unwrap()).unwrap();
 }
+
+/// The lab workbook rewritten the way Excel saves "Strict Open XML".
+fn strict(bytes: &[u8]) -> Vec<u8> {
+    let mut pkg = Package::read(bytes).unwrap();
+    let names: Vec<String> = pkg.names().map(str::to_string).collect();
+    for name in names {
+        if !(name.ends_with(".xml") || name.ends_with(".rels")) {
+            continue;
+        }
+        let mut text = pkg.text(&name).unwrap();
+        for kind in [
+            "spreadsheetml",
+            "officeDocument",
+            "drawingml",
+            "wordprocessingml",
+        ] {
+            text = text.replace(
+                &format!("http://schemas.openxmlformats.org/{kind}/2006/"),
+                &format!("http://purl.oclc.org/ooxml/{kind}/"),
+            );
+        }
+        if name == "xl/workbook.xml" {
+            text = text.replacen("<workbook ", "<workbook conformance=\"strict\" ", 1);
+        }
+        if name == "xl/worksheets/sheet1.xml" {
+            // dates are written as text in strict files
+            let start = text.find("<c r=\"D2\"").unwrap();
+            let end = start + text[start..].find("</c>").unwrap() + 4;
+            let cell = &text[start..end];
+            let style = cell
+                .split("s=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap();
+            let new = format!("<c r=\"D2\" s=\"{style}\" t=\"d\"><v>2026-12-12T00:00:00</v></c>");
+            text.replace_range(start..end, &new);
+        }
+        pkg.set(&name, text.into_bytes());
+    }
+    pkg.write().unwrap()
+}
+
+#[test]
+fn strict_excel_files_open_and_save_as_usual_ones() {
+    let bytes = strict(LAB);
+    assert!(part(&bytes, "xl/workbook.xml").contains("purl.oclc.org"));
+    let mut wb = Workbook::open(&bytes, "lab.xlsx").unwrap();
+    let names: Vec<&str> = wb.sheets.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Lab", "Ref", "عربي"]);
+    assert_eq!(cell(&wb, "Lab", "A2"), "Haemoglobin");
+    assert_eq!(cell(&wb, "Lab", "D2"), "12/12/2026");
+    assert_eq!(cell(&wb, "Lab", "B7"), "161.9");
+    assert!(wb.sheets[2].rtl);
+    wb.set(0, 2, 1, "6").unwrap();
+    let saved = xlsx::write(&wb).unwrap();
+    let book = part(&saved, "xl/workbook.xml");
+    assert!(!book.contains("purl.oclc.org") && !book.contains("strict"));
+    let again = Workbook::open(&saved, "lab.xlsx").unwrap();
+    assert_eq!(cell(&again, "Lab", "B7"), "162.6");
+    assert_eq!(cell(&again, "Lab", "D2"), "12/12/2026");
+}
+
+#[test]
+fn iso_dates_become_day_numbers() {
+    assert_eq!(xlsx::iso_serial("2026-12-12", false), Some(46368.0));
+    assert_eq!(
+        xlsx::iso_serial("1970-01-01T12:00:00Z", false),
+        Some(25569.5)
+    );
+    assert_eq!(xlsx::iso_serial("1970-01-01", true), Some(24107.0));
+    assert_eq!(xlsx::iso_serial("T06:00", false), Some(0.25));
+    assert_eq!(xlsx::iso_serial("2026-13-01", false), None);
+}

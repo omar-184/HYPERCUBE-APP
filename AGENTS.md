@@ -1,6 +1,7 @@
 # Rules for anyone (human or agent) working in this repo
 
-- Keep the app offline: no network calls except the opt-in update check.
+- Keep the app offline: no network calls except the update check (on by default,
+  reads only the latest release number, can be switched off).
 - No GPU requirement anywhere in the default app, OCR included.
 - Core crates (`hc-core`, `hc-pdf`, `hc-ocr`, `hc-imaging`, `hc-office`) hold no interface code.
 - `unsafe` is denied workspace-wide; a crate that needs it must say why in its docs.

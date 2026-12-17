@@ -268,3 +268,44 @@ fn slides_dump() {
             .unwrap();
     }
 }
+
+#[test]
+fn pictures_are_added_in_the_middle_of_a_slide() {
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(300, 100, image::Rgb([20, 120, 220]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    for deck in [DECK, DECK_LO, DECK_PANDOC] {
+        let mut p = Presentation::open(deck).unwrap();
+        let (sw, sh) = p.size();
+        let id = p.add_picture(0, &png, "Logo & mark").unwrap();
+        let fresh = p.add_slide(0).unwrap();
+        p.add_picture(fresh, &png, "second").unwrap();
+        assert!(p.add_picture(0, b"not a picture", "x").is_err());
+        let bytes = p.to_pptx().unwrap();
+        let back = Presentation::open(&bytes).unwrap();
+        for i in [0, fresh] {
+            let c = back.canvas(i, &english);
+            let rect = c
+                .items
+                .iter()
+                .find_map(|it| match it {
+                    Item::Picture { rect, .. } if (rect[2] - sw * 2.0 / 3.0).abs() < 1.0 => {
+                        Some(*rect)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no added picture on slide {i}"));
+            assert!((rect[0] - sw / 6.0).abs() < 1.0, "{rect:?}");
+            assert!((rect[3] - sw * 2.0 / 9.0).abs() < 1.0 && rect[1] > 0.0 && rect[1] < sh);
+        }
+        let pkg = Package::read(&bytes).unwrap();
+        let slide = pkg.text("ppt/slides/slide1.xml").unwrap();
+        assert!(slide.contains(&format!("id=\"{id}\"")) && slide.contains("Logo &amp; mark"));
+        assert!(
+            pkg.text("[Content_Types].xml")
+                .unwrap()
+                .contains("Extension=\"png\"")
+        );
+    }
+}
