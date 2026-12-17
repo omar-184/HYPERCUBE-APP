@@ -5,7 +5,7 @@
 // is set: Slint does not mirror layouts by itself, so components here place
 // their children from the reading-direction start.
 
-import { LineEdit, ScrollView, ListView, Palette } from "std-widgets.slint";
+import { LineEdit, ScrollView, ListView, Palette, ComboBox } from "std-widgets.slint";
 
 export global Theme {
     in-out property <bool> dark;
@@ -388,6 +388,7 @@ component ToolsSheet inherits Rectangle {
     callback search(string);
     callback close;
     callback pick(string);
+    callback pick-first;
     background: Theme.scrim;
     TouchArea {
         clicked => { root.close(); }
@@ -417,6 +418,8 @@ component ToolsSheet inherits Rectangle {
                     placeholder-text: @tr("Search tools (Ctrl+K)");
                     text <=> root.query;
                     edited(t) => { root.search(t); }
+                    // Enter opens the first tool that works.
+                    accepted => { root.pick-first(); }
                     horizontal-alignment: Theme.rtl ? right : left;
                 }
                 if Theme.rtl: Text {
@@ -450,6 +453,175 @@ component ToolsSheet inherits Rectangle {
     }
     public function focus-search() {
         search.focus();
+    }
+}
+
+// A label above an input, aligned to the reading direction.
+component FieldLabel inherits Text {
+    color: Theme.label2;
+    font-size: Theme.footnote;
+    horizontal-alignment: Theme.rtl ? right : left;
+}
+
+// One tool's options, its source file and the button that runs it.
+component ToolForm inherits Rectangle {
+    in property <string> title;
+    in property <string> source;
+    in property <bool> busy;
+    in property <string> status;
+    in property <bool> failed;
+    in property <bool> has-result;
+    in property <bool> show-pages;
+    in property <bool> pages-optional;
+    in property <bool> show-degrees;
+    in property <bool> show-sort;
+    in property <bool> show-per-sheet;
+    in property <bool> show-paper;
+    in property <bool> show-margins;
+    in property <bool> show-split;
+    in property <bool> show-files;
+    in property <[string]> files;
+    in-out property <string> pages;
+    in-out property <int> degrees: 0;
+    in-out property <int> sort: 0;
+    in-out property <int> per-sheet: 1;
+    in-out property <int> paper: 0;
+    in-out property <string> margins: "10, 10, 10, 10";
+    in-out property <int> split-mode: 0;
+    in-out property <string> split-text;
+    callback run;
+    callback close;
+    callback add-file;
+    callback remove-file(int);
+    callback move-file(int, int);
+    callback open-result;
+    background: Theme.scrim;
+    TouchArea {
+        clicked => { if (!root.busy) { root.close(); } }
+    }
+    Rectangle {
+        width: min(parent.width - 32px, 520px);
+        height: min(parent.height - 48px, layout.preferred-height);
+        border-radius: 18px;
+        background: Theme.bg;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000066;
+        TouchArea { }
+        layout := VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            Text {
+                text: root.title;
+                font-size: 22px;
+                font-weight: 700;
+                color: Theme.label;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            if !root.show-files: Text {
+                text: root.source;
+                font-size: Theme.subhead;
+                color: Theme.label2;
+                overflow: elide;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            if root.show-files: FieldLabel { text: @tr("Files, joined in this order"); }
+            if root.show-files: Group {
+                height: max(1, root.files.length) * 44px;
+                for f[i] in root.files: Rectangle {
+                    y: i * 44px;
+                    height: 44px;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 6px;
+                        spacing: 2px;
+                        Text {
+                            text: (i + 1) + ".  " + f;
+                            color: Theme.label;
+                            font-size: Theme.subhead;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-alignment: Theme.rtl ? right : left;
+                        }
+                        IconButton { y: 2px; icon: "M12 19V5 M6 11l6-6 6 6"; label: @tr("Move up"); clicked => { root.move-file(i, i - 1); } }
+                        IconButton { y: 2px; icon: "M12 5v14 M6 13l6 6 6-6"; label: @tr("Move down"); clicked => { root.move-file(i, i + 1); } }
+                        IconButton { y: 2px; icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Remove"); clicked => { root.remove-file(i); } }
+                    }
+                }
+            }
+            if root.show-files: HorizontalLayout {
+                alignment: Theme.rtl ? end : start;
+                TextButton { text: @tr("Add PDF files"); clicked => { root.add-file(); } }
+            }
+            if root.show-degrees: FieldLabel { text: @tr("Turn"); }
+            if root.show-degrees: ComboBox {
+                model: [@tr("90° clockwise"), @tr("180°"), @tr("90° counterclockwise")];
+                current-index <=> root.degrees;
+            }
+            if root.show-sort: FieldLabel { text: @tr("New order"); }
+            if root.show-sort: ComboBox {
+                model: [@tr("Reverse (last page first)"), @tr("Odd pages, then even pages"), @tr("Interleave front and back scans")];
+                current-index <=> root.sort;
+            }
+            if root.show-per-sheet: FieldLabel { text: @tr("Pages per sheet"); }
+            if root.show-per-sheet: ComboBox {
+                model: ["2", "4", "6", "9", "16"];
+                current-index <=> root.per-sheet;
+            }
+            if root.show-paper: FieldLabel { text: @tr("Paper size"); }
+            if root.show-paper: ComboBox {
+                model: ["A4", "A3", "A5", "Letter", "Legal"];
+                current-index <=> root.paper;
+            }
+            if root.show-margins: FieldLabel { text: @tr("Margins to cut in mm: top, right, bottom, left"); }
+            if root.show-margins: LineEdit {
+                text <=> root.margins;
+                horizontal-alignment: left;
+            }
+            if root.show-split: FieldLabel { text: @tr("Split"); }
+            if root.show-split: ComboBox {
+                model: [@tr("Every page into its own file"), @tr("Every N pages"), @tr("By page lists, separated by ;")];
+                current-index <=> root.split-mode;
+            }
+            if root.show-split && root.split-mode > 0: LineEdit {
+                placeholder-text: root.split-mode == 1 ? "2" : "1-3; 4-9; 10-";
+                text <=> root.split-text;
+                horizontal-alignment: left;
+            }
+            if root.show-pages: FieldLabel {
+                text: root.pages-optional ? @tr("Pages (empty = every page), for example 1-3, 5, 8-") : @tr("Pages, for example 1-3, 5, 8-");
+            }
+            if root.show-pages: LineEdit {
+                text <=> root.pages;
+                placeholder-text: "1-3, 5, 8-";
+                horizontal-alignment: left;
+            }
+            if root.status != "": Text {
+                text: root.status;
+                wrap: word-wrap;
+                font-size: Theme.subhead;
+                color: root.failed ? Theme.red-text : Theme.label2;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            Rectangle { height: 4px; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: Theme.rtl ? start : end;
+                if Theme.rtl: TextButton {
+                    text: root.busy ? @tr("Working…") : @tr("Save as a copy");
+                    filled: true;
+                    enabled: !root.busy;
+                    clicked => { root.run(); }
+                }
+                if root.has-result: TextButton { text: @tr("Open result"); clicked => { root.open-result(); } }
+                TextButton { text: @tr("Close"); enabled: !root.busy; clicked => { root.close(); } }
+                if !Theme.rtl: TextButton {
+                    text: root.busy ? @tr("Working…") : @tr("Save as a copy");
+                    filled: true;
+                    enabled: !root.busy;
+                    clicked => { root.run(); }
+                }
+            }
+        }
     }
 }
 
@@ -641,7 +813,7 @@ component Viewer inherits Rectangle {
                 }
             }
             Text {
-                text: @tr("Page tools (merge, split, rotate and more) arrive in beta milestone 2. OCR arrives in milestone 3.");
+                text: @tr("Page tools (merge, split, rotate, crop and more) work on this file from All Tools. Editing, office and OCR tools are coming in the next betas.");
                 wrap: word-wrap;
                 color: Theme.label2;
                 font-size: Theme.footnote;
@@ -768,6 +940,29 @@ export component AppWindow inherits Window {
     in property <bool> end-pinned;
     in-out property <bool> tools-open;
     in property <[ToolItem]> tools;
+    // The open tool's sheet.
+    in-out property <bool> form-open;
+    in property <string> form-title;
+    in property <string> form-source;
+    in property <bool> form-busy;
+    in property <string> form-status;
+    in property <bool> form-failed;
+    in property <bool> form-has-result;
+    in property <[bool]> form-fields: [false, false, false, false, false, false, false, false, false];
+    in property <[string]> form-files;
+    in-out property <string> form-pages;
+    in-out property <int> form-degrees;
+    in-out property <int> form-sort;
+    in-out property <int> form-per-sheet: 1;
+    in-out property <int> form-paper;
+    in-out property <string> form-margins: "10, 10, 10, 10";
+    in-out property <int> form-split-mode;
+    in-out property <string> form-split-text;
+    callback form-run;
+    callback form-add-file;
+    callback form-remove-file(int);
+    callback form-move-file(int, int);
+    callback form-open-result;
     in-out property <string> tool-query;
     in-out property <length> scroll-y;
     out property <length> view-width: viewer.view-width;
@@ -789,6 +984,7 @@ export component AppWindow inherits Window {
     callback page-step(int);
     callback search-tools(string);
     callback pick-tool(string);
+    callback pick-first-tool;
     callback view-resized(length);
 
     changed view-width => { root.view-resized(self.view-width); }
@@ -800,7 +996,9 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         key-pressed(event) => {
             if (event.text == Key.Escape) {
-                if (root.tools-open) {
+                if (root.form-open) {
+                    if (!root.form-busy) { root.form-open = false; }
+                } else if (root.tools-open) {
                     root.tools-open = false;
                 } else {
                     root.escape();
@@ -879,6 +1077,40 @@ export component AppWindow inherits Window {
             search(t) => { root.search-tools(t); }
             close => { root.tools-open = false; keys.focus(); }
             pick(id) => { root.pick-tool(id); }
+            pick-first => { root.pick-first-tool(); }
+        }
+        if root.form-open: ToolForm {
+            title: root.form-title;
+            source: root.form-source;
+            busy: root.form-busy;
+            status: root.form-status;
+            failed: root.form-failed;
+            has-result: root.form-has-result;
+            // Order matches hc_ui::form::Field.
+            show-pages: root.form-fields[0] || root.form-fields[1];
+            pages-optional: root.form-fields[1];
+            show-degrees: root.form-fields[2];
+            show-sort: root.form-fields[3];
+            show-per-sheet: root.form-fields[4];
+            show-paper: root.form-fields[5];
+            show-margins: root.form-fields[6];
+            show-split: root.form-fields[7];
+            show-files: root.form-fields[8];
+            files: root.form-files;
+            pages <=> root.form-pages;
+            degrees <=> root.form-degrees;
+            sort <=> root.form-sort;
+            per-sheet <=> root.form-per-sheet;
+            paper <=> root.form-paper;
+            margins <=> root.form-margins;
+            split-mode <=> root.form-split-mode;
+            split-text <=> root.form-split-text;
+            run => { root.form-run(); }
+            close => { root.form-open = false; keys.focus(); }
+            add-file => { root.form-add-file(); }
+            remove-file(i) => { root.form-remove-file(i); }
+            move-file(a, b) => { root.form-move-file(a, b); }
+            open-result => { root.form-open-result(); keys.focus(); }
         }
     }
     init => {

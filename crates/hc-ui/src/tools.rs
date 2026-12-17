@@ -42,12 +42,24 @@ impl Tool {
 
     /// Whether the tool works in this build.
     pub fn available(&self) -> bool {
-        self.milestone <= CURRENT_MILESTONE
+        READY.contains(&self.id)
     }
 }
 
-/// The beta milestone this build has reached.
-pub const CURRENT_MILESTONE: u8 = 1;
+/// Tools that work in this build. Each one is also an `hc` command.
+pub const READY: &[&str] = &[
+    "read",
+    "organize",
+    "merge",
+    "split",
+    "rotate",
+    "remove-pages",
+    "extract-pages",
+    "sort",
+    "crop",
+    "n-up",
+    "page-size",
+];
 
 const fn t(
     id: &'static str,
@@ -270,13 +282,14 @@ mod tests {
     }
 
     #[test]
-    fn only_milestone_one_is_available_now() {
-        assert!(
-            TOOLS
+    fn ready_tools_exist_and_are_available() {
+        for id in READY {
+            let tool = TOOLS
                 .iter()
-                .filter(|t| t.available())
-                .all(|t| t.milestone == 1)
-        );
-        assert!(Tool::available(&TOOLS[0]));
+                .find(|t| t.id == *id)
+                .expect("ready tool is listed");
+            assert!(tool.available());
+        }
+        assert!(!TOOLS.iter().find(|t| t.id == "ocr").unwrap().available());
     }
 }

@@ -26,8 +26,8 @@ msgstr "فاتح أو داكن"
 msgid "Open a PDF"
 msgstr "افتح ملف PDF"
 
-msgid "Page tools (merge, split, rotate and more) arrive in beta milestone 2. OCR arrives in milestone 3."
-msgstr "أدوات الصفحات (الدمج والتقسيم والتدوير وغيرها) تصل في المرحلة التجريبية 2. والتعرّف على النص يصل في المرحلة 3."
+msgid "Page tools (merge, split, rotate, crop and more) work on this file from All Tools. Editing, office and OCR tools are coming in the next betas."
+msgstr "أدوات الصفحات (الدمج والتقسيم والتدوير والقص وغيرها) تعمل على هذا الملف من كل الأدوات. أدوات التحرير والمكتب والتعرّف على النص قادمة في الإصدارات التجريبية التالية."
 
 msgid "Pages"
 msgstr "الصفحات"
@@ -55,3 +55,81 @@ msgstr "تكبير"
 
 msgid "Zoom out"
 msgstr "تصغير"
+
+msgid "180°"
+msgstr "180°"
+
+msgid "90° clockwise"
+msgstr "90° مع عقارب الساعة"
+
+msgid "90° counterclockwise"
+msgstr "90° عكس عقارب الساعة"
+
+msgid "Add PDF files"
+msgstr "إضافة ملفات PDF"
+
+msgid "By page lists, separated by ;"
+msgstr "حسب قوائم الصفحات، مفصولة بـ ;"
+
+msgid "Close"
+msgstr "إغلاق"
+
+msgid "Every N pages"
+msgstr "كل N صفحات"
+
+msgid "Every page into its own file"
+msgstr "كل صفحة في ملف مستقل"
+
+msgid "Files, joined in this order"
+msgstr "الملفات، تُدمج بهذا الترتيب"
+
+msgid "Interleave front and back scans"
+msgstr "دمج مسح الوجه والظهر بالتناوب"
+
+msgid "Margins to cut in mm: top, right, bottom, left"
+msgstr "الهوامش المراد قصها بالملم: أعلى، يمين، أسفل، يسار"
+
+msgid "Move down"
+msgstr "تحريك لأسفل"
+
+msgid "Move up"
+msgstr "تحريك لأعلى"
+
+msgid "New order"
+msgstr "الترتيب الجديد"
+
+msgid "Odd pages, then even pages"
+msgstr "الصفحات الفردية ثم الزوجية"
+
+msgid "Open result"
+msgstr "فتح النتيجة"
+
+msgid "Pages (empty = every page), for example 1-3, 5, 8-"
+msgstr "الصفحات (فارغ = كل الصفحات)، مثلاً 1-3، 5، 8-"
+
+msgid "Pages per sheet"
+msgstr "صفحات في كل ورقة"
+
+msgid "Pages, for example 1-3, 5, 8-"
+msgstr "الصفحات، مثلاً 1-3، 5، 8-"
+
+msgid "Paper size"
+msgstr "حجم الورق"
+
+msgid "Remove"
+msgstr "إزالة"
+
+msgid "Reverse (last page first)"
+msgstr "عكس (آخر صفحة أولاً)"
+
+msgid "Save as a copy"
+msgstr "حفظ كنسخة"
+
+msgid "Split"
+msgstr "التقسيم"
+
+msgid "Turn"
+msgstr "التدوير"
+
+msgid "Working…"
+msgstr "جارٍ العمل…"
