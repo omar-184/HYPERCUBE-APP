@@ -1,4 +1,30 @@
-//! Office documents: view first, then edit, and convert to and from PDF.
+//! Office documents and Markdown: read, edit, and convert to and from PDF.
+//! Markdown, Word, Excel, CSV and PowerPoint are read and edited.
+
+pub mod convert;
+pub mod docx;
+pub mod legacy;
+pub mod markdown;
+pub mod package;
+pub mod sheet;
+pub mod slides;
+
+use std::fmt;
+
+/// What went wrong reading or writing an office file, in plain words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfficeError(pub String);
+
+impl fmt::Display for OfficeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for OfficeError {}
+
+/// Result type of this crate.
+pub type Result<T> = std::result::Result<T, OfficeError>;
 
 use hc_core::{ComponentInfo, Readiness};
 
@@ -6,9 +32,9 @@ use hc_core::{ComponentInfo, Readiness};
 pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-office",
-        purpose: "read, write and convert Word, Excel and PowerPoint files",
+        purpose: "Markdown, Word, Excel, CSV and PowerPoint: read, edit, convert",
         phase: 6,
-        readiness: Readiness::Planned,
+        readiness: Readiness::Beta,
     }
 }
 

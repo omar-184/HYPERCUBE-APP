@@ -25,8 +25,12 @@ mod ui {
     #![allow(missing_docs, clippy::all)]
     slint::include_modules!();
 }
+mod deck;
+mod markdown;
+mod marking;
 mod run_tool;
-use ui::{AppWindow, PageItem, RecentItem, Theme, ToolItem};
+mod sheet;
+use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
 
 /// Widest a page is drawn at 100 % zoom, in logical pixels, so lines of text
 /// stay readable on wide screens.
@@ -49,12 +53,36 @@ enum Job {
         page: usize,
         width: u32,
     },
+    /// Lay Markdown text out as pages (pictures found from `base`).
+    Typeset {
+        generation: u64,
+        text: String,
+        base: Option<PathBuf>,
+        /// The same file again after an edit: keep the place.
+        refresh: bool,
+        /// For a Word file: the file the text was read from.
+        word: Option<std::sync::Arc<hc_office::docx::Docx>>,
+    },
+    /// Draw a presentation's slides as the pages.
+    Slides {
+        generation: u64,
+        canvases: Vec<hc_pdf::typeset::Canvas>,
+        /// The same file again after an edit: keep the place.
+        refresh: bool,
+    },
+    /// Draw one slide for the slide show, `width` pixels wide.
+    Show {
+        generation: u64,
+        page: usize,
+        width: u32,
+    },
 }
 
 /// What the PDF thread found when it opened a file.
 struct Opened {
     sizes: Vec<(f32, f32)>,
     title: Option<String>,
+    refresh: bool,
 }
 
 /// State of the open window, owned by the interface thread.
@@ -78,6 +106,16 @@ struct State {
     form_source: Option<PathBuf>,
     form_files: Vec<PathBuf>,
     form_results: Vec<PathBuf>,
+    form_other: Option<PathBuf>,
+    /// Fill In a Form: each field's name, kind and (value now, value read).
+    form_rows: Vec<(String, hc_pdf::forms::FieldKind, String, String)>,
+    /// The open Markdown file, if any.
+    md: markdown::MdState,
+    /// The open spreadsheet, if any.
+    sheet: Option<sheet::SheetState>,
+    /// The open presentation, if any.
+    deck: Option<deck::DeckState>,
+    old_deck: Option<deck::OldDeck>,
 }
 
 thread_local! {
@@ -131,6 +169,12 @@ fn main() -> Result<(), slint::PlatformError> {
             form_source: None,
             form_files: Vec::new(),
             form_results: Vec::new(),
+            form_other: None,
+            form_rows: Vec::new(),
+            md: markdown::MdState::default(),
+            sheet: None,
+            deck: None,
+            old_deck: None,
         })
     });
 
@@ -149,11 +193,32 @@ fn main() -> Result<(), slint::PlatformError> {
 
 /// Connects every callback of the window.
 fn wire(ui: &AppWindow) {
+    marking::wire(ui);
+    markdown::wire(ui);
+    sheet::wire(ui);
+    deck::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {
         let ui = w.unwrap();
         let picked = rfd::FileDialog::new()
+            .add_filter(
+                match language() {
+                    Language::English => "PDF, Word, Excel, PowerPoint and Markdown",
+                    Language::Arabic => "PDF و Word و Excel و PowerPoint و Markdown",
+                },
+                &[
+                    "pdf", "PDF", "md", "MD", "markdown", "docx", "DOCX", "xlsx", "XLSX", "xlsm",
+                    "csv", "CSV", "pptx", "PPTX", "doc", "DOC", "xls", "XLS", "ppt", "PPT",
+                ],
+            )
             .add_filter("PDF", &["pdf", "PDF"])
+            .add_filter("Markdown", &["md", "MD", "markdown"])
+            .add_filter("Word", &["docx", "DOCX", "doc", "DOC"])
+            .add_filter(
+                "Excel, CSV",
+                &["xlsx", "XLSX", "xlsm", "csv", "CSV", "xls", "XLS"],
+            )
+            .add_filter("PowerPoint", &["pptx", "PPTX", "ppt", "PPT"])
             .pick_file();
         if let Some(path) = picked {
             open(&ui, path);
@@ -209,6 +274,9 @@ fn wire(ui: &AppWindow) {
             s.pages.set_vec(Vec::new());
             s.bars = Bars::default();
         });
+        markdown::close(&ui);
+        sheet::close(&ui);
+        deck::close(&ui);
         ui.set_viewing(false);
         ui.set_message(SharedString::new());
         sync_bars(&ui);
@@ -293,8 +361,16 @@ fn wire(ui: &AppWindow) {
     ui.on_pick_tool(move |id| {
         let ui = w.unwrap();
         ui.set_tools_open(false);
+        // The next search starts empty.
+        ui.set_tool_query(SharedString::new());
+        show_tools(&ui, "");
         if id == "read" {
             ui.invoke_open_file();
+        } else if let Some(tool) = tools::TOOLS
+            .iter()
+            .find(|t| t.id == id.as_str() && marking::is_marking_tool(t.id))
+        {
+            marking::start(&ui, tool.id);
         } else {
             open_form(&ui, &id);
         }
@@ -312,13 +388,48 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_form_add_file(move || {
         let ui = w.unwrap();
-        if let Some(picked) = rfd::FileDialog::new()
-            .add_filter("PDF", &["pdf", "PDF"])
-            .pick_files()
-        {
+        let pictures = with_state(|s| s.form_tool == "images-to-pdf");
+        let dialog = if pictures {
+            rfd::FileDialog::new().add_filter(
+                "Pictures",
+                &[
+                    "jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "gif", "JPG", "JPEG", "PNG",
+                ],
+            )
+        } else {
+            rfd::FileDialog::new().add_filter("PDF", &["pdf", "PDF"])
+        };
+        if let Some(picked) = dialog.pick_files() {
             with_state(|s| s.form_files.extend(picked));
             show_form_files(&ui);
         }
+    });
+
+    let w = ui.as_weak();
+    ui.on_form_pick_other(move || {
+        let ui = w.unwrap();
+        if let Some(picked) = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf", "PDF"])
+            .pick_file()
+        {
+            ui.set_form_other_name(file_name(&picked).into());
+            with_state(|s| s.form_other = Some(picked));
+        }
+    });
+
+    ui.on_form_row_text(move |i, text| {
+        with_state(|s| {
+            if let Some(row) = s.form_rows.get_mut(i as usize) {
+                row.2 = text.into();
+            }
+        });
+    });
+    ui.on_form_row_check(move |i, on| {
+        with_state(|s| {
+            if let Some(row) = s.form_rows.get_mut(i as usize) {
+                row.2 = if on { "yes" } else { "no" }.into();
+            }
+        });
     });
 
     let w = ui.as_weak();
@@ -364,8 +475,16 @@ fn open_form(ui: &AppWindow, id: &str) {
         return;
     };
     let lang = language();
-    let mut source = with_state(|s| s.file.clone().filter(|_| !s.sizes.is_empty()));
-    if source.is_none() && tool.id != "merge" {
+    let mut source = with_state(|s| {
+        s.file
+            .clone()
+            .filter(|p| !s.sizes.is_empty() && !markdown::is_markdown(p))
+    });
+    let takes_files = matches!(tool.id, "merge" | "images-to-pdf");
+    if tool.id == "images-to-pdf" {
+        source = None;
+    }
+    if source.is_none() && !takes_files {
         source = rfd::FileDialog::new()
             .add_filter("PDF", &["pdf", "PDF"])
             .pick_file();
@@ -378,30 +497,120 @@ fn open_form(ui: &AppWindow, id: &str) {
         s.form_files = source.iter().cloned().collect();
         s.form_source = source.clone();
         s.form_results.clear();
+        s.form_other = None;
     });
+    ui.set_form_other_name(SharedString::new());
+    ui.set_form_under(false);
     let fields = hc_ui::form::fields(tool.id);
-    use hc_ui::form::Field;
-    let order = [
-        Field::Pages,
-        Field::PagesOrAll,
-        Field::Degrees,
-        Field::SortOrder,
-        Field::PerSheet,
-        Field::Paper,
-        Field::Margins,
-        Field::SplitBy,
-        Field::Files,
-    ];
-    let flags: Vec<bool> = order.iter().map(|f| fields.contains(f)).collect();
+    let flags: Vec<bool> = hc_ui::form::Field::ALL
+        .iter()
+        .map(|f| fields.contains(f))
+        .collect();
     ui.set_form_fields(ModelRc::new(VecModel::from(flags)));
     ui.set_form_title(tool.name(lang).into());
+    ui.set_form_tool_id(tool.id.into());
     ui.set_form_source(source.as_deref().map(file_name).unwrap_or_default().into());
+    // Never carry a password from one sheet to the next.
+    ui.set_form_password(SharedString::new());
+    ui.set_form_owner_password(SharedString::new());
+    if tool.id == "metadata" {
+        let fields = source
+            .as_deref()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| hc_pdf::secure::metadata(&b).ok())
+            .unwrap_or_default();
+        let get = |k: &str| -> SharedString {
+            fields
+                .iter()
+                .find(|(f, _)| f == k)
+                .map(|(_, v)| v.as_str().into())
+                .unwrap_or_default()
+        };
+        ui.set_form_meta_title(get("Title"));
+        ui.set_form_meta_author(get("Author"));
+        ui.set_form_meta_subject(get("Subject"));
+        ui.set_form_meta_keywords(get("Keywords"));
+    }
+    let raw = || source.as_deref().and_then(|p| std::fs::read(p).ok());
+    if tool.id == "bookmarks" {
+        let text = raw()
+            .and_then(|b| hc_pdf::structure::bookmarks(&b).ok())
+            .map(|list| hc_pdf::structure::format_bookmarks(&list))
+            .unwrap_or_default();
+        ui.set_form_bookmarks(text.into());
+    }
+    if tool.id == "viewer-prefs" {
+        let mut o = run_tool::Options::default();
+        if let Some(p) = raw().and_then(|b| hc_pdf::structure::viewer_prefs(&b).ok()) {
+            run_tool::read_prefs(&p, &mut o);
+        }
+        ui.set_form_open_page(o.open_page.into());
+        ui.set_form_layout(o.layout as i32);
+        ui.set_form_panel(o.panel as i32);
+        ui.set_form_fit_window(o.fit_window);
+        ui.set_form_hide_bars(o.hide_bars);
+        ui.set_form_show_title(o.show_title);
+        ui.set_form_right_to_left(o.right_to_left);
+    }
+    if tool.id == "fill-form" {
+        let found = raw()
+            .and_then(|b| hc_pdf::forms::fields(&b).ok())
+            .unwrap_or_default();
+        show_form_rows(ui, &found);
+    }
     ui.set_form_status(SharedString::new());
     ui.set_form_failed(false);
     ui.set_form_has_result(false);
     ui.set_form_busy(false);
     show_form_files(ui);
     ui.set_form_open(true);
+}
+
+/// Lists a file's fields on the Fill In a Form sheet.
+fn show_form_rows(ui: &AppWindow, found: &[hc_pdf::forms::Field]) {
+    use hc_pdf::forms::FieldKind;
+    let shown: Vec<&hc_pdf::forms::Field> = found
+        .iter()
+        .filter(|f| f.kind != FieldKind::Other)
+        .collect();
+    let rows: Vec<FormRow> = shown
+        .iter()
+        .map(|f| {
+            let mut options: Vec<SharedString> = f.options.iter().map(|o| o.into()).collect();
+            if f.kind == FieldKind::Radio {
+                // Round buttons can also be left unchosen.
+                options.insert(0, SharedString::new());
+            }
+            FormRow {
+                name: f.name.as_str().into(),
+                kind: match f.kind {
+                    FieldKind::Text => 0,
+                    FieldKind::Check => 1,
+                    _ => 2,
+                },
+                value: f.value.as_str().into(),
+                checked: f.value == "yes",
+                options: ModelRc::new(VecModel::from(options)),
+                read_only: f.read_only,
+            }
+        })
+        .collect();
+    with_state(|s| {
+        s.form_rows = shown
+            .iter()
+            .map(|f| (f.name.clone(), f.kind, f.value.clone(), f.value.clone()))
+            .collect();
+    });
+    ui.set_form_rows(ModelRc::new(VecModel::from(rows)));
+}
+
+/// A file size for people: "840 KB", "2.4 MB".
+fn file_size(bytes: u64) -> String {
+    if bytes >= 1 << 20 {
+        format!("{:.1} MB", bytes as f64 / f64::from(1 << 20))
+    } else {
+        format!("{} KB", bytes.div_ceil(1024))
+    }
 }
 
 fn show_form_files(ui: &AppWindow) {
@@ -421,6 +630,41 @@ fn run_form(ui: &AppWindow) {
         margins: ui.get_form_margins().into(),
         split_mode: ui.get_form_split_mode().max(0) as usize,
         split_text: ui.get_form_split_text().into(),
+        text: ui.get_form_text().into(),
+        password: ui.get_form_password().into(),
+        owner_password: ui.get_form_owner_password().into(),
+        allow_print: ui.get_form_allow_print(),
+        allow_copy: ui.get_form_allow_copy(),
+        position: ui.get_form_position().max(0) as usize,
+        number_style: ui.get_form_number_style().max(0) as usize,
+        meta: [
+            ui.get_form_meta_title().into(),
+            ui.get_form_meta_author().into(),
+            ui.get_form_meta_subject().into(),
+            ui.get_form_meta_keywords().into(),
+        ],
+        picture_paper: ui.get_form_picture_paper().max(0) as usize,
+        dpi: ui.get_form_dpi().max(0) as usize,
+        image_format: ui.get_form_image_format().max(0) as usize,
+        bookmarks: ui.get_form_bookmarks().into(),
+        open_page: ui.get_form_open_page().into(),
+        layout: ui.get_form_layout().max(0) as usize,
+        panel: ui.get_form_panel().max(0) as usize,
+        fit_window: ui.get_form_fit_window(),
+        hide_bars: ui.get_form_hide_bars(),
+        show_title: ui.get_form_show_title(),
+        right_to_left: ui.get_form_right_to_left(),
+        strength: ui.get_form_strength().max(0) as usize,
+        text_format: ui.get_form_text_format().max(0) as usize,
+        other: with_state(|s| s.form_other.clone()),
+        under: ui.get_form_under(),
+        values: with_state(|s| {
+            s.form_rows
+                .iter()
+                .filter(|(_, _, now, read)| now != read)
+                .map(|(name, _, now, _)| (name.clone(), now.clone()))
+                .collect()
+        }),
     };
     let (tool, source, files) =
         with_state(|s| (s.form_tool, s.form_source.clone(), s.form_files.clone()));
@@ -431,18 +675,34 @@ fn run_form(ui: &AppWindow) {
     ui.set_form_status(SharedString::new());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let result = run_tool::run(tool, source.as_deref(), &files, &options, lang);
+        let result = run_tool::run_with_note(tool, source.as_deref(), &files, &options, lang);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_form_busy(false);
             match result {
-                Ok(written) => {
+                Ok((written, note)) => {
                     let names: Vec<String> = written.iter().map(|p| file_name(p)).collect();
-                    let text = match (lang, names.len()) {
+                    let mut text = match (lang, names.len()) {
                         (Language::English, 1) => format!("Saved as {}", names[0]),
                         (Language::English, n) => format!("Saved {n} files: {}", names.join(", ")),
                         (Language::Arabic, 1) => format!("حُفظ باسم {}", names[0]),
                         (Language::Arabic, n) => format!("حُفظت {n} ملفات: {}", names.join("، ")),
                     };
+                    if tool == "compress"
+                        && let (Some(before), Some(after)) = (
+                            source.as_deref().and_then(|p| std::fs::metadata(p).ok()),
+                            written.first().and_then(|p| std::fs::metadata(p).ok()),
+                        )
+                    {
+                        text.push_str(&format!(
+                            " ({} → {})",
+                            file_size(before.len()),
+                            file_size(after.len())
+                        ));
+                    }
+                    if let Some(note) = note {
+                        text.push('\n');
+                        text.push_str(&note);
+                    }
                     ui.set_form_status(text.into());
                     ui.set_form_has_result(true);
                     with_state(|s| s.form_results = written);
@@ -553,6 +813,23 @@ fn sync_bars(ui: &AppWindow) {
 fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
     let path = std::fs::canonicalize(&path).unwrap_or(path);
+    sheet::close(ui);
+    deck::close(ui);
+    if deck::is_slides(&path) {
+        markdown::close(ui);
+        deck::open(ui, path);
+        return;
+    }
+    if sheet::is_sheet(&path) {
+        markdown::close(ui);
+        sheet::open(ui, path);
+        return;
+    }
+    if markdown::is_markdown(&path) {
+        markdown::open(ui, path);
+        return;
+    }
+    markdown::close(ui);
     with_state(|s| {
         s.generation += 1;
         let _ = s.jobs.send(Job::Open {
@@ -570,10 +847,36 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
     }
     let path = with_state(|s| s.file.clone()).unwrap_or_default();
     match result {
+        Err(e) if markdown::is_markdown(&path) => {
+            ui.set_message(markdown::failed(&path, &e));
+            with_state(|s| s.file = None);
+            markdown::close(ui);
+            ui.set_viewing(false);
+        }
+        Ok(found) if found.refresh => {
+            with_state(|s| {
+                s.sizes = found.sizes;
+                s.asked = vec![0; s.sizes.len()];
+                s.current = s.current.min(s.sizes.len().saturating_sub(1));
+            });
+            relayout(ui);
+            if deck::is_open() {
+                deck::drawn(ui);
+            }
+        }
         Err(e) => {
-            let text = match language() {
-                Language::English => format!("Could not open {}: {e}", file_name(&path)),
-                Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
+            let locked = std::fs::read(&path).is_ok_and(|b| hc_pdf::secure::is_protected(&b));
+            let text = match (language(), locked) {
+                (Language::English, true) => format!(
+                    "{} has a password. Use Unlock PDF in All Tools to make an open copy.",
+                    file_name(&path)
+                ),
+                (Language::Arabic, true) => format!(
+                    "{} محمي بكلمة سر. استخدم «فتح قفل PDF» في كل الأدوات لعمل نسخة مفتوحة.",
+                    file_name(&path)
+                ),
+                (Language::English, false) => format!("Could not open {}: {e}", file_name(&path)),
+                (Language::Arabic, false) => format!("تعذّر فتح {}: {e}", file_name(&path)),
             };
             ui.set_message(text.into());
             with_state(|s| s.file = None);
@@ -749,12 +1052,17 @@ fn update_page_label(ui: &AppWindow) {
         ui.set_page_label(SharedString::new());
         return;
     }
-    let text = match language() {
-        Language::English => format!("Page {} of {}", current + 1, count),
-        Language::Arabic => format!("صفحة {} من {}", current + 1, count),
+    let text = if deck::is_open() {
+        deck::page_label(current, count)
+    } else {
+        match language() {
+            Language::English => format!("Page {} of {}", current + 1, count),
+            Language::Arabic => format!("صفحة {} من {}", current + 1, count),
+        }
     };
     ui.set_page_label(text.into());
     ui.set_current_page(current as i32);
+    deck::page_changed(ui);
 }
 
 fn go_to(ui: &AppWindow, page: usize) {
@@ -816,9 +1124,97 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                                 .map_err(|e| e.to_string())?;
                             let title = d.title();
                             doc = Some(d);
-                            Ok(Opened { sizes, title })
+                            Ok(Opened {
+                                sizes,
+                                title,
+                                refresh: false,
+                            })
                         });
                     let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
+                }
+                Job::Typeset {
+                    generation: g,
+                    text,
+                    base,
+                    refresh,
+                    word,
+                } => {
+                    generation = g;
+                    queue.clear();
+                    let laid = match &word {
+                        // A Word file shows as it would be saved, so kept
+                        // pictures and tables show too.
+                        Some(original) => {
+                            let edited = if text == original.markdown() {
+                                Ok(original.as_ref().clone())
+                            } else {
+                                original
+                                    .with_markdown(&text, base.as_deref())
+                                    .and_then(|b| hc_office::docx::Docx::open(&b))
+                            };
+                            edited.map_err(|e| e.to_string()).and_then(|d| {
+                                hc_office::convert::docx_to_pdf(&d, base.as_deref())
+                                    .map_err(|e| e.to_string())
+                            })
+                        }
+                        None => hc_office::convert::markdown_to_pdf(&text, base.as_deref())
+                            .map_err(|e| e.to_string()),
+                    };
+                    let result = laid.and_then(|d| {
+                        let sizes = (1..=d.page_count())
+                            .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|e| e.to_string())?;
+                        doc = Some(d);
+                        Ok(Opened {
+                            sizes,
+                            title: None,
+                            refresh,
+                        })
+                    });
+                    let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
+                }
+                Job::Slides {
+                    generation: g,
+                    canvases,
+                    refresh,
+                } => {
+                    generation = g;
+                    queue.clear();
+                    let result = hc_pdf::Document::draw_canvases(&canvases)
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| {
+                            let sizes = (1..=d.page_count())
+                                .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
+                                .collect::<Result<Vec<_>, _>>()
+                                .map_err(|e| e.to_string())?;
+                            doc = Some(d);
+                            Ok(Opened {
+                                sizes,
+                                title: None,
+                                refresh,
+                            })
+                        });
+                    let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
+                }
+                Job::Show {
+                    generation: g,
+                    page,
+                    width,
+                } => {
+                    if g == generation
+                        && let Some(d) = doc.as_ref()
+                        && let Ok(bitmap) = d.render(page + 1, width)
+                    {
+                        let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                            &bitmap.rgba,
+                            bitmap.width,
+                            bitmap.height,
+                        );
+                        let _ = ui.upgrade_in_event_loop(move |ui| {
+                            deck::show_drawn(&ui, g, page, Image::from_rgba8(pixels));
+                        });
+                    }
                 }
                 Job::Render {
                     generation: g,

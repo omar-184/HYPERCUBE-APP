@@ -8,8 +8,8 @@ msgstr ""
 msgid "All Tools"
 msgstr "كل الأدوات"
 
-msgid "Click here or press Ctrl+O"
-msgstr "انقر هنا أو اضغط Ctrl+O"
+msgid "PDF, Word, Excel or PowerPoint. Click here or press Ctrl+O"
+msgstr "PDF أو Word أو Excel أو PowerPoint. انقر هنا أو اضغط Ctrl+O"
 
 msgid "Fit width"
 msgstr "ملاءمة العرض"
@@ -23,8 +23,8 @@ msgstr "الرئيسية"
 msgid "Light or dark"
 msgstr "فاتح أو داكن"
 
-msgid "Open a PDF"
-msgstr "افتح ملف PDF"
+msgid "Open a file"
+msgstr "افتح ملفًا"
 
 msgid "Page tools (merge, split, rotate, crop and more) work on this file from All Tools. Editing, office and OCR tools are coming in the next betas."
 msgstr "أدوات الصفحات (الدمج والتقسيم والتدوير والقص وغيرها) تعمل على هذا الملف من كل الأدوات. أدوات التحرير والمكتب والتعرّف على النص قادمة في الإصدارات التجريبية التالية."
@@ -133,3 +133,291 @@ msgstr "التدوير"
 
 msgid "Working…"
 msgstr "جارٍ العمل…"
+
+msgid "150 dpi"
+msgstr "150 نقطة/بوصة"
+
+msgid "300 dpi (print)"
+msgstr "300 نقطة/بوصة (للطباعة)"
+
+msgid "72 dpi (screen)"
+msgstr "72 نقطة/بوصة (للشاشة)"
+
+msgid "Add pictures"
+msgstr "إضافة صور"
+
+msgid "Allow copying text"
+msgstr "السماح بنسخ النص"
+
+msgid "Allow printing"
+msgstr "السماح بالطباعة"
+
+msgid "Author"
+msgstr "المؤلف"
+
+msgid "Bottom, left"
+msgstr "أسفل، يسار"
+
+msgid "Bottom, middle"
+msgstr "أسفل، الوسط"
+
+msgid "Bottom, right"
+msgstr "أسفل، يمين"
+
+msgid "Format"
+msgstr "الصيغة"
+
+msgid "Keywords"
+msgstr "الكلمات المفتاحية"
+
+msgid "Owner password, to change the file later (optional)"
+msgstr "كلمة سر المالك لتعديل الملف لاحقاً (اختيارية)"
+
+msgid "Page size"
+msgstr "حجم الصفحة"
+
+msgid "Password to open the file"
+msgstr "كلمة السر لفتح الملف"
+
+msgid "Pictures, one per page, in this order"
+msgstr "الصور، صورة في كل صفحة، بهذا الترتيب"
+
+msgid "Place"
+msgstr "المكان"
+
+msgid "Same as each picture"
+msgstr "بحجم كل صورة"
+
+msgid "Sharpness"
+msgstr "الدقة"
+
+msgid "Style"
+msgstr "الشكل"
+
+msgid "Subject"
+msgstr "الموضوع"
+
+msgid "The file's password"
+msgstr "كلمة سر الملف"
+
+msgid "Title"
+msgstr "العنوان"
+
+msgid "Top, left"
+msgstr "أعلى، يسار"
+
+msgid "Top, middle"
+msgstr "أعلى، الوسط"
+
+msgid "Top, right"
+msgstr "أعلى، يمين"
+
+msgid "Watermark text"
+msgstr "نص العلامة المائية"
+
+msgid "One bookmark per line: page number, then title. Indent two spaces to put it under the one above."
+msgstr "إشارة واحدة في كل سطر: رقم الصفحة ثم العنوان. أضف مسافتين في أول السطر لتجعلها تحت الإشارة التي فوقها."
+
+msgid "When the file is opened in other PDF readers"
+msgstr "عند فتح الملف في برامج قراءة PDF الأخرى"
+
+msgid "Open on page (empty = first)"
+msgstr "يفتح على الصفحة (فارغ = الأولى)"
+
+msgid "Page layout"
+msgstr "ترتيب الصفحات"
+
+msgid "Reader's default"
+msgstr "الافتراضي في البرنامج"
+
+msgid "One page at a time"
+msgstr "صفحة واحدة في كل مرة"
+
+msgid "Continuous"
+msgstr "متصل"
+
+msgid "Two pages side by side"
+msgstr "صفحتان متجاورتان"
+
+msgid "Two pages, continuous"
+msgstr "صفحتان، متصل"
+
+msgid "Beside the pages"
+msgstr "بجانب الصفحات"
+
+msgid "Nothing"
+msgstr "لا شيء"
+
+msgid "Bookmarks"
+msgstr "الإشارات المرجعية"
+
+msgid "Page thumbnails"
+msgstr "مصغرات الصفحات"
+
+msgid "Full screen"
+msgstr "ملء الشاشة"
+
+msgid "Fit the window to the page"
+msgstr "ملاءمة النافذة للصفحة"
+
+msgid "Hide the reader's toolbar and menus"
+msgstr "إخفاء شريط الأدوات والقوائم"
+
+msgid "Show the title, not the file name"
+msgstr "إظهار العنوان بدل اسم الملف"
+
+msgid "Pages read right to left"
+msgstr "الصفحات تُقرأ من اليمين إلى اليسار"
+
+msgid "Compression"
+msgstr "الضغط"
+
+msgid "Lossless (looks exactly the same)"
+msgstr "بلا فقد (يبدو كما هو تمامًا)"
+
+msgid "Balanced (pictures 150 dpi)"
+msgstr "متوازن (الصور 150 نقطة في البوصة)"
+
+msgid "Strong (pictures 100 dpi)"
+msgstr "قوي (الصور 100 نقطة في البوصة)"
+
+msgid "Convert to"
+msgstr "تحويل إلى"
+
+msgid "Plain text (.txt)"
+msgstr "نص عادي (‎.txt)"
+
+msgid "Markdown (.md), headings guessed"
+msgstr "ماركداون (‎.md)، مع تخمين العناوين"
+
+msgid "Compare with"
+msgstr "قارن مع"
+
+msgid "PDF to lay over the pages (its first page is used)"
+msgstr "ملف PDF يوضع على الصفحات (تُستخدم صفحته الأولى)"
+
+msgid "Choose file…"
+msgstr "اختر ملفًا…"
+
+msgid "No file chosen"
+msgstr "لم يُختر ملف"
+
+msgid "Put it"
+msgstr "ضعه"
+
+msgid "On top of the pages (a stamp)"
+msgstr "فوق الصفحات (ختم)"
+
+msgid "Underneath the pages (a letterhead)"
+msgstr "تحت الصفحات (ترويسة)"
+
+msgid "A picture of your signature or stamp (PNG with a clear background works best)"
+msgstr "صورة توقيعك أو ختمك (الأفضل PNG بخلفية شفافة)"
+
+msgid "Cancel"
+msgstr "إلغاء"
+
+msgid "Choose picture…"
+msgstr "اختر صورة…"
+
+msgid "Clear"
+msgstr "مسح"
+
+msgid "Draw"
+msgstr "رسم"
+
+msgid "No picture chosen"
+msgstr "لم تُختر صورة"
+
+msgid "Note text, then click on the page"
+msgstr "نص الملاحظة، ثم انقر على الصفحة"
+
+msgid "Picture"
+msgstr "صورة"
+
+msgid "Place on the page"
+msgstr "ضعه على الصفحة"
+
+msgid "Sign PDF"
+msgstr "توقيع PDF"
+
+msgid "Sign inside the box with the mouse, a pen or a finger."
+msgstr "وقّع داخل المربع بالفأرة أو القلم أو الإصبع."
+
+msgid "Signature"
+msgstr "توقيع"
+
+msgid "Type"
+msgstr "كتابة"
+
+msgid "Undo"
+msgstr "تراجع"
+
+msgid "Your name"
+msgstr "اسمك"
+
+msgid "This file has no form fields. Use Create Fillable Form to add some."
+msgstr "لا يحتوي هذا الملف على حقول نموذج. استخدم أداة إنشاء نموذج قابل للتعبئة لإضافتها."
+
+msgid "Link"
+msgstr "رابط"
+
+msgid "Text"
+msgstr "نص"
+
+msgid "Preview"
+msgstr "معاينة"
+
+msgid "Edit"
+msgstr "تحرير"
+
+msgid "Save"
+msgstr "حفظ"
+
+msgid "Export"
+msgstr "تصدير"
+
+msgid "Insert row"
+msgstr "إدراج صف"
+
+msgid "Delete row"
+msgstr "حذف صف"
+
+msgid "Insert column"
+msgstr "إدراج عمود"
+
+msgid "Delete column"
+msgstr "حذف عمود"
+
+msgid "Sort A to Z"
+msgstr "فرز تصاعدي"
+
+msgid "Sort Z to A"
+msgstr "فرز تنازلي"
+
+msgid "Filter"
+msgstr "تصفية"
+
+msgid "Show all"
+msgstr "إظهار الكل"
+
+msgid "New slide"
+msgstr "شريحة جديدة"
+
+msgid "Duplicate"
+msgstr "تكرار"
+
+msgid "Hide slide"
+msgstr "إخفاء الشريحة"
+
+msgid "Show slide"
+msgstr "إظهار الشريحة"
+
+msgid "Delete slide"
+msgstr "حذف الشريحة"
+
+msgid "Slide show"
+msgstr "عرض الشرائح"
+
+msgid "This slide has no text boxes."
+msgstr "لا مربعات نص في هذه الشريحة."

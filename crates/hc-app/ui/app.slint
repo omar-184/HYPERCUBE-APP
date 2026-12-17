@@ -5,7 +5,7 @@
 // is set: Slint does not mirror layouts by itself, so components here place
 // their children from the reading-direction start.
 
-import { LineEdit, ScrollView, ListView, Palette, ComboBox } from "std-widgets.slint";
+import { LineEdit, ScrollView, ListView, Palette, ComboBox, CheckBox, TextEdit } from "std-widgets.slint";
 
 export global Theme {
     in-out property <bool> dark;
@@ -41,6 +41,31 @@ export struct PageItem {
     w: length,
     h: length,
     loaded: bool,
+}
+
+// A box drawn in markup mode; kind follows hc_ui::marks::MarkKind order:
+// 0 blacken, 1 highlight, 2 underline, 3 strike out, 4 box, 5 note, 6 sign,
+// 7 text box, 8 check box, 9 dropdown, 10 add text, 11 change text,
+// 12 picture. `label` is what the box shows (a field name, new text).
+export struct MarkItem {
+    page: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    kind: int,
+    label: string,
+}
+
+// One field of the Fill in a form sheet: kind 0 text, 1 check box,
+// 2 choice (dropdown or round buttons).
+export struct FormRow {
+    name: string,
+    kind: int,
+    value: string,
+    checked: bool,
+    options: [string],
+    read-only: bool,
 }
 
 export struct RecentItem {
@@ -263,7 +288,7 @@ component Home inherits Rectangle {
             border-width: 1.5px;
             border-color: open-ta.has-hover ? Theme.accent : Theme.separator;
             accessible-role: button;
-            accessible-label: @tr("Open a PDF");
+            accessible-label: @tr("Open a file");
             accessible-action-default => { root.open-file(); }
             VerticalLayout {
                 alignment: center;
@@ -283,14 +308,14 @@ component Home inherits Rectangle {
                     }
                 }
                 Text {
-                    text: @tr("Open a PDF");
+                    text: @tr("Open a file");
                     font-size: Theme.body;
                     font-weight: 600;
                     color: Theme.label;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: @tr("Click here or press Ctrl+O");
+                    text: @tr("PDF, Word, Excel or PowerPoint. Click here or press Ctrl+O");
                     font-size: Theme.subhead;
                     color: Theme.label2;
                     horizontal-alignment: center;
@@ -460,6 +485,7 @@ component ToolsSheet inherits Rectangle {
 component FieldLabel inherits Text {
     color: Theme.label2;
     font-size: Theme.footnote;
+    wrap: word-wrap;
     horizontal-alignment: Theme.rtl ? right : left;
 }
 
@@ -480,7 +506,56 @@ component ToolForm inherits Rectangle {
     in property <bool> show-margins;
     in property <bool> show-split;
     in property <bool> show-files;
+    in property <bool> show-text;
+    in property <bool> show-password;
+    in property <bool> show-owner;
+    in property <bool> show-allow;
+    in property <bool> show-position;
+    in property <bool> show-number-style;
+    in property <bool> show-meta;
+    in property <bool> show-pictures;
+    in property <bool> show-picture-paper;
+    in property <bool> show-dpi;
+    in property <bool> show-image-format;
+    in property <bool> show-bookmarks;
+    in property <bool> show-prefs;
+    in property <bool> show-strength;
+    in property <bool> show-text-format;
+    in property <bool> show-other;
+    in property <bool> show-stamp-place;
+    in property <bool> show-form-values;
+    in property <[FormRow]> form-rows;
+    callback form-row-text(int, string);
+    callback form-row-check(int, bool);
+    in property <string> other-name;
+    in property <bool> other-is-compare;
     in property <[string]> files;
+    in-out property <string> text;
+    in-out property <string> password;
+    in-out property <string> owner-password;
+    in-out property <bool> allow-print: true;
+    in-out property <bool> allow-copy: true;
+    in-out property <int> position;
+    in-out property <int> number-style;
+    in-out property <string> meta-title;
+    in-out property <string> meta-author;
+    in-out property <string> meta-subject;
+    in-out property <string> meta-keywords;
+    in-out property <int> picture-paper;
+    in-out property <int> dpi: 1;
+    in-out property <int> image-format;
+    in-out property <string> bookmarks;
+    in-out property <string> open-page;
+    in-out property <int> page-layout;
+    in-out property <int> panel;
+    in-out property <bool> fit-window;
+    in-out property <bool> hide-bars;
+    in-out property <bool> show-title;
+    in-out property <bool> right-to-left;
+    in-out property <int> strength;
+    in-out property <int> text-format;
+    in-out property <bool> under;
+    callback pick-other;
     in-out property <string> pages;
     in-out property <int> degrees: 0;
     in-out property <int> sort: 0;
@@ -496,6 +571,17 @@ component ToolForm inherits Rectangle {
     callback move-file(int, int);
     callback open-result;
     background: Theme.scrim;
+    // Esc closes the sheet from any of its fields.
+    form-keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape && !root.busy) {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    init => { form-keys.focus(); }
     TouchArea {
         clicked => { if (!root.busy) { root.close(); } }
     }
@@ -525,7 +611,8 @@ component ToolForm inherits Rectangle {
                 horizontal-alignment: Theme.rtl ? right : left;
             }
             if root.show-files: FieldLabel { text: @tr("Files, joined in this order"); }
-            if root.show-files: Group {
+            if root.show-pictures: FieldLabel { text: @tr("Pictures, one per page, in this order"); }
+            if root.show-files || root.show-pictures: Group {
                 height: max(1, root.files.length) * 44px;
                 for f[i] in root.files: Rectangle {
                     y: i * 44px;
@@ -548,9 +635,161 @@ component ToolForm inherits Rectangle {
                     }
                 }
             }
-            if root.show-files: HorizontalLayout {
+            if root.show-files || root.show-pictures: HorizontalLayout {
                 alignment: Theme.rtl ? end : start;
-                TextButton { text: @tr("Add PDF files"); clicked => { root.add-file(); } }
+                TextButton {
+                    text: root.show-pictures ? @tr("Add pictures") : @tr("Add PDF files");
+                    clicked => { root.add-file(); }
+                }
+            }
+            if root.show-picture-paper: FieldLabel { text: @tr("Page size"); }
+            if root.show-picture-paper: ComboBox {
+                model: [@tr("Same as each picture"), "A4", "Letter"];
+                current-index <=> root.picture-paper;
+            }
+            if root.show-text: FieldLabel { text: @tr("Watermark text"); }
+            if root.show-text: LineEdit {
+                text <=> root.text;
+                placeholder-text: "CONFIDENTIAL";
+                horizontal-alignment: left;
+            }
+            if root.show-password: FieldLabel { text: root.show-owner ? @tr("Password to open the file") : @tr("The file's password"); }
+            if root.show-password: LineEdit {
+                input-type: InputType.password;
+                text <=> root.password;
+                horizontal-alignment: left;
+            }
+            if root.show-owner: FieldLabel { text: @tr("Owner password, to change the file later (optional)"); }
+            if root.show-owner: LineEdit {
+                input-type: InputType.password;
+                text <=> root.owner-password;
+                horizontal-alignment: left;
+            }
+            if root.show-allow: CheckBox { text: @tr("Allow printing"); checked <=> root.allow-print; }
+            if root.show-allow: CheckBox { text: @tr("Allow copying text"); checked <=> root.allow-copy; }
+            if root.show-position: FieldLabel { text: @tr("Place"); }
+            if root.show-position: ComboBox {
+                model: [@tr("Bottom, middle"), @tr("Bottom, right"), @tr("Bottom, left"), @tr("Top, middle"), @tr("Top, right"), @tr("Top, left")];
+                current-index <=> root.position;
+            }
+            if root.show-number-style: FieldLabel { text: @tr("Style"); }
+            if root.show-number-style: ComboBox {
+                model: ["1", "1 / 12", "- 1 -"];
+                current-index <=> root.number-style;
+            }
+            if root.show-meta: FieldLabel { text: @tr("Title"); }
+            if root.show-meta: LineEdit { text <=> root.meta-title; horizontal-alignment: Theme.rtl ? right : left; }
+            if root.show-meta: FieldLabel { text: @tr("Author"); }
+            if root.show-meta: LineEdit { text <=> root.meta-author; horizontal-alignment: Theme.rtl ? right : left; }
+            if root.show-meta: FieldLabel { text: @tr("Subject"); }
+            if root.show-meta: LineEdit { text <=> root.meta-subject; horizontal-alignment: Theme.rtl ? right : left; }
+            if root.show-meta: FieldLabel { text: @tr("Keywords"); }
+            if root.show-meta: LineEdit { text <=> root.meta-keywords; horizontal-alignment: Theme.rtl ? right : left; }
+            if root.show-dpi: FieldLabel { text: @tr("Sharpness"); }
+            if root.show-dpi: ComboBox {
+                model: [@tr("72 dpi (screen)"), @tr("150 dpi"), @tr("300 dpi (print)")];
+                current-index <=> root.dpi;
+            }
+            if root.show-image-format: FieldLabel { text: @tr("Format"); }
+            if root.show-image-format: ComboBox {
+                model: ["PNG", "JPG"];
+                current-index <=> root.image-format;
+            }
+            if root.show-bookmarks: FieldLabel { text: @tr("One bookmark per line: page number, then title. Indent two spaces to put it under the one above."); }
+            if root.show-bookmarks: TextEdit {
+                text <=> root.bookmarks;
+                height: 180px;
+                font-size: Theme.subhead;
+                wrap: no-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            if root.show-prefs: FieldLabel { text: @tr("When the file is opened in other PDF readers"); }
+            if root.show-prefs: FieldLabel { text: @tr("Open on page (empty = first)"); }
+            if root.show-prefs: LineEdit { text <=> root.open-page; placeholder-text: "1"; horizontal-alignment: left; }
+            if root.show-prefs: FieldLabel { text: @tr("Page layout"); }
+            if root.show-prefs: ComboBox {
+                model: [@tr("Reader's default"), @tr("One page at a time"), @tr("Continuous"), @tr("Two pages side by side"), @tr("Two pages, continuous")];
+                current-index <=> root.page-layout;
+            }
+            if root.show-prefs: FieldLabel { text: @tr("Beside the pages"); }
+            if root.show-prefs: ComboBox {
+                model: [@tr("Reader's default"), @tr("Nothing"), @tr("Bookmarks"), @tr("Page thumbnails"), @tr("Full screen")];
+                current-index <=> root.panel;
+            }
+            if root.show-prefs: CheckBox { text: @tr("Fit the window to the page"); checked <=> root.fit-window; }
+            if root.show-prefs: CheckBox { text: @tr("Hide the reader's toolbar and menus"); checked <=> root.hide-bars; }
+            if root.show-prefs: CheckBox { text: @tr("Show the title, not the file name"); checked <=> root.show-title; }
+            if root.show-prefs: CheckBox { text: @tr("Pages read right to left"); checked <=> root.right-to-left; }
+            if root.show-strength: FieldLabel { text: @tr("Compression"); }
+            if root.show-strength: ComboBox {
+                model: [@tr("Lossless (looks exactly the same)"), @tr("Balanced (pictures 150 dpi)"), @tr("Strong (pictures 100 dpi)")];
+                current-index <=> root.strength;
+            }
+            if root.show-other: FieldLabel {
+                text: root.other-is-compare ? @tr("Compare with") : @tr("PDF to lay over the pages (its first page is used)");
+            }
+            if root.show-other: HorizontalLayout {
+                spacing: 8px;
+                alignment: Theme.rtl ? end : start;
+                if !Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
+                Text {
+                    text: root.other-name == "" ? @tr("No file chosen") : root.other-name;
+                    color: root.other-name == "" ? Theme.label2 : Theme.label;
+                    font-size: Theme.subhead;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
+            }
+            if root.show-form-values && root.form-rows.length == 0: Text {
+                text: @tr("This file has no form fields. Use Create Fillable Form to add some.");
+                color: Theme.label2;
+                font-size: Theme.subhead;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            if root.show-form-values && root.form-rows.length > 0: ScrollView {
+                height: min(root.form-rows.length * 70px, 380px);
+                VerticalLayout {
+                    spacing: 4px;
+                    for row[i] in root.form-rows: VerticalLayout {
+                        spacing: 4px;
+                        padding-bottom: 6px;
+                        if row.kind != 1: FieldLabel { text: row.name; }
+                        if row.kind == 0: LineEdit {
+                            text: row.value;
+                            enabled: !row.read-only;
+                            horizontal-alignment: Theme.rtl ? right : left;
+                            edited(t) => { root.form-row-text(i, t); }
+                        }
+                        if row.kind == 1: HorizontalLayout {
+                            alignment: Theme.rtl ? end : start;
+                            CheckBox {
+                                text: row.name;
+                                checked: row.checked;
+                                enabled: !row.read-only;
+                                toggled => { root.form-row-check(i, self.checked); }
+                            }
+                        }
+                        if row.kind == 2: ComboBox {
+                            model: row.options;
+                            current-value: row.value;
+                            enabled: !row.read-only;
+                            selected(v) => { root.form-row-text(i, v); }
+                        }
+                    }
+                }
+            }
+            if root.show-stamp-place: FieldLabel { text: @tr("Put it"); }
+            if root.show-stamp-place: ComboBox {
+                model: [@tr("On top of the pages (a stamp)"), @tr("Underneath the pages (a letterhead)")];
+                current-index: root.under ? 1 : 0;
+                selected => { root.under = self.current-index == 1; }
+            }
+            if root.show-text-format: FieldLabel { text: @tr("Convert to"); }
+            if root.show-text-format: ComboBox {
+                model: [@tr("Plain text (.txt)"), @tr("Markdown (.md), headings guessed")];
+                current-index <=> root.text-format;
             }
             if root.show-degrees: FieldLabel { text: @tr("Turn"); }
             if root.show-degrees: ComboBox {
@@ -626,6 +865,838 @@ component ToolForm inherits Rectangle {
 }
 
 // The document viewer: pages fill the window; bars appear at the edges.
+// Bottom bar while drawing boxes on the pages (Blacken, Annotate, Sign).
+component MarkBar inherits Rectangle {
+    in property <string> title;
+    in property <[string]> kinds;
+    in-out property <int> kind;
+    in property <bool> note;
+    in property <string> prompt;
+    in-out property <string> note-text;
+    in property <string> status;
+    in property <bool> busy;
+    in property <int> count;
+    callback undo;
+    callback cancel;
+    callback apply;
+    height: bar.preferred-height;
+    border-radius: 18px;
+    background: Theme.bg;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000044;
+    TouchArea { }
+    bar := VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text {
+            text: root.status != "" ? root.status : root.title;
+            color: Theme.label2;
+            font-size: Theme.footnote;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: Theme.rtl ? end : start;
+            // Right to left, the first kind sits at the right.
+            for k[i] in root.kinds: Rectangle {
+                property <int> real: Theme.rtl ? root.kinds.length - 1 - i : i;
+                height: 36px;
+                min-width: kt.preferred-width + 24px;
+                border-radius: 10px;
+                background: real == root.kind ? Theme.accent : kta.has-hover ? Theme.fill4 : Theme.fill3;
+                kt := Text {
+                    text: root.kinds[real];
+                    color: real == root.kind ? white : Theme.label;
+                    font-size: Theme.subhead;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                kta := TouchArea { clicked => { root.kind = real; } mouse-cursor: pointer; }
+            }
+        }
+        if root.note: LineEdit {
+            text <=> root.note-text;
+            placeholder-text: root.prompt;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: Theme.rtl ? start : end;
+            if Theme.rtl: TextButton {
+                text: root.busy ? @tr("Working…") : @tr("Save as a copy");
+                filled: true;
+                enabled: !root.busy && root.count > 0;
+                clicked => { root.apply(); }
+            }
+            TextButton { text: @tr("Undo"); enabled: !root.busy && root.count > 0; clicked => { root.undo(); } }
+            TextButton { text: @tr("Cancel"); enabled: !root.busy; clicked => { root.cancel(); } }
+            if !Theme.rtl: TextButton {
+                text: root.busy ? @tr("Working…") : @tr("Save as a copy");
+                filled: true;
+                enabled: !root.busy && root.count > 0;
+                clicked => { root.apply(); }
+            }
+        }
+    }
+}
+
+// Making a signature: draw it, type it, or pick a picture.
+component SignSheet inherits Rectangle {
+    in-out property <int> tab;
+    in property <string> pad-path;
+    in-out property <string> typed;
+    in property <string> picture-name;
+    in property <string> status;
+    callback pad-down(float, float, float);
+    callback pad-move(float, float);
+    callback pad-clear;
+    callback pick-picture;
+    callback place;
+    callback close;
+    background: Theme.scrim;
+    sign-keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { root.close(); return accept; }
+            reject
+        }
+    }
+    init => { sign-keys.focus(); }
+    TouchArea { clicked => { root.close(); } }
+    Rectangle {
+        width: min(parent.width - 32px, 560px);
+        height: min(parent.height - 48px, col.preferred-height);
+        border-radius: 18px;
+        background: Theme.bg;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000066;
+        TouchArea { }
+        col := VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            Text {
+                text: @tr("Sign PDF");
+                font-size: 22px;
+                font-weight: 700;
+                color: Theme.label;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: Theme.rtl ? end : start;
+                for t[i] in [@tr("Draw"), @tr("Type"), @tr("Picture")]: Rectangle {
+                    property <int> real: Theme.rtl ? 2 - i : i;
+                    property <[string]> names: [@tr("Draw"), @tr("Type"), @tr("Picture")];
+                    height: 36px;
+                    min-width: tt.preferred-width + 28px;
+                    border-radius: 10px;
+                    background: real == root.tab ? Theme.accent : tta.has-hover ? Theme.fill4 : Theme.fill3;
+                    tt := Text {
+                        text: names[real];
+                        color: real == root.tab ? white : Theme.label;
+                        font-size: Theme.subhead;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    tta := TouchArea { clicked => { root.tab = real; } mouse-cursor: pointer; }
+                }
+            }
+            if root.tab == 0: FieldLabel { text: @tr("Sign inside the box with the mouse, a pen or a finger."); }
+            if root.tab == 0: Rectangle {
+                height: 170px;
+                border-radius: 12px;
+                background: #ffffff;
+                border-width: 1px;
+                border-color: Theme.separator;
+                Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 1000;
+                    viewbox-height: 1000 * self.height / self.width;
+                    commands: root.pad-path;
+                    stroke: #0a143c;
+                    stroke-width: 2.5px;
+                    fill: transparent;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                pad := TouchArea {
+                    mouse-cursor: crosshair;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            root.pad-down(self.mouse-x / self.width, self.mouse-y / self.height, self.width / self.height);
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.pad-move(
+                                clamp(self.mouse-x / self.width, 0, 1),
+                                clamp(self.mouse-y / self.height, 0, 1));
+                        }
+                    }
+                }
+            }
+            if root.tab == 0: HorizontalLayout {
+                alignment: Theme.rtl ? end : start;
+                TextButton { text: @tr("Clear"); clicked => { root.pad-clear(); } }
+            }
+            if root.tab == 1: FieldLabel { text: @tr("Your name"); }
+            if root.tab == 1: LineEdit {
+                text <=> root.typed;
+                horizontal-alignment: left;
+            }
+            if root.tab == 2: FieldLabel { text: @tr("A picture of your signature or stamp (PNG with a clear background works best)"); }
+            if root.tab == 2: HorizontalLayout {
+                spacing: 8px;
+                alignment: Theme.rtl ? end : start;
+                if !Theme.rtl: TextButton { text: @tr("Choose picture…"); clicked => { root.pick-picture(); } }
+                Text {
+                    text: root.picture-name == "" ? @tr("No picture chosen") : root.picture-name;
+                    color: Theme.label2;
+                    font-size: Theme.subhead;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if Theme.rtl: TextButton { text: @tr("Choose picture…"); clicked => { root.pick-picture(); } }
+            }
+            if root.status != "": Text {
+                text: root.status;
+                color: Theme.red-text;
+                font-size: Theme.subhead;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: Theme.rtl ? start : end;
+                if Theme.rtl: TextButton { text: @tr("Place on the page"); filled: true; clicked => { root.place(); } }
+                TextButton { text: @tr("Close"); clicked => { root.close(); } }
+                if !Theme.rtl: TextButton { text: @tr("Place on the page"); filled: true; clicked => { root.place(); } }
+            }
+        }
+    }
+}
+
+// The Markdown editor: plain text with a small format bar. Ctrl+B, Ctrl+I
+// and Ctrl+K format the selection; Ctrl+S saves; Ctrl+E shows the preview.
+component MdEditor inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    out property <int> cursor: input.cursor-position-byte-offset;
+    out property <int> anchor: input.anchor-position-byte-offset;
+    public function select(anchor: int, cursor: int) { input.set-selection-offsets(anchor, cursor); }
+    in property <bool> rtl-text;
+    callback format(string);
+    callback edited;
+    callback save;
+    callback toggle;
+    property <[string]> kinds: ["bold", "italic", "link", "h1", "h2", "h3", "h0"];
+    property <[string]> labels: ["B", "I", @tr("Link"), "H1", "H2", "H3", @tr("Text")];
+    background: Theme.surface;
+    public function focus-input() { input.focus(); }
+
+    bar := HorizontalLayout {
+        y: 0;
+        height: 48px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 2px;
+        alignment: Theme.rtl ? end : start;
+        // Listed from the start edge: reversed when the layout is mirrored.
+        for _[i] in 7: TextButton {
+            property <int> k: Theme.rtl ? 6 - i : i;
+            text: root.labels[self.k];
+            clicked => { root.format(root.kinds[self.k]); input.focus(); }
+        }
+    }
+    Rectangle {
+        y: 48px;
+        height: 0.5px;
+        background: Theme.separator;
+    }
+    scope := FocusScope {
+        y: 49px;
+        height: parent.height - 49px;
+        capture-key-pressed(event) => {
+            if (event.modifiers.control) {
+                if (event.text == "b" || event.text == "B") { root.format("bold"); return accept; }
+                if (event.text == "i" || event.text == "I") { root.format("italic"); return accept; }
+                if (event.text == "k" || event.text == "K") { root.format("link"); return accept; }
+                if (event.text == "s" || event.text == "S") { root.save(); return accept; }
+                if (event.text == "e" || event.text == "E") { root.toggle(); return accept; }
+            }
+            reject
+        }
+        flick := Flickable {
+            content-height: max(self.height, input.preferred-height + 40px);
+            input := TextInput {
+                x: 20px;
+                y: 16px;
+                width: flick.width - 40px;
+                height: max(flick.height - 32px, self.preferred-height);
+                single-line: false;
+                wrap: word-wrap;
+                color: Theme.label;
+                font-size: Theme.body;
+                selection-background-color: Theme.accent-tint;
+                horizontal-alignment: root.rtl-text ? right : left;
+                edited => { root.edited(); }
+                cursor-position-changed(pos) => {
+                    if (pos.y + self.y + flick.content-y > flick.height - 40px) {
+                        flick.content-y = flick.height - 40px - pos.y - self.y;
+                    } else if (pos.y + self.y + flick.content-y < 0) {
+                        flick.content-y = -pos.y - self.y + 8px;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Spreadsheets: what Rust works out (visible cells, lines, headers, the
+// selection) and the callbacks back. Positions are in the grid's own
+// coordinates; Rust mirrors them for right-to-left sheets.
+export struct SheetCell {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    text: string,
+    // 0 left, 1 centre, 2 right (already mirrored).
+    align: int,
+    bold: bool,
+    error: bool,
+    // Merged cells and kept sheets cover the lines under them.
+    cover: bool,
+}
+
+export struct SheetLine {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
+export struct SheetHead {
+    pos: length,
+    size: length,
+    label: string,
+    on: bool,
+}
+
+export struct SheetTab {
+    name: string,
+    on: bool,
+}
+
+export global SheetBridge {
+    in-out property <bool> open;
+    in-out property <[SheetCell]> cells;
+    in-out property <[SheetLine]> lines;
+    in-out property <[SheetHead]> col-heads;
+    in-out property <[SheetHead]> row-heads;
+    in-out property <[SheetTab]> tabs;
+    in-out property <length> content-w;
+    in-out property <length> content-h;
+    in-out property <bool> rtl;
+    in-out property <length> sel-x;
+    in-out property <length> sel-y;
+    in-out property <length> sel-w;
+    in-out property <length> sel-h;
+    in-out property <string> address;
+    in-out property <string> entry;
+    in-out property <bool> entry-rtl;
+    in-out property <bool> filtered;
+    in-out property <bool> can-undo;
+    in-out property <length> scroll-x;
+    in-out property <length> scroll-y;
+    // Bumped by Rust to move the keyboard focus.
+    in-out property <int> focus-entry;
+    in-out property <int> focus-grid;
+    callback scrolled(length, length, length, length);
+    callback clicked(length, length, bool);
+    callback commit(string, int);
+    callback step(int, int);
+    callback action(string);
+    callback pick-tab(int);
+    callback typed(string) -> bool;
+    callback save;
+    callback export;
+}
+
+export struct DeckBox {
+    id: int,
+    label: string,
+    text: string,
+    rtl: bool,
+}
+
+// A presentation open in the viewer: its text boxes for the slide in view,
+// the slide tools, and the slide show.
+export global DeckBridge {
+    in property <bool> open;
+    in property <[DeckBox]> boxes;
+    in property <string> heading;
+    in property <bool> hidden;
+    in property <bool> can-undo;
+    in property <bool> can-up;
+    in property <bool> can-down;
+    in property <bool> can-delete;
+    in property <bool> showing;
+    in property <image> show-image;
+    callback edited(int, string);
+    callback action(string);
+    callback show-key(string);
+}
+
+component ToolButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 32px;
+    min-width: txt.preferred-width + 20px;
+    border-radius: 8px;
+    background: ta.pressed ? Theme.fill3 : ta.has-hover && enabled ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    txt := Text {
+        text: root.text;
+        color: root.enabled ? Theme.link : Theme.label3;
+        font-size: Theme.subhead;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+// A text box's text in the slide panel. Window shortcuts typed here
+// (save, edit, slide show) still work.
+component BoxField inherits Rectangle {
+    in property <string> text;
+    in property <bool> rtl-text;
+    callback edited(string);
+    min-height: max(56px, input.preferred-height + 20px);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.separator;
+    background: Theme.canvas;
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "s" || event.text == "S")) { DeckBridge.action("save"); return accept; }
+            if (event.modifiers.control && (event.text == "e" || event.text == "E")) { DeckBridge.action("edit"); return accept; }
+            if (event.text == Key.F5) { DeckBridge.action("show"); return accept; }
+            reject
+        }
+        input := TextInput {
+            x: 10px;
+            y: 10px;
+            width: parent.width - 20px;
+            height: parent.height - 20px;
+            text: root.text;
+            single-line: false;
+            wrap: word-wrap;
+            color: Theme.label;
+            font-size: Theme.subhead;
+            selection-background-color: Theme.accent-tint;
+            horizontal-alignment: root.rtl-text ? right : left;
+            edited => { root.edited(self.text); }
+        }
+    }
+}
+
+// Slide tools and the text boxes of the slide in view.
+component DeckPanel inherits Rectangle {
+    background: Theme.surface;
+    property <[string]> kinds: ["add", "copy", "up", "down", "hide", "delete", "undo"];
+    property <[string]> labels: [@tr("New slide"), @tr("Duplicate"), @tr("Move up"), @tr("Move down"), DeckBridge.hidden ? @tr("Show slide") : @tr("Hide slide"), @tr("Delete slide"), @tr("Undo")];
+    function on(k: int) -> bool {
+        return k == 2 ? DeckBridge.can-up : k == 3 ? DeckBridge.can-down : k == 5 ? DeckBridge.can-delete : k == 6 ? DeckBridge.can-undo : true;
+    }
+    // Keys typed in a text box that belong to the window.
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "s" || event.text == "S")) { DeckBridge.action("save"); return accept; }
+            if (event.modifiers.control && (event.text == "e" || event.text == "E")) { DeckBridge.action("edit"); return accept; }
+            if (event.text == Key.F5) { DeckBridge.action("show"); return accept; }
+            reject
+        }
+        tools := Flickable {
+            y: 0;
+            height: 48px;
+            content-width: max(self.width, row.preferred-width);
+            row := HorizontalLayout {
+                x: Theme.rtl ? tools.width - self.preferred-width : 0;
+                width: self.preferred-width;
+                height: 48px;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 2px;
+                // Listed from the start edge: reversed when the layout is mirrored.
+                for _[i] in 7: ToolButton {
+                    property <int> k: Theme.rtl ? 6 - i : i;
+                    text: root.labels[self.k];
+                    enabled: root.on(self.k);
+                    clicked => { DeckBridge.action(root.kinds[self.k]); }
+                }
+            }
+        }
+        Rectangle {
+            y: 48px;
+            height: 1px;
+            background: Theme.separator;
+        }
+        Text {
+            y: 58px;
+            x: 20px;
+            width: parent.width - 40px;
+            height: 20px;
+            text: DeckBridge.heading;
+            color: Theme.label2;
+            font-size: Theme.footnote;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        ScrollView {
+            y: 84px;
+            height: parent.height - 84px;
+            content-height: boxes.preferred-height + 24px;
+            boxes := VerticalLayout {
+                x: 16px;
+                width: parent.width - 32px;
+                spacing: 6px;
+                for b in DeckBridge.boxes: VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: b.label;
+                        color: Theme.label2;
+                        font-size: Theme.footnote;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    BoxField {
+                        text: b.text;
+                        rtl-text: b.rtl;
+                        edited(t) => { DeckBridge.edited(b.id, t); }
+                    }
+                    Rectangle { height: 8px; }
+                }
+                if DeckBridge.boxes.length == 0: Text {
+                    text: @tr("This slide has no text boxes.");
+                    color: Theme.label3;
+                    font-size: Theme.subhead;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+            }
+        }
+    }
+}
+
+// The slide show: one slide filling the screen; arrows, space or a click
+// move on, Esc ends.
+component SlideShow inherits Rectangle {
+    background: #000000;
+    Image {
+        source: DeckBridge.show-image;
+        width: parent.width;
+        height: parent.height;
+        image-fit: contain;
+    }
+    TouchArea {
+        clicked => { DeckBridge.show-key("next"); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { DeckBridge.show-key("prev"); }
+        }
+    }
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { DeckBridge.show-key("end"); return accept; }
+            if (event.text == Key.RightArrow || event.text == Key.DownArrow || event.text == " " || event.text == Key.PageDown || event.text == Key.Return) {
+                DeckBridge.show-key(Theme.rtl && event.text == Key.RightArrow ? "prev" : "next");
+                return accept;
+            }
+            if (event.text == Key.LeftArrow || event.text == Key.UpArrow || event.text == Key.PageUp || event.text == Key.Backspace) {
+                DeckBridge.show-key(Theme.rtl && event.text == Key.LeftArrow ? "next" : "prev");
+                return accept;
+            }
+            if (event.text == Key.Home) { DeckBridge.show-key("first"); return accept; }
+            if (event.text == Key.End) { DeckBridge.show-key("last"); return accept; }
+            accept
+        }
+    }
+}
+
+component SheetView inherits Rectangle {
+    background: Theme.surface;
+    property <[string]> kinds: ["insert-row", "delete-row", "insert-col", "delete-col", "sort-up", "sort-down", "filter", "clear-filter", "undo"];
+    property <[string]> labels: [@tr("Insert row"), @tr("Delete row"), @tr("Insert column"), @tr("Delete column"), @tr("Sort A to Z"), @tr("Sort Z to A"), @tr("Filter"), @tr("Show all"), @tr("Undo")];
+    property <length> head-w: 48px;
+    property <length> head-h: 24px;
+    property <int> fe: SheetBridge.focus-entry;
+    property <int> fg: SheetBridge.focus-grid;
+    changed fe => {
+        entry.focus();
+        // Typing goes on after what is there.
+        entry.set-selection-offsets(entry.text.character-count * 4, entry.text.character-count * 4);
+    }
+    changed fg => { keys.focus(); }
+
+    // Tools, listed from the start edge.
+    tools := HorizontalLayout {
+        y: 0;
+        height: 44px;
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 2px;
+        alignment: Theme.rtl ? end : start;
+        for _[i] in 9: ToolButton {
+            property <int> k: Theme.rtl ? 8 - i : i;
+            text: root.labels[self.k];
+            enabled: root.kinds[self.k] == "clear-filter" ? SheetBridge.filtered : root.kinds[self.k] == "undo" ? SheetBridge.can-undo : true;
+            clicked => { SheetBridge.action(root.kinds[self.k]); keys.focus(); }
+        }
+    }
+    // The cell's address and what it holds (formula or value).
+    Rectangle {
+        y: 44px;
+        height: 40px;
+        background: Theme.surface;
+        Rectangle { y: 0; height: 0.5px; background: Theme.separator; }
+        Rectangle { y: parent.height - 0.5px; height: 0.5px; background: Theme.separator; }
+        addr := Text {
+            x: Theme.rtl ? parent.width - 72px : 8px;
+            width: 64px;
+            text: SheetBridge.address;
+            color: Theme.label;
+            font-size: Theme.subhead;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            x: Theme.rtl ? parent.width - 96px : 72px;
+            width: 24px;
+            text: "fx";
+            color: Theme.label2;
+            font-size: Theme.footnote;
+            font-italic: true;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+        entry-scope := FocusScope {
+            x: Theme.rtl ? 8px : 100px;
+            width: parent.width - 108px;
+            capture-key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    SheetBridge.commit("", -1);
+                    keys.focus();
+                    return accept;
+                }
+                if (event.text == Key.Tab) {
+                    SheetBridge.commit(entry.text, 2);
+                    keys.focus();
+                    return accept;
+                }
+                reject
+            }
+            entry := TextInput {
+                y: (parent.height - self.height) / 2;
+                height: 24px;
+                single-line: true;
+                text <=> SheetBridge.entry;
+                color: Theme.label;
+                font-size: Theme.subhead;
+                horizontal-alignment: SheetBridge.entry-rtl ? right : left;
+                selection-background-color: Theme.accent-tint;
+                accepted => { SheetBridge.commit(self.text, 1); keys.focus(); }
+            }
+        }
+    }
+    // The grid with its headers.
+    grid := Rectangle {
+        y: 84px;
+        height: parent.height - 84px - 36px;
+        clip: true;
+        keys := FocusScope {
+            key-pressed(event) => {
+                if (event.modifiers.control) {
+                    if (event.text == "z" || event.text == "Z") { SheetBridge.action("undo"); return accept; }
+                    if (event.text == "s" || event.text == "S") { SheetBridge.save(); return accept; }
+                    return reject;
+                }
+                if (event.text == Key.UpArrow) { SheetBridge.step(-1, 0); return accept; }
+                if (event.text == Key.DownArrow || event.text == Key.Return) { SheetBridge.step(1, 0); return accept; }
+                if (event.text == Key.LeftArrow) { SheetBridge.step(0, -1); return accept; }
+                if (event.text == Key.RightArrow) { SheetBridge.step(0, 1); return accept; }
+                if (event.text == Key.Tab) { SheetBridge.step(0, Theme.rtl || SheetBridge.rtl ? -1 : 1); return accept; }
+                if (event.text == Key.Delete || event.text == Key.Backspace) { SheetBridge.action("clear"); return accept; }
+                if (event.text == Key.F2) { SheetBridge.focus-entry += 1; return accept; }
+                if (SheetBridge.typed(event.text)) { return accept; }
+                reject
+            }
+        }
+        // Corner.
+        Rectangle {
+            x: SheetBridge.rtl ? parent.width - root.head-w : 0;
+            y: 0;
+            width: root.head-w;
+            height: root.head-h;
+            background: Theme.bg;
+        }
+        // Column letters, moving with the grid.
+        Rectangle {
+            x: SheetBridge.rtl ? 0 : root.head-w;
+            y: 0;
+            width: parent.width - root.head-w;
+            height: root.head-h;
+            clip: true;
+            background: Theme.bg;
+            for h in SheetBridge.col-heads: Rectangle {
+                x: h.pos + flick.content-x;
+                y: 0;
+                width: h.size;
+                height: parent.height;
+                background: h.on ? Theme.accent-tint : transparent;
+                Rectangle { x: SheetBridge.rtl ? 0 : parent.width - 1px; width: 1px; background: Theme.separator; }
+                Text {
+                    text: h.label;
+                    color: h.on ? Theme.link : Theme.label2;
+                    font-size: Theme.caption;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { y: parent.height - 0.5px; height: 0.5px; background: Theme.separator; }
+        }
+        // Row numbers, moving with the grid.
+        Rectangle {
+            x: SheetBridge.rtl ? parent.width - root.head-w : 0;
+            y: root.head-h;
+            width: root.head-w;
+            height: parent.height - root.head-h;
+            clip: true;
+            background: Theme.bg;
+            for h in SheetBridge.row-heads: Rectangle {
+                x: 0;
+                y: h.pos + flick.content-y;
+                width: parent.width;
+                height: h.size;
+                background: h.on ? Theme.accent-tint : transparent;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.separator; }
+                Text {
+                    text: h.label;
+                    color: h.on ? Theme.link : Theme.label2;
+                    font-size: Theme.caption;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        flick := Flickable {
+            x: SheetBridge.rtl ? 0 : root.head-w;
+            y: root.head-h;
+            width: parent.width - root.head-w;
+            height: parent.height - root.head-h;
+            content-width: max(self.width, SheetBridge.content-w);
+            content-height: max(self.height, SheetBridge.content-h);
+            content-x <=> SheetBridge.scroll-x;
+            content-y <=> SheetBridge.scroll-y;
+            changed content-x => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
+            changed content-y => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
+            changed width => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
+            changed height => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
+            for l in SheetBridge.lines: Rectangle {
+                x: l.x;
+                y: l.y;
+                width: l.w;
+                height: l.h;
+                background: Theme.separator;
+            }
+            for c in SheetBridge.cells: Rectangle {
+                x: c.x;
+                y: c.y;
+                width: c.w;
+                height: c.h;
+                background: c.cover ? Theme.surface : transparent;
+                Text {
+                    x: 4px;
+                    width: parent.width - 8px;
+                    text: c.text;
+                    color: c.error ? Theme.red-text : Theme.label;
+                    font-size: 13px;
+                    font-weight: c.bold ? 700 : 400;
+                    horizontal-alignment: c.align == 0 ? left : c.align == 1 ? center : right;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Rectangle {
+                x: SheetBridge.sel-x - 1px;
+                y: SheetBridge.sel-y - 1px;
+                width: SheetBridge.sel-w + 2px;
+                height: SheetBridge.sel-h + 2px;
+                border-width: 2px;
+                border-color: Theme.accent;
+            }
+            TouchArea {
+                x: 0;
+                y: 0;
+                width: SheetBridge.content-w;
+                height: SheetBridge.content-h;
+                clicked => { SheetBridge.clicked(self.mouse-x, self.mouse-y, false); keys.focus(); }
+                double-clicked => { SheetBridge.clicked(self.mouse-x, self.mouse-y, true); SheetBridge.focus-entry += 1; }
+            }
+        }
+    }
+    // Sheet tabs.
+    Rectangle {
+        y: parent.height - 36px;
+        height: 36px;
+        background: Theme.bg;
+        Rectangle { y: 0; height: 0.5px; background: Theme.separator; }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 4px;
+            alignment: Theme.rtl ? end : start;
+            if Theme.rtl: ToolButton {
+                text: "+";
+                clicked => { SheetBridge.action("add-sheet"); keys.focus(); }
+            }
+            for t[i] in SheetBridge.tabs: Rectangle {
+                min-width: tab-text.preferred-width + 24px;
+                border-radius: 6px;
+                background: t.on ? Theme.surface : tab-ta.has-hover ? Theme.fill4 : transparent;
+                tab-text := Text {
+                    text: t.name;
+                    color: t.on ? Theme.label : Theme.label2;
+                    font-size: Theme.footnote;
+                    font-weight: t.on ? 600 : 400;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                tab-ta := TouchArea {
+                    clicked => { SheetBridge.pick-tab(i); keys.focus(); }
+                    mouse-cursor: pointer;
+                }
+            }
+            if !Theme.rtl: ToolButton {
+                text: "+";
+                clicked => { SheetBridge.action("add-sheet"); keys.focus(); }
+            }
+        }
+    }
+}
+
 component Viewer inherits Rectangle {
     in property <[PageItem]> pages;
     in property <string> file-name;
@@ -638,6 +1709,26 @@ component Viewer inherits Rectangle {
     in property <bool> top-pinned;
     in property <bool> start-pinned;
     in property <bool> end-pinned;
+    in property <bool> mark-mode;
+    in property <[MarkItem]> marks;
+    callback add-mark(int, float, float, float, float);
+    // Markdown: the file is text; Edit shows the editor (beside the pages
+    // when the window is wide), Preview only the pages.
+    in property <bool> markdown;
+    in property <bool> editing;
+    in property <bool> unsaved;
+    in property <bool> md-rtl;
+    in-out property <string> md-text;
+    out property <int> md-cursor: editor.cursor;
+    out property <int> md-anchor: editor.anchor;
+    public function md-select(anchor: int, cursor: int) { editor.select(anchor, cursor); }
+    callback toggle-edit;
+    callback save-doc;
+    callback export-doc;
+    callback md-format(string);
+    callback md-edited;
+    public function focus-editor() { editor.focus-input(); }
+    property <bool> side: root.editing && root.width >= 1000px;
     in-out property <length> scroll-y <=> list.content-y;
     out property <length> view-width: list.visible-width;
     callback go-home;
@@ -654,11 +1745,13 @@ component Viewer inherits Rectangle {
     // Pinned bars dock: the pages move out from under them.
     property <length> start-dock: root.start-pinned ? 168px : 0;
     property <length> end-dock: root.end-pinned ? 280px : 0;
+    property <length> pages-width: root.side ? (root.width - start-dock - end-dock) / 2 : root.width - start-dock - end-dock;
     list := ListView {
         y: root.top-pinned ? 56px : 0;
         height: parent.height - self.y;
-        x: Theme.rtl ? end-dock : start-dock;
-        width: parent.width - start-dock - end-dock;
+        visible: (!root.editing || root.side) && !SheetBridge.open;
+        x: Theme.rtl ? end-dock : (root.side ? parent.width - end-dock - root.pages-width : start-dock);
+        width: root.pages-width;
         for p[i] in root.pages: Rectangle {
             height: p.h + 16px;
             Rectangle {
@@ -675,10 +1768,88 @@ component Viewer inherits Rectangle {
                     height: parent.height;
                     image-fit: fill;
                 }
+                for m in root.marks: Rectangle {
+                    visible: m.page == i + 1;
+                    x: m.x * parent.width;
+                    y: m.kind == 2 ? (m.y + m.h) * parent.height - 2px : m.kind == 3 ? (m.y + m.h / 2) * parent.height - 1px : m.y * parent.height;
+                    width: m.w * parent.width;
+                    height: m.kind == 2 || m.kind == 3 ? 2px : m.h * parent.height;
+                    background: m.kind == 0 ? #000000e0 : m.kind == 1 ? #ffd60a66 : m.kind == 2 ? #0a84ff : m.kind == 3 ? #ff3b30 : m.kind == 5 ? #ffd60a : m.kind == 6 ? #0071e314 : m.kind >= 7 && m.kind <= 9 ? #0071e31f : m.kind == 11 ? #fffffff2 : m.kind == 12 ? #34c75922 : transparent;
+                    border-width: m.kind == 4 || m.kind == 6 ? 2px : m.kind == 5 || m.kind >= 7 ? 1px : 0;
+                    border-color: m.kind == 4 ? #ff3b30 : m.kind == 5 ? #b38f00 : m.kind == 12 ? #248a3d : #0071e3;
+                    border-radius: m.kind == 5 ? 3px : 0;
+                    if m.kind == 6 || m.kind >= 7: Text {
+                        x: 3px;
+                        width: parent.width - 6px;
+                        height: parent.height;
+                        text: m.kind == 6 ? @tr("Signature") : m.kind == 12 ? @tr("Picture") : m.label;
+                        color: m.kind == 10 || m.kind == 11 ? #000000 : m.kind == 12 ? #248a3d : #0071e3;
+                        font-size: m.kind == 10 || m.kind == 11 ? max(9px, min(parent.height * 0.75, 40px)) : 11px;
+                        vertical-alignment: m.kind == 10 || m.kind == 11 ? center : top;
+                        overflow: elide;
+                    }
+                }
+                if root.mark-mode: draw := TouchArea {
+                    mouse-cursor: crosshair;
+                    property <length> sx;
+                    property <length> sy;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                            self.sx = self.mouse-x;
+                            self.sy = self.mouse-y;
+                        }
+                        if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                            root.add-mark(
+                                i + 1,
+                                min(self.sx, self.mouse-x) / self.width,
+                                min(self.sy, self.mouse-y) / self.height,
+                                abs(self.mouse-x - self.sx) / self.width,
+                                abs(self.mouse-y - self.sy) / self.height);
+                        }
+                    }
+                    Rectangle {
+                        visible: draw.pressed;
+                        x: min(draw.sx, draw.mouse-x);
+                        y: min(draw.sy, draw.mouse-y);
+                        width: abs(draw.mouse-x - draw.sx);
+                        height: abs(draw.mouse-y - draw.sy);
+                        border-width: 1.5px;
+                        border-color: Theme.accent;
+                        background: #0071e322;
+                    }
+                }
             }
         }
     }
     changed scroll-y => { root.scrolled(-self.scroll-y); }
+
+    if SheetBridge.open: SheetView {
+        y: root.top-pinned ? 56px : 0;
+        height: parent.height - self.y;
+        width: parent.width - start-dock - end-dock;
+        x: Theme.rtl ? end-dock : start-dock;
+    }
+
+    if root.editing && DeckBridge.open: DeckPanel {
+        y: root.top-pinned ? 56px : 0;
+        height: parent.height - self.y;
+        width: root.side ? root.pages-width : parent.width - start-dock - end-dock;
+        x: Theme.rtl ? parent.width - end-dock - self.width : start-dock;
+    }
+
+    editor := MdEditor {
+        visible: root.editing && !SheetBridge.open && !DeckBridge.open;
+        y: root.top-pinned ? 56px : 0;
+        height: parent.height - self.y;
+        width: root.side ? root.pages-width : parent.width - start-dock - end-dock;
+        x: Theme.rtl ? parent.width - end-dock - self.width : start-dock;
+        text <=> root.md-text;
+        rtl-text: root.md-rtl;
+        format(k) => { root.md-format(k); }
+        edited => { root.md-edited(); }
+        save => { root.save-doc(); }
+        toggle => { root.toggle-edit(); }
+    }
 
     // Edge strips: reaching one shows its bar.
     property <bool> top-hot: top-strip.has-hover || top-ta.has-hover;
@@ -853,7 +2024,7 @@ component Viewer inherits Rectangle {
                 clicked => { root.go-home(); }
             }
             Text {
-                text: root.file-name;
+                text: root.unsaved ? root.file-name + " •" : root.file-name;
                 font-size: Theme.body;
                 font-weight: 600;
                 color: Theme.label;
@@ -880,9 +2051,9 @@ component Viewer inherits Rectangle {
                 font-size: Theme.subhead;
                 vertical-alignment: center;
             }
-            Rectangle { width: 12px; }
-            IconButton { y: 8px; icon: "M6 12h12"; label: @tr("Zoom out"); clicked => { root.zoom-out(); } }
-            Text {
+            if !SheetBridge.open: Rectangle { width: 12px; }
+            if !SheetBridge.open: IconButton { y: 8px; icon: "M6 12h12"; label: @tr("Zoom out"); clicked => { root.zoom-out(); } }
+            if !SheetBridge.open: Text {
                 text: root.zoom-label;
                 color: Theme.label2;
                 font-size: Theme.subhead;
@@ -890,14 +2061,36 @@ component Viewer inherits Rectangle {
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            IconButton { y: 8px; icon: "M12 6v12 M6 12h12"; label: @tr("Zoom in"); clicked => { root.zoom-in(); } }
-            IconButton { y: 8px; icon: "M4 9V5h4 M20 9V5h-4 M4 15v4h4 M20 15v4h-4"; label: @tr("Fit width"); clicked => { root.zoom-fit(); } }
+            if !SheetBridge.open: IconButton { y: 8px; icon: "M12 6v12 M6 12h12"; label: @tr("Zoom in"); clicked => { root.zoom-in(); } }
+            if !SheetBridge.open: IconButton { y: 8px; icon: "M4 9V5h4 M20 9V5h-4 M4 15v4h4 M20 15v4h-4"; label: @tr("Fit width"); clicked => { root.zoom-fit(); } }
         }
-        // End group: tools and pin.
+        // End group: Markdown buttons, tools and pin.
         HorizontalLayout {
             x: Theme.rtl ? 8px : parent.width - self.width - 8px;
             width: self.preferred-width;
             spacing: 4px;
+            if DeckBridge.open: IconButton {
+                y: 8px;
+                icon: "M8 5v14l11-7z";
+                label: @tr("Slide show");
+                clicked => { DeckBridge.action("show"); }
+            }
+            if root.markdown: TextButton {
+                y: 6px;
+                text: root.editing ? @tr("Preview") : @tr("Edit");
+                clicked => { root.toggle-edit(); }
+            }
+            if root.markdown || SheetBridge.open: TextButton {
+                y: 6px;
+                text: @tr("Save");
+                enabled: root.unsaved;
+                clicked => { if (SheetBridge.open) { SheetBridge.save(); } else { root.save-doc(); } }
+            }
+            if root.markdown || SheetBridge.open: TextButton {
+                y: 6px;
+                text: @tr("Export");
+                clicked => { if (SheetBridge.open) { SheetBridge.export(); } else { root.export-doc(); } }
+            }
             IconButton {
                 y: 8px;
                 icon: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z";
@@ -948,7 +2141,8 @@ export component AppWindow inherits Window {
     in property <string> form-status;
     in property <bool> form-failed;
     in property <bool> form-has-result;
-    in property <[bool]> form-fields: [false, false, false, false, false, false, false, false, false];
+    // One flag per hc_ui::form::Field::ALL entry.
+    in property <[bool]> form-fields: [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false];
     in property <[string]> form-files;
     in-out property <string> form-pages;
     in-out property <int> form-degrees;
@@ -958,11 +2152,87 @@ export component AppWindow inherits Window {
     in-out property <string> form-margins: "10, 10, 10, 10";
     in-out property <int> form-split-mode;
     in-out property <string> form-split-text;
+    in-out property <string> form-text;
+    in-out property <string> form-password;
+    in-out property <string> form-owner-password;
+    in-out property <bool> form-allow-print: true;
+    in-out property <bool> form-allow-copy: true;
+    in-out property <int> form-position;
+    in-out property <int> form-number-style;
+    in-out property <string> form-meta-title;
+    in-out property <string> form-meta-author;
+    in-out property <string> form-meta-subject;
+    in-out property <string> form-meta-keywords;
+    in-out property <int> form-picture-paper;
+    in-out property <int> form-dpi: 1;
+    in-out property <int> form-image-format;
+    in-out property <string> form-bookmarks;
+    in-out property <string> form-open-page;
+    in-out property <int> form-layout;
+    in-out property <int> form-panel;
+    in-out property <bool> form-fit-window;
+    in-out property <bool> form-hide-bars;
+    in-out property <bool> form-show-title;
+    in-out property <bool> form-right-to-left;
+    in-out property <int> form-strength: 1;
+    in-out property <int> form-text-format;
+    in-out property <string> form-other-name;
+    in property <[FormRow]> form-rows;
+    callback form-row-text(int, string);
+    callback form-row-check(int, bool);
+    in-out property <bool> form-under;
+    in-out property <string> form-tool-id;
+    callback form-pick-other;
     callback form-run;
     callback form-add-file;
     callback form-remove-file(int);
     callback form-move-file(int, int);
     callback form-open-result;
+    // Markup mode: boxes drawn on the pages.
+    in-out property <bool> mark-mode;
+    in property <string> mark-title;
+    in property <[string]> mark-kinds;
+    in-out property <int> mark-kind;
+    // Per kind, in bar order: whether it takes text, and what to type.
+    in property <[bool]> mark-takes-text;
+    in property <[string]> mark-prompts;
+    in-out property <string> mark-note-text;
+    in property <string> mark-status;
+    in property <bool> mark-busy;
+    in property <[MarkItem]> marks;
+    callback mark-add(int, float, float, float, float);
+    callback mark-undo;
+    callback mark-cancel;
+    callback mark-apply;
+    // The signature sheet.
+    in-out property <bool> sign-open;
+    in-out property <int> sign-tab;
+    in property <string> sign-pad-path;
+    in-out property <string> sign-typed;
+    in property <string> sign-picture-name;
+    in property <string> sign-status;
+    callback sign-pad-down(float, float, float);
+    callback sign-pad-move(float, float);
+    callback sign-pad-clear;
+    callback sign-pick-picture;
+    callback sign-place;
+    // Markdown files.
+    in property <bool> md-open;
+    in-out property <bool> md-editing;
+    in property <bool> md-unsaved;
+    in property <bool> md-rtl;
+    in-out property <string> md-text;
+    out property <int> md-cursor: viewer.md-cursor;
+    out property <int> md-anchor: viewer.md-anchor;
+    public function md-select(anchor: int, cursor: int) { viewer.md-select(anchor, cursor); }
+    callback md-toggle-edit;
+    callback md-save;
+    callback md-export;
+    callback md-format(string);
+    callback md-edited;
+    changed md-editing => {
+        if (self.md-editing) { viewer.focus-editor(); } else { keys.focus(); }
+    }
     in-out property <string> tool-query;
     in-out property <length> scroll-y;
     out property <length> view-width: viewer.view-width;
@@ -988,6 +2258,9 @@ export component AppWindow inherits Window {
     callback view-resized(length);
 
     changed view-width => { root.view-resized(self.view-width); }
+    public function focus-keys() { keys.focus(); }
+    // Leaving markup mode (saved, cancelled) gives the keys back to the window.
+    changed mark-mode => { if (!self.mark-mode) { keys.focus(); } }
 
     // The standard widgets (search box, scroll bars) follow the theme.
     property <bool> dark: Theme.dark;
@@ -1000,6 +2273,8 @@ export component AppWindow inherits Window {
                     if (!root.form-busy) { root.form-open = false; }
                 } else if (root.tools-open) {
                     root.tools-open = false;
+                } else if (root.mark-mode) {
+                    if (!root.mark-busy) { root.mark-cancel(); }
                 } else {
                     root.escape();
                 }
@@ -1007,6 +2282,18 @@ export component AppWindow inherits Window {
             }
             if (event.text == Key.F11) {
                 root.toggle-fullscreen();
+                return accept;
+            }
+            if (root.viewing && root.md-open && event.modifiers.control && (event.text == "e" || event.text == "E")) {
+                root.md-toggle-edit();
+                return accept;
+            }
+            if (root.viewing && DeckBridge.open && event.text == Key.F5) {
+                DeckBridge.action("show");
+                return accept;
+            }
+            if (root.viewing && root.md-open && event.modifiers.control && (event.text == "s" || event.text == "S")) {
+                root.md-save();
                 return accept;
             }
             if (event.modifiers.control && (event.text == "o" || event.text == "O")) {
@@ -1069,6 +2356,53 @@ export component AppWindow inherits Window {
             go-to(i) => { root.go-to(i); }
             scrolled(y) => { root.scrolled(y); }
             show-tools => { root.tools-open = true; }
+            mark-mode: root.mark-mode;
+            marks: root.marks;
+            add-mark(p, x, y, w, h) => { root.mark-add(p, x, y, w, h); }
+            markdown: root.md-open;
+            editing: root.md-editing;
+            unsaved: root.md-unsaved;
+            md-rtl: root.md-rtl;
+            md-text <=> root.md-text;
+            toggle-edit => { root.md-toggle-edit(); }
+            save-doc => { root.md-save(); }
+            export-doc => { root.md-export(); }
+            md-format(k) => { root.md-format(k); }
+            md-edited => { root.md-edited(); }
+        }
+        if root.mark-mode && root.viewing: MarkBar {
+            width: min(parent.width - 24px, 760px);
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 16px;
+            title: root.mark-title;
+            kinds: root.mark-kinds;
+            kind <=> root.mark-kind;
+            note: root.mark-takes-text[root.mark-kind];
+            prompt: root.mark-prompts[root.mark-kind];
+            note-text <=> root.mark-note-text;
+            status: root.mark-status;
+            busy: root.mark-busy;
+            count: root.marks.length;
+            undo => { root.mark-undo(); }
+            cancel => { root.mark-cancel(); keys.focus(); }
+            apply => { root.mark-apply(); }
+        }
+        if DeckBridge.showing: SlideShow {
+            width: parent.width;
+            height: parent.height;
+        }
+        if root.sign-open: SignSheet {
+            tab <=> root.sign-tab;
+            pad-path: root.sign-pad-path;
+            typed <=> root.sign-typed;
+            picture-name: root.sign-picture-name;
+            status: root.sign-status;
+            pad-down(x, y, r) => { root.sign-pad-down(x, y, r); }
+            pad-move(x, y) => { root.sign-pad-move(x, y); }
+            pad-clear => { root.sign-pad-clear(); }
+            pick-picture => { root.sign-pick-picture(); }
+            place => { root.sign-place(); }
+            close => { root.sign-open = false; keys.focus(); }
         }
         sheet := ToolsSheet {
             visible: root.tools-open;
@@ -1096,7 +2430,56 @@ export component AppWindow inherits Window {
             show-margins: root.form-fields[6];
             show-split: root.form-fields[7];
             show-files: root.form-fields[8];
+            show-text: root.form-fields[9];
+            show-password: root.form-fields[10];
+            show-owner: root.form-fields[11];
+            show-allow: root.form-fields[12];
+            show-position: root.form-fields[13];
+            show-number-style: root.form-fields[14];
+            show-meta: root.form-fields[15];
+            show-pictures: root.form-fields[16];
+            show-picture-paper: root.form-fields[17];
+            show-dpi: root.form-fields[18];
+            show-image-format: root.form-fields[19];
+            show-bookmarks: root.form-fields[20];
+            show-prefs: root.form-fields[21];
+            show-strength: root.form-fields[22];
+            show-text-format: root.form-fields[23];
+            show-other: root.form-fields[24];
+            show-stamp-place: root.form-fields[25];
+            show-form-values: root.form-fields[26];
+            form-rows: root.form-rows;
+            form-row-text(i, t) => { root.form-row-text(i, t); }
+            form-row-check(i, c) => { root.form-row-check(i, c); }
+            other-name: root.form-other-name;
+            other-is-compare: root.form-tool-id == "compare";
+            under <=> root.form-under;
+            pick-other => { root.form-pick-other(); }
+            bookmarks <=> root.form-bookmarks;
+            open-page <=> root.form-open-page;
+            page-layout <=> root.form-layout;
+            panel <=> root.form-panel;
+            fit-window <=> root.form-fit-window;
+            hide-bars <=> root.form-hide-bars;
+            show-title <=> root.form-show-title;
+            right-to-left <=> root.form-right-to-left;
+            strength <=> root.form-strength;
+            text-format <=> root.form-text-format;
             files: root.form-files;
+            text <=> root.form-text;
+            password <=> root.form-password;
+            owner-password <=> root.form-owner-password;
+            allow-print <=> root.form-allow-print;
+            allow-copy <=> root.form-allow-copy;
+            position <=> root.form-position;
+            number-style <=> root.form-number-style;
+            meta-title <=> root.form-meta-title;
+            meta-author <=> root.form-meta-author;
+            meta-subject <=> root.form-meta-subject;
+            meta-keywords <=> root.form-meta-keywords;
+            picture-paper <=> root.form-picture-paper;
+            dpi <=> root.form-dpi;
+            image-format <=> root.form-image-format;
             pages <=> root.form-pages;
             degrees <=> root.form-degrees;
             sort <=> root.form-sort;

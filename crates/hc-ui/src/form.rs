@@ -28,6 +28,75 @@ pub enum Field {
     SplitBy,
     /// More PDF files, in order.
     Files,
+    /// Watermark text.
+    Text,
+    /// The password to open the file (protect) or the file's password (unlock).
+    Password,
+    /// An optional owner password.
+    OwnerPassword,
+    /// Allow printing and allow copying.
+    Allow,
+    /// Where page numbers go.
+    Position,
+    /// How page numbers are written.
+    NumberStyle,
+    /// Title, author, subject and keywords.
+    Metadata,
+    /// Pictures, in order.
+    Pictures,
+    /// Page size for pictures: their own size, A4 or Letter.
+    PicturePaper,
+    /// Picture resolution.
+    Dpi,
+    /// PNG or JPEG.
+    ImageFormat,
+    /// The bookmark list as editable text (page, title, indent per level).
+    BookmarkList,
+    /// Open page, layout, side panel and window options for other viewers.
+    ViewerPrefs,
+    /// Lossless, balanced or strong compression.
+    Strength,
+    /// Plain text or Markdown.
+    TextFormat,
+    /// One more PDF: the stamp to overlay, or the file to compare with.
+    OtherFile,
+    /// On top of the pages or underneath them.
+    StampPlace,
+    /// The file's form fields, each with its value to fill in.
+    FormValues,
+}
+
+impl Field {
+    /// Every field, in the order the interface's flag list uses.
+    pub const ALL: [Field; 27] = [
+        Field::Pages,
+        Field::PagesOrAll,
+        Field::Degrees,
+        Field::SortOrder,
+        Field::PerSheet,
+        Field::Paper,
+        Field::Margins,
+        Field::SplitBy,
+        Field::Files,
+        Field::Text,
+        Field::Password,
+        Field::OwnerPassword,
+        Field::Allow,
+        Field::Position,
+        Field::NumberStyle,
+        Field::Metadata,
+        Field::Pictures,
+        Field::PicturePaper,
+        Field::Dpi,
+        Field::ImageFormat,
+        Field::BookmarkList,
+        Field::ViewerPrefs,
+        Field::Strength,
+        Field::TextFormat,
+        Field::OtherFile,
+        Field::StampPlace,
+        Field::FormValues,
+    ];
 }
 
 /// The inputs a tool shows, in order.
@@ -43,6 +112,21 @@ pub fn fields(tool: &str) -> &'static [Field] {
         "crop" => &[Margins, PagesOrAll],
         "n-up" => &[PerSheet, Paper],
         "page-size" => &[Paper],
+        "page-numbers" => &[Position, NumberStyle, PagesOrAll],
+        "watermark" => &[Text, PagesOrAll],
+        "protect" => &[Password, OwnerPassword, Allow],
+        "unlock" => &[Password],
+        "metadata" => &[Metadata],
+        "images-to-pdf" => &[Pictures, PicturePaper],
+        "pdf-to-images" => &[Dpi, ImageFormat, PagesOrAll],
+        "bookmarks" => &[BookmarkList],
+        "viewer-prefs" => &[ViewerPrefs],
+        "compress" => &[Strength],
+        "extract-images" => &[PagesOrAll],
+        "from-pdf" => &[TextFormat, PagesOrAll],
+        "overlay" => &[OtherFile, StampPlace, PagesOrAll],
+        "compare" => &[OtherFile],
+        "fill-form" => &[FormValues],
         _ => &[],
     }
 }
@@ -60,6 +144,29 @@ pub fn suffix(tool: &str, lang: Language) -> &'static str {
         "crop" => ("cropped", "مقصوص"),
         "n-up" => ("per sheet", "في كل ورقة"),
         "page-size" => ("resized", "بحجم جديد"),
+        "page-numbers" => ("numbered", "مرقم"),
+        "watermark" => ("watermarked", "بعلامة مائية"),
+        "flatten" => ("flattened", "مسطح"),
+        "protect" => ("protected", "محمي"),
+        "unlock" => ("unlocked", "بلا قفل"),
+        "metadata" => ("info edited", "بيانات معدلة"),
+        "remove-metadata" => ("no info", "بلا بيانات"),
+        "images-to-pdf" => ("pictures", "صور"),
+        "pdf-to-images" => ("pictures", "صور"),
+        "bookmarks" => ("bookmarks", "إشارات مرجعية"),
+        "viewer-prefs" => ("view settings", "إعدادات العرض"),
+        "compress" => ("compressed", "مضغوط"),
+        "repair" => ("repaired", "مُصلح"),
+        "extract-images" => ("pictures", "صور"),
+        "from-pdf" => ("text", "نص"),
+        "overlay" => ("overlaid", "مع تراكب"),
+        "redact" => ("blackened", "مسود"),
+        "annotate" => ("commented", "مع تعليقات"),
+        "sign" => ("signed", "موقع"),
+        "compare" => ("compared", "مقارنة"),
+        "form" => ("form", "نموذج"),
+        "fill-form" => ("filled", "معبأ"),
+        "edit" => ("changed", "معدل"),
         _ => ("edited", "معدل"),
     };
     match lang {
@@ -71,15 +178,23 @@ pub fn suffix(tool: &str, lang: Language) -> &'static str {
 /// A free path next to `input` named "name (suffix).ext", then
 /// "name (suffix 2).ext" and so on, so an existing file is never replaced.
 pub fn copy_path(input: &Path, suffix: &str) -> PathBuf {
+    copy_path_as(input, suffix, None)
+}
+
+/// Like [`copy_path`], with another extension (`"pdf"`), or none for a folder (`""`).
+pub fn copy_path_as(input: &Path, suffix: &str, new_ext: Option<&str>) -> PathBuf {
     let dir = input.parent().unwrap_or(Path::new("."));
     let stem = input
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "document".into());
-    let ext = input
-        .extension()
-        .map(|e| e.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "pdf".into());
+    let ext = match new_ext {
+        Some(e) => e.to_string(),
+        None => input
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "pdf".into()),
+    };
     (1..)
         .map(|n| {
             let tag = if n == 1 {
@@ -87,7 +202,11 @@ pub fn copy_path(input: &Path, suffix: &str) -> PathBuf {
             } else {
                 format!("{suffix} {n}")
             };
-            dir.join(format!("{stem} ({tag}).{ext}"))
+            if ext.is_empty() {
+                dir.join(format!("{stem} ({tag})"))
+            } else {
+                dir.join(format!("{stem} ({tag}).{ext}"))
+            }
         })
         .find(|p| !p.exists())
         .expect("some number is free")
@@ -106,6 +225,11 @@ mod tests {
             }
         }
         assert_eq!(fields("rotate"), &[Field::Degrees, Field::PagesOrAll]);
+        for id in READY {
+            for f in fields(id) {
+                assert!(Field::ALL.contains(f));
+            }
+        }
         assert!(fields("unknown").is_empty());
     }
 

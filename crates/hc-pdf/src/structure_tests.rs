@@ -1,0 +1,436 @@
+//! Tests that need PDFium for the [`structure`](crate::structure) and
+//! [`extract`](crate::extract) tools.
+
+use crate::edit::{Numbering, Watermark};
+use crate::extract::repair;
+use crate::structure::*;
+use crate::{Document, PageSize};
+
+fn a4(pages: usize) -> Document {
+    let size = PageSize {
+        width: 595.0,
+        height: 842.0,
+    };
+    Document::blank(&vec![size; pages]).unwrap()
+}
+
+fn temp(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("hc-pdf-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A picture PDF of one noisy photo-like picture, saved without loss.
+fn picture_pdf(dir: &std::path::Path) -> Vec<u8> {
+    let path = dir.join("photo.png");
+    let img = image::RgbImage::from_fn(1600, 1200, |x, y| {
+        let n = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)) % 23;
+        image::Rgb([(x / 7 + n) as u8, (y / 5 + n) as u8, ((x + y) / 11) as u8])
+    });
+    img.save(&path).unwrap();
+    Document::from_images(&[&path], None, 0.0)
+        .unwrap()
+        .to_bytes()
+        .unwrap()
+}
+
+#[test]
+fn bookmarks_round_trip_and_can_be_removed() {
+    let bytes = a4(4).to_bytes().unwrap();
+    assert!(bookmarks(&bytes).unwrap().is_empty());
+    let list = parse_bookmarks("1 Introduction\n  2 الطرق\n  3 Data\n4 Results\n").unwrap();
+    let marked = set_bookmarks(&bytes, &list).unwrap();
+    assert_eq!(bookmarks(&marked).unwrap(), list);
+    assert_eq!(
+        Document::from_bytes(marked.clone()).unwrap().page_count(),
+        4
+    );
+    // Replacing keeps only the new list; past the end opens the last page.
+    let again = set_bookmarks(&marked, &parse_bookmarks("9 End").unwrap()).unwrap();
+    let read = bookmarks(&again).unwrap();
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].page, 4);
+    assert!(
+        bookmarks(&set_bookmarks(&again, &[]).unwrap())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn viewer_preferences_round_trip() {
+    let bytes = a4(3).to_bytes().unwrap();
+    assert_eq!(viewer_prefs(&bytes).unwrap(), ViewerPrefs::default());
+    let prefs = ViewerPrefs {
+        open_page: Some(2),
+        layout: Some(Layout::Facing),
+        panel: Some(Panel::Thumbnails),
+        fit_window: true,
+        hide_toolbar: true,
+        right_to_left: true,
+        ..ViewerPrefs::default()
+    };
+    let set = set_viewer_prefs(&bytes, &prefs).unwrap();
+    assert_eq!(viewer_prefs(&set).unwrap(), prefs);
+    assert_eq!(Document::from_bytes(set.clone()).unwrap().page_count(), 3);
+    let cleared = set_viewer_prefs(&set, &ViewerPrefs::default()).unwrap();
+    let back = viewer_prefs(&cleared).unwrap();
+    assert_eq!(back.layout, None);
+    assert!(!back.fit_window && !back.right_to_left);
+}
+
+#[test]
+fn compress_shrinks_pictures_and_never_grows() {
+    let dir = temp("compress");
+    let bytes = picture_pdf(&dir);
+    let (out, report) = compress(&bytes, Strength::Balanced).unwrap();
+    assert_eq!(report.before, bytes.len());
+    assert!(report.pictures >= 1, "{report:?}");
+    assert!(out.len() * 2 < bytes.len(), "{report:?}");
+    let doc = Document::from_bytes(out).unwrap();
+    assert_eq!(doc.page_count(), 1);
+    let px = doc.render(1, 200).unwrap();
+    assert!(px.rgba.chunks(4).any(|p| p[0] > 100), "picture still drawn");
+    // A file with nothing to gain comes back as it was or smaller.
+    let plain = a4(1).to_bytes().unwrap();
+    let (same, r) = compress(&plain, Strength::Lossless).unwrap();
+    assert!(same.len() <= plain.len() && r.after <= r.before);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn pictures_come_out() {
+    let dir = temp("images");
+    let bytes = picture_pdf(&dir);
+    let doc = Document::from_bytes(bytes).unwrap();
+    let out = dir.join("out");
+    let files = doc.save_images(&[1], &out, "photo").unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let back = image::open(&files[0]).unwrap();
+    assert_eq!((back.width(), back.height()), (1600, 1200));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn text_and_markdown_come_out() {
+    let mut d = a4(2);
+    d.number_pages(&[1, 2], Numbering::default()).unwrap();
+    let mark = Watermark {
+        text: "DRAFT".into(),
+        angle: 0.0,
+        ..Watermark::default()
+    };
+    d.watermark(&[1], &mark).unwrap();
+    let d = Document::from_bytes(d.to_bytes().unwrap()).unwrap();
+    let text = d.text(&[1, 2]).unwrap();
+    assert!(text.contains("DRAFT") && text.contains('2'), "{text:?}");
+    let md = d.to_markdown(&[1, 2]).unwrap();
+    assert!(md.contains("# DRAFT"), "{md:?}");
+}
+
+#[test]
+fn repair_rebuilds_a_broken_cross_reference_table() {
+    let good = a4(3).to_bytes().unwrap();
+    let mut broken = good.clone();
+    // Point "startxref" at the wrong place.
+    let at = broken.windows(9).rposition(|w| w == b"startxref").unwrap();
+    for b in &mut broken[at + 10..] {
+        if b.is_ascii_digit() {
+            *b = b'1';
+        }
+    }
+    let fixed = repair(&broken).unwrap();
+    assert_eq!(Document::from_bytes(fixed).unwrap().page_count(), 3);
+    assert!(repair(b"not a pdf at all").is_err());
+}
+
+// ------------------------------------------------------------- markup
+
+use crate::markup::{Area, Comment, compare, draw_strokes};
+
+/// Fraction of dark pixels in a box (fractions of the drawn page).
+fn ink(doc: &Document, page: usize, x0: f32, y0: f32, x1: f32, y1: f32) -> usize {
+    let b = doc.render(page, 300).unwrap();
+    let mut n = 0;
+    for y in (y0 * b.height as f32) as u32..(y1 * b.height as f32) as u32 {
+        for x in (x0 * b.width as f32) as u32..(x1 * b.width as f32) as u32 {
+            let i = ((y * b.width + x) * 4) as usize;
+            if b.rgba[i] < 200 || b.rgba[i + 1] < 200 || b.rgba[i + 2] < 200 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+fn reopen(d: &Document) -> Document {
+    Document::from_bytes(d.to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn overlay_puts_a_page_on_top_or_underneath() {
+    let mut stamp = a4(1);
+    stamp
+        .watermark(
+            &[1],
+            &Watermark {
+                text: "PAID".into(),
+                ..Watermark::default()
+            },
+        )
+        .unwrap();
+    let stamp = reopen(&stamp);
+    let mut d = a4(2);
+    d.rotate(&[2], 90).unwrap();
+    d.overlay(&stamp, 1, &[1, 2], false).unwrap();
+    let d = reopen(&d);
+    for page in 1..=2 {
+        assert!(ink(&d, page, 0.3, 0.3, 0.7, 0.7) > 0, "page {page}");
+    }
+    let mut under = a4(1);
+    under.overlay(&stamp, 1, &[1], true).unwrap();
+    assert!(ink(&reopen(&under), 1, 0.3, 0.3, 0.7, 0.7) > 0);
+}
+
+#[test]
+fn signatures_land_in_their_area() {
+    let mut d = a4(2);
+    d.rotate(&[2], 270).unwrap();
+    let strokes = vec![vec![(0.05, 0.6), (0.3, 0.2), (0.6, 0.8), (0.95, 0.3)]];
+    let pic = image::DynamicImage::ImageRgba8(draw_strokes(&strokes, 600, 3.0));
+    let box1 = Area::parse("1:0.6,0.8,0.3,0.1").unwrap();
+    d.place_image(&pic, box1).unwrap();
+    d.place_typed_signature("Omar F.", Area::parse("2:0.1,0.1,0.4,0.1").unwrap())
+        .unwrap();
+    d.place_typed_signature("عمر فرغل", Area::parse("1:0.1,0.4,0.4,0.1").unwrap())
+        .unwrap();
+    let d = reopen(&d);
+    assert!(ink(&d, 1, 0.1, 0.4, 0.5, 0.5) > 0, "Arabic typed signature");
+    assert!(crate::letters(&d.page_text(1).unwrap()).contains("عمرفرغل"));
+    assert!(ink(&d, 1, 0.6, 0.8, 0.9, 0.9) > 0);
+    assert_eq!(ink(&d, 1, 0.0, 0.0, 1.0, 0.35), 0);
+    assert_eq!(ink(&d, 1, 0.0, 0.55, 1.0, 0.75), 0);
+    assert!(
+        ink(&d, 2, 0.1, 0.1, 0.5, 0.2) > 0,
+        "typed, on a turned page"
+    );
+    assert_eq!(ink(&d, 2, 0.0, 0.3, 1.0, 1.0), 0);
+}
+
+#[test]
+fn redaction_removes_the_text_under_the_box() {
+    let mut d = a4(2);
+    d.number_pages(&[1, 2], Numbering::default()).unwrap();
+    let mut d = reopen(&d);
+    assert!(d.page_text(1).unwrap().contains('1'));
+    // Page numbers sit at the bottom middle.
+    let n = d
+        .redact(&[Area::parse("1:0.3,0.85,0.4,0.15").unwrap()], 100)
+        .unwrap();
+    assert_eq!(n, 1);
+    let d = reopen(&d);
+    assert_eq!(d.page_count(), 2);
+    assert!(
+        d.page_text(1).unwrap().trim().is_empty(),
+        "no text survives"
+    );
+    assert!(
+        d.page_text(2).unwrap().contains('2'),
+        "other pages untouched"
+    );
+    assert!(ink(&d, 1, 0.35, 0.9, 0.65, 0.98) > 1000, "black box drawn");
+}
+
+#[test]
+fn comments_are_added_and_listed() {
+    let mut d = a4(1);
+    let area = Area::parse("1:0.1,0.1,0.3,0.05").unwrap();
+    d.comment(area, &Comment::Highlight, [255, 220, 0]).unwrap();
+    d.comment(area, &Comment::Rectangle, [220, 0, 0]).unwrap();
+    d.comment(area, &Comment::Note("راجع هذا".into()), [255, 200, 0])
+        .unwrap();
+    d.comment(area, &Comment::Text("Check".into()), [0, 0, 200])
+        .unwrap();
+    assert!(
+        d.comment(area, &Comment::Text("نص".into()), [0, 0, 0])
+            .is_err()
+    );
+    let d = reopen(&d);
+    let found = d.comments(&[1]).unwrap();
+    assert_eq!(found.len(), 4, "{found:?}");
+    assert!(found.iter().any(|f| f.text == "راجع هذا"));
+    assert!(ink(&d, 1, 0.1, 0.1, 0.4, 0.15) > 0, "drawn");
+}
+
+#[test]
+fn compare_finds_the_changed_page() {
+    let mut a = a4(3);
+    a.number_pages(&[1, 2, 3], Numbering::default()).unwrap();
+    let a = reopen(&a);
+    let mut b = a4(3);
+    b.number_pages(&[1, 2, 3], Numbering::default()).unwrap();
+    b.watermark(
+        &[2],
+        &Watermark {
+            text: "NEW".into(),
+            ..Watermark::default()
+        },
+    )
+    .unwrap();
+    let b = reopen(&b);
+    let (sheets, found) = compare(&a, &b).unwrap();
+    assert_eq!(found.changed, vec![2]);
+    assert_eq!(found.text.len(), 1);
+    assert_eq!(found.text[0].0, 2);
+    assert_eq!(sheets.page_count(), 3);
+    let fewer = reopen(&a4(2));
+    let (_, found) = compare(&a, &fewer).unwrap();
+    assert!(found.changed.contains(&3));
+}
+
+#[test]
+fn form_fields_are_added_filled_and_drawn() {
+    use crate::forms::{FieldKind, NewKind, add_field, fields, fill};
+    use crate::markup::Area;
+    let mut d = a4(2);
+    d.rotate(&[2], 90).unwrap();
+    let bytes = d.to_bytes().unwrap();
+    assert!(fields(&bytes).unwrap().is_empty());
+    let area = |page, y| Area {
+        page,
+        x: 0.2,
+        y,
+        w: 0.5,
+        h: 0.05,
+    };
+    let bytes = add_field(&bytes, "name", &NewKind::Text(false), area(1, 0.1)).unwrap();
+    let bytes = add_field(
+        &bytes,
+        "agree",
+        &NewKind::Check,
+        Area {
+            w: 0.05,
+            ..area(1, 0.3)
+        },
+    )
+    .unwrap();
+    let options = vec!["Cairo".to_string(), "الإسكندرية".to_string()];
+    let bytes = add_field(
+        &bytes,
+        "city",
+        &NewKind::Choice(options.clone()),
+        area(2, 0.5),
+    )
+    .unwrap();
+    assert!(add_field(&bytes, "name", &NewKind::Check, area(1, 0.6)).is_err());
+
+    let list = fields(&bytes).unwrap();
+    let kinds: Vec<_> = list
+        .iter()
+        .map(|f| (f.name.as_str(), f.kind, f.page))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("name", FieldKind::Text, 1),
+            ("agree", FieldKind::Check, 1),
+            ("city", FieldKind::Choice, 2)
+        ]
+    );
+    assert_eq!(list[2].options, options);
+
+    let empty = Document::from_bytes(bytes.clone()).unwrap();
+    let before_text = ink(&empty, 1, 0.2, 0.1, 0.7, 0.15);
+    let before_check = ink(&empty, 1, 0.2, 0.3, 0.25, 0.35);
+    let values = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+        v.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    };
+    let filled = fill(
+        &bytes,
+        &values(&[
+            ("name", "Omar Hassan"),
+            ("agree", "نعم"),
+            ("city", "الإسكندرية"),
+        ]),
+    )
+    .unwrap();
+    let list = fields(&filled).unwrap();
+    assert_eq!(list[0].value, "Omar Hassan");
+    assert_eq!(list[1].value, "yes");
+    assert_eq!(list[2].value, "الإسكندرية");
+    let shown = Document::from_bytes(filled.clone()).unwrap();
+    assert!(
+        ink(&shown, 1, 0.2, 0.1, 0.7, 0.15) > before_text + 200,
+        "typed text drawn"
+    );
+    assert!(
+        ink(&shown, 1, 0.2, 0.3, 0.25, 0.35) > before_check + 10,
+        "check drawn"
+    );
+
+    // Wrong names and values are refused with a reason.
+    assert!(fill(&bytes, &values(&[("nope", "x")])).is_err());
+    assert!(fill(&bytes, &values(&[("agree", "maybe")])).is_err());
+    assert!(fill(&bytes, &values(&[("city", "Giza")])).is_err());
+    // Unchecking works.
+    let off = fill(&filled, &values(&[("agree", "no")])).unwrap();
+    assert_eq!(fields(&off).unwrap()[1].value, "no");
+}
+
+#[test]
+fn text_is_replaced_retyped_and_added() {
+    use crate::markup::Area;
+    let mut d = a4(2);
+    d.rotate(&[2], 90).unwrap();
+    let at = |page, x, y, w| Area {
+        page,
+        x,
+        y,
+        w,
+        h: 0.03,
+    };
+    d.add_text(at(1, 0.1, 0.1, 0.35), "Haemoglobin 12.0 g/dL", [0, 0, 0])
+        .unwrap();
+    d.add_text(at(1, 0.6, 0.1, 0.2), "ref 13.0-17.0", [0, 0, 0])
+        .unwrap();
+    d.add_text(at(2, 0.1, 0.1, 0.4), "Page two", [0, 0, 0])
+        .unwrap();
+    d.add_text(at(1, 0.1, 0.5, 0.3), "النتيجة 11.5 g/dL", [0, 0, 0])
+        .unwrap();
+    let mut d = reopen(&d);
+
+    assert_eq!(d.replace_text(&[1, 2], "12.0", "11.5").unwrap(), 1);
+    let mut d = reopen(&d);
+    let text = d.page_text(1).unwrap();
+    assert!(text.contains("Haemoglobin 11.5 g/dL"), "{text}");
+    assert!(text.contains("ref 13.0-17.0"), "{text}");
+    assert!(!text.contains("12.0"), "{text}");
+
+    // Retype the reference cell only.
+    d.retype(at(1, 0.58, 0.09, 0.3), "ref 12.0-16.0").unwrap();
+    // On the turned page too.
+    d.retype(
+        Area {
+            h: 0.08,
+            ..at(2, 0.05, 0.07, 0.5)
+        },
+        "Second page",
+    )
+    .unwrap();
+    assert!(
+        d.retype(at(1, 0.1, 0.6, 0.3), "x").is_err(),
+        "nothing there"
+    );
+    let mut d = reopen(&d);
+    let one = d.page_text(1).unwrap();
+    assert!(
+        one.contains("ref 12.0-16.0") && one.contains("Haemoglobin 11.5"),
+        "{one}"
+    );
+    assert!(!one.contains("13.0"), "{one}");
+    assert!(d.page_text(2).unwrap().contains("Second page"));
+    assert!(crate::letters(&one).contains("النتيجة"), "{one}");
+    assert_eq!(d.replace_text(&[1], "nothing like this", "x").unwrap(), 0);
+}

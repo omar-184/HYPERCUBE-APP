@@ -14,8 +14,18 @@ use std::sync::OnceLock;
 use hc_core::{ComponentInfo, Readiness};
 use pdfium_render::prelude::*;
 
+pub mod edit;
+pub mod extract;
+pub mod forms;
+pub mod markup;
 pub mod pages;
 pub mod ranges;
+pub mod secure;
+pub mod structure;
+pub mod textedit;
+pub mod typeset;
+mod writing;
+pub use writing::can_write;
 
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {
@@ -43,6 +53,8 @@ pub enum PdfError {
     },
     /// PDFium failed while drawing or writing.
     Render(String),
+    /// The request cannot be done as asked; the text says why, for people.
+    Invalid(String),
 }
 
 impl std::fmt::Display for PdfError {
@@ -54,11 +66,19 @@ impl std::fmt::Display for PdfError {
                 write!(f, "page {page} does not exist (the document has {pages})")
             }
             PdfError::Render(s) => write!(f, "PDFium failed: {s}"),
+            PdfError::Invalid(s) => f.write_str(s),
         }
     }
 }
 
 impl std::error::Error for PdfError {}
+
+/// The letters of a text without spaces, to compare text read back from
+/// a page (PDFium may add or drop spaces between Arabic words).
+#[cfg(test)]
+pub(crate) fn letters(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
 
 /// Result type of this crate.
 pub type Result<T> = std::result::Result<T, PdfError>;
@@ -132,6 +152,17 @@ pub struct Bitmap {
 /// Page tools live in [`pages`]; page lists such as "1-3, 5" in [`ranges`].
 pub struct Document {
     doc: PdfDocument<'static>,
+    /// The Arabic font, once something Arabic has been written.
+    arabic: std::cell::Cell<Option<PdfFontToken>>,
+}
+
+impl From<PdfDocument<'static>> for Document {
+    fn from(doc: PdfDocument<'static>) -> Self {
+        Document {
+            doc,
+            arabic: std::cell::Cell::new(None),
+        }
+    }
 }
 
 impl Document {
@@ -140,7 +171,23 @@ impl Document {
         let doc = pdfium()?
             .load_pdf_from_file(path, None)
             .map_err(|e| PdfError::Open(e.to_string()))?;
-        Ok(Self { doc })
+        Ok(Self::from(doc))
+    }
+
+    /// Opens a password-protected PDF file.
+    pub fn open_with_password(path: &Path, password: &str) -> Result<Self> {
+        let doc = pdfium()?
+            .load_pdf_from_file(path, Some(password))
+            .map_err(|e| PdfError::Open(e.to_string()))?;
+        Ok(Self::from(doc))
+    }
+
+    /// Opens a password-protected PDF held in memory.
+    pub fn from_bytes_with_password(bytes: Vec<u8>, password: &str) -> Result<Self> {
+        let doc = pdfium()?
+            .load_pdf_from_byte_vec(bytes, Some(password))
+            .map_err(|e| PdfError::Open(e.to_string()))?;
+        Ok(Self::from(doc))
     }
 
     /// Opens a PDF held in memory.
@@ -148,7 +195,7 @@ impl Document {
         let doc = pdfium()?
             .load_pdf_from_byte_vec(bytes, None)
             .map_err(|e| PdfError::Open(e.to_string()))?;
-        Ok(Self { doc })
+        Ok(Self::from(doc))
     }
 
     /// Makes a new document of blank pages of the given sizes (used by tests
@@ -165,7 +212,7 @@ impl Document {
                 ))
                 .map_err(|e| PdfError::Render(e.to_string()))?;
         }
-        Ok(Self { doc })
+        Ok(Self::from(doc))
     }
 
     /// Number of pages.
@@ -182,7 +229,7 @@ impl Document {
             .filter(|t| !t.is_empty())
     }
 
-    fn page(&self, page: usize) -> Result<PdfPage<'_>> {
+    fn page(&self, page: usize) -> Result<PdfPage<'static>> {
         let pages = self.page_count();
         if page == 0 || page > pages {
             return Err(PdfError::NoSuchPage { page, pages });
@@ -319,3 +366,6 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod structure_tests;

@@ -9,7 +9,16 @@ use std::process::ExitCode;
 
 use hc_core::ComponentInfo;
 
+mod edit_tools;
+mod form_tools;
+mod legacy_tools;
+mod markup_tools;
+mod md_tools;
+mod office_tools;
 mod page_tools;
+mod sheet_tools;
+mod slide_tools;
+mod structure_tools;
 
 const HELP: &str = "\
 hc - Hypercube command line
@@ -103,21 +112,57 @@ fn pdf(args: &[String]) -> Result<String, String> {
             bmp.save_png(Path::new(out)).map_err(|e| format!("{e}\n"))?;
             Ok(format!("wrote {out} ({} x {} px)\n", bmp.width, bmp.height))
         }
-        _ => page_tools::run(args).unwrap_or_else(|| {
-            Err(format!(
-                "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}",
-                page_tools::HELP
-            ))
-        }),
+        _ => page_tools::run(args)
+            .or_else(|| edit_tools::run(args))
+            .or_else(|| structure_tools::run(args))
+            .or_else(|| markup_tools::run(args))
+            .or_else(|| form_tools::run(args))
+            .unwrap_or_else(|| {
+                Err(format!(
+                    "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}\n{}\n{}\n{}\n{}",
+                    page_tools::HELP,
+                    edit_tools::HELP,
+                    structure_tools::HELP,
+                    markup_tools::HELP,
+                    form_tools::HELP
+                ))
+            }),
     }
 }
 
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
-        None | Some("-h" | "--help" | "help") => Ok(format!("{HELP}\n{}", page_tools::HELP)),
+        None | Some("-h" | "--help" | "help") => Ok(format!(
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            page_tools::HELP,
+            edit_tools::HELP,
+            structure_tools::HELP,
+            markup_tools::HELP,
+            form_tools::HELP,
+            md_tools::HELP,
+            office_tools::HELP,
+            sheet_tools::HELP,
+            slide_tools::HELP,
+            legacy_tools::HELP
+        )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
         Some("pdf") => pdf(&args[1..]),
+        Some("md") => md_tools::run(&args[1..]),
+        Some("office") => office_tools::run(&args[1..]),
+        Some("convert") => office_tools::convert(&args[1..])
+            .or_else(|| md_tools::convert(&args[1..]))
+            .or_else(|| structure_tools::convert(&args[1..]))
+            .unwrap_or_else(|| {
+                Err(format!(
+                    "usage: hc convert IN.pdf OUT.txt|OUT.md, IN.md OUT.html|OUT.pdf|OUT.docx, IN.docx OUT.pdf|OUT.txt|OUT.md, IN.xlsx|IN.csv OUT.pdf|OUT.txt|OUT.csv|OUT.xlsx, IN.pptx OUT.pdf|OUT.txt, or old IN.doc|IN.xls|IN.ppt (see hc office)\n\n{}\n{}\n{}\n{}\n{}",
+                    structure_tools::HELP,
+                    md_tools::HELP,
+                    office_tools::HELP,
+                    sheet_tools::HELP,
+                    slide_tools::HELP
+                ))
+            }),
         Some(other) => Err(format!("unknown command `{other}`\n\n{HELP}")),
     }
 }

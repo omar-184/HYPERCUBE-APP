@@ -5,6 +5,8 @@
 //! common: how a long job reports progress, how it is cancelled, and how a
 //! component describes its own readiness.
 
+pub mod flow;
+
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
