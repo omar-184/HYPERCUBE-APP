@@ -222,7 +222,7 @@ fn wire(ui: &AppWindow) {
     ocr::wire(ui);
     scan::wire(ui);
     files::wire_drop(ui);
-    ui.set_can_print(hc_platform::print::available());
+    ui.set_can_print(hc_platform::print::available() || cfg!(target_os = "android"));
     ui.set_can_share(cfg!(target_os = "android"));
     ui.on_share_file(|| {
         #[cfg(target_os = "android")]

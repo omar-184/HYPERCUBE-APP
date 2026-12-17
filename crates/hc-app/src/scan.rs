@@ -127,6 +127,7 @@ fn start(ui: &AppWindow) {
     b.set_can_screenshot(hc_platform::screenshot::available());
     b.set_has_camera(cfg!(target_os = "android") || hc_platform::camera::available());
     b.set_can_scan(hc_platform::scanner::available());
+    b.set_paste_button(cfg!(target_os = "android"));
     b.set_status("".into());
     let empty = with(|s| s.session.pages().is_empty());
     let looks: Vec<ScanLook> = Vec::new();
@@ -145,6 +146,7 @@ pub(crate) fn open_with(ui: &AppWindow, photos: Vec<PathBuf>) {
     b.set_can_screenshot(hc_platform::screenshot::available());
     b.set_has_camera(cfg!(target_os = "android") || hc_platform::camera::available());
     b.set_can_scan(hc_platform::scanner::available());
+    b.set_paste_button(cfg!(target_os = "android"));
     b.set_thumbs(ModelRc::from(with(|s| s.thumbs.clone())));
     add_paths(ui, photos);
 }
@@ -364,12 +366,17 @@ pub(crate) fn add_kept(ui: &AppWindow, files: Vec<PathBuf>) {
 fn paste(ui: &AppWindow) {
     let lang = language();
     #[cfg(target_os = "android")]
-    let got: Result<Vec<PathBuf>, String> = Err(match lang {
-        Language::English => {
-            "Pictures cannot be pasted here yet: use Add photos or the camera.".into()
+    let got: Result<Vec<PathBuf>, String> = {
+        let files = crate::android::paste_pictures();
+        if files.is_empty() {
+            Err(match lang {
+                Language::English => "There is no picture to paste.".into(),
+                Language::Arabic => "لا توجد صورة للصق.".into(),
+            })
+        } else {
+            Ok(files)
         }
-        Language::Arabic => "لا يمكن لصق الصور هنا بعد: استخدم إضافة صور أو الكاميرا.".into(),
-    });
+    };
     #[cfg(not(target_os = "android"))]
     let got = (|| {
         let mut clip = arboard::Clipboard::new().map_err(|e| e.to_string())?;

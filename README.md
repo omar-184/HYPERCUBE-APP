@@ -21,6 +21,8 @@ Uninstall it from **Settings > Apps**.
 Download `Hypercube-x.y.z-android-arm64.apk` from the same release on the phone or tablet
 (Android 10 or newer, 64-bit) and open it. Android asks once to allow installing apps from the
 browser or file manager you used. The APK is test-signed for now, so it is not in a store.
+From version 0.2 the Android app asks for internet access only for the update check (switch it off
+on the Home screen); everything else stays on the phone.
 
 ![Mind map of the plan](docs/assets/mindmap.png)
 

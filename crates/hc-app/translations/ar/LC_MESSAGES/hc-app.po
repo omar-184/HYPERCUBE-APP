@@ -629,3 +629,6 @@ msgstr "كل الأوراق في وحدة التغذية (وليس الزجاج)
 
 msgid "Grey (smaller files)"
 msgstr "رمادي (ملفات أصغر)"
+
+msgid "Paste"
+msgstr "لصق"

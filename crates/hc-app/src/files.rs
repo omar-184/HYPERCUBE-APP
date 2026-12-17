@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use hc_ui::Language;
 use hc_ui::scan::is_picture;
+use slint::ComponentHandle;
 #[cfg(not(target_os = "android"))]
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
-use slint::{ComponentHandle, SharedString};
 
 use crate::ui::{AppWindow, ScanBridge};
 use crate::{language, open, scan};
@@ -170,6 +170,28 @@ pub(crate) fn to_pdf(input: &Path, out: &Path, lang: Language) -> Result<(), Str
 /// Prints the open PDF through the system's print dialog.
 pub(crate) fn print(ui: &AppWindow, file: Option<PathBuf>) {
     let lang = language();
+    // Android prints the PDF itself, through its own print dialog.
+    #[cfg(target_os = "android")]
+    {
+        if let Some(file) = file
+            && !crate::android::print(&file)
+        {
+            ui.set_message(
+                match lang {
+                    Language::English => "Printing could not start.",
+                    Language::Arabic => "تعذر بدء الطباعة.",
+                }
+                .into(),
+            );
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    print_here(ui, file, lang);
+}
+
+/// Prints by drawing each page (Windows).
+#[cfg(not(target_os = "android"))]
+fn print_here(ui: &AppWindow, file: Option<PathBuf>, lang: Language) {
     if !hc_platform::print::available() {
         ui.set_message(
             match lang {
@@ -197,14 +219,14 @@ pub(crate) fn print(ui: &AppWindow, file: Option<PathBuf>) {
             hc_platform::print::print(&title, doc.page_count(), &mut draw)
                 .map_err(|e| e.to_string())
         })();
-        let text: SharedString = match (result, lang) {
+        let text: slint::SharedString = match (result, lang) {
             (Ok(hc_platform::print::Printed::Pages(n)), Language::English) => {
                 format!("Sent {n} page(s) to the printer.").into()
             }
             (Ok(hc_platform::print::Printed::Pages(n)), Language::Arabic) => {
                 format!("أُرسلت {n} صفحة إلى الطابعة.").into()
             }
-            (Ok(hc_platform::print::Printed::Cancelled), _) => SharedString::new(),
+            (Ok(hc_platform::print::Printed::Cancelled), _) => slint::SharedString::new(),
             (Err(e), _) => e.into(),
         };
         let _ = weak.upgrade_in_event_loop(move |ui| ui.set_message(text));

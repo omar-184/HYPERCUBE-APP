@@ -2609,6 +2609,8 @@ export global ScanBridge {
     // A flatbed or sheet-feeder scanner (Windows): the sheet, the
     // scanners found, the one picked, how to scan, and a note.
     in property <bool> can-scan;
+    // A Paste button (phones and tablets have no Ctrl+V).
+    in property <bool> paste-button;
     in-out property <bool> scanner-open;
     in property <bool> scanner-busy;
     in property <[string]> scanners;
@@ -2755,7 +2757,7 @@ component ScanView inherits Rectangle {
         height: parent.height - root.top;
         background: Theme.bg;
         Flickable {
-            height: parent.height - 20px - 44px * (1 + (ScanBridge.can-screenshot ? 1 : 0) + (ScanBridge.has-camera ? 1 : 0) + (ScanBridge.can-scan ? 1 : 0));
+            height: parent.height - 20px - 44px * (1 + (ScanBridge.can-screenshot ? 1 : 0) + (ScanBridge.has-camera ? 1 : 0) + (ScanBridge.can-scan ? 1 : 0) + (ScanBridge.paste-button ? 1 : 0));
             content-height: ScanBridge.thumbs.length * 166px + 12px;
             for t[i] in ScanBridge.thumbs: Rectangle {
                 x: 10px;
@@ -2796,7 +2798,7 @@ component ScanView inherits Rectangle {
                 }
             }
         }
-        if ScanBridge.can-screenshot || ScanBridge.has-camera || ScanBridge.can-scan: VerticalLayout {
+        if ScanBridge.can-screenshot || ScanBridge.has-camera || ScanBridge.can-scan || ScanBridge.paste-button: VerticalLayout {
             x: 8px;
             y: parent.height - self.preferred-height - 12px;
             width: parent.width - 16px;
@@ -2813,12 +2815,16 @@ component ScanView inherits Rectangle {
                 text: @tr("Scanner");
                 clicked => { ScanBridge.action("scanner"); }
             }
+            if ScanBridge.paste-button: TextButton {
+                text: @tr("Paste");
+                clicked => { ScanBridge.action("paste"); }
+            }
             TextButton {
                 text: @tr("Add photos");
                 clicked => { ScanBridge.action("add"); }
             }
         }
-        if !ScanBridge.can-screenshot && !ScanBridge.has-camera && !ScanBridge.can-scan: TextButton {
+        if !ScanBridge.can-screenshot && !ScanBridge.has-camera && !ScanBridge.can-scan && !ScanBridge.paste-button: TextButton {
             x: 8px;
             y: parent.height - 56px;
             width: parent.width - 16px;
@@ -2861,6 +2867,7 @@ component ScanView inherits Rectangle {
                 spacing: 8px;
                 if ScanBridge.has-camera: TextButton { text: @tr("Camera"); filled: true; clicked => { ScanBridge.action("camera"); } }
                 if ScanBridge.can-scan: TextButton { text: @tr("Scanner"); clicked => { ScanBridge.action("scanner"); } }
+                if ScanBridge.paste-button: TextButton { text: @tr("Paste"); clicked => { ScanBridge.action("paste"); } }
                 TextButton { text: @tr("Add photos"); filled: !ScanBridge.has-camera; clicked => { ScanBridge.action("add"); } }
             }
         }

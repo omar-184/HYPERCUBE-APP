@@ -32,9 +32,15 @@ pub fn wire(ui: &AppWindow) {
         }
     });
     bridge.on_open_page(|| {
-        if let Some(page) = PAGE.with(|p| p.borrow().clone())
-            && let Err(e) = update::open_page(&page)
-        {
+        let Some(page) = PAGE.with(|p| p.borrow().clone()) else {
+            return;
+        };
+        #[cfg(target_os = "android")]
+        if !crate::android::open_page(&page) {
+            eprintln!("could not open {page}");
+        }
+        #[cfg(not(target_os = "android"))]
+        if let Err(e) = update::open_page(&page) {
             eprintln!("could not open {page}: {e}");
         }
     });

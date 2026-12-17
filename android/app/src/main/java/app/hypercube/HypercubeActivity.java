@@ -12,6 +12,13 @@ import android.graphics.Bitmap;
 import android.graphics.Matrix;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import android.print.PageRange;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintDocumentInfo;
+import android.print.PrintManager;
 import android.provider.OpenableColumns;
 import android.system.Os;
 import android.util.Log;
@@ -35,10 +42,15 @@ import androidx.lifecycle.LifecycleRegistry;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -57,7 +69,9 @@ import java.util.concurrent.Executors;
  *   variables, set before the native side starts);
  * - the system file picker ({@link #pickFiles}), files sent to the app
  *   ("Open with" and Share to Hypercube), the share sheet
- *   ({@link #shareFile}) and the clipboard ({@link #copyText});
+ *   ({@link #shareFile}), the clipboard ({@link #copyText},
+ *   {@link #pastePictures}), printing ({@link #printPdf}) and opening a
+ *   web page ({@link #openPage});
  * - the camera on the Scan screen: preview frames for the live page
  *   outline ({@link #cameraStart}) and full-size photos
  *   ({@link #cameraCapture}).
@@ -67,7 +81,8 @@ import java.util.concurrent.Executors;
  * window's thread. Chosen and received files are copied into the app's
  * own folders first, so Rust only ever sees plain file paths.
  *
- * Nothing here uses the network.
+ * The only network use is {@link #webGet}: the update check reads the
+ * latest release number from api.github.com, and nothing else is asked.
  */
 public class HypercubeActivity extends NativeActivity implements LifecycleOwner {
     private static final String TAG = "Hypercube";
@@ -410,6 +425,132 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
                 cm.setPrimaryClip(ClipData.newPlainText("Hypercube", text));
             }
         });
+    }
+
+    /**
+     * The pictures on the clipboard, copied into the app's folder, one path
+     * a line; empty when there are none.
+     */
+    public String pastePictures() {
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        List<Uri> uris = new ArrayList<>();
+        ClipData clip = cm == null ? null : cm.getPrimaryClip();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u == null) {
+                    continue;
+                }
+                String type = getContentResolver().getType(u);
+                if (type != null && type.startsWith("image/")) {
+                    uris.add(u);
+                }
+            }
+        }
+        return String.join("\n", copyAll(uris));
+    }
+
+    /** Shows Android's print dialog for a PDF; Android draws the pages. */
+    public void printPdf(String path) {
+        runOnUiThread(() -> {
+            PrintManager pm = getSystemService(PrintManager.class);
+            if (pm == null) {
+                return;
+            }
+            File file = new File(path);
+            String name = file.getName();
+            pm.print(name, new PrintDocumentAdapter() {
+                @Override
+                public void onLayout(PrintAttributes oldAttributes, PrintAttributes newAttributes,
+                        CancellationSignal cancel, LayoutResultCallback callback, Bundle extras) {
+                    if (cancel.isCanceled()) {
+                        callback.onLayoutCancelled();
+                        return;
+                    }
+                    PrintDocumentInfo info = new PrintDocumentInfo.Builder(name)
+                            .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                            .build();
+                    callback.onLayoutFinished(info, !newAttributes.equals(oldAttributes));
+                }
+
+                @Override
+                public void onWrite(PageRange[] pages, ParcelFileDescriptor destination,
+                        CancellationSignal cancel, WriteResultCallback callback) {
+                    try (InputStream in = new FileInputStream(file);
+                         OutputStream out = new FileOutputStream(destination.getFileDescriptor())) {
+                        byte[] buf = new byte[1 << 16];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            if (cancel.isCanceled()) {
+                                callback.onWriteCancelled();
+                                return;
+                            }
+                            out.write(buf, 0, n);
+                        }
+                        callback.onWriteFinished(new PageRange[] {PageRange.ALL_PAGES});
+                    } catch (Exception e) {
+                        callback.onWriteFailed(e.getMessage());
+                    }
+                }
+            }, null);
+        });
+    }
+
+    /** Opens an https page in the browser. */
+    public void openPage(String url) {
+        if (!url.startsWith("https://")) {
+            return;
+        }
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (Exception e) {
+                Log.w(TAG, "no browser for " + url, e);
+            }
+        });
+    }
+
+    // ----- update check -----------------------------------------------
+
+    /**
+     * The update check's one request: {@code GET https://api.github.com}
+     * followed by {@code path}. Called from Rust's own thread, never the
+     * window's. Gives the status, a new line and the reply's text, or "!"
+     * and why it failed. Nothing about the person or their files is sent.
+     */
+    public String webGet(String path) {
+        if (!path.startsWith("/repos/")) {
+            return "!only release lookups are asked";
+        }
+        HttpURLConnection c = null;
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            c = (HttpURLConnection) new URL("https://api.github.com" + path).openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(10000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", "Hypercube/" + version);
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            int status = c.getResponseCode();
+            InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+            ByteArrayOutputStream body = new ByteArrayOutputStream();
+            if (in != null) {
+                try (InputStream r = in) {
+                    byte[] buf = new byte[1 << 14];
+                    int n;
+                    while ((n = r.read(buf)) > 0 && body.size() < (1 << 20)) {
+                        body.write(buf, 0, n);
+                    }
+                }
+            }
+            return status + "\n" + new String(body.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "!" + e;
+        } finally {
+            if (c != null) {
+                c.disconnect();
+            }
+        }
     }
 
     // ----- camera -----------------------------------------------------
