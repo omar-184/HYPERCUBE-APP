@@ -185,6 +185,13 @@ jobs:
           gradle-version: '8.14.3'
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
+      - name: Point Slint's Android build at the newest SDK platform
+        # cargo-ndk's --platform 29 would otherwise make it look for
+        # platforms/android-29, which the runner does not have.
+        run: |
+          jar="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
+          echo "using $jar"
+          echo "ANDROID_JAR=$jar" >> "$GITHUB_ENV"
       - name: Lint the Android-only code
         # Uses the runner's Android SDK (ANDROID_HOME): Slint's Android
         # backend compiles a small Java helper while building.

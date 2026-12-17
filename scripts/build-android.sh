@@ -33,6 +33,12 @@ fetch() { # url file sha
 }
 
 mkdir -p "$libs" "$root/target/android-downloads"
+# Slint's Android backend compiles a Java helper against android.jar; use the
+# newest SDK platform (not the minimum, 29, which may not be installed).
+if [ -z "${ANDROID_JAR:-}" ]; then
+  ANDROID_JAR="$(ls -d "${ANDROID_HOME:?set ANDROID_HOME}"/platforms/android-*/android.jar | sort -V | tail -1)"
+  export ANDROID_JAR
+fi
 dl="$root/target/android-downloads"
 
 # 1. the app (16 KB pages, as Android 15 devices may use)
