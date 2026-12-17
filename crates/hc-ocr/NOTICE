@@ -1,0 +1,10 @@
+Hypercube hc-ocr
+
+src/ocria/ is adapted from LiteParse 2.25.0 (src/ocr/ocria),
+Copyright LlamaIndex, Inc., licensed under the Apache License, Version 2.0.
+http://www.apache.org/licenses/LICENSE-2.0
+Changes are listed at the top of src/ocria/mod.rs.
+
+The OCRia-nano-1 models that this code runs are not part of this source
+tree. They are distributed under their own licence (OCRia-nano model
+licence), which ships next to the models.

@@ -1,0 +1,1 @@
+Lab Results Patient: Test Patient · Date: 2026-12-01 · Ref: HC-0042 Test Result Unit Reference range Haemoglobin 13.8 g/dL 13.0 - 17.0 Potassium 5.3 mmol/L 3.5 - 5.1 Creatinine 0.6 mg/dL 0.7 - 1.3 Glucose (fasting) 104 mg/dL 70 - 99 Vitamin B12 5 mg dose daily Platelets 250 10^9/L 150 - 400 Note: potassium 5.3 is above range; creatinine 0.6 is below range. Repeat in 2 weeks.

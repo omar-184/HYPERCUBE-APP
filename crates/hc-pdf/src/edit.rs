@@ -142,16 +142,16 @@ pub fn standard_font_can_write(text: &str) -> bool {
 }
 
 /// The visible frame of a page: its box and its turn.
-struct Frame {
+pub(crate) struct Frame {
     left: f32,
     bottom: f32,
     width: f32,
     height: f32,
-    turn: i32,
+    pub(crate) turn: i32,
 }
 
 impl Frame {
-    fn of(page: &PdfPage) -> Result<Frame> {
+    pub(crate) fn of(page: &PdfPage) -> Result<Frame> {
         let bounds = page
             .boundaries()
             .crop()
@@ -174,7 +174,7 @@ impl Frame {
     }
 
     /// Size as the reader sees it.
-    fn visible(&self) -> (f32, f32) {
+    pub(crate) fn visible(&self) -> (f32, f32) {
         if self.turn % 180 == 0 {
             (self.width, self.height)
         } else {
@@ -183,7 +183,7 @@ impl Frame {
     }
 
     /// A point as the reader sees it (from the bottom left) in page space.
-    fn to_page(&self, u: f32, v: f32) -> (f32, f32) {
+    pub(crate) fn to_page(&self, u: f32, v: f32) -> (f32, f32) {
         let (dx, dy) = match self.turn {
             90 => (self.width - v, u),
             180 => (self.width - u, self.height - v),
@@ -269,7 +269,7 @@ impl Document {
     }
 
     /// Readies the pages for new drawing (see [`isolate_contents`]).
-    fn prepare_to_draw(&mut self) -> Result<()> {
+    pub(crate) fn prepare_to_draw(&mut self) -> Result<()> {
         let bytes = isolate_contents(&self.to_bytes()?)?;
         *self = Document::from_bytes(bytes)?;
         Ok(())
