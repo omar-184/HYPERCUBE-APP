@@ -228,6 +228,8 @@ component RecentRow inherits Rectangle {
 // version it found (empty when none).
 export global UpdateBridge {
     in-out property <bool> check: true;
+    // false where this system cannot make the check: the switch is hidden
+    in-out property <bool> available: true;
     in-out property <string> newer;
     callback set-check(bool);
     callback open-page;
@@ -402,7 +404,7 @@ component Home inherits Rectangle {
         }
         Rectangle { height: 8px; }
         // The update check: said in words, switched with one button.
-        HorizontalLayout {
+        if UpdateBridge.available: HorizontalLayout {
             alignment: center;
             spacing: 2px;
             height: 36px;

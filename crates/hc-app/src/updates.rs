@@ -19,6 +19,7 @@ pub fn wire(ui: &AppWindow) {
     let bridge = ui.global::<UpdateBridge>();
     let on = with_state(|s| s.settings.check_updates);
     bridge.set_check(on);
+    bridge.set_available(update::available());
     let w = ui.as_weak();
     bridge.on_set_check(move |on| {
         let ui = w.unwrap();
@@ -37,7 +38,7 @@ pub fn wire(ui: &AppWindow) {
             eprintln!("could not open {page}: {e}");
         }
     });
-    if on {
+    if on && update::available() {
         start(ui);
     }
 }

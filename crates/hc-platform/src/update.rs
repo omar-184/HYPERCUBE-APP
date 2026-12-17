@@ -155,6 +155,12 @@ pub fn parse_release(json: &str) -> Option<Release> {
     })
 }
 
+/// Whether this build can make the check at all (the Home screen hides the
+/// switch where it cannot, instead of promising a check that never runs).
+pub const fn available() -> bool {
+    cfg!(windows)
+}
+
 /// Asks GitHub for the latest release. `Ok(None)` when the repository has
 /// no release yet. Waits at most about ten seconds.
 pub fn latest() -> Result<Option<Release>, CheckError> {
