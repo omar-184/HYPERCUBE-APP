@@ -17,6 +17,10 @@ Presentations, .pptx (nothing overwrites IN; slides count from 1):
   hc office slide IN.pptx move FROM TO OUT    Move slide FROM to place TO
   hc office picture IN.pptx N PICTURE OUT     A picture (PNG, JPEG, GIF) in the
                                               middle of slide N
+  hc office picture-move IN.pptx N ID X Y W H OUT
+                                              Move and size picture ID (from
+                                              info) on slide N; points from
+                                              the slide's top-left corner
   hc office notes IN.pptx N                   A slide's speaker notes
   hc office to-pdf|to-text IN.pptx OUT        All slides as pages or text
   hc convert IN.pptx OUT.pdf|OUT.txt
@@ -99,6 +103,13 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
                     let first = b.text.lines().next().unwrap_or_default();
                     out.push_str(&format!("     box {} ({role}): {first}\n", b.id));
                 }
+                for pic in p.pictures(i) {
+                    let [x, y, w, h] = pic.rect;
+                    out.push_str(&format!(
+                        "     picture {} ({}): {x:.0},{y:.0} {w:.0} x {h:.0} pt\n",
+                        pic.id, pic.name
+                    ));
+                }
             }
             Ok(out)
         }
@@ -124,6 +135,23 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
                 .add_picture(i, &data, &name)
                 .map_err(|e| format!("{picture}: {e}\n"))?;
             save(&p, out, &[input, picture]).map(|s| format!("added picture (box {id}); {s}"))
+        }
+        ["picture-move", input, n, id, x, y, w, h, out] => {
+            let mut p = open(input)?;
+            let i = slide(&p, n)?;
+            let id = id
+                .parse::<u32>()
+                .map_err(|_| format!("{id}: a picture id from `hc office info`\n"))?;
+            let mut rect = [0.0f32; 4];
+            for (slot, v) in rect.iter_mut().zip([x, y, w, h]) {
+                *slot = v
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| format!("{v}: a number of points\n"))?;
+            }
+            p.place_picture(i, id, rect).map_err(|e| format!("{e}\n"))?;
+            save(&p, out, &[input])
         }
         ["slide", input, "add", after, out] => {
             let mut p = open(input)?;
@@ -249,6 +277,43 @@ mod tests {
             .unwrap();
         let said = r(&["picture", &p("f.pptx"), "2", &p("logo.png"), &p("h.pptx")]).unwrap();
         assert!(said.starts_with("added picture (box "), "{said}");
+        let id: String = said["added picture (box ".len()..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        let info = r(&["info", &p("h.pptx")]).unwrap();
+        assert!(info.contains(&format!("picture {id} (logo): ")), "{info}");
+        r(&[
+            "picture-move",
+            &p("h.pptx"),
+            "2",
+            &id,
+            "36",
+            "72",
+            "120",
+            "60",
+            &p("j.pptx"),
+        ])
+        .unwrap();
+        let info = r(&["info", &p("j.pptx")]).unwrap();
+        assert!(
+            info.contains(&format!("picture {id} (logo): 36,72 120 x 60 pt")),
+            "{info}"
+        );
+        assert!(
+            r(&[
+                "picture-move",
+                &p("h.pptx"),
+                "2",
+                "999",
+                "0",
+                "0",
+                "9",
+                "9",
+                &p("k.pptx")
+            ])
+            .is_err()
+        );
         assert!(r(&["picture", &p("f.pptx"), "2", &p("f.txt"), &p("i.pptx")]).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }

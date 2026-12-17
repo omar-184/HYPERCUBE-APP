@@ -317,3 +317,40 @@ fn pictures_are_added_in_the_middle_of_a_slide() {
         );
     }
 }
+
+#[test]
+fn pictures_move_and_keep_everything_else() {
+    let mut p = Presentation::open(DECK).unwrap();
+    let png = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(40, 20, image::Rgb([200, 0, 0]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    };
+    let id = p.add_picture(1, &png, "red").unwrap();
+    let before = p.slide_xml(1).unwrap();
+    let pics = p.pictures(1);
+    let pic = pics.iter().find(|q| q.id == id).unwrap();
+    assert_eq!(pic.name, "red");
+    assert!((pic.rect[2] / pic.rect[3] - 2.0).abs() < 0.01);
+    p.place_picture(1, id, [10.0, 20.0, 100.0, 50.0]).unwrap();
+    let moved = p.pictures(1).into_iter().find(|q| q.id == id).unwrap();
+    assert_eq!(moved.rect, [10.0, 20.0, 100.0, 50.0]);
+    // Only the two numbers' elements changed.
+    let after = p.slide_xml(1).unwrap();
+    let (a, b) = (
+        before.find("<a:off").unwrap(),
+        after.find("<a:off").unwrap(),
+    );
+    assert_eq!(before[..a], after[..b]);
+    assert!(p.place_picture(1, id, [0.0, 0.0, 0.0, 5.0]).is_err());
+    assert!(p.place_picture(1, 9999, [0.0, 0.0, 5.0, 5.0]).is_err());
+    // It survives saving.
+    let back = Presentation::open(&p.to_pptx().unwrap()).unwrap();
+    assert!(
+        back.pictures(1)
+            .iter()
+            .any(|q| q.rect == [10.0, 20.0, 100.0, 50.0])
+    );
+}

@@ -11,7 +11,7 @@ use hc_ui::Language;
 use hc_ui::bars::Edge;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use crate::ui::{AppWindow, DeckBox, DeckBridge};
+use crate::ui::{AppWindow, DeckBox, DeckBridge, DeckPic};
 use crate::{Job, file_name, go_to, language, save_settings, sync_bars, with_state};
 
 /// How many earlier versions Undo keeps.
@@ -103,6 +103,8 @@ fn open_old(ui: &AppWindow, path: PathBuf) {
     let bridge = ui.global::<DeckBridge>();
     bridge.set_open(true);
     bridge.set_can_undo(false);
+    bridge.set_pics(ModelRc::default());
+    bridge.set_pic_sel(-1);
     ui.set_md_open(true);
     ui.set_md_editing(false);
     ui.set_md_unsaved(false);
@@ -184,6 +186,8 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
     let bridge = ui.global::<DeckBridge>();
     bridge.set_open(true);
     bridge.set_can_undo(false);
+    bridge.set_pic_sel(-1);
+    show_pics(ui);
     ui.set_md_open(true);
     ui.set_md_editing(false);
     ui.set_md_unsaved(false);
@@ -198,6 +202,87 @@ pub fn close(ui: &AppWindow) {
     bridge.set_open(false);
     bridge.set_showing(false);
     bridge.set_boxes(ModelRc::default());
+    bridge.set_pics(ModelRc::default());
+    bridge.set_pic_sel(-1);
+}
+
+/// Hands the slides' pictures to the pages, as fractions of each slide.
+fn show_pics(ui: &AppWindow) {
+    let pics = with_state(|s| {
+        let d = s.deck.as_ref()?;
+        let (w, h) = d.pres.size();
+        let mut out = Vec::new();
+        for i in 0..d.pres.count() {
+            for p in d.pres.pictures(i) {
+                out.push(DeckPic {
+                    page: i as i32 + 1,
+                    id: p.id as i32,
+                    x: p.rect[0] / w,
+                    y: p.rect[1] / h,
+                    w: p.rect[2] / w,
+                    h: p.rect[3] / h,
+                });
+            }
+        }
+        Some(out)
+    })
+    .unwrap_or_default();
+    ui.global::<DeckBridge>()
+        .set_pics(ModelRc::new(VecModel::from(pics)));
+}
+
+/// Moves or sizes a picture (fractions of its slide), then draws the slide
+/// again.
+fn place_pic(ui: &AppWindow, page: i32, id: i32, rect: [f32; 4]) {
+    let (Ok(page), Ok(id)) = (usize::try_from(page - 1), u32::try_from(id)) else {
+        return;
+    };
+    let result = with_state(|s| {
+        let d = s.deck.as_mut()?;
+        let (w, h) = d.pres.size();
+        let pts = [rect[0] * w, rect[1] * h, rect[2] * w, rect[3] * h];
+        let mut next = d.pres.clone();
+        d.typing = None;
+        Some(next.place_picture(page, id, pts).map(|()| {
+            remember(d);
+            d.pres = next;
+        }))
+    });
+    match result {
+        Some(Ok(())) => {
+            mark_unsaved(ui);
+            show_pics(ui);
+            redraw(None);
+        }
+        Some(Err(e)) => say(ui, e.0.clone(), e.0),
+        None => {}
+    }
+}
+
+/// Arrow keys move the picked picture by a point (ten with Shift).
+fn nudge(ui: &AppWindow, dx: i32, dy: i32, far: bool) {
+    let bridge = ui.global::<DeckBridge>();
+    let (page, id) = (bridge.get_pic_page(), bridge.get_pic_sel());
+    let step = if far { 10.0 } else { 1.0 };
+    let found = with_state(|s| {
+        let d = s.deck.as_ref()?;
+        let (w, h) = d.pres.size();
+        let p = d
+            .pres
+            .pictures(usize::try_from(page - 1).ok()?)
+            .into_iter()
+            .find(|p| i32::try_from(p.id).ok() == Some(id))?;
+        let r = p.rect;
+        Some([
+            (r[0] + dx as f32 * step) / w,
+            (r[1] + dy as f32 * step) / h,
+            r[2] / w,
+            r[3] / h,
+        ])
+    });
+    if let Some(rect) = found {
+        place_pic(ui, page, id, rect);
+    }
 }
 
 /// Draws the slides again, keeping the place (or going to `go`).
@@ -391,6 +476,7 @@ fn change(ui: &AppWindow, kind: &str, picture: Option<(Vec<u8>, String)>) {
     match result {
         Some(Ok(at)) => {
             mark_unsaved(ui);
+            show_pics(ui);
             redraw(Some(at));
         }
         Some(Err(e)) => say(ui, e.0.clone(), e.0),
@@ -646,6 +732,12 @@ pub fn wire(ui: &AppWindow) {
     bridge.on_edited(move |id, text: SharedString| edited(&w.unwrap(), id, &text, &timer));
     let w = ui.as_weak();
     bridge.on_show_key(move |key| show_key(&w.unwrap(), &key));
+    let w = ui.as_weak();
+    bridge.on_place_pic(move |page, id, x, y, pw, ph| {
+        place_pic(&w.unwrap(), page, id, [x, y, pw, ph])
+    });
+    let w = ui.as_weak();
+    bridge.on_nudge(move |dx, dy, far| nudge(&w.unwrap(), dx, dy, far));
 }
 
 #[cfg(test)]

@@ -1350,8 +1350,24 @@ export struct DeckBox {
 
 // A presentation open in the viewer: its text boxes for the slide in view,
 // the slide tools, and the slide show.
+// A picture on a slide, as fractions of its page, for moving and sizing.
+export struct DeckPic {
+    page: int,
+    id: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+}
+
 export global DeckBridge {
     in property <bool> open;
+    in-out property <[DeckPic]> pics;
+    // The picture picked for moving (its page and id; id -1 for none).
+    in-out property <int> pic-page;
+    in-out property <int> pic-sel: -1;
+    callback place-pic(int, int, float, float, float, float);
+    callback nudge(int, int, bool);
     in property <[DeckBox]> boxes;
     in property <string> heading;
     in property <bool> hidden;
@@ -1823,6 +1839,103 @@ component SheetView inherits Rectangle {
     }
 }
 
+// A slide picture's frame: drag it to move, drag a corner to size it (its
+// shape is kept). Shown on the slide pages while a presentation is open.
+component PicFrame inherits Rectangle {
+    in property <DeckPic> pic;
+    in property <length> page-w;
+    in property <length> page-h;
+    property <bool> on: DeckBridge.pic-sel == pic.id && DeckBridge.pic-page == pic.page;
+    // The drag in progress, in pixels: move, and growth of the width.
+    property <length> dx;
+    property <length> dy;
+    property <length> dw;
+    // Which corner sizes it: 1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right.
+    property <int> corner;
+    property <length> w0: pic.w * page-w;
+    property <length> h0: pic.h * page-h;
+    property <float> ratio: h0 / max(1px, w0);
+    property <length> bw: max(12px, w0 + dw);
+    property <length> bh: bw * ratio;
+    x: pic.x * page-w + dx + (corner == 1 || corner == 3 ? w0 - bw : 0);
+    y: pic.y * page-h + dy + (corner == 1 || corner == 2 ? h0 - bh : 0);
+    width: bw;
+    height: bh;
+    border-width: on ? 2px : area.has-hover ? 1px : 0;
+    border-color: Theme.accent;
+    background: area.pressed && on ? #0071e314 : transparent;
+    function commit() {
+        DeckBridge.place-pic(pic.page, pic.id, self.x / page-w, self.y / page-h, self.width / page-w, self.height / page-h);
+        self.dx = 0;
+        self.dy = 0;
+        self.dw = 0;
+        self.corner = 0;
+    }
+    area := TouchArea {
+        mouse-cursor: root.on ? move : pointer;
+        property <length> sx;
+        property <length> sy;
+        property <bool> moving;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                self.sx = self.mouse-x;
+                self.sy = self.mouse-y;
+                self.moving = root.on;
+                DeckBridge.pic-page = pic.page;
+                DeckBridge.pic-sel = pic.id;
+            }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                if (self.moving && (abs(root.dx) > 1px || abs(root.dy) > 1px)) {
+                    root.commit();
+                }
+                root.dx = 0;
+                root.dy = 0;
+                self.moving = false;
+            }
+        }
+        moved => {
+            if (self.moving) {
+                root.dx += self.mouse-x - self.sx;
+                root.dy += self.mouse-y - self.sy;
+            }
+        }
+    }
+    for c in [1, 2, 3, 4]: Rectangle {
+        visible: root.on;
+        width: 10px;
+        height: 10px;
+        x: (c == 2 || c == 4 ? parent.width : 0) - 5px;
+        y: (c == 3 || c == 4 ? parent.height : 0) - 5px;
+        background: Theme.paper;
+        border-width: 1.5px;
+        border-color: Theme.accent;
+        border-radius: 2px;
+        handle := TouchArea {
+            mouse-cursor: c == 1 || c == 4 ? nwse-resize : nesw-resize;
+            property <length> sx;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    self.sx = self.mouse-x;
+                    root.corner = c;
+                }
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                    if (abs(root.dw) > 1px) {
+                        root.commit();
+                    } else {
+                        root.dw = 0;
+                        root.corner = 0;
+                    }
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.dw += (c == 2 || c == 4 ? 1 : -1) * (self.mouse-x - self.sx);
+                }
+            }
+        }
+    }
+}
+
 component Viewer inherits Rectangle {
     in property <[PageItem]> pages;
     in property <string> file-name;
@@ -1934,6 +2047,12 @@ component Viewer inherits Rectangle {
                     }
                     if root.touch && !root.mark-mode: TouchArea {
                         clicked => { root.tapped(); }
+                    }
+                    for q in DeckBridge.pics: PicFrame {
+                        visible: DeckBridge.open && !root.mark-mode && q.page == i + 1;
+                        pic: q;
+                        page-w: parent.width;
+                        page-h: parent.height;
                     }
                     if root.mark-mode: draw := TouchArea {
                         mouse-cursor: crosshair;
@@ -3369,7 +3488,9 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         key-pressed(event) => {
             if (event.text == Key.Escape) {
-                if (root.form-open) {
+                if (DeckBridge.pic-sel >= 0) {
+                    DeckBridge.pic-sel = -1;
+                } else if (root.form-open) {
                     if (!root.form-busy) { root.form-open = false; }
                 } else if (root.tools-open) {
                     root.tools-open = false;
@@ -3387,6 +3508,12 @@ export component AppWindow inherits Window {
             if (root.viewing && root.md-open && event.modifiers.control && (event.text == "e" || event.text == "E")) {
                 root.md-toggle-edit();
                 return accept;
+            }
+            if (root.viewing && DeckBridge.open && DeckBridge.pic-sel >= 0) {
+                if (event.text == Key.LeftArrow) { DeckBridge.nudge(-1, 0, event.modifiers.shift); return accept; }
+                if (event.text == Key.RightArrow) { DeckBridge.nudge(1, 0, event.modifiers.shift); return accept; }
+                if (event.text == Key.UpArrow) { DeckBridge.nudge(0, -1, event.modifiers.shift); return accept; }
+                if (event.text == Key.DownArrow) { DeckBridge.nudge(0, 1, event.modifiers.shift); return accept; }
             }
             if (root.viewing && DeckBridge.open && event.text == Key.F5) {
                 DeckBridge.action("show");
