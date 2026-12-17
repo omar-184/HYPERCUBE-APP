@@ -315,7 +315,7 @@ component Home inherits Rectangle {
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: @tr("PDF, Word or Markdown. Click here or press Ctrl+O");
+                    text: @tr("PDF, Word, Excel or PowerPoint. Click here or press Ctrl+O");
                     font-size: Theme.subhead;
                     color: Theme.label2;
                     horizontal-alignment: center;
@@ -1223,6 +1223,31 @@ export global SheetBridge {
     callback export;
 }
 
+export struct DeckBox {
+    id: int,
+    label: string,
+    text: string,
+    rtl: bool,
+}
+
+// A presentation open in the viewer: its text boxes for the slide in view,
+// the slide tools, and the slide show.
+export global DeckBridge {
+    in property <bool> open;
+    in property <[DeckBox]> boxes;
+    in property <string> heading;
+    in property <bool> hidden;
+    in property <bool> can-undo;
+    in property <bool> can-up;
+    in property <bool> can-down;
+    in property <bool> can-delete;
+    in property <bool> showing;
+    in property <image> show-image;
+    callback edited(int, string);
+    callback action(string);
+    callback show-key(string);
+}
+
 component ToolButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
@@ -1246,6 +1271,163 @@ component ToolButton inherits Rectangle {
         enabled: root.enabled;
         clicked => { root.clicked(); }
         mouse-cursor: pointer;
+    }
+}
+
+// A text box's text in the slide panel. Window shortcuts typed here
+// (save, edit, slide show) still work.
+component BoxField inherits Rectangle {
+    in property <string> text;
+    in property <bool> rtl-text;
+    callback edited(string);
+    min-height: max(56px, input.preferred-height + 20px);
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.separator;
+    background: Theme.canvas;
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "s" || event.text == "S")) { DeckBridge.action("save"); return accept; }
+            if (event.modifiers.control && (event.text == "e" || event.text == "E")) { DeckBridge.action("edit"); return accept; }
+            if (event.text == Key.F5) { DeckBridge.action("show"); return accept; }
+            reject
+        }
+        input := TextInput {
+            x: 10px;
+            y: 10px;
+            width: parent.width - 20px;
+            height: parent.height - 20px;
+            text: root.text;
+            single-line: false;
+            wrap: word-wrap;
+            color: Theme.label;
+            font-size: Theme.subhead;
+            selection-background-color: Theme.accent-tint;
+            horizontal-alignment: root.rtl-text ? right : left;
+            edited => { root.edited(self.text); }
+        }
+    }
+}
+
+// Slide tools and the text boxes of the slide in view.
+component DeckPanel inherits Rectangle {
+    background: Theme.surface;
+    property <[string]> kinds: ["add", "copy", "up", "down", "hide", "delete", "undo"];
+    property <[string]> labels: [@tr("New slide"), @tr("Duplicate"), @tr("Move up"), @tr("Move down"), DeckBridge.hidden ? @tr("Show slide") : @tr("Hide slide"), @tr("Delete slide"), @tr("Undo")];
+    function on(k: int) -> bool {
+        return k == 2 ? DeckBridge.can-up : k == 3 ? DeckBridge.can-down : k == 5 ? DeckBridge.can-delete : k == 6 ? DeckBridge.can-undo : true;
+    }
+    // Keys typed in a text box that belong to the window.
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "s" || event.text == "S")) { DeckBridge.action("save"); return accept; }
+            if (event.modifiers.control && (event.text == "e" || event.text == "E")) { DeckBridge.action("edit"); return accept; }
+            if (event.text == Key.F5) { DeckBridge.action("show"); return accept; }
+            reject
+        }
+        tools := Flickable {
+            y: 0;
+            height: 48px;
+            content-width: max(self.width, row.preferred-width);
+            row := HorizontalLayout {
+                x: Theme.rtl ? tools.width - self.preferred-width : 0;
+                width: self.preferred-width;
+                height: 48px;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 2px;
+                // Listed from the start edge: reversed when the layout is mirrored.
+                for _[i] in 7: ToolButton {
+                    property <int> k: Theme.rtl ? 6 - i : i;
+                    text: root.labels[self.k];
+                    enabled: root.on(self.k);
+                    clicked => { DeckBridge.action(root.kinds[self.k]); }
+                }
+            }
+        }
+        Rectangle {
+            y: 48px;
+            height: 1px;
+            background: Theme.separator;
+        }
+        Text {
+            y: 58px;
+            x: 20px;
+            width: parent.width - 40px;
+            height: 20px;
+            text: DeckBridge.heading;
+            color: Theme.label2;
+            font-size: Theme.footnote;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        ScrollView {
+            y: 84px;
+            height: parent.height - 84px;
+            content-height: boxes.preferred-height + 24px;
+            boxes := VerticalLayout {
+                x: 16px;
+                width: parent.width - 32px;
+                spacing: 6px;
+                for b in DeckBridge.boxes: VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: b.label;
+                        color: Theme.label2;
+                        font-size: Theme.footnote;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    BoxField {
+                        text: b.text;
+                        rtl-text: b.rtl;
+                        edited(t) => { DeckBridge.edited(b.id, t); }
+                    }
+                    Rectangle { height: 8px; }
+                }
+                if DeckBridge.boxes.length == 0: Text {
+                    text: @tr("This slide has no text boxes.");
+                    color: Theme.label3;
+                    font-size: Theme.subhead;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+            }
+        }
+    }
+}
+
+// The slide show: one slide filling the screen; arrows, space or a click
+// move on, Esc ends.
+component SlideShow inherits Rectangle {
+    background: #000000;
+    Image {
+        source: DeckBridge.show-image;
+        width: parent.width;
+        height: parent.height;
+        image-fit: contain;
+    }
+    TouchArea {
+        clicked => { DeckBridge.show-key("next"); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { DeckBridge.show-key("prev"); }
+        }
+    }
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { DeckBridge.show-key("end"); return accept; }
+            if (event.text == Key.RightArrow || event.text == Key.DownArrow || event.text == " " || event.text == Key.PageDown || event.text == Key.Return) {
+                DeckBridge.show-key(Theme.rtl && event.text == Key.RightArrow ? "prev" : "next");
+                return accept;
+            }
+            if (event.text == Key.LeftArrow || event.text == Key.UpArrow || event.text == Key.PageUp || event.text == Key.Backspace) {
+                DeckBridge.show-key(Theme.rtl && event.text == Key.LeftArrow ? "next" : "prev");
+                return accept;
+            }
+            if (event.text == Key.Home) { DeckBridge.show-key("first"); return accept; }
+            if (event.text == Key.End) { DeckBridge.show-key("last"); return accept; }
+            accept
+        }
     }
 }
 
@@ -1648,8 +1830,15 @@ component Viewer inherits Rectangle {
         x: Theme.rtl ? end-dock : start-dock;
     }
 
+    if root.editing && DeckBridge.open: DeckPanel {
+        y: root.top-pinned ? 56px : 0;
+        height: parent.height - self.y;
+        width: root.side ? root.pages-width : parent.width - start-dock - end-dock;
+        x: Theme.rtl ? parent.width - end-dock - self.width : start-dock;
+    }
+
     editor := MdEditor {
-        visible: root.editing && !SheetBridge.open;
+        visible: root.editing && !SheetBridge.open && !DeckBridge.open;
         y: root.top-pinned ? 56px : 0;
         height: parent.height - self.y;
         width: root.side ? root.pages-width : parent.width - start-dock - end-dock;
@@ -1880,6 +2069,12 @@ component Viewer inherits Rectangle {
             x: Theme.rtl ? 8px : parent.width - self.width - 8px;
             width: self.preferred-width;
             spacing: 4px;
+            if DeckBridge.open: IconButton {
+                y: 8px;
+                icon: "M8 5v14l11-7z";
+                label: @tr("Slide show");
+                clicked => { DeckBridge.action("show"); }
+            }
             if root.markdown: TextButton {
                 y: 6px;
                 text: root.editing ? @tr("Preview") : @tr("Edit");
@@ -2063,6 +2258,7 @@ export component AppWindow inherits Window {
     callback view-resized(length);
 
     changed view-width => { root.view-resized(self.view-width); }
+    public function focus-keys() { keys.focus(); }
     // Leaving markup mode (saved, cancelled) gives the keys back to the window.
     changed mark-mode => { if (!self.mark-mode) { keys.focus(); } }
 
@@ -2090,6 +2286,10 @@ export component AppWindow inherits Window {
             }
             if (root.viewing && root.md-open && event.modifiers.control && (event.text == "e" || event.text == "E")) {
                 root.md-toggle-edit();
+                return accept;
+            }
+            if (root.viewing && DeckBridge.open && event.text == Key.F5) {
+                DeckBridge.action("show");
                 return accept;
             }
             if (root.viewing && root.md-open && event.modifiers.control && (event.text == "s" || event.text == "S")) {
@@ -2186,6 +2386,10 @@ export component AppWindow inherits Window {
             undo => { root.mark-undo(); }
             cancel => { root.mark-cancel(); keys.focus(); }
             apply => { root.mark-apply(); }
+        }
+        if DeckBridge.showing: SlideShow {
+            width: parent.width;
+            height: parent.height;
         }
         if root.sign-open: SignSheet {
             tab <=> root.sign-tab;

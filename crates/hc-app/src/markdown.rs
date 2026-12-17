@@ -189,6 +189,10 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_md_toggle_edit(move || {
         let ui = w.unwrap();
+        if crate::deck::is_open() {
+            crate::deck::toggle_edit(&ui);
+            return;
+        }
         let editing = !ui.get_md_editing();
         if editing {
             // Keep the toolbar (Preview, Save) in reach while typing.
@@ -250,6 +254,10 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_md_save(move || {
         let ui = w.unwrap();
+        if crate::deck::is_open() {
+            crate::deck::save(&ui);
+            return;
+        }
         let Some(path) = with_state(|s| s.file.clone()) else {
             return;
         };
@@ -311,6 +319,10 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_md_export(move || {
         let ui = w.unwrap();
+        if crate::deck::is_open() {
+            crate::deck::export(&ui);
+            return;
+        }
         let Some(path) = with_state(|s| s.file.clone()) else {
             return;
         };

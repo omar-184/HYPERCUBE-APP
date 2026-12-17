@@ -1,0 +1,516 @@
+//! PowerPoint files in the viewer: slides shown as pages, their text
+//! edited box by box beside them, slides added, copied, moved, hidden and
+//! deleted, a slide show, and Save as a copy.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use hc_office::slides::{Kept, Presentation, Role};
+use hc_ui::Language;
+use hc_ui::bars::Edge;
+use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
+
+use crate::ui::{AppWindow, DeckBox, DeckBridge};
+use crate::{Job, file_name, go_to, language, save_settings, sync_bars, with_state};
+
+/// How many earlier versions Undo keeps.
+const UNDO: usize = 20;
+
+/// The open presentation.
+pub struct DeckState {
+    pres: Presentation,
+    undo: Vec<Presentation>,
+    /// The slide whose boxes the panel shows.
+    shown: Option<usize>,
+    /// The box last typed in (one Undo step per box, not per letter).
+    typing: Option<(usize, u32)>,
+    /// The slide to go to once the slides are drawn again.
+    go: Option<usize>,
+    /// The slide on screen in the slide show.
+    show_at: usize,
+}
+
+pub fn is_slides(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("pptx"))
+}
+
+pub fn is_open() -> bool {
+    with_state(|s| s.deck.is_some())
+}
+
+/// Names the things slides keep but do not draw, in `lang`. (Takes the
+/// language up front: the drawing happens while the state is borrowed.)
+fn labels(lang: Language) -> impl Fn(Kept) -> String {
+    move |k| match lang {
+        Language::English => k.english().to_string(),
+        Language::Arabic => match k {
+            Kept::Chart => "مخطط",
+            Kept::Diagram => "رسم تخطيطي",
+            Kept::Picture => "صورة",
+            Kept::Object => "عنصر",
+        }
+        .to_string(),
+    }
+}
+
+fn say(ui: &AppWindow, english: String, arabic: String) {
+    ui.set_page_label(
+        match language() {
+            Language::English => english,
+            Language::Arabic => arabic,
+        }
+        .into(),
+    );
+}
+
+/// Opens a presentation and asks the PDF thread to draw its slides.
+pub fn open(ui: &AppWindow, path: PathBuf) {
+    let read = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| Presentation::open(&b).map_err(|e| e.to_string()));
+    let pres = match read {
+        Ok(p) => p,
+        Err(e) => {
+            let text = match language() {
+                Language::English => format!("Could not open {}: {e}", file_name(&path)),
+                Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
+            };
+            ui.set_message(text.into());
+            ui.set_viewing(false);
+            return;
+        }
+    };
+    if pres.count() == 0 {
+        let text = match language() {
+            Language::English => format!("{} has no slides", file_name(&path)),
+            Language::Arabic => format!("لا شرائح في {}", file_name(&path)),
+        };
+        ui.set_message(text.into());
+        ui.set_viewing(false);
+        return;
+    }
+    let canvases = pres.canvases(&labels(language()));
+    with_state(|s| {
+        s.deck = Some(DeckState {
+            pres,
+            undo: Vec::new(),
+            shown: None,
+            typing: None,
+            go: None,
+            show_at: 0,
+        });
+        s.generation += 1;
+        s.file = Some(path.clone());
+        let _ = s.jobs.send(Job::Slides {
+            generation: s.generation,
+            canvases,
+            refresh: false,
+        });
+    });
+    let bridge = ui.global::<DeckBridge>();
+    bridge.set_open(true);
+    bridge.set_can_undo(false);
+    ui.set_md_open(true);
+    ui.set_md_editing(false);
+    ui.set_md_unsaved(false);
+}
+
+pub fn close(ui: &AppWindow) {
+    with_state(|s| s.deck = None);
+    let bridge = ui.global::<DeckBridge>();
+    bridge.set_open(false);
+    bridge.set_showing(false);
+    bridge.set_boxes(ModelRc::default());
+}
+
+/// Draws the slides again, keeping the place (or going to `go`).
+fn redraw(go: Option<usize>) {
+    let label = labels(language());
+    with_state(|s| {
+        let Some(d) = s.deck.as_mut() else { return };
+        d.go = go;
+        let canvases = d.pres.canvases(&label);
+        let _ = s.jobs.send(Job::Slides {
+            generation: s.generation,
+            canvases,
+            refresh: true,
+        });
+    });
+}
+
+/// Called once the slides are drawn again.
+pub fn drawn(ui: &AppWindow) {
+    let go = with_state(|s| s.deck.as_mut().and_then(|d| d.go.take()));
+    if let Some(i) = go {
+        // Slides were added, moved or removed: list the boxes afresh. (After
+        // typing they stay, so the box being typed in keeps its place.)
+        with_state(|s| {
+            if let Some(d) = s.deck.as_mut() {
+                d.shown = None;
+            }
+        });
+        go_to(ui, i);
+    }
+    page_changed(ui);
+}
+
+/// The label of the page in view, for a presentation.
+pub fn page_label(current: usize, count: usize) -> String {
+    let hidden = with_state(|s| s.deck.as_ref().is_some_and(|d| d.pres.hidden(current)));
+    match (language(), hidden) {
+        (Language::English, false) => format!("Slide {} of {count}", current + 1),
+        (Language::English, true) => format!("Slide {} of {count} (hidden)", current + 1),
+        (Language::Arabic, false) => format!("شريحة {} من {count}", current + 1),
+        (Language::Arabic, true) => format!("شريحة {} من {count} (مخفية)", current + 1),
+    }
+}
+
+/// Fills the panel with the boxes of the slide in view, when it changed.
+pub fn page_changed(ui: &AppWindow) {
+    let Some((boxes, current, count, hidden, undo)) = with_state(|s| {
+        let current = s.current;
+        let d = s.deck.as_mut()?;
+        if d.shown == Some(current) {
+            return None;
+        }
+        d.shown = Some(current);
+        d.typing = None;
+        Some((
+            d.pres.texts(current),
+            current,
+            d.pres.count(),
+            d.pres.hidden(current),
+            !d.undo.is_empty(),
+        ))
+    }) else {
+        return;
+    };
+    let mut n_other = 0;
+    let items: Vec<DeckBox> = boxes
+        .into_iter()
+        .map(|b| {
+            let label = match (b.role, language()) {
+                (Role::Title, Language::English) => "Title".to_string(),
+                (Role::Title, Language::Arabic) => "العنوان".to_string(),
+                (Role::Body, Language::English) => "Text".to_string(),
+                (Role::Body, Language::Arabic) => "النص".to_string(),
+                (Role::Other, lang) => {
+                    n_other += 1;
+                    match lang {
+                        Language::English => format!("Box {n_other}"),
+                        Language::Arabic => format!("مربع {n_other}"),
+                    }
+                }
+            };
+            DeckBox {
+                id: i32::try_from(b.id).unwrap_or(0),
+                rtl: reads_rtl(&b.text),
+                label: label.into(),
+                text: b.text.into(),
+            }
+        })
+        .collect();
+    let bridge = ui.global::<DeckBridge>();
+    bridge.set_boxes(ModelRc::new(VecModel::from(items)));
+    bridge.set_heading(page_label(current, count).into());
+    bridge.set_hidden(hidden);
+    bridge.set_can_up(current > 0);
+    bridge.set_can_down(current + 1 < count);
+    bridge.set_can_delete(count > 1);
+    bridge.set_can_undo(undo);
+}
+
+fn reads_rtl(text: &str) -> bool {
+    text.chars()
+        .find(|c| c.is_alphabetic())
+        .is_some_and(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFEFC))
+}
+
+/// Keeps a copy of the presentation for Undo.
+fn remember(d: &mut DeckState) {
+    d.undo.push(d.pres.clone());
+    if d.undo.len() > UNDO {
+        d.undo.remove(0);
+    }
+}
+
+fn mark_unsaved(ui: &AppWindow) {
+    ui.set_md_unsaved(true);
+    ui.global::<DeckBridge>().set_can_undo(with_state(|s| {
+        s.deck.as_ref().is_some_and(|d| !d.undo.is_empty())
+    }));
+}
+
+/// A slide tool from the panel (or the slide show button).
+fn action(ui: &AppWindow, kind: &str) {
+    match kind {
+        "show" => return start_show(ui),
+        "save" => return save(ui),
+        "edit" => return toggle_edit(ui),
+        _ => {}
+    }
+    let result = with_state(|s| {
+        let current = s.current;
+        let d = s.deck.as_mut()?;
+        d.typing = None;
+        if kind == "undo" {
+            let before = d.undo.pop()?;
+            d.pres = before;
+            return Some(Ok(current.min(d.pres.count() - 1)));
+        }
+        let mut next = d.pres.clone();
+        let done = match kind {
+            "add" => next.add_slide(current),
+            "copy" => next.duplicate(current),
+            "up" if current > 0 => next.move_slide(current, current - 1).map(|()| current - 1),
+            "down" if current + 1 < next.count() => {
+                next.move_slide(current, current + 1).map(|()| current + 1)
+            }
+            "hide" => {
+                let hidden = next.hidden(current);
+                next.set_hidden(current, !hidden).map(|()| current)
+            }
+            "delete" => next.delete(current).map(|()| current.min(next.count() - 1)),
+            _ => return None,
+        };
+        Some(done.inspect(|_| {
+            remember(d);
+            d.pres = next;
+        }))
+    });
+    match result {
+        Some(Ok(at)) => {
+            mark_unsaved(ui);
+            redraw(Some(at));
+        }
+        Some(Err(e)) => say(ui, e.0.clone(), e.0),
+        None => {}
+    }
+}
+
+/// A text box was typed in.
+fn edited(ui: &AppWindow, id: i32, text: &str, timer: &Timer) {
+    let Ok(id) = u32::try_from(id) else { return };
+    let changed = with_state(|s| {
+        let d = s.deck.as_mut()?;
+        let slide = d.shown?;
+        if d.typing != Some((slide, id)) {
+            remember(d);
+            d.typing = Some((slide, id));
+        }
+        Some(d.pres.set_text(slide, id, text))
+    });
+    match changed {
+        Some(Ok(())) => {
+            mark_unsaved(ui);
+            // The slides follow shortly after typing stops.
+            timer.start(TimerMode::SingleShot, Duration::from_millis(600), || {
+                redraw(None);
+            });
+        }
+        Some(Err(e)) => say(ui, e.0.clone(), e.0),
+        None => {}
+    }
+}
+
+/// Saves a copy beside the file (later saves go to the same copy).
+pub fn save(ui: &AppWindow) {
+    let Some(file) = with_state(|s| s.deck.as_ref().and(s.file.clone())) else {
+        return;
+    };
+    let out = if file == crate::markdown::copy_path_of(&file) {
+        file.clone()
+    } else {
+        crate::markdown::copy_path(&file)
+    };
+    let bytes = with_state(|s| s.deck.as_ref().map(|d| d.pres.to_pptx()));
+    let Some(bytes) = bytes else { return };
+    let written = bytes
+        .map_err(|e| e.0)
+        .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
+    match written {
+        Ok(()) => {
+            with_state(|s| {
+                s.file = Some(out.clone());
+                s.settings.opened(&out);
+            });
+            save_settings();
+            ui.set_file_name(file_name(&out).into());
+            ui.set_md_unsaved(false);
+            let name = file_name(&out);
+            say(ui, format!("Saved {name}"), format!("حُفظ {name}"));
+        }
+        Err(e) => say(
+            ui,
+            format!("Could not save: {e}"),
+            format!("تعذّر الحفظ: {e}"),
+        ),
+    }
+}
+
+/// Exports the slides as a PDF.
+pub fn export(ui: &AppWindow) {
+    let Some(path) = with_state(|s| s.deck.as_ref().and(s.file.clone())) else {
+        return;
+    };
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "slides".into());
+    let mut dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]);
+    if let Some(dir) = path.parent() {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(out) = dialog.set_file_name(format!("{stem}.pdf")).save_file() else {
+        return;
+    };
+    let label = labels(language());
+    let canvases = with_state(|s| s.deck.as_ref().map(|d| d.pres.canvases(&label)));
+    let Some(canvases) = canvases else { return };
+    let done = hc_pdf::Document::draw_canvases(&canvases)
+        .and_then(|d| d.save(&out))
+        .map_err(|e| e.to_string());
+    match done {
+        Ok(()) => say(
+            ui,
+            format!("Exported {}", file_name(&out)),
+            format!("صُدّر {}", file_name(&out)),
+        ),
+        Err(e) => say(
+            ui,
+            format!("Could not export: {e}"),
+            format!("تعذّر التصدير: {e}"),
+        ),
+    }
+}
+
+/// Starts editing: pins the toolbar and fills the panel.
+pub fn toggle_edit(ui: &AppWindow) {
+    let editing = !ui.get_md_editing();
+    if editing {
+        with_state(|s| {
+            if !s.bars.pinned(Edge::Top) {
+                s.bars.toggle_pin(Edge::Top);
+            }
+            if let Some(d) = s.deck.as_mut() {
+                d.shown = None;
+            }
+        });
+        sync_bars(ui);
+    }
+    ui.set_md_editing(editing);
+    page_changed(ui);
+}
+
+// ----------------------------------------------------------------------
+// Slide show
+
+/// The slides the show goes through: all but the hidden ones.
+fn shown_slides() -> Vec<usize> {
+    with_state(|s| {
+        s.deck
+            .as_ref()
+            .map(|d| (0..d.pres.count()).filter(|&i| !d.pres.hidden(i)).collect())
+            .unwrap_or_default()
+    })
+}
+
+fn start_show(ui: &AppWindow) {
+    let list = shown_slides();
+    let current = with_state(|s| s.current);
+    let Some(&first) = list.iter().find(|&&i| i >= current).or(list.first()) else {
+        return;
+    };
+    ui.window().set_fullscreen(true);
+    let bridge = ui.global::<DeckBridge>();
+    bridge.set_show_image(Image::default());
+    bridge.set_showing(true);
+    show_slide(ui, first);
+}
+
+fn show_slide(ui: &AppWindow, i: usize) {
+    with_state(|s| {
+        if let Some(d) = s.deck.as_mut() {
+            d.show_at = i;
+        }
+    });
+    let size = ui.window().size();
+    let (w, h) = with_state(|s| s.deck.as_ref().map_or((16.0, 9.0), |d| d.pres.size()));
+    // As wide as the screen allows without the slide running off it.
+    let width = (size.width as f32).min(size.height as f32 * w / h.max(1.0));
+    with_state(|s| {
+        let _ = s.jobs.send(Job::Show {
+            generation: s.generation,
+            page: i,
+            width: width.max(64.0) as u32,
+        });
+    });
+}
+
+/// The PDF thread drew a slide for the show.
+pub fn show_drawn(ui: &AppWindow, generation: u64, page: usize, image: Image) {
+    let fresh = with_state(|s| {
+        s.generation == generation && s.deck.as_ref().is_some_and(|d| d.show_at == page)
+    });
+    if fresh {
+        ui.global::<DeckBridge>().set_show_image(image);
+    }
+}
+
+fn end_show(ui: &AppWindow) {
+    let at = with_state(|s| s.deck.as_ref().map(|d| d.show_at));
+    let bridge = ui.global::<DeckBridge>();
+    bridge.set_showing(false);
+    bridge.set_show_image(Image::default());
+    ui.window().set_fullscreen(false);
+    if let Some(at) = at {
+        go_to(ui, at);
+    }
+    ui.invoke_focus_keys();
+}
+
+fn show_key(ui: &AppWindow, key: &str) {
+    let list = shown_slides();
+    let at = with_state(|s| s.deck.as_ref().map_or(0, |d| d.show_at));
+    let pos = list.iter().position(|&i| i == at).unwrap_or(0);
+    let next = match key {
+        "next" if pos + 1 < list.len() => Some(list[pos + 1]),
+        // Past the last slide the show ends.
+        "next" => None,
+        "prev" => Some(list[pos.saturating_sub(1)]),
+        "first" => list.first().copied(),
+        "last" => list.last().copied(),
+        _ => None,
+    };
+    match next {
+        Some(i) => show_slide(ui, i),
+        None => end_show(ui),
+    }
+}
+
+pub fn wire(ui: &AppWindow) {
+    let bridge = ui.global::<DeckBridge>();
+    let w = ui.as_weak();
+    bridge.on_action(move |kind| action(&w.unwrap(), &kind));
+    let w = ui.as_weak();
+    let timer = Rc::new(Timer::default());
+    bridge.on_edited(move |id, text: SharedString| edited(&w.unwrap(), id, &text, &timer));
+    let w = ui.as_weak();
+    bridge.on_show_key(move |key| show_key(&w.unwrap(), &key));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presentations_are_recognised() {
+        assert!(is_slides(Path::new("/a/Talk.PPTX")));
+        assert!(!is_slides(Path::new("/a/talk.ppt")));
+        assert!(!is_slides(Path::new("/a/notes.md")));
+        assert!(reads_rtl("  النتيجة"));
+        assert!(!reads_rtl("1. Result"));
+    }
+}

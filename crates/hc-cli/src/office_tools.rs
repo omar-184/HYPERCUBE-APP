@@ -1,5 +1,5 @@
 //! `hc office`: Word files shown, converted and edited through Markdown;
-//! spreadsheets in `sheet_tools`.
+//! spreadsheets in `sheet_tools`, presentations in `slide_tools`.
 
 use std::path::Path;
 
@@ -48,6 +48,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
     if let Some(done) = crate::sheet_tools::run(&all) {
         return done;
     }
+    if let Some(done) = crate::slide_tools::run(&all) {
+        return done;
+    }
     match all.as_slice() {
         ["info", input] => {
             let d = open(input)?;
@@ -91,8 +94,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
         }
         ["new", md, out] => new(md, out),
         _ => Err(format!(
-            "wrong arguments for `hc office`\n\n{HELP}\n{}",
-            crate::sheet_tools::HELP
+            "wrong arguments for `hc office`\n\n{HELP}\n{}\n{}",
+            crate::sheet_tools::HELP,
+            crate::slide_tools::HELP
         )),
     }
 }
@@ -109,6 +113,9 @@ fn new(md: &str, out: &str) -> Result<String, String> {
 pub fn convert(args: &[String]) -> Option<Result<String, String>> {
     let [input, out] = args else { return None };
     if let Some(done) = crate::sheet_tools::convert(input, out) {
+        return Some(done);
+    }
+    if let Some(done) = crate::slide_tools::convert(input, out) {
         return Some(done);
     }
     match (ext(input).as_str(), ext(out).as_str()) {

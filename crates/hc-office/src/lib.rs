@@ -1,11 +1,12 @@
 //! Office documents and Markdown: read, edit, and convert to and from PDF.
-//! Markdown is ready; Word, Excel and PowerPoint come next.
+//! Markdown, Word, Excel, CSV and PowerPoint are read and edited.
 
 pub mod convert;
 pub mod docx;
 pub mod markdown;
 pub mod package;
 pub mod sheet;
+pub mod slides;
 
 use std::fmt;
 
@@ -30,7 +31,7 @@ use hc_core::{ComponentInfo, Readiness};
 pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-office",
-        purpose: "Markdown, Word, Excel and CSV now; PowerPoint next",
+        purpose: "Markdown, Word, Excel, CSV and PowerPoint: read, edit, convert",
         phase: 6,
         readiness: Readiness::Beta,
     }

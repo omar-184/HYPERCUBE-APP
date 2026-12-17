@@ -25,6 +25,7 @@ mod ui {
     #![allow(missing_docs, clippy::all)]
     slint::include_modules!();
 }
+mod deck;
 mod markdown;
 mod marking;
 mod run_tool;
@@ -61,6 +62,19 @@ enum Job {
         refresh: bool,
         /// For a Word file: the file the text was read from.
         word: Option<std::sync::Arc<hc_office::docx::Docx>>,
+    },
+    /// Draw a presentation's slides as the pages.
+    Slides {
+        generation: u64,
+        canvases: Vec<hc_pdf::typeset::Canvas>,
+        /// The same file again after an edit: keep the place.
+        refresh: bool,
+    },
+    /// Draw one slide for the slide show, `width` pixels wide.
+    Show {
+        generation: u64,
+        page: usize,
+        width: u32,
     },
 }
 
@@ -99,6 +113,8 @@ struct State {
     md: markdown::MdState,
     /// The open spreadsheet, if any.
     sheet: Option<sheet::SheetState>,
+    /// The open presentation, if any.
+    deck: Option<deck::DeckState>,
 }
 
 thread_local! {
@@ -156,6 +172,7 @@ fn main() -> Result<(), slint::PlatformError> {
             form_rows: Vec::new(),
             md: markdown::MdState::default(),
             sheet: None,
+            deck: None,
         })
     });
 
@@ -177,24 +194,26 @@ fn wire(ui: &AppWindow) {
     marking::wire(ui);
     markdown::wire(ui);
     sheet::wire(ui);
+    deck::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {
         let ui = w.unwrap();
         let picked = rfd::FileDialog::new()
             .add_filter(
                 match language() {
-                    Language::English => "PDF, Word, Excel and Markdown",
-                    Language::Arabic => "PDF و Word و Excel و Markdown",
+                    Language::English => "PDF, Word, Excel, PowerPoint and Markdown",
+                    Language::Arabic => "PDF و Word و Excel و PowerPoint و Markdown",
                 },
                 &[
                     "pdf", "PDF", "md", "MD", "markdown", "docx", "DOCX", "xlsx", "XLSX", "xlsm",
-                    "csv", "CSV",
+                    "csv", "CSV", "pptx", "PPTX",
                 ],
             )
             .add_filter("PDF", &["pdf", "PDF"])
             .add_filter("Markdown", &["md", "MD", "markdown"])
             .add_filter("Word", &["docx", "DOCX"])
             .add_filter("Excel, CSV", &["xlsx", "XLSX", "xlsm", "csv", "CSV"])
+            .add_filter("PowerPoint", &["pptx", "PPTX"])
             .pick_file();
         if let Some(path) = picked {
             open(&ui, path);
@@ -252,6 +271,7 @@ fn wire(ui: &AppWindow) {
         });
         markdown::close(&ui);
         sheet::close(&ui);
+        deck::close(&ui);
         ui.set_viewing(false);
         ui.set_message(SharedString::new());
         sync_bars(&ui);
@@ -789,6 +809,12 @@ fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
     let path = std::fs::canonicalize(&path).unwrap_or(path);
     sheet::close(ui);
+    deck::close(ui);
+    if deck::is_slides(&path) {
+        markdown::close(ui);
+        deck::open(ui, path);
+        return;
+    }
     if sheet::is_sheet(&path) {
         markdown::close(ui);
         sheet::open(ui, path);
@@ -829,6 +855,9 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                 s.current = s.current.min(s.sizes.len().saturating_sub(1));
             });
             relayout(ui);
+            if deck::is_open() {
+                deck::drawn(ui);
+            }
         }
         Err(e) => {
             let locked = std::fs::read(&path).is_ok_and(|b| hc_pdf::secure::is_protected(&b));
@@ -1018,12 +1047,17 @@ fn update_page_label(ui: &AppWindow) {
         ui.set_page_label(SharedString::new());
         return;
     }
-    let text = match language() {
-        Language::English => format!("Page {} of {}", current + 1, count),
-        Language::Arabic => format!("صفحة {} من {}", current + 1, count),
+    let text = if deck::is_open() {
+        deck::page_label(current, count)
+    } else {
+        match language() {
+            Language::English => format!("Page {} of {}", current + 1, count),
+            Language::Arabic => format!("صفحة {} من {}", current + 1, count),
+        }
     };
     ui.set_page_label(text.into());
     ui.set_current_page(current as i32);
+    deck::page_changed(ui);
 }
 
 fn go_to(ui: &AppWindow, page: usize) {
@@ -1134,6 +1168,48 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                         })
                     });
                     let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
+                }
+                Job::Slides {
+                    generation: g,
+                    canvases,
+                    refresh,
+                } => {
+                    generation = g;
+                    queue.clear();
+                    let result = hc_pdf::Document::draw_canvases(&canvases)
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| {
+                            let sizes = (1..=d.page_count())
+                                .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
+                                .collect::<Result<Vec<_>, _>>()
+                                .map_err(|e| e.to_string())?;
+                            doc = Some(d);
+                            Ok(Opened {
+                                sizes,
+                                title: None,
+                                refresh,
+                            })
+                        });
+                    let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
+                }
+                Job::Show {
+                    generation: g,
+                    page,
+                    width,
+                } => {
+                    if g == generation
+                        && let Some(d) = doc.as_ref()
+                        && let Ok(bitmap) = d.render(page + 1, width)
+                    {
+                        let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                            &bitmap.rgba,
+                            bitmap.width,
+                            bitmap.height,
+                        );
+                        let _ = ui.upgrade_in_event_loop(move |ui| {
+                            deck::show_drawn(&ui, g, page, Image::from_rgba8(pixels));
+                        });
+                    }
                 }
                 Job::Render {
                     generation: g,

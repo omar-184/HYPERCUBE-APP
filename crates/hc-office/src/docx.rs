@@ -1114,14 +1114,14 @@ fn declare(head: &str, prefix: &str, uri: &str) -> String {
 
 /// One step of matching old blocks to new ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Step {
+pub(crate) enum Step {
     Same(usize, usize),
     Old(usize),
     New(usize),
 }
 
 /// Matches two lists by their longest common run of equal items.
-fn align(old: &[String], new: &[String]) -> Vec<Step> {
+pub(crate) fn align(old: &[String], new: &[String]) -> Vec<Step> {
     let mut pre = 0;
     while pre < old.len() && pre < new.len() && old[pre] == new[pre] {
         pre += 1;

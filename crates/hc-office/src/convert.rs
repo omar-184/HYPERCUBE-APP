@@ -116,3 +116,11 @@ pub fn workbook_text(wb: &crate::sheet::Workbook) -> String {
     }
     out
 }
+
+/// Draws every slide of a presentation as a page of its own size.
+pub fn slides_to_pdf(
+    p: &crate::slides::Presentation,
+    label: &dyn Fn(crate::slides::Kept) -> String,
+) -> hc_pdf::Result<Document> {
+    Document::draw_canvases(&p.canvases(label))
+}

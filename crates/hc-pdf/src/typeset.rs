@@ -110,6 +110,7 @@ impl Document {
             at: Cursor { page: 0, y: 0.0 },
             base,
             pg: None,
+            align: TextAlign::Start,
         };
         setter.new_page()?;
         for (i, block) in blocks.iter().enumerate() {
@@ -129,6 +130,9 @@ struct Setter<'a> {
     /// The page being filled. Its content is written out once, when it is
     /// done, not after every word.
     pg: Option<PdfPage<'static>>,
+    /// Where lines sit across their column (always the start edge in a
+    /// flowing document; boxes on a canvas choose).
+    align: TextAlign,
 }
 
 fn no_page() -> PdfError {
@@ -463,10 +467,18 @@ impl Setter<'_> {
             }
         }
         let m = self.layout.margin;
-        let mut x = if rtl {
+        let room = self.width() - indent;
+        let start = if rtl {
             m + self.width() - indent - total
         } else {
             m + indent
+        };
+        let left = if rtl { m } else { m + indent };
+        let mut x = match self.align {
+            TextAlign::Start => start,
+            TextAlign::Left => left,
+            TextAlign::Right => left + room - total,
+            TextAlign::Center => left + (room - total) / 2.0,
         };
         for (k, &i) in order.iter().enumerate() {
             self.draw_word(&line[i], x, baseline)?;
@@ -907,6 +919,374 @@ fn visual_order(line: &[(&str, bool)], rtl: bool) -> Vec<usize> {
         level -= 1;
     }
     order
+}
+
+/// Where a line sits across its box. `Start` follows the paragraph's own
+/// direction (left for English, right for Arabic); the others are fixed
+/// sides, as slide files store them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextAlign {
+    /// The paragraph's start edge.
+    #[default]
+    Start,
+    /// The left side.
+    Left,
+    /// Centred.
+    Center,
+    /// The right side.
+    Right,
+}
+
+/// Where a box's text block sits from top to bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Anchor {
+    /// At the top.
+    #[default]
+    Top,
+    /// In the middle.
+    Middle,
+    /// At the bottom.
+    Bottom,
+}
+
+/// A colour, red, green and blue.
+pub type Rgb = [u8; 3];
+
+/// A run of text with its own size and colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Run {
+    /// The text and its weight and slant.
+    pub span: Span,
+    /// Size in points.
+    pub size: f32,
+    /// Colour.
+    pub color: Rgb,
+}
+
+/// One paragraph in a box.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Para {
+    /// The runs, in reading order.
+    pub runs: Vec<Run>,
+    /// Where its lines sit.
+    pub align: TextAlign,
+    /// Space from the start edge, in points.
+    pub indent: f32,
+    /// A bullet or number drawn before the first line.
+    pub bullet: Option<String>,
+    /// Size used when the paragraph is empty, in points.
+    pub size: f32,
+    /// Line height as a share of the size (1.2 is normal).
+    pub spacing: f32,
+    /// Space above, in points.
+    pub before: f32,
+}
+
+/// Something drawn on a canvas. Rectangles are (left, top, width, height)
+/// in points from the top-left corner.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Item {
+    /// A box (maybe filled or outlined, maybe round) with text inside.
+    Text {
+        /// Where.
+        rect: [f32; 4],
+        /// Space kept inside the box: left, top, right, bottom.
+        inset: [f32; 4],
+        /// The paragraphs.
+        paras: Vec<Para>,
+        /// Where the text block sits.
+        anchor: Anchor,
+        /// Fill colour.
+        fill: Option<Rgb>,
+        /// Outline colour and width.
+        line: Option<(Rgb, f32)>,
+        /// Drawn as an ellipse.
+        round: bool,
+        /// Text is shrunk to this share of its size (1.0 keeps it).
+        scale: f32,
+    },
+    /// A picture, from the bytes of a PNG, JPEG, GIF or BMP file.
+    Picture {
+        /// Where.
+        rect: [f32; 4],
+        /// The file's bytes.
+        data: Vec<u8>,
+    },
+    /// Something not drawn (a chart, a diagram): a grey box with a label.
+    Placeholder {
+        /// Where.
+        rect: [f32; 4],
+        /// What it is.
+        label: String,
+    },
+}
+
+/// One page drawn freely, like a slide.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Canvas {
+    /// Width in points.
+    pub width: f32,
+    /// Height in points.
+    pub height: f32,
+    /// Background colour (white when none).
+    pub background: Option<Rgb>,
+    /// What is drawn, back to front.
+    pub items: Vec<Item>,
+}
+
+fn color(c: Rgb) -> PdfColor {
+    PdfColor::new(c[0], c[1], c[2], 255)
+}
+
+impl Document {
+    /// Draws each canvas on a page of its own size.
+    pub fn draw_canvases(canvases: &[Canvas]) -> Result<Document> {
+        let mut doc = Document::from(pdfium()?.create_new_pdf().map_err(engine)?);
+        let fonts = {
+            let f = doc.doc.fonts_mut();
+            Fonts {
+                regular: f.helvetica(),
+                bold: f.helvetica_bold(),
+                italic: f.helvetica_oblique(),
+                bold_italic: f.helvetica_bold_oblique(),
+                mono: f.courier(),
+            }
+        };
+        let mut setter = Setter {
+            doc: &mut doc,
+            layout: Layout::default(),
+            fonts,
+            at: Cursor { page: 0, y: 0.0 },
+            base: None,
+            pg: None,
+            align: TextAlign::Start,
+        };
+        for canvas in canvases {
+            setter.layout = Layout {
+                paper: PageSize {
+                    width: canvas.width.max(1.0),
+                    height: canvas.height.max(1.0),
+                },
+                margin: 0.0,
+                size: 18.0,
+            };
+            setter.new_page()?;
+            if let Some(bg) = canvas.background {
+                setter.rect(
+                    [0.0, 0.0, canvas.width, canvas.height],
+                    Some(bg),
+                    None,
+                    false,
+                )?;
+            }
+            for item in &canvas.items {
+                setter.item(item)?;
+            }
+        }
+        setter.finish_page()?;
+        Ok(doc)
+    }
+}
+
+impl Setter<'_> {
+    /// A rectangle (or ellipse) given from the top-left corner.
+    fn rect(
+        &mut self,
+        r: [f32; 4],
+        fill: Option<Rgb>,
+        line: Option<(Rgb, f32)>,
+        round: bool,
+    ) -> Result<()> {
+        if fill.is_none() && line.is_none() {
+            return Ok(());
+        }
+        let page_h = self.layout.paper.height;
+        let rect = PdfRect::new_from_values(page_h - r[1] - r[3], r[0], page_h - r[1], r[0] + r[2]);
+        let stroke = line.map(|(c, _)| color(c));
+        let width = line.map(|(_, w)| PdfPoints::new(w.max(0.25)));
+        let fill = fill.map(color);
+        let pg = self.pg.as_mut().ok_or_else(no_page)?;
+        let objects = pg.objects_mut();
+        if round {
+            objects.create_path_object_ellipse(rect, stroke, width, fill)
+        } else {
+            objects.create_path_object_rect(rect, stroke, width, fill)
+        }
+        .map_err(engine)?;
+        Ok(())
+    }
+
+    fn item(&mut self, item: &Item) -> Result<()> {
+        match item {
+            Item::Text {
+                rect,
+                inset,
+                paras,
+                anchor,
+                fill,
+                line,
+                round,
+                scale,
+            } => {
+                self.rect(*rect, *fill, *line, *round)?;
+                self.text_box(*rect, *inset, paras, *anchor, *scale)
+            }
+            Item::Picture { rect, data } => match image::load_from_memory(data) {
+                Ok(img) => {
+                    let y = self.pdf_y(rect[1] + rect[3]);
+                    let pg = self.pg.as_mut().ok_or_else(no_page)?;
+                    pg.objects_mut()
+                        .create_image_object(
+                            PdfPoints::new(rect[0]),
+                            PdfPoints::new(y),
+                            &img,
+                            Some(PdfPoints::new(rect[2].max(1.0))),
+                            Some(PdfPoints::new(rect[3].max(1.0))),
+                        )
+                        .map_err(engine)?;
+                    Ok(())
+                }
+                Err(_) => self.placeholder(*rect, "Picture"),
+            },
+            Item::Placeholder { rect, label } => self.placeholder(*rect, label),
+        }
+    }
+
+    /// A light grey box with its label in the middle.
+    fn placeholder(&mut self, rect: [f32; 4], label: &str) -> Result<()> {
+        self.rect(
+            rect,
+            Some([236, 236, 240]),
+            Some(([200, 200, 205], 0.75)),
+            false,
+        )?;
+        let size = (rect[3] * 0.25).clamp(6.0, 14.0);
+        let para = Para {
+            runs: vec![Run {
+                span: Span::plain(label),
+                size,
+                color: [110, 110, 115],
+            }],
+            align: TextAlign::Center,
+            size,
+            spacing: 1.2,
+            ..Para::default()
+        };
+        self.text_box(rect, [4.0; 4], &[para], Anchor::Middle, 1.0)
+    }
+
+    /// Breaks the paragraphs into lines that fit the box and sets them.
+    /// Text that does not fit runs past the bottom, as on a slide.
+    fn text_box(
+        &mut self,
+        rect: [f32; 4],
+        inset: [f32; 4],
+        paras: &[Para],
+        anchor: Anchor,
+        scale: f32,
+    ) -> Result<()> {
+        struct Set {
+            words: Vec<Word>,
+            height: f32,
+            size: f32,
+            rtl: bool,
+            align: TextAlign,
+            indent: f32,
+            bullet: Option<Word>,
+        }
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let left = rect[0] + inset[0];
+        let room = (rect[2] - inset[0] - inset[2]).max(1.0);
+        let mut lines: Vec<(f32, Set)> = Vec::new();
+        let mut total = 0.0;
+        for para in paras {
+            let mut words = Vec::new();
+            for run in &para.runs {
+                words.extend(self.words(
+                    std::slice::from_ref(&run.span),
+                    run.size * scale,
+                    false,
+                    color(run.color),
+                )?);
+            }
+            let size = words
+                .iter()
+                .map(|w| w.size)
+                .fold(0.0, f32::max)
+                .max(if words.is_empty() {
+                    para.size * scale
+                } else {
+                    0.0
+                })
+                .max(1.0);
+            let spacing = if para.spacing > 0.0 {
+                para.spacing
+            } else {
+                1.2
+            };
+            let rtl = direction(&words);
+            let indent = para.indent.min(room * 0.8);
+            let bullet = match &para.bullet {
+                Some(b) if !words.is_empty() => {
+                    let c = words
+                        .first()
+                        .map_or(PdfColor::new(0, 0, 0, 255), |w| w.color);
+                    let mut w = self.words(&[Span::plain(b.as_str())], size, false, c)?;
+                    w.pop()
+                }
+                _ => None,
+            };
+            total += if lines.is_empty() {
+                0.0
+            } else {
+                para.before * scale
+            };
+            let broken = self.break_lines(&words, (room - indent).max(1.0));
+            for (n, line) in broken.into_iter().enumerate() {
+                let line_size = line.iter().map(|w| w.size).fold(size, f32::max);
+                let height = line_size * spacing;
+                lines.push((
+                    total,
+                    Set {
+                        words: line,
+                        height,
+                        size: line_size,
+                        rtl,
+                        align: para.align,
+                        indent,
+                        bullet: if n == 0 { bullet.clone() } else { None },
+                    },
+                ));
+                total += height;
+            }
+        }
+        let inner_h = rect[3] - inset[1] - inset[3];
+        let top = rect[1]
+            + inset[1]
+            + match anchor {
+                Anchor::Top => 0.0,
+                Anchor::Middle => (inner_h - total) / 2.0,
+                Anchor::Bottom => inner_h - total,
+            };
+        let saved = (self.layout, self.align);
+        self.layout.margin = left;
+        self.layout.paper.width = 2.0 * left + room;
+        for (y, set) in &lines {
+            let baseline = top + y + set.height * 0.5 + set.size * 0.35;
+            self.align = set.align;
+            self.set_line(&set.words, set.indent, baseline, set.rtl)?;
+            if let Some(b) = &set.bullet {
+                let x = if set.rtl {
+                    left + room - set.indent + set.size * 0.3
+                } else {
+                    left + set.indent - set.size * 0.3 - b.width
+                };
+                self.draw_word(b, x.max(rect[0]), baseline)?;
+            }
+        }
+        (self.layout, self.align) = saved;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
