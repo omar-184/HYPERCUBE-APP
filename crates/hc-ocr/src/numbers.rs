@@ -471,7 +471,7 @@ pub fn apply_fixes(page: &Page, fixes: &[(&Number, &str)]) -> Page {
     }
     for (line, mut edits) in lines.iter_mut().zip(by_line) {
         // from the end, so earlier offsets stay right
-        edits.sort_by(|a, b| b.0.cmp(&a.0));
+        edits.sort_by_key(|e| std::cmp::Reverse(e.0));
         let mut chars: Vec<char> = line.text.chars().collect();
         for (start, end, new) in edits {
             if start <= end && end <= chars.len() {
