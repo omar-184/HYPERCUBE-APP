@@ -12,6 +12,7 @@ use hc_core::ComponentInfo;
 mod edit_tools;
 mod form_tools;
 mod markup_tools;
+mod md_tools;
 mod page_tools;
 mod structure_tools;
 
@@ -128,22 +129,27 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}",
             page_tools::HELP,
             edit_tools::HELP,
             structure_tools::HELP,
             markup_tools::HELP,
-            form_tools::HELP
+            form_tools::HELP,
+            md_tools::HELP
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
         Some("pdf") => pdf(&args[1..]),
-        Some("convert") => structure_tools::convert(&args[1..]).unwrap_or_else(|| {
-            Err(format!(
-                "usage: hc convert IN.pdf OUT.txt|OUT.md\n\n{}",
-                structure_tools::HELP
-            ))
-        }),
+        Some("md") => md_tools::run(&args[1..]),
+        Some("convert") => md_tools::convert(&args[1..])
+            .or_else(|| structure_tools::convert(&args[1..]))
+            .unwrap_or_else(|| {
+                Err(format!(
+                    "usage: hc convert IN.pdf OUT.txt|OUT.md, or IN.md OUT.html|OUT.pdf\n\n{}\n{}",
+                    structure_tools::HELP,
+                    md_tools::HELP
+                ))
+            }),
         Some(other) => Err(format!("unknown command `{other}`\n\n{HELP}")),
     }
 }

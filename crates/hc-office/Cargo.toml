@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 hc-core.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 [lints]
 workspace = true

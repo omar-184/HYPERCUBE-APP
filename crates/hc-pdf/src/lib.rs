@@ -23,6 +23,7 @@ pub mod ranges;
 pub mod secure;
 pub mod structure;
 pub mod textedit;
+pub mod typeset;
 mod writing;
 pub use writing::can_write;
 

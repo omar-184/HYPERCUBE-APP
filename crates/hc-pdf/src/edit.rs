@@ -135,8 +135,10 @@ impl Default for Watermark {
 /// Whether the built-in PDF fonts can write `text`. They cover Latin
 /// letters only; [`crate::can_write`] also counts the bundled Arabic font.
 pub fn standard_font_can_write(text: &str) -> bool {
+    // Windows-1252 beyond Latin-1: quotes, dashes, bullet, euro and the like.
+    const MORE: &str = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
     text.chars()
-        .all(|c| (' '..='~').contains(&c) || ('\u{a0}'..='\u{ff}').contains(&c))
+        .all(|c| (' '..='~').contains(&c) || ('\u{a0}'..='\u{ff}').contains(&c) || MORE.contains(c))
 }
 
 /// The visible frame of a page: its box and its turn.

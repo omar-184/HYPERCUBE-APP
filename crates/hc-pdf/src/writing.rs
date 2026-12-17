@@ -385,6 +385,24 @@ impl Document {
         Ok(right(&format!("{text}H"))? - right("H")?)
     }
 
+    /// How wide `text` is written at `size` points, Latin runs in `latin`.
+    pub(crate) fn measure(&self, text: &str, size: f32, latin: PdfFontToken) -> Result<f32> {
+        let (runs, _) = visual_runs(text);
+        let f = face();
+        let scale = size / f.units_per_em() as f32;
+        let mut width = 0.0;
+        for run in runs {
+            width += match run {
+                Run::Plain(s) => self.advance(&s, latin, size)?,
+                Run::Shaped { text, rtl } => {
+                    let (_, pens) = shape(&f, &text, rtl);
+                    pens.iter().map(|(_, adv)| *adv as f32).sum::<f32>() * scale
+                }
+            };
+        }
+        Ok(width)
+    }
+
     /// Writes one line of text on `page` at `size` points, Latin runs in
     /// `latin`. Refuses letters no font here can write.
     pub(crate) fn write_line(

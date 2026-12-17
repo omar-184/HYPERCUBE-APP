@@ -1,5 +1,7 @@
 //! Office documents: view first, then edit, and convert to and from PDF.
 
+pub mod markdown;
+
 use hc_core::{ComponentInfo, Readiness};
 
 /// This component's description, shown by `hc doctor`.
