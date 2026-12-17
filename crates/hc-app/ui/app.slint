@@ -5,7 +5,7 @@
 // is set: Slint does not mirror layouts by itself, so components here place
 // their children from the reading-direction start.
 
-import { LineEdit, ScrollView, ListView, Palette, ComboBox, CheckBox } from "std-widgets.slint";
+import { LineEdit, ScrollView, ListView, Palette, ComboBox, CheckBox, TextEdit } from "std-widgets.slint";
 
 export global Theme {
     in-out property <bool> dark;
@@ -460,6 +460,7 @@ component ToolsSheet inherits Rectangle {
 component FieldLabel inherits Text {
     color: Theme.label2;
     font-size: Theme.footnote;
+    wrap: word-wrap;
     horizontal-alignment: Theme.rtl ? right : left;
 }
 
@@ -491,6 +492,10 @@ component ToolForm inherits Rectangle {
     in property <bool> show-picture-paper;
     in property <bool> show-dpi;
     in property <bool> show-image-format;
+    in property <bool> show-bookmarks;
+    in property <bool> show-prefs;
+    in property <bool> show-strength;
+    in property <bool> show-text-format;
     in property <[string]> files;
     in-out property <string> text;
     in-out property <string> password;
@@ -506,6 +511,16 @@ component ToolForm inherits Rectangle {
     in-out property <int> picture-paper;
     in-out property <int> dpi: 1;
     in-out property <int> image-format;
+    in-out property <string> bookmarks;
+    in-out property <string> open-page;
+    in-out property <int> page-layout;
+    in-out property <int> panel;
+    in-out property <bool> fit-window;
+    in-out property <bool> hide-bars;
+    in-out property <bool> show-title;
+    in-out property <bool> right-to-left;
+    in-out property <int> strength;
+    in-out property <int> text-format;
     in-out property <string> pages;
     in-out property <int> degrees: 0;
     in-out property <int> sort: 0;
@@ -644,6 +659,41 @@ component ToolForm inherits Rectangle {
             if root.show-image-format: ComboBox {
                 model: ["PNG", "JPG"];
                 current-index <=> root.image-format;
+            }
+            if root.show-bookmarks: FieldLabel { text: @tr("One bookmark per line: page number, then title. Indent two spaces to put it under the one above."); }
+            if root.show-bookmarks: TextEdit {
+                text <=> root.bookmarks;
+                height: 180px;
+                font-size: Theme.subhead;
+                wrap: no-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            if root.show-prefs: FieldLabel { text: @tr("When the file is opened in other PDF readers"); }
+            if root.show-prefs: FieldLabel { text: @tr("Open on page (empty = first)"); }
+            if root.show-prefs: LineEdit { text <=> root.open-page; placeholder-text: "1"; horizontal-alignment: left; }
+            if root.show-prefs: FieldLabel { text: @tr("Page layout"); }
+            if root.show-prefs: ComboBox {
+                model: [@tr("Reader's default"), @tr("One page at a time"), @tr("Continuous"), @tr("Two pages side by side"), @tr("Two pages, continuous")];
+                current-index <=> root.page-layout;
+            }
+            if root.show-prefs: FieldLabel { text: @tr("Beside the pages"); }
+            if root.show-prefs: ComboBox {
+                model: [@tr("Reader's default"), @tr("Nothing"), @tr("Bookmarks"), @tr("Page thumbnails"), @tr("Full screen")];
+                current-index <=> root.panel;
+            }
+            if root.show-prefs: CheckBox { text: @tr("Fit the window to the page"); checked <=> root.fit-window; }
+            if root.show-prefs: CheckBox { text: @tr("Hide the reader's toolbar and menus"); checked <=> root.hide-bars; }
+            if root.show-prefs: CheckBox { text: @tr("Show the title, not the file name"); checked <=> root.show-title; }
+            if root.show-prefs: CheckBox { text: @tr("Pages read right to left"); checked <=> root.right-to-left; }
+            if root.show-strength: FieldLabel { text: @tr("Compression"); }
+            if root.show-strength: ComboBox {
+                model: [@tr("Lossless (looks exactly the same)"), @tr("Balanced (pictures 150 dpi)"), @tr("Strong (pictures 100 dpi)")];
+                current-index <=> root.strength;
+            }
+            if root.show-text-format: FieldLabel { text: @tr("Convert to"); }
+            if root.show-text-format: ComboBox {
+                model: [@tr("Plain text (.txt)"), @tr("Markdown (.md), headings guessed")];
+                current-index <=> root.text-format;
             }
             if root.show-degrees: FieldLabel { text: @tr("Turn"); }
             if root.show-degrees: ComboBox {
@@ -1066,6 +1116,16 @@ export component AppWindow inherits Window {
     in-out property <int> form-picture-paper;
     in-out property <int> form-dpi: 1;
     in-out property <int> form-image-format;
+    in-out property <string> form-bookmarks;
+    in-out property <string> form-open-page;
+    in-out property <int> form-layout;
+    in-out property <int> form-panel;
+    in-out property <bool> form-fit-window;
+    in-out property <bool> form-hide-bars;
+    in-out property <bool> form-show-title;
+    in-out property <bool> form-right-to-left;
+    in-out property <int> form-strength: 1;
+    in-out property <int> form-text-format;
     callback form-run;
     callback form-add-file;
     callback form-remove-file(int);
@@ -1215,6 +1275,20 @@ export component AppWindow inherits Window {
             show-picture-paper: root.form-fields[17];
             show-dpi: root.form-fields[18];
             show-image-format: root.form-fields[19];
+            show-bookmarks: root.form-fields[20];
+            show-prefs: root.form-fields[21];
+            show-strength: root.form-fields[22];
+            show-text-format: root.form-fields[23];
+            bookmarks <=> root.form-bookmarks;
+            open-page <=> root.form-open-page;
+            page-layout <=> root.form-layout;
+            panel <=> root.form-panel;
+            fit-window <=> root.form-fit-window;
+            hide-bars <=> root.form-hide-bars;
+            show-title <=> root.form-show-title;
+            right-to-left <=> root.form-right-to-left;
+            strength <=> root.form-strength;
+            text-format <=> root.form-text-format;
             files: root.form-files;
             text <=> root.form-text;
             password <=> root.form-password;

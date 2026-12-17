@@ -68,6 +68,12 @@ pub const READY: &[&str] = &[
     "remove-metadata",
     "images-to-pdf",
     "pdf-to-images",
+    "bookmarks",
+    "viewer-prefs",
+    "compress",
+    "repair",
+    "extract-images",
+    "from-pdf",
 ];
 
 const fn t(

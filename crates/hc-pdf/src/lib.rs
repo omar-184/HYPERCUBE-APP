@@ -15,9 +15,11 @@ use hc_core::{ComponentInfo, Readiness};
 use pdfium_render::prelude::*;
 
 pub mod edit;
+pub mod extract;
 pub mod pages;
 pub mod ranges;
 pub mod secure;
+pub mod structure;
 
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {
@@ -337,3 +339,6 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod structure_tests;

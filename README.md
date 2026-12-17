@@ -46,7 +46,7 @@ cargo run --bin hypercube -- some.pdf   # the app
 
 Every pull request builds a Windows beta (app, `hc` and PDFium in one folder):
 open the pull request's **Checks**, then the CI run, and download
-`Hypercube-beta-0.0.1-windows-x64` under Artifacts.
+`Hypercube-beta-0.0.2-preview-windows-x64` under Artifacts.
 
 Android builds need the Android NDK and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk):
 

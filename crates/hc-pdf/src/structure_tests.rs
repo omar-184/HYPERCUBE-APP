@@ -1,0 +1,145 @@
+//! Tests that need PDFium for the [`structure`](crate::structure) and
+//! [`extract`](crate::extract) tools.
+
+use crate::edit::{Numbering, Watermark};
+use crate::extract::repair;
+use crate::structure::*;
+use crate::{Document, PageSize};
+
+fn a4(pages: usize) -> Document {
+    let size = PageSize {
+        width: 595.0,
+        height: 842.0,
+    };
+    Document::blank(&vec![size; pages]).unwrap()
+}
+
+fn temp(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("hc-pdf-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A picture PDF of one noisy photo-like picture, saved without loss.
+fn picture_pdf(dir: &std::path::Path) -> Vec<u8> {
+    let path = dir.join("photo.png");
+    let img = image::RgbImage::from_fn(1600, 1200, |x, y| {
+        let n = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)) % 23;
+        image::Rgb([(x / 7 + n) as u8, (y / 5 + n) as u8, ((x + y) / 11) as u8])
+    });
+    img.save(&path).unwrap();
+    Document::from_images(&[&path], None, 0.0)
+        .unwrap()
+        .to_bytes()
+        .unwrap()
+}
+
+#[test]
+fn bookmarks_round_trip_and_can_be_removed() {
+    let bytes = a4(4).to_bytes().unwrap();
+    assert!(bookmarks(&bytes).unwrap().is_empty());
+    let list = parse_bookmarks("1 Introduction\n  2 الطرق\n  3 Data\n4 Results\n").unwrap();
+    let marked = set_bookmarks(&bytes, &list).unwrap();
+    assert_eq!(bookmarks(&marked).unwrap(), list);
+    assert_eq!(
+        Document::from_bytes(marked.clone()).unwrap().page_count(),
+        4
+    );
+    // Replacing keeps only the new list; past the end opens the last page.
+    let again = set_bookmarks(&marked, &parse_bookmarks("9 End").unwrap()).unwrap();
+    let read = bookmarks(&again).unwrap();
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].page, 4);
+    assert!(
+        bookmarks(&set_bookmarks(&again, &[]).unwrap())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn viewer_preferences_round_trip() {
+    let bytes = a4(3).to_bytes().unwrap();
+    assert_eq!(viewer_prefs(&bytes).unwrap(), ViewerPrefs::default());
+    let prefs = ViewerPrefs {
+        open_page: Some(2),
+        layout: Some(Layout::Facing),
+        panel: Some(Panel::Thumbnails),
+        fit_window: true,
+        hide_toolbar: true,
+        right_to_left: true,
+        ..ViewerPrefs::default()
+    };
+    let set = set_viewer_prefs(&bytes, &prefs).unwrap();
+    assert_eq!(viewer_prefs(&set).unwrap(), prefs);
+    assert_eq!(Document::from_bytes(set.clone()).unwrap().page_count(), 3);
+    let cleared = set_viewer_prefs(&set, &ViewerPrefs::default()).unwrap();
+    let back = viewer_prefs(&cleared).unwrap();
+    assert_eq!(back.layout, None);
+    assert!(!back.fit_window && !back.right_to_left);
+}
+
+#[test]
+fn compress_shrinks_pictures_and_never_grows() {
+    let dir = temp("compress");
+    let bytes = picture_pdf(&dir);
+    let (out, report) = compress(&bytes, Strength::Balanced).unwrap();
+    assert_eq!(report.before, bytes.len());
+    assert!(report.pictures >= 1, "{report:?}");
+    assert!(out.len() * 2 < bytes.len(), "{report:?}");
+    let doc = Document::from_bytes(out).unwrap();
+    assert_eq!(doc.page_count(), 1);
+    let px = doc.render(1, 200).unwrap();
+    assert!(px.rgba.chunks(4).any(|p| p[0] > 100), "picture still drawn");
+    // A file with nothing to gain comes back as it was or smaller.
+    let plain = a4(1).to_bytes().unwrap();
+    let (same, r) = compress(&plain, Strength::Lossless).unwrap();
+    assert!(same.len() <= plain.len() && r.after <= r.before);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn pictures_come_out() {
+    let dir = temp("images");
+    let bytes = picture_pdf(&dir);
+    let doc = Document::from_bytes(bytes).unwrap();
+    let out = dir.join("out");
+    let files = doc.save_images(&[1], &out, "photo").unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let back = image::open(&files[0]).unwrap();
+    assert_eq!((back.width(), back.height()), (1600, 1200));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn text_and_markdown_come_out() {
+    let mut d = a4(2);
+    d.number_pages(&[1, 2], Numbering::default()).unwrap();
+    let mark = Watermark {
+        text: "DRAFT".into(),
+        angle: 0.0,
+        ..Watermark::default()
+    };
+    d.watermark(&[1], &mark).unwrap();
+    let d = Document::from_bytes(d.to_bytes().unwrap()).unwrap();
+    let text = d.text(&[1, 2]).unwrap();
+    assert!(text.contains("DRAFT") && text.contains('2'), "{text:?}");
+    let md = d.to_markdown(&[1, 2]).unwrap();
+    assert!(md.contains("# DRAFT"), "{md:?}");
+}
+
+#[test]
+fn repair_rebuilds_a_broken_cross_reference_table() {
+    let good = a4(3).to_bytes().unwrap();
+    let mut broken = good.clone();
+    // Point "startxref" at the wrong place.
+    let at = broken.windows(9).rposition(|w| w == b"startxref").unwrap();
+    for b in &mut broken[at + 10..] {
+        if b.is_ascii_digit() {
+            *b = b'1';
+        }
+    }
+    let fixed = repair(&broken).unwrap();
+    assert_eq!(Document::from_bytes(fixed).unwrap().page_count(), 3);
+    assert!(repair(b"not a pdf at all").is_err());
+}

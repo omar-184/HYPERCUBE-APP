@@ -11,6 +11,7 @@ use hc_core::ComponentInfo;
 
 mod edit_tools;
 mod page_tools;
+mod structure_tools;
 
 const HELP: &str = "\
 hc - Hypercube command line
@@ -104,26 +105,37 @@ fn pdf(args: &[String]) -> Result<String, String> {
             bmp.save_png(Path::new(out)).map_err(|e| format!("{e}\n"))?;
             Ok(format!("wrote {out} ({} x {} px)\n", bmp.width, bmp.height))
         }
-        _ => page_tools::run(args).or_else(|| edit_tools::run(args)).unwrap_or_else(|| {
-            Err(format!(
-                "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}\n{}",
-                page_tools::HELP,
-                edit_tools::HELP
-            ))
-        }),
+        _ => page_tools::run(args)
+            .or_else(|| edit_tools::run(args))
+            .or_else(|| structure_tools::run(args))
+            .unwrap_or_else(|| {
+                Err(format!(
+                    "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}\n{}\n{}",
+                    page_tools::HELP,
+                    edit_tools::HELP,
+                    structure_tools::HELP
+                ))
+            }),
     }
 }
 
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}",
             page_tools::HELP,
-            edit_tools::HELP
+            edit_tools::HELP,
+            structure_tools::HELP
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
         Some("pdf") => pdf(&args[1..]),
+        Some("convert") => structure_tools::convert(&args[1..]).unwrap_or_else(|| {
+            Err(format!(
+                "usage: hc convert IN.pdf OUT.txt|OUT.md\n\n{}",
+                structure_tools::HELP
+            ))
+        }),
         Some(other) => Err(format!("unknown command `{other}`\n\n{HELP}")),
     }
 }

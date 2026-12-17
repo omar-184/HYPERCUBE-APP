@@ -214,3 +214,78 @@ msgstr "أعلى، يمين"
 
 msgid "Watermark text (Latin letters in this beta)"
 msgstr "نص العلامة المائية (بحروف لاتينية في هذا الإصدار التجريبي)"
+
+msgid "One bookmark per line: page number, then title. Indent two spaces to put it under the one above."
+msgstr "إشارة واحدة في كل سطر: رقم الصفحة ثم العنوان. أضف مسافتين في أول السطر لتجعلها تحت الإشارة التي فوقها."
+
+msgid "When the file is opened in other PDF readers"
+msgstr "عند فتح الملف في برامج قراءة PDF الأخرى"
+
+msgid "Open on page (empty = first)"
+msgstr "يفتح على الصفحة (فارغ = الأولى)"
+
+msgid "Page layout"
+msgstr "ترتيب الصفحات"
+
+msgid "Reader's default"
+msgstr "الافتراضي في البرنامج"
+
+msgid "One page at a time"
+msgstr "صفحة واحدة في كل مرة"
+
+msgid "Continuous"
+msgstr "متصل"
+
+msgid "Two pages side by side"
+msgstr "صفحتان متجاورتان"
+
+msgid "Two pages, continuous"
+msgstr "صفحتان، متصل"
+
+msgid "Beside the pages"
+msgstr "بجانب الصفحات"
+
+msgid "Nothing"
+msgstr "لا شيء"
+
+msgid "Bookmarks"
+msgstr "الإشارات المرجعية"
+
+msgid "Page thumbnails"
+msgstr "مصغرات الصفحات"
+
+msgid "Full screen"
+msgstr "ملء الشاشة"
+
+msgid "Fit the window to the page"
+msgstr "ملاءمة النافذة للصفحة"
+
+msgid "Hide the reader's toolbar and menus"
+msgstr "إخفاء شريط الأدوات والقوائم"
+
+msgid "Show the title, not the file name"
+msgstr "إظهار العنوان بدل اسم الملف"
+
+msgid "Pages read right to left"
+msgstr "الصفحات تُقرأ من اليمين إلى اليسار"
+
+msgid "Compression"
+msgstr "الضغط"
+
+msgid "Lossless (looks exactly the same)"
+msgstr "بلا فقد (يبدو كما هو تمامًا)"
+
+msgid "Balanced (pictures 150 dpi)"
+msgstr "متوازن (الصور 150 نقطة في البوصة)"
+
+msgid "Strong (pictures 100 dpi)"
+msgstr "قوي (الصور 100 نقطة في البوصة)"
+
+msgid "Convert to"
+msgstr "تحويل إلى"
+
+msgid "Plain text (.txt)"
+msgstr "نص عادي (‎.txt)"
+
+msgid "Markdown (.md), headings guessed"
+msgstr "ماركداون (‎.md)، مع تخمين العناوين"

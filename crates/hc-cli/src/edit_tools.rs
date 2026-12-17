@@ -23,15 +23,15 @@ Edit and security tools (nothing overwrites IN):
   hc pdf to-images IN OUTDIR [--dpi N] [--jpg] [--pages PAGES]
 ";
 
-fn err(e: impl std::fmt::Display) -> String {
+pub(crate) fn err(e: impl std::fmt::Display) -> String {
     format!("{e}\n")
 }
 
-fn read(file: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read(file: &str) -> Result<Vec<u8>, String> {
     std::fs::read(file).map_err(|e| format!("{file}: {e}\n"))
 }
 
-fn open(file: &str) -> Result<Document, String> {
+pub(crate) fn open(file: &str) -> Result<Document, String> {
     Document::open(Path::new(file)).map_err(|e| format!("{file}: {e}\n"))
 }
 
@@ -42,7 +42,7 @@ fn same_file(a: &str, b: &str) -> bool {
     )
 }
 
-fn guard(out: &str, inputs: &[&str]) -> Result<(), String> {
+pub(crate) fn guard(out: &str, inputs: &[&str]) -> Result<(), String> {
     if inputs.iter().any(|i| same_file(i, out)) {
         return Err(format!(
             "{out}: refusing to overwrite an input file; pick another name\n"
@@ -58,23 +58,36 @@ fn save(doc: &Document, out: &str, inputs: &[&str]) -> Result<String, String> {
     Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
 }
 
-fn write_bytes(bytes: &[u8], out: &str, inputs: &[&str]) -> Result<String, String> {
+pub(crate) fn write_bytes(bytes: &[u8], out: &str, inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
     std::fs::write(out, bytes).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!("wrote {out}\n"))
 }
 
 /// Splits `--flag value` pairs and bare `--switch`es from the rest.
-struct Flags<'a> {
-    rest: Vec<&'a str>,
+pub(crate) struct Flags<'a> {
+    pub(crate) rest: Vec<&'a str>,
     pairs: Vec<(&'a str, &'a str)>,
     switches: Vec<&'a str>,
 }
 
-const SWITCHES: [&str; 5] = ["--no-print", "--no-copy", "--no-edit", "--jpg", "--clear"];
+const SWITCHES: [&str; 12] = [
+    "--no-print",
+    "--no-copy",
+    "--no-edit",
+    "--jpg",
+    "--clear",
+    "--fit",
+    "--center",
+    "--hide-toolbar",
+    "--hide-menu",
+    "--title",
+    "--rtl",
+    "--markdown",
+];
 
 impl<'a> Flags<'a> {
-    fn parse(args: &'a [&'a str]) -> Result<Self, String> {
+    pub(crate) fn parse(args: &'a [&'a str]) -> Result<Self, String> {
         let mut f = Flags {
             rest: Vec::new(),
             pairs: Vec::new(),
@@ -94,7 +107,7 @@ impl<'a> Flags<'a> {
         Ok(f)
     }
 
-    fn get(&self, name: &str) -> Option<&'a str> {
+    pub(crate) fn get(&self, name: &str) -> Option<&'a str> {
         self.pairs
             .iter()
             .rev()
@@ -110,11 +123,11 @@ impl<'a> Flags<'a> {
             .collect()
     }
 
-    fn has(&self, name: &str) -> bool {
+    pub(crate) fn has(&self, name: &str) -> bool {
         self.switches.contains(&name)
     }
 
-    fn num<T: std::str::FromStr>(&self, name: &str, default: T) -> Result<T, String> {
+    pub(crate) fn num<T: std::str::FromStr>(&self, name: &str, default: T) -> Result<T, String> {
         match self.get(name) {
             None => Ok(default),
             Some(v) => v
@@ -124,7 +137,7 @@ impl<'a> Flags<'a> {
     }
 }
 
-fn pages(doc: &Document, f: &Flags) -> Result<Vec<usize>, String> {
+pub(crate) fn pages(doc: &Document, f: &Flags) -> Result<Vec<usize>, String> {
     match f.get("--pages") {
         Some(list) => ranges::parse(list, doc.page_count()).map_err(err),
         None => Ok((1..=doc.page_count()).collect()),

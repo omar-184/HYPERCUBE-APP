@@ -50,11 +50,19 @@ pub enum Field {
     Dpi,
     /// PNG or JPEG.
     ImageFormat,
+    /// The bookmark list as editable text (page, title, indent per level).
+    BookmarkList,
+    /// Open page, layout, side panel and window options for other viewers.
+    ViewerPrefs,
+    /// Lossless, balanced or strong compression.
+    Strength,
+    /// Plain text or Markdown.
+    TextFormat,
 }
 
 impl Field {
     /// Every field, in the order the interface's flag list uses.
-    pub const ALL: [Field; 20] = [
+    pub const ALL: [Field; 24] = [
         Field::Pages,
         Field::PagesOrAll,
         Field::Degrees,
@@ -75,6 +83,10 @@ impl Field {
         Field::PicturePaper,
         Field::Dpi,
         Field::ImageFormat,
+        Field::BookmarkList,
+        Field::ViewerPrefs,
+        Field::Strength,
+        Field::TextFormat,
     ];
 }
 
@@ -98,6 +110,11 @@ pub fn fields(tool: &str) -> &'static [Field] {
         "metadata" => &[Metadata],
         "images-to-pdf" => &[Pictures, PicturePaper],
         "pdf-to-images" => &[Dpi, ImageFormat, PagesOrAll],
+        "bookmarks" => &[BookmarkList],
+        "viewer-prefs" => &[ViewerPrefs],
+        "compress" => &[Strength],
+        "extract-images" => &[PagesOrAll],
+        "from-pdf" => &[TextFormat, PagesOrAll],
         _ => &[],
     }
 }
@@ -124,6 +141,12 @@ pub fn suffix(tool: &str, lang: Language) -> &'static str {
         "remove-metadata" => ("no info", "بلا بيانات"),
         "images-to-pdf" => ("pictures", "صور"),
         "pdf-to-images" => ("pictures", "صور"),
+        "bookmarks" => ("bookmarks", "إشارات مرجعية"),
+        "viewer-prefs" => ("view settings", "إعدادات العرض"),
+        "compress" => ("compressed", "مضغوط"),
+        "repair" => ("repaired", "مُصلح"),
+        "extract-images" => ("pictures", "صور"),
+        "from-pdf" => ("text", "نص"),
         _ => ("edited", "معدل"),
     };
     match lang {

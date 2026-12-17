@@ -72,7 +72,7 @@ jobs:
       - name: Put the app, hc and PDFium in one folder
         shell: bash
         run: |
-          out=Hypercube-beta-0.0.1-windows-x64
+          out=Hypercube-beta-0.0.2-preview-windows-x64
           mkdir -p "$out" .pdfium
           curl -fsSL -o .pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE/\//%2F}/pdfium-win-x64.tgz"
           tar -xzf .pdfium.tgz -C .pdfium
@@ -82,8 +82,8 @@ jobs:
           "$out/hc.exe" doctor
       - uses: actions/upload-artifact@v4
         with:
-          name: Hypercube-beta-0.0.1-windows-x64
-          path: Hypercube-beta-0.0.1-windows-x64
+          name: Hypercube-beta-0.0.2-preview-windows-x64
+          path: Hypercube-beta-0.0.2-preview-windows-x64
           if-no-files-found: error
 
   android:

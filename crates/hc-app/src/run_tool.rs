@@ -6,9 +6,14 @@ use std::path::{Path, PathBuf};
 
 use hc_pdf::Document;
 use hc_pdf::edit::{NumberFormat, Numbering, Position, Watermark};
+use hc_pdf::extract::repair;
 use hc_pdf::pages::{Margins, Paper};
 use hc_pdf::ranges::{self, Sort};
 use hc_pdf::secure;
+use hc_pdf::structure::{
+    Layout, Panel, Strength, ViewerPrefs, compress, parse_bookmarks, set_bookmarks,
+    set_viewer_prefs,
+};
 use hc_ui::Language;
 use hc_ui::form::{copy_path, copy_path_as, suffix};
 
@@ -54,6 +59,83 @@ pub struct Options {
     pub dpi: usize,
     /// 0: PNG, 1: JPEG.
     pub image_format: usize,
+    /// The bookmark list as text (see `hc_pdf::structure::parse_bookmarks`).
+    pub bookmarks: String,
+    /// Page to open on; empty for the viewer's default.
+    pub open_page: String,
+    /// 0: viewer default, then `Layout::ALL` in order.
+    pub layout: usize,
+    /// 0: viewer default, then `Panel::ALL` in order.
+    pub panel: usize,
+    /// Size the window to the page.
+    pub fit_window: bool,
+    /// Hide the viewer's toolbar and menu bar.
+    pub hide_bars: bool,
+    /// Show the document title in the title bar.
+    pub show_title: bool,
+    /// Pages read right to left.
+    pub right_to_left: bool,
+    /// Index into `Strength::ALL`.
+    pub strength: usize,
+    /// 0: plain text, 1: Markdown.
+    pub text_format: usize,
+}
+
+/// Fills the viewer-preference values of `o` from what a file has stored.
+pub fn read_prefs(p: &ViewerPrefs, o: &mut Options) {
+    o.open_page = p.open_page.map(|n| n.to_string()).unwrap_or_default();
+    o.layout = p
+        .layout
+        .and_then(|l| Layout::ALL.iter().position(|&x| x == l))
+        .map_or(0, |i| i + 1);
+    o.panel = p
+        .panel
+        .and_then(|m| Panel::ALL.iter().position(|&x| x == m))
+        .map_or(0, |i| i + 1);
+    o.fit_window = p.fit_window;
+    o.hide_bars = p.hide_toolbar || p.hide_menubar;
+    o.show_title = p.show_title;
+    o.right_to_left = p.right_to_left;
+}
+
+fn prefs(o: &Options) -> Result<ViewerPrefs, String> {
+    let open_page = match o.open_page.trim() {
+        "" => None,
+        t => {
+            let western: String = t
+                .chars()
+                .map(|c| match c {
+                    '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
+                    '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (c as u32 - 0x06F0) as u8),
+                    _ => c,
+                })
+                .collect();
+            Some(
+                western
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or("the page to open on should be a number")?,
+            )
+        }
+    };
+    Ok(ViewerPrefs {
+        open_page,
+        layout: o
+            .layout
+            .checked_sub(1)
+            .and_then(|i| Layout::ALL.get(i).copied()),
+        panel: o
+            .panel
+            .checked_sub(1)
+            .and_then(|i| Panel::ALL.get(i).copied()),
+        fit_window: o.fit_window,
+        center_window: o.fit_window,
+        hide_toolbar: o.hide_bars,
+        hide_menubar: o.hide_bars,
+        show_title: o.show_title,
+        right_to_left: o.right_to_left,
+    })
 }
 
 const PAPERS: [Paper; 5] = [Paper::A4, Paper::A3, Paper::A5, Paper::Letter, Paper::Legal];
@@ -173,6 +255,32 @@ pub fn run(
             let raw = std::fs::read(source).map_err(err)?;
             return bytes_tool(secure::clear_metadata(&raw).map_err(err)?);
         }
+        "bookmarks" => {
+            let raw = std::fs::read(source).map_err(err)?;
+            let list = parse_bookmarks(&o.bookmarks)?;
+            return bytes_tool(set_bookmarks(&raw, &list).map_err(err)?);
+        }
+        "viewer-prefs" => {
+            let raw = std::fs::read(source).map_err(err)?;
+            return bytes_tool(set_viewer_prefs(&raw, &prefs(o)?).map_err(err)?);
+        }
+        "compress" => {
+            let raw = std::fs::read(source).map_err(err)?;
+            let strength = Strength::ALL[o.strength.min(Strength::ALL.len() - 1)];
+            let (bytes, report) = compress(&raw, strength).map_err(err)?;
+            if report.after >= report.before {
+                return Err(match lang {
+                    Language::English => "The file is already as small as this level can make it.",
+                    Language::Arabic => "الملف صغير بالفعل بقدر ما يسمح به هذا المستوى.",
+                }
+                .into());
+            }
+            return bytes_tool(bytes);
+        }
+        "repair" => {
+            let raw = std::fs::read(source).map_err(err)?;
+            return bytes_tool(repair(&raw).map_err(err)?);
+        }
         _ => {}
     }
     let mut doc = Document::open(source).map_err(err)?;
@@ -254,6 +362,35 @@ pub fn run(
                 doc.page_to_image(page, dpi, &out).map_err(err)?;
             }
             return Ok(vec![folder]);
+        }
+        "extract-images" => {
+            let pages = page_list(&o.pages, count, true)?;
+            let folder = copy_path_as(source, suffix(tool, lang), Some(""));
+            let stem = source
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let written = doc.save_images(&pages, &folder, &stem).map_err(err)?;
+            if written.is_empty() {
+                std::fs::remove_dir(&folder).ok();
+                return Err(match lang {
+                    Language::English => "No pictures were found on these pages.",
+                    Language::Arabic => "لم توجد صور في هذه الصفحات.",
+                }
+                .into());
+            }
+            return Ok(vec![folder]);
+        }
+        "from-pdf" => {
+            let pages = page_list(&o.pages, count, true)?;
+            let (text, ext) = if o.text_format == 1 {
+                (doc.to_markdown(&pages).map_err(err)?, "md")
+            } else {
+                (doc.text(&pages).map_err(err)?, "txt")
+            };
+            let out = copy_path_as(source, suffix(tool, lang), Some(ext));
+            std::fs::write(&out, text).map_err(err)?;
+            return Ok(vec![out]);
         }
         "split" => {
             let parts = match o.split_mode {
@@ -349,6 +486,53 @@ mod tests {
         assert!(run("remove-pages", Some(&src), &[], &bad, Language::English).is_err());
         // The original is untouched.
         assert_eq!(Document::open(&src).unwrap().page_count(), 3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn structure_tools_write_copies() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let dir = std::env::temp_dir().join(format!("hc-app-structure-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("book.pdf");
+        let a4 = PageSize {
+            width: 595.0,
+            height: 842.0,
+        };
+        let mut doc = Document::blank(&[a4, a4, a4]).unwrap();
+        doc.number_pages(&[1, 2, 3], Numbering::default()).unwrap();
+        doc.save(&src).unwrap();
+        let en = Language::English;
+        let o = Options {
+            bookmarks: "1 مقدمة\n  2 Part\n".into(),
+            open_page: "٢".into(),
+            layout: 3,
+            right_to_left: true,
+            text_format: 1,
+            ..Options::default()
+        };
+        let b = run("bookmarks", Some(&src), &[], &o, en).unwrap();
+        let read = hc_pdf::structure::bookmarks(&std::fs::read(&b[0]).unwrap()).unwrap();
+        assert_eq!(read.len(), 2);
+        assert_eq!(read[0].title, "مقدمة");
+
+        let v = run("viewer-prefs", Some(&src), &[], &o, en).unwrap();
+        let p = hc_pdf::structure::viewer_prefs(&std::fs::read(&v[0]).unwrap()).unwrap();
+        let mut back = Options::default();
+        read_prefs(&p, &mut back);
+        assert_eq!((back.open_page.as_str(), back.layout), ("2", 3));
+        assert!(back.right_to_left);
+
+        run("repair", Some(&src), &[], &o, en).unwrap();
+        // Packing alone makes PDFium's output smaller; never larger.
+        let c = run("compress", Some(&src), &[], &o, en).unwrap();
+        assert!(std::fs::metadata(&c[0]).unwrap().len() < std::fs::metadata(&src).unwrap().len());
+        // Once packed, there is nothing left to gain: that is said, not saved.
+        assert!(run("compress", Some(&c[0]), &[], &o, en).is_err());
+        assert!(run("extract-images", Some(&src), &[], &o, en).is_err());
+        let md = run("from-pdf", Some(&src), &[], &o, en).unwrap();
+        assert_eq!(md, vec![dir.join("book (text).md")]);
+        assert!(std::fs::read_to_string(&md[0]).unwrap().contains('3'));
         std::fs::remove_dir_all(&dir).ok();
     }
 

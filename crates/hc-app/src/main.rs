@@ -420,12 +420,42 @@ fn open_form(ui: &AppWindow, id: &str) {
         ui.set_form_meta_subject(get("Subject"));
         ui.set_form_meta_keywords(get("Keywords"));
     }
+    let raw = || source.as_deref().and_then(|p| std::fs::read(p).ok());
+    if tool.id == "bookmarks" {
+        let text = raw()
+            .and_then(|b| hc_pdf::structure::bookmarks(&b).ok())
+            .map(|list| hc_pdf::structure::format_bookmarks(&list))
+            .unwrap_or_default();
+        ui.set_form_bookmarks(text.into());
+    }
+    if tool.id == "viewer-prefs" {
+        let mut o = run_tool::Options::default();
+        if let Some(p) = raw().and_then(|b| hc_pdf::structure::viewer_prefs(&b).ok()) {
+            run_tool::read_prefs(&p, &mut o);
+        }
+        ui.set_form_open_page(o.open_page.into());
+        ui.set_form_layout(o.layout as i32);
+        ui.set_form_panel(o.panel as i32);
+        ui.set_form_fit_window(o.fit_window);
+        ui.set_form_hide_bars(o.hide_bars);
+        ui.set_form_show_title(o.show_title);
+        ui.set_form_right_to_left(o.right_to_left);
+    }
     ui.set_form_status(SharedString::new());
     ui.set_form_failed(false);
     ui.set_form_has_result(false);
     ui.set_form_busy(false);
     show_form_files(ui);
     ui.set_form_open(true);
+}
+
+/// A file size for people: "840 KB", "2.4 MB".
+fn file_size(bytes: u64) -> String {
+    if bytes >= 1 << 20 {
+        format!("{:.1} MB", bytes as f64 / f64::from(1 << 20))
+    } else {
+        format!("{} KB", bytes.div_ceil(1024))
+    }
 }
 
 fn show_form_files(ui: &AppWindow) {
@@ -461,6 +491,16 @@ fn run_form(ui: &AppWindow) {
         picture_paper: ui.get_form_picture_paper().max(0) as usize,
         dpi: ui.get_form_dpi().max(0) as usize,
         image_format: ui.get_form_image_format().max(0) as usize,
+        bookmarks: ui.get_form_bookmarks().into(),
+        open_page: ui.get_form_open_page().into(),
+        layout: ui.get_form_layout().max(0) as usize,
+        panel: ui.get_form_panel().max(0) as usize,
+        fit_window: ui.get_form_fit_window(),
+        hide_bars: ui.get_form_hide_bars(),
+        show_title: ui.get_form_show_title(),
+        right_to_left: ui.get_form_right_to_left(),
+        strength: ui.get_form_strength().max(0) as usize,
+        text_format: ui.get_form_text_format().max(0) as usize,
     };
     let (tool, source, files) =
         with_state(|s| (s.form_tool, s.form_source.clone(), s.form_files.clone()));
@@ -477,12 +517,24 @@ fn run_form(ui: &AppWindow) {
             match result {
                 Ok(written) => {
                     let names: Vec<String> = written.iter().map(|p| file_name(p)).collect();
-                    let text = match (lang, names.len()) {
+                    let mut text = match (lang, names.len()) {
                         (Language::English, 1) => format!("Saved as {}", names[0]),
                         (Language::English, n) => format!("Saved {n} files: {}", names.join(", ")),
                         (Language::Arabic, 1) => format!("حُفظ باسم {}", names[0]),
                         (Language::Arabic, n) => format!("حُفظت {n} ملفات: {}", names.join("، ")),
                     };
+                    if tool == "compress"
+                        && let (Some(before), Some(after)) = (
+                            source.as_deref().and_then(|p| std::fs::metadata(p).ok()),
+                            written.first().and_then(|p| std::fs::metadata(p).ok()),
+                        )
+                    {
+                        text.push_str(&format!(
+                            " ({} → {})",
+                            file_size(before.len()),
+                            file_size(after.len())
+                        ));
+                    }
                     ui.set_form_status(text.into());
                     ui.set_form_has_result(true);
                     with_state(|s| s.form_results = written);

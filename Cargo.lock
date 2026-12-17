@@ -1822,7 +1822,7 @@ dependencies = [
 
 [[package]]
 name = "hc-app"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "dirs",
  "hc-core",
@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "hc-cli"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "hc-core",
  "hc-imaging",
@@ -1848,32 +1848,32 @@ dependencies = [
 
 [[package]]
 name = "hc-core"
-version = "0.0.1"
+version = "0.0.2"
 
 [[package]]
 name = "hc-imaging"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "hc-core",
 ]
 
 [[package]]
 name = "hc-ocr"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "hc-core",
 ]
 
 [[package]]
 name = "hc-office"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "hc-core",
 ]
 
 [[package]]
 name = "hc-pdf"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "getrandom 0.3.4",
  "hc-core",
@@ -1884,14 +1884,14 @@ dependencies = [
 
 [[package]]
 name = "hc-platform"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "hc-core",
 ]
 
 [[package]]
 name = "hc-ui"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "hc-core",
 ]
