@@ -1,7 +1,27 @@
 //! Office documents and Markdown: read, edit, and convert to and from PDF.
 //! Markdown is ready; Word, Excel and PowerPoint come next.
 
+pub mod convert;
+pub mod docx;
 pub mod markdown;
+pub mod package;
+
+use std::fmt;
+
+/// What went wrong reading or writing an office file, in plain words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfficeError(pub String);
+
+impl fmt::Display for OfficeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for OfficeError {}
+
+/// Result type of this crate.
+pub type Result<T> = std::result::Result<T, OfficeError>;
 
 use hc_core::{ComponentInfo, Readiness};
 

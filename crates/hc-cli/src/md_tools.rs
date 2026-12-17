@@ -3,8 +3,6 @@
 use std::path::Path;
 
 use hc_office::markdown;
-use hc_pdf::Document;
-use hc_pdf::typeset::Layout;
 
 use crate::edit_tools::guard;
 
@@ -47,8 +45,7 @@ pub fn render(input: &str, out: &str) -> Result<String, String> {
             Ok(format!("wrote {out}\n"))
         }
         "pdf" => {
-            let base = Path::new(input).parent();
-            let doc = Document::typeset(&markdown::blocks(&md), &Layout::default(), base)
+            let doc = hc_office::convert::markdown_to_pdf(&md, Path::new(input).parent())
                 .map_err(|e| format!("{input}: {e}\n"))?;
             doc.save(Path::new(out))
                 .map_err(|e| format!("{out}: {e}\n"))?;
@@ -84,6 +81,7 @@ pub fn convert(args: &[String]) -> Option<Result<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hc_pdf::Document;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

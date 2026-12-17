@@ -5,8 +5,10 @@
 //! by `pulldown-cmark`. Every block of the web page gets `dir="auto"`, so
 //! Arabic paragraphs read right to left and English ones left to right.
 
+use std::ops::Range;
+
 use hc_core::flow::{Block, Span};
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 fn options() -> Options {
     Options::ENABLE_TABLES
@@ -147,20 +149,75 @@ struct List {
 
 /// Reads Markdown into a flowing document.
 pub fn blocks(md: &str) -> Vec<Block> {
-    let mut out = Vec::new();
+    units(md).into_iter().map(|(b, _)| b).collect()
+}
+
+/// Where the text being gathered goes when it is written out.
+struct Gather {
+    out: Vec<(Block, Range<usize>)>,
+    spans: Vec<Span>,
+    /// An item whose first paragraph has not been written yet: its marker.
+    item: Option<String>,
+    pictures: Vec<(Block, Range<usize>)>,
+    /// Where the block being gathered starts in the Markdown text.
+    start: Option<usize>,
+}
+
+impl Gather {
+    /// Writes what has been gathered as an item or a paragraph, the block
+    /// ending at byte `end`.
+    fn flush(&mut self, depth: u8, quote: bool, end: usize) {
+        let had_text = self.spans.iter().any(|s| !s.text.trim().is_empty());
+        let start = self.start.take().unwrap_or(end);
+        if let Some(marker) = self.item.take() {
+            let spans = std::mem::take(&mut self.spans);
+            self.out.push((
+                Block::Item {
+                    depth,
+                    marker,
+                    spans,
+                },
+                start..end,
+            ));
+        } else if had_text {
+            let spans = std::mem::take(&mut self.spans);
+            self.out.push((
+                Block::Paragraph {
+                    depth,
+                    quote,
+                    spans,
+                },
+                start..end,
+            ));
+        }
+        self.spans.clear();
+        self.out.append(&mut self.pictures);
+    }
+
+    fn begin(&mut self, at: usize) {
+        if self.start.is_none() {
+            self.start = Some(at);
+        }
+    }
+}
+
+/// Reads Markdown into a flowing document, each block with the bytes of
+/// the text it came from (so an edited text can be matched to the old).
+pub fn units(md: &str) -> Vec<(Block, Range<usize>)> {
+    let mut g = Gather {
+        out: Vec::new(),
+        spans: Vec::new(),
+        item: None,
+        pictures: Vec::new(),
+        start: None,
+    };
     let mut look = Look::default();
     let mut lists: Vec<List> = Vec::new();
     let mut quotes: u8 = 0;
-    // Text being gathered for the current paragraph, heading or item.
-    let mut spans: Vec<Span> = Vec::new();
-    // An item whose first paragraph has not been written yet: its marker.
-    let mut item: Option<String> = None;
     let mut heading: Option<u8> = None;
     let mut code: Option<String> = None;
     let mut table: Option<(Vec<Vec<Vec<Span>>>, bool)> = None;
-    let mut in_head = false;
-    let mut picture: Option<(String, String)> = None;
-    let mut pictures: Vec<Block> = Vec::new();
+    let mut picture: Option<(String, String, usize)> = None;
 
     let depth = |lists: &[List], quotes: u8| -> u8 {
         u8::try_from(lists.len())
@@ -168,71 +225,27 @@ pub fn blocks(md: &str) -> Vec<Block> {
             .saturating_add(quotes)
     };
 
-    // Writes what has been gathered as an item or a paragraph.
-    let flush = |out: &mut Vec<Block>,
-                 spans: &mut Vec<Span>,
-                 item: &mut Option<String>,
-                 pictures: &mut Vec<Block>,
-                 depth: u8,
-                 quote: bool| {
-        let had_text = spans.iter().any(|s| !s.text.trim().is_empty());
-        if let Some(marker) = item.take() {
-            out.push(Block::Item {
-                depth,
-                marker,
-                spans: std::mem::take(spans),
-            });
-        } else if had_text {
-            out.push(Block::Paragraph {
-                depth,
-                quote,
-                spans: std::mem::take(spans),
-            });
-        }
-        spans.clear();
-        out.append(pictures);
-    };
-
-    for event in Parser::new_ext(md, options()) {
+    for (event, range) in Parser::new_ext(md, options()).into_offset_iter() {
+        let d = depth(&lists, quotes);
         match event {
             Event::Start(tag) => match tag {
-                Tag::Paragraph => {}
+                Tag::Paragraph => g.begin(range.start),
                 Tag::Heading { level: h, .. } => {
                     heading = Some(level(h));
-                    spans.clear();
+                    g.spans.clear();
+                    g.start = Some(range.start);
                 }
                 Tag::BlockQuote(_) => {
-                    flush(
-                        &mut out,
-                        &mut spans,
-                        &mut item,
-                        &mut pictures,
-                        depth(&lists, quotes),
-                        quotes > 0,
-                    );
+                    g.flush(d, quotes > 0, range.start);
                     quotes = quotes.saturating_add(1);
                 }
-                Tag::CodeBlock(kind) => {
-                    flush(
-                        &mut out,
-                        &mut spans,
-                        &mut item,
-                        &mut pictures,
-                        depth(&lists, quotes),
-                        quotes > 0,
-                    );
-                    let _ = matches!(kind, CodeBlockKind::Fenced(_));
+                Tag::CodeBlock(_) => {
+                    g.flush(d, quotes > 0, range.start);
+                    g.start = Some(range.start);
                     code = Some(String::new());
                 }
                 Tag::List(start) => {
-                    flush(
-                        &mut out,
-                        &mut spans,
-                        &mut item,
-                        &mut pictures,
-                        depth(&lists, quotes),
-                        quotes > 0,
-                    );
+                    g.flush(d, quotes > 0, range.start);
                     lists.push(List { next: start });
                 }
                 Tag::Item => {
@@ -244,33 +257,21 @@ pub fn blocks(md: &str) -> Vec<Block> {
                         }
                         _ => "•".to_string(),
                     };
-                    item = Some(marker);
-                    spans.clear();
+                    g.item = Some(marker);
+                    g.spans.clear();
+                    g.start = Some(range.start);
                 }
                 Tag::FootnoteDefinition(label) => {
-                    flush(
-                        &mut out,
-                        &mut spans,
-                        &mut item,
-                        &mut pictures,
-                        depth(&lists, quotes),
-                        quotes > 0,
-                    );
-                    spans.push(Span::plain(format!("[{label}] ")));
+                    g.flush(d, quotes > 0, range.start);
+                    g.start = Some(range.start);
+                    g.spans.push(Span::plain(format!("[{label}] ")));
                 }
                 Tag::Table(_) => {
-                    flush(
-                        &mut out,
-                        &mut spans,
-                        &mut item,
-                        &mut pictures,
-                        depth(&lists, quotes),
-                        quotes > 0,
-                    );
+                    g.flush(d, quotes > 0, range.start);
+                    g.start = Some(range.start);
                     table = Some((Vec::new(), false));
                 }
                 Tag::TableHead => {
-                    in_head = true;
                     if let Some((rows, header)) = table.as_mut() {
                         rows.push(Vec::new());
                         *header = true;
@@ -281,91 +282,63 @@ pub fn blocks(md: &str) -> Vec<Block> {
                         rows.push(Vec::new());
                     }
                 }
-                Tag::TableCell => spans.clear(),
+                Tag::TableCell => g.spans.clear(),
                 Tag::Emphasis => look.italic += 1,
                 Tag::Strong => look.bold += 1,
                 Tag::Strikethrough => look.strike += 1,
                 Tag::Link { dest_url, .. } => look.link.push(dest_url.to_string()),
                 Tag::Image { dest_url, .. } => {
-                    picture = Some((dest_url.to_string(), String::new()));
+                    picture = Some((dest_url.to_string(), String::new(), range.start));
                 }
                 _ => {}
             },
             Event::End(end) => match end {
                 TagEnd::Paragraph => {
                     if table.is_none() {
-                        flush(
-                            &mut out,
-                            &mut spans,
-                            &mut item,
-                            &mut pictures,
-                            depth(&lists, quotes),
-                            quotes > 0,
-                        );
+                        g.flush(d, quotes > 0, range.end);
                     }
                 }
                 TagEnd::Heading(_) => {
                     if let Some(level) = heading.take() {
-                        out.push(Block::Heading {
-                            level,
-                            spans: std::mem::take(&mut spans),
-                        });
-                        out.append(&mut pictures);
+                        let start = g.start.take().unwrap_or(range.start);
+                        let spans = std::mem::take(&mut g.spans);
+                        g.out
+                            .push((Block::Heading { level, spans }, start..range.end));
+                        g.out.append(&mut g.pictures);
                     }
                 }
                 TagEnd::BlockQuote(_) => {
-                    flush(
-                        &mut out,
-                        &mut spans,
-                        &mut item,
-                        &mut pictures,
-                        depth(&lists, quotes),
-                        true,
-                    );
+                    g.flush(d, true, range.end);
                     quotes = quotes.saturating_sub(1);
                 }
                 TagEnd::CodeBlock => {
                     if let Some(text) = code.take() {
-                        out.push(Block::Code {
-                            depth: depth(&lists, quotes),
-                            text,
-                        });
+                        let start = g.start.take().unwrap_or(range.start);
+                        g.out
+                            .push((Block::Code { depth: d, text }, start..range.end));
                     }
                 }
                 TagEnd::List(_) => {
-                    flush(
-                        &mut out,
-                        &mut spans,
-                        &mut item,
-                        &mut pictures,
-                        depth(&lists, quotes),
-                        quotes > 0,
-                    );
+                    g.flush(d, quotes > 0, range.end);
                     lists.pop();
                 }
                 TagEnd::Item | TagEnd::FootnoteDefinition => {
-                    flush(
-                        &mut out,
-                        &mut spans,
-                        &mut item,
-                        &mut pictures,
-                        depth(&lists, quotes),
-                        quotes > 0,
-                    );
+                    g.flush(d, quotes > 0, range.end);
                 }
-                TagEnd::TableHead => in_head = false,
                 TagEnd::TableCell => {
                     if let Some((rows, _)) = table.as_mut()
                         && let Some(row) = rows.last_mut()
                     {
-                        row.push(std::mem::take(&mut spans));
+                        row.push(std::mem::take(&mut g.spans));
                     }
                 }
                 TagEnd::Table => {
                     if let Some((rows, header)) = table.take() {
                         let rows: Vec<_> = rows.into_iter().filter(|r| !r.is_empty()).collect();
-                        out.push(Block::Table { rows, header });
-                        out.append(&mut pictures);
+                        let start = g.start.take().unwrap_or(range.start);
+                        g.out
+                            .push((Block::Table { rows, header }, start..range.end));
+                        g.out.append(&mut g.pictures);
                     }
                 }
                 TagEnd::Emphasis => look.italic = look.italic.saturating_sub(1),
@@ -375,8 +348,9 @@ pub fn blocks(md: &str) -> Vec<Block> {
                     look.link.pop();
                 }
                 TagEnd::Image => {
-                    if let Some((source, alt)) = picture.take() {
-                        pictures.push(Block::Picture { source, alt });
+                    if let Some((source, alt, start)) = picture.take() {
+                        g.pictures
+                            .push((Block::Picture { source, alt }, start..range.end));
                     }
                 }
                 _ => {}
@@ -384,45 +358,40 @@ pub fn blocks(md: &str) -> Vec<Block> {
             Event::Text(t) => {
                 if let Some(c) = code.as_mut() {
                     c.push_str(&t);
-                } else if let Some((_, alt)) = picture.as_mut() {
+                } else if let Some((_, alt, _)) = picture.as_mut() {
                     alt.push_str(&t);
                 } else {
-                    push(&mut spans, &look, &t, false);
+                    g.begin(range.start);
+                    push(&mut g.spans, &look, &t, false);
                 }
             }
-            Event::Code(t) => push(&mut spans, &look, &t, true),
-            Event::InlineMath(t) | Event::DisplayMath(t) => push(&mut spans, &look, &t, true),
+            Event::Code(t) | Event::InlineMath(t) | Event::DisplayMath(t) => {
+                g.begin(range.start);
+                push(&mut g.spans, &look, &t, true);
+            }
             Event::Html(t) | Event::InlineHtml(t) => {
                 if let Some(c) = code.as_mut() {
                     c.push_str(&t);
                 }
             }
             Event::FootnoteReference(label) => {
-                push(&mut spans, &look, &format!("[{label}]"), false);
+                push(&mut g.spans, &look, &format!("[{label}]"), false);
             }
-            Event::SoftBreak => push(&mut spans, &look, " ", false),
-            Event::HardBreak => push(&mut spans, &look, "\n", false),
+            Event::SoftBreak => push(&mut g.spans, &look, " ", false),
+            Event::HardBreak => push(&mut g.spans, &look, "\n", false),
             Event::Rule => {
-                flush(
-                    &mut out,
-                    &mut spans,
-                    &mut item,
-                    &mut pictures,
-                    depth(&lists, quotes),
-                    quotes > 0,
-                );
-                out.push(Block::Rule);
+                g.flush(d, quotes > 0, range.start);
+                g.out.push((Block::Rule, range));
             }
             Event::TaskListMarker(done) => {
-                if let Some(m) = item.as_mut() {
+                if let Some(m) = g.item.as_mut() {
                     *m = if done { "☑" } else { "☐" }.to_string();
                 }
             }
         }
     }
-    let _ = in_head;
-    flush(&mut out, &mut spans, &mut item, &mut pictures, 0, false);
-    out
+    g.flush(0, false, md.len());
+    g.out
 }
 
 /// Adds text with the current look, joining it to the last span when the
@@ -556,6 +525,28 @@ mod tests {
         assert!(header);
         assert_eq!(rows.len(), 2);
         assert_eq!(text_of(&rows[1][1]), "12.0");
+    }
+
+    #[test]
+    fn each_block_knows_its_text() {
+        let md =
+            "# Title\n\nOne *two*.\n\n- a\n- b\n  - c\n\n| x | y |\n| - | - |\n| 1 | 2 |\n\n---\n";
+        let got: Vec<&str> = units(md)
+            .iter()
+            .map(|(_, r)| md[r.clone()].trim())
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "# Title",
+                "One *two*.",
+                "- a",
+                "- b",
+                "- c",
+                "| x | y |\n| - | - |\n| 1 | 2 |",
+                "---"
+            ]
+        );
     }
 
     #[test]
