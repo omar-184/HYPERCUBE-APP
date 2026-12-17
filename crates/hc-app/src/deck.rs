@@ -326,6 +326,31 @@ fn action(ui: &AppWindow, kind: &str) {
         "edit" => return toggle_edit(ui),
         _ => {}
     }
+    // The picture is chosen before the slides are touched.
+    let picture = if kind == "picture" {
+        if old_open() {
+            read_only(ui);
+            return;
+        }
+        let Some(file) = rfd::FileDialog::new()
+            .add_filter("Pictures", &["png", "jpg", "jpeg", "gif"])
+            .pick_file()
+        else {
+            return;
+        };
+        match std::fs::read(&file) {
+            Ok(data) => {
+                let name = file
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                Some((data, name))
+            }
+            Err(e) => return say(ui, e.to_string(), e.to_string()),
+        }
+    } else {
+        None
+    };
     let result = with_state(|s| {
         let current = s.current;
         let d = s.deck.as_mut()?;
@@ -339,6 +364,10 @@ fn action(ui: &AppWindow, kind: &str) {
         let done = match kind {
             "add" => next.add_slide(current),
             "copy" => next.duplicate(current),
+            "picture" => {
+                let (data, name) = picture.as_ref()?;
+                next.add_picture(current, data, name).map(|_| current)
+            }
             "up" if current > 0 => next.move_slide(current, current - 1).map(|()| current - 1),
             "down" if current + 1 < next.count() => {
                 next.move_slide(current, current + 1).map(|()| current + 1)

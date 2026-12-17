@@ -18,7 +18,7 @@ use hc_core::flow::Span;
 use hc_pdf::typeset::{Anchor, Canvas, Item, Para, Rgb, Run, TextAlign};
 use roxmltree::{Document as Xml, Node};
 
-use crate::docx::{Step, align};
+use crate::docx::{Step, align, picture_size};
 use crate::package::{Package, escape, resolve};
 use crate::{OfficeError, Result};
 
@@ -1720,6 +1720,95 @@ impl Presentation {
         self.package
             .add_rel(&part, &format!("{REL}/slideLayout"), &target, false);
         Ok(self.register(part, Some(after)))
+    }
+
+    /// Puts a picture (PNG, JPEG or GIF bytes) in the middle of slide `i`,
+    /// at most two thirds of the slide's width and height, its shape kept.
+    /// Returns the new shape's id.
+    pub fn add_picture(&mut self, i: usize, data: &[u8], name: &str) -> Result<u32> {
+        let (ext, px_w, px_h) = picture_size(data)
+            .filter(|(_, w, h)| *w > 0 && *h > 0)
+            .ok_or_else(|| OfficeError("only PNG, JPEG and GIF pictures can be added".into()))?;
+        let part = self.index(i)?.part.clone();
+        let xml = self
+            .package
+            .text(&part)
+            .ok_or_else(|| bad("slide missing"))?;
+        let doc = Xml::parse(&xml).map_err(|e| bad(&e.to_string()))?;
+        let tree = doc
+            .descendants()
+            .find(|n| is_p(n, "spTree"))
+            .ok_or_else(|| bad("slide has no shapes"))?;
+        let id = doc
+            .descendants()
+            .filter(|n| is_p(n, "cNvPr"))
+            .filter_map(|n| n.attribute("id")?.parse::<u32>().ok())
+            .max()
+            .unwrap_or(1)
+            + 1;
+        // the picture file and the slide's link to it
+        let media = (1..)
+            .map(|n| format!("ppt/media/image{n}.{ext}"))
+            .find(|p| self.package.get(p).is_none())
+            .unwrap_or_default();
+        self.package.set(&media, data.to_vec());
+        self.package
+            .ensure_default_type(ext, &format!("image/{ext}"));
+        let rid = self.package.add_rel(
+            &part,
+            &format!("{REL}/image"),
+            &relative(&part, &media),
+            false,
+        );
+        // fitted into two thirds of the slide, centred
+        let (sw, sh) = self.size;
+        let scale = (sw * 2.0 / 3.0 / px_w as f32).min(sh * 2.0 / 3.0 / px_h as f32);
+        let (w, h) = (px_w as f32 * scale, px_h as f32 * scale);
+        let emu = |v: f32| (v * EMU).round() as i64;
+        let (x, y) = (emu((sw - w) / 2.0), emu((sh - h) / 2.0));
+        let (cx, cy) = (emu(w), emu(h));
+        let (p, a) = (prefix_for(&doc, P, "p"), prefix_for(&doc, A, "a"));
+        let r = prefix_for(&doc, R, "r");
+        let (pt, at) = (|n: &str| tag(&p, n), |n: &str| tag(&a, n));
+        let name = escape(name);
+        let mut pic = format!(
+            "<{pic}><{nv}><{c} id=\"{id}\" name=\"{name}\" descr=\"{name}\"/><{cp}><{locks} noChangeAspect=\"1\"/></{cp}><{nvpr}/></{nv}><{fill}><{blip} {r}:embed=\"{rid}\"/><{stretch}><{rect}/></{stretch}></{fill}><{sppr}><{xfrm}><{off} x=\"{x}\" y=\"{y}\"/><{ext_} cx=\"{cx}\" cy=\"{cy}\"/></{xfrm}><{geom} prst=\"rect\"><{av}/></{geom}></{sppr}></{pic}>",
+            pic = pt("pic"),
+            nv = pt("nvPicPr"),
+            c = pt("cNvPr"),
+            cp = pt("cNvPicPr"),
+            locks = at("picLocks"),
+            nvpr = pt("nvPr"),
+            fill = pt("blipFill"),
+            blip = at("blip"),
+            stretch = at("stretch"),
+            rect = at("fillRect"),
+            sppr = pt("spPr"),
+            xfrm = at("xfrm"),
+            off = at("off"),
+            ext_ = at("ext"),
+            geom = at("prstGeom"),
+            av = at("avLst"),
+        );
+        // a slide that never used one of these says here what it means
+        let mut declare = String::new();
+        for (ns, pre) in [(A, &a), (R, &r)] {
+            if doc.root_element().lookup_prefix(ns).is_none() {
+                declare.push_str(&format!(" xmlns:{pre}=\"{ns}\""));
+            }
+        }
+        if !declare.is_empty() {
+            let open = format!("<{}", pt("pic"));
+            pic = pic.replacen(&open, &format!("{open}{declare}"), 1);
+        }
+        let range = tree.range();
+        let close = range.start
+            + xml[range.clone()]
+                .rfind("</")
+                .ok_or_else(|| bad("slide shapes"))?;
+        let out = format!("{}{pic}{}", &xml[..close], &xml[close..]);
+        self.package.set(&part, out.into_bytes());
+        Ok(id)
     }
 
     /// Copies slide `i` (without its speaker notes) to just after it.

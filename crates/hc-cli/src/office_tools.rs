@@ -16,6 +16,10 @@ Office tools (nothing overwrites IN):
   hc office edit IN.docx EDITED.md OUT.docx Write the Markdown back; what did
                                             not change is kept exactly
   hc office new IN.md OUT.docx              A new Word file from Markdown
+  hc office add-table IN.docx ROWS COLS OUT.docx
+                                            An empty table at the end
+  hc office add-picture IN.docx PICTURE OUT.docx
+                                            A picture (PNG, JPEG, GIF) at the end
   hc convert IN.docx OUT.pdf|OUT.txt|OUT.md, hc convert IN.md OUT.docx
 ";
 
@@ -94,6 +98,37 @@ pub fn run(args: &[String]) -> Result<String, String> {
             write(out, &bytes, &[input, md])
         }
         ["new", md, out] => new(md, out),
+        ["add-table", input, rows, cols, out] => {
+            let n = |v: &str| {
+                v.parse::<usize>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or(format!("{v}: give a whole number above 0\n"))
+            };
+            let (rows, cols) = (n(rows)?, n(cols)?);
+            let d = open(input)?;
+            let md = d.markdown();
+            let (md, _, _) = hc_office::markdown::insert_table(&md, md.len(), rows, cols);
+            let bytes = d
+                .with_markdown(&md, Path::new(input).parent())
+                .map_err(|e| format!("{input}: {e}\n"))?;
+            write(out, &bytes, &[input])
+        }
+        ["add-picture", input, picture, out] => {
+            let d = open(input)?;
+            let full = std::path::absolute(picture).map_err(|e| format!("{picture}: {e}\n"))?;
+            let alt = Path::new(picture)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let md = d.markdown();
+            let (md, _, _) =
+                hc_office::markdown::insert_picture(&md, md.len(), &full.to_string_lossy(), &alt);
+            let bytes = d
+                .with_markdown(&md, Path::new(input).parent())
+                .map_err(|e| format!("{input}: {e}\n"))?;
+            write(out, &bytes, &[input, picture])
+        }
         _ => Err(format!(
             "wrong arguments for `hc office`\n\n{HELP}\n{}\n{}\n{}",
             crate::sheet_tools::HELP,
@@ -175,6 +210,27 @@ mod tests {
         assert!(text.contains("Haemoglobin 11.5"), "{text}");
         assert!(run(&args(&["edit", &p("a.docx"), &p("b.md"), &p("a.docx")])).is_err());
         assert!(run(&args(&["info", &p("b.md")])).is_err());
+
+        // a table and a picture at the end
+        run(&args(&["add-table", &p("c.docx"), "3", "2", &p("d.docx")])).unwrap();
+        image::RgbImage::from_pixel(40, 20, image::Rgb([200, 30, 30]))
+            .save(p("red dot.png"))
+            .unwrap();
+        run(&args(&[
+            "add-picture",
+            &p("d.docx"),
+            &p("red dot.png"),
+            &p("e.docx"),
+        ]))
+        .unwrap();
+        run(&args(&["to-md", &p("e.docx"), &p("e.md")])).unwrap();
+        let md = std::fs::read_to_string(p("e.md")).unwrap();
+        assert!(md.contains("| Column 1 | Column 2 |"), "{md}");
+        assert!(md.contains("[[keep 1: picture]]"), "{md}");
+        assert!(md.contains("Haemoglobin **11.5**"), "{md}");
+        let zip = std::fs::read(p("e.docx")).unwrap();
+        assert!(zip.windows(11).any(|w| w == b"word/media/"));
+        assert!(run(&args(&["add-table", &p("c.docx"), "0", "2", &p("f.docx")])).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -102,6 +102,13 @@ fn spike_pass_marks() {
         return;
     };
     hc_ocr::offline();
+    // Readings can differ a little from one processor to another (CI
+    // runners vary), so a failure says which one it ran on.
+    if let Ok(info) = std::fs::read_to_string("/proc/cpuinfo")
+        && let Some(model) = info.lines().find(|l| l.starts_with("model name"))
+    {
+        eprintln!("{model}");
+    }
     let engine = Ocria::load(&Models::in_dir(dir), 0).expect("models load");
     let mut report = Vec::new();
     for doc in DOCS {

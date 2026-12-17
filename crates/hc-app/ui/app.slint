@@ -1132,8 +1132,8 @@ component MdEditor inherits Rectangle {
     callback edited;
     callback save;
     callback toggle;
-    property <[string]> kinds: ["bold", "italic", "link", "h1", "h2", "h3", "h0"];
-    property <[string]> labels: ["B", "I", @tr("Link"), "H1", "H2", "H3", @tr("Text")];
+    property <[string]> kinds: ["bold", "italic", "link", "h1", "h2", "h3", "h0", "table", "picture"];
+    property <[string]> labels: ["B", "I", @tr("Link"), "H1", "H2", "H3", @tr("Text"), @tr("Table"), @tr("Picture")];
     background: Theme.surface;
     public function focus-input() { input.focus(); }
 
@@ -1145,8 +1145,8 @@ component MdEditor inherits Rectangle {
         spacing: 2px;
         alignment: Theme.rtl ? end : start;
         // Listed from the start edge: reversed when the layout is mirrored.
-        for _[i] in 7: TextButton {
-            property <int> k: Theme.rtl ? 6 - i : i;
+        for _[i] in 9: TextButton {
+            property <int> k: Theme.rtl ? 8 - i : i;
             text: root.labels[self.k];
             clicked => { root.format(root.kinds[self.k]); input.focus(); }
         }
@@ -1355,10 +1355,10 @@ component BoxField inherits Rectangle {
 // Slide tools and the text boxes of the slide in view.
 component DeckPanel inherits Rectangle {
     background: Theme.surface;
-    property <[string]> kinds: ["add", "copy", "up", "down", "hide", "delete", "undo"];
-    property <[string]> labels: [@tr("New slide"), @tr("Duplicate"), @tr("Move up"), @tr("Move down"), DeckBridge.hidden ? @tr("Show slide") : @tr("Hide slide"), @tr("Delete slide"), @tr("Undo")];
+    property <[string]> kinds: ["add", "copy", "picture", "up", "down", "hide", "delete", "undo"];
+    property <[string]> labels: [@tr("New slide"), @tr("Duplicate"), @tr("Add picture"), @tr("Move up"), @tr("Move down"), DeckBridge.hidden ? @tr("Show slide") : @tr("Hide slide"), @tr("Delete slide"), @tr("Undo")];
     function on(k: int) -> bool {
-        return k == 2 ? DeckBridge.can-up : k == 3 ? DeckBridge.can-down : k == 5 ? DeckBridge.can-delete : k == 6 ? DeckBridge.can-undo : true;
+        return k == 3 ? DeckBridge.can-up : k == 4 ? DeckBridge.can-down : k == 6 ? DeckBridge.can-delete : k == 7 ? DeckBridge.can-undo : true;
     }
     // Keys typed in a text box that belong to the window.
     FocusScope {
@@ -1382,8 +1382,8 @@ component DeckPanel inherits Rectangle {
                 padding-bottom: 8px;
                 spacing: 2px;
                 // Listed from the start edge: reversed when the layout is mirrored.
-                for _[i] in 7: ToolButton {
-                    property <int> k: Theme.rtl ? 6 - i : i;
+                for _[i] in 8: ToolButton {
+                    property <int> k: Theme.rtl ? 7 - i : i;
                     text: root.labels[self.k];
                     enabled: root.on(self.k);
                     clicked => { DeckBridge.action(root.kinds[self.k]); }

@@ -575,3 +575,9 @@ msgstr "كل الصفحات"
 
 msgid "Excel (.xlsx), a sheet per page"
 msgstr "Excel ‏(.xlsx)، ورقة لكل صفحة"
+
+msgid "Table"
+msgstr "جدول"
+
+msgid "Add picture"
+msgstr "إضافة صورة"

@@ -15,6 +15,8 @@ Presentations, .pptx (nothing overwrites IN; slides count from 1):
   hc office slide IN.pptx add AFTER OUT       New slide with the same layout
   hc office slide IN.pptx copy|delete|hide|show N OUT
   hc office slide IN.pptx move FROM TO OUT    Move slide FROM to place TO
+  hc office picture IN.pptx N PICTURE OUT     A picture (PNG, JPEG, GIF) in the
+                                              middle of slide N
   hc office notes IN.pptx N                   A slide's speaker notes
   hc office to-pdf|to-text IN.pptx OUT        All slides as pages or text
   hc convert IN.pptx OUT.pdf|OUT.txt
@@ -109,6 +111,19 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
             p.set_text(i, id, &text.replace("\\n", "\n"))
                 .map_err(|e| format!("{e}\n"))?;
             save(&p, out, &[input])
+        }
+        ["picture", input, n, picture, out] => {
+            let mut p = open(input)?;
+            let i = slide(&p, n)?;
+            let data = std::fs::read(picture).map_err(|e| format!("{picture}: {e}\n"))?;
+            let name = Path::new(picture)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let id = p
+                .add_picture(i, &data, &name)
+                .map_err(|e| format!("{picture}: {e}\n"))?;
+            save(&p, out, &[input, picture]).map(|s| format!("added picture (box {id}); {s}"))
         }
         ["slide", input, "add", after, out] => {
             let mut p = open(input)?;
@@ -229,6 +244,12 @@ mod tests {
         assert!(r(&["slide", &p("f.pptx"), "delete", "9", &p("g.pptx")]).is_err());
         assert!(r(&["text", &p("f.pptx"), "1", "1", "x", &p("f.pptx")]).is_err());
         assert!(run(&["info", &p("a.docx")]).is_none());
+        image::RgbImage::from_pixel(60, 30, image::Rgb([0, 113, 227]))
+            .save(p("logo.png"))
+            .unwrap();
+        let said = r(&["picture", &p("f.pptx"), "2", &p("logo.png"), &p("h.pptx")]).unwrap();
+        assert!(said.starts_with("added picture (box "), "{said}");
+        assert!(r(&["picture", &p("f.pptx"), "2", &p("f.txt"), &p("i.pptx")]).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

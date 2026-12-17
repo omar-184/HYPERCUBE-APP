@@ -169,3 +169,33 @@ fn alignment_keeps_order() {
         ]
     );
 }
+
+#[test]
+fn changed_paragraphs_keep_each_runs_look() {
+    let d = Docx::open(&sample()).unwrap();
+    let md = d.markdown().replace(
+        "Red **words**\\*not\\* bold.",
+        "Very red **words**\\*not\\* bold at all.",
+    );
+    let out = Docx::open(&d.with_markdown(&md, None).unwrap()).unwrap();
+    let xml = &out.xml;
+    // A word added at the start takes the red of the old first run.
+    assert!(
+        xml.contains(r#"<w:r><w:rPr><w:color w:val="FF0000"/></w:rPr><w:t xml:space="preserve">Very red </w:t></w:r>"#),
+        "{xml}"
+    );
+    // Bold red stays bold red.
+    assert!(
+        xml.contains(r#"<w:rPr><w:b/><w:bCs/><w:color w:val="FF0000"/></w:rPr><w:t xml:space="preserve">words</w:t>"#),
+        "{xml}"
+    );
+    // Text added after plain text is plain.
+    assert!(
+        xml.contains(r#"<w:r><w:t xml:space="preserve">*not* bold at all.</w:t></w:r>"#),
+        "{xml}"
+    );
+    assert!(
+        out.markdown()
+            .contains("Very red **words**\\*not\\* bold at all.")
+    );
+}

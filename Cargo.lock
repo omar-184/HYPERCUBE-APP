@@ -2006,6 +2006,7 @@ dependencies = [
  "cfb",
  "hc-core",
  "hc-pdf",
+ "image",
  "pulldown-cmark",
  "roxmltree",
  "zip",

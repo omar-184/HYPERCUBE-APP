@@ -271,6 +271,20 @@ pub fn wire(ui: &AppWindow) {
             "bold" => markdown::toggle(&text, start, end, "**"),
             "italic" => markdown::toggle(&text, start, end, "*"),
             "link" => markdown::link(&text, start, end),
+            "table" => markdown::insert_table(&text, cursor, 3, 3),
+            "picture" => {
+                let Some(file) = rfd::FileDialog::new()
+                    .add_filter("Pictures", &["png", "jpg", "jpeg", "gif"])
+                    .pick_file()
+                else {
+                    return;
+                };
+                let alt = file
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                markdown::insert_picture(&text, cursor, &file.to_string_lossy(), &alt)
+            }
             h => {
                 let level = h.trim_start_matches('h').parse().unwrap_or(0);
                 let (out, at) = markdown::set_heading(&text, cursor, level);

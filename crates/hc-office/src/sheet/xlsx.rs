@@ -362,7 +362,8 @@ fn read_strings(
 
 /// Reads an Excel workbook.
 pub fn read(bytes: &[u8]) -> Result<Workbook> {
-    let pkg = Package::read(bytes)?;
+    let mut pkg = Package::read(bytes)?;
+    make_transitional(&mut pkg);
     let book = pkg
         .rels("")
         .into_iter()
@@ -373,10 +374,9 @@ pub fn read(bytes: &[u8]) -> Result<Workbook> {
     let doc = Document::parse(&xml).map_err(|_| bad("workbook"))?;
     let root = doc.root_element();
     if root.tag_name().namespace() != Some(MAIN) {
-        return Err(OfficeError(
-            "This Excel file uses the strict format, which is not supported yet. Save it as a normal Excel workbook first.".into(),
-        ));
+        return Err(bad("workbook"));
     }
+    let date1904 = kid(root, "workbookPr").is_some_and(|p| bool_attr(p, "date1904"));
     let rels = pkg.rels(&book);
     let target = |kind: &str| {
         rels.iter()
@@ -384,7 +384,7 @@ pub fn read(bytes: &[u8]) -> Result<Workbook> {
             .map(|r| resolve(&book, &r.target))
     };
     let mut wb = Workbook {
-        date1904: kid(root, "workbookPr").is_some_and(|p| bool_attr(p, "date1904")),
+        date1904,
         styles: read_styles(&pkg, target("/styles")),
         workbook_part: book.clone(),
         ..Workbook::default()
@@ -417,7 +417,7 @@ pub fn read(bytes: &[u8]) -> Result<Workbook> {
             let part = resolve(&book, &rel.target);
             if rel.kind.ends_with("/worksheet") {
                 if let Some(text) = pkg.text(&part) {
-                    read_sheet(&text, &strings, &mut sheet)?;
+                    read_sheet(&text, &strings, date1904, &mut sheet)?;
                 }
                 sheet.tables = pkg
                     .rels(&part)
@@ -463,7 +463,87 @@ pub fn read(bytes: &[u8]) -> Result<Workbook> {
     Ok(wb)
 }
 
-fn read_sheet(xml: &str, strings: &[String], sheet: &mut Sheet) -> Result<()> {
+/// Strict Office Open XML files (Excel's "Strict Open XML Spreadsheet")
+/// name the same things with other addresses. They are renamed to the
+/// usual ones as the file is read, so the rest of the reader and the
+/// writer see an ordinary workbook; saving writes the usual format.
+fn make_transitional(pkg: &mut Package) {
+    const STRICT: &str = "http://purl.oclc.org/ooxml/";
+    let names: Vec<String> = pkg
+        .names()
+        .filter(|n| n.ends_with(".xml") || n.ends_with(".rels") || n.ends_with(".vml"))
+        .map(str::to_string)
+        .collect();
+    for name in names {
+        let Some(text) = pkg.text(&name) else {
+            continue;
+        };
+        if !text.contains(STRICT) {
+            continue;
+        }
+        let mut out = String::with_capacity(text.len() + 64);
+        let mut rest = text.as_str();
+        while let Some(i) = rest.find(STRICT) {
+            out.push_str(&rest[..i]);
+            let tail = &rest[i + STRICT.len()..];
+            // ".../ooxml/spreadsheetml/main" -> ".../spreadsheetml/2006/main"
+            let seg = tail.find('/').unwrap_or(0);
+            out.push_str("http://schemas.openxmlformats.org/");
+            if seg > 0 {
+                out.push_str(&tail[..seg]);
+                out.push_str("/2006");
+            }
+            rest = &tail[seg..];
+        }
+        out.push_str(rest);
+        let out = out
+            .replace(" conformance=\"strict\"", "")
+            .replace(" conformance='strict'", "");
+        pkg.set(&name, out.into_bytes());
+    }
+}
+
+/// `2024-03-05`, `2024-03-05T14:30:00` or `T14:30` as Excel's day number.
+pub(super) fn iso_serial(text: &str, date1904: bool) -> Option<f64> {
+    let (date, time) = match text.split_once('T') {
+        Some((d, t)) => (d, Some(t)),
+        None if text.contains(':') => ("", Some(text)),
+        None => (text, None),
+    };
+    let mut serial = 0.0;
+    if !date.is_empty() {
+        let mut p = date.splitn(3, '-');
+        let y: i64 = p.next()?.parse().ok()?;
+        let m: i64 = p.next()?.parse().ok()?;
+        let d: i64 = p.next()?.parse().ok()?;
+        if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+            return None;
+        }
+        // days from 1970-01-01 (proleptic Gregorian), then to Excel's count
+        let (y2, m2) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+        let era = y2.div_euclid(400);
+        let yoe = y2 - era * 400;
+        let doy = (153 * m2 + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146_097 + doe - 719_468;
+        serial = (days + 25_569) as f64;
+        if date1904 {
+            serial -= 1462.0;
+        }
+    }
+    if let Some(t) = time {
+        let t = t.trim_end_matches('Z');
+        let t = t.split(['+']).next().unwrap_or(t);
+        let mut p = t.split(':');
+        let h: f64 = p.next()?.parse().ok()?;
+        let mi: f64 = p.next().unwrap_or("0").parse().ok()?;
+        let s: f64 = p.next().unwrap_or("0").parse().ok()?;
+        serial += (h * 3600.0 + mi * 60.0 + s) / 86_400.0;
+    }
+    Some(serial)
+}
+
+fn read_sheet(xml: &str, strings: &[String], date1904: bool, sheet: &mut Sheet) -> Result<()> {
     let doc = Document::parse(xml).map_err(|_| bad(&format!("sheet {}", sheet.name)))?;
     let root = doc.root_element();
     if let Some(v) = kid(root, "sheetViews").and_then(|v| kid(v, "sheetView")) {
@@ -525,7 +605,10 @@ fn read_sheet(xml: &str, strings: &[String], sheet: &mut Sheet) -> Result<()> {
                     Some("inlineStr") => Value::Text(kid(c, "is").map(text_of).unwrap_or_default()),
                     Some("b") => Value::Bool(v.trim() == "1"),
                     Some("e") => Value::Error(v.to_string()),
-                    Some("d") => Value::Text(v.to_string()),
+                    // A date written as text (strict files): kept as the
+                    // day number Excel itself works with.
+                    Some("d") => iso_serial(v.trim(), date1904)
+                        .map_or_else(|| Value::Text(v.to_string()), Value::Number),
                     _ if v.trim().is_empty() => Value::Empty,
                     _ => v.trim().parse().map(Value::Number).unwrap_or(Value::Empty),
                 };
