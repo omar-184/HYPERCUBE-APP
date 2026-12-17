@@ -2,14 +2,16 @@
 //! desktop, share sheets and file pickers. All image maths stays in
 //! `hc-imaging`.
 //!
-//! `unsafe` is allowed in one place only, the Windows part of [`print`]:
-//! the print dialog and the printer's drawing surface exist only as Win32
-//! functions, which are `unsafe` to call. See that module's notes.
+//! `unsafe` is allowed in two places only, the Windows parts of [`print`]
+//! and [`update`]: the print dialog, the printer's drawing surface and
+//! Windows' web client (WinHTTP) exist only as Win32 functions, which are
+//! `unsafe` to call. See those modules' notes.
 
 use hc_core::{ComponentInfo, Readiness};
 
 pub mod print;
 pub mod screenshot;
+pub mod update;
 
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {

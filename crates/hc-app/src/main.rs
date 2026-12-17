@@ -33,6 +33,7 @@ mod ocr;
 mod run_tool;
 mod scan;
 mod sheet;
+mod updates;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
 
 /// Widest a page is drawn at 100 % zoom, in logical pixels, so lines of text
@@ -223,6 +224,7 @@ fn wire(ui: &AppWindow) {
     markdown::wire(ui);
     sheet::wire(ui);
     deck::wire(ui);
+    updates::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {
         let ui = w.unwrap();

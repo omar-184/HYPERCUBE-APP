@@ -1,4 +1,4 @@
-//! The settings file: theme, language and recent files. It is a small text
+//! The settings file: theme, language, the update check and recent files. It is a small text
 //! file of `key=value` lines, so it needs no parser crate and survives
 //! hand edits; unknown or broken lines are ignored.
 
@@ -10,14 +10,28 @@ use crate::{Language, Theme};
 pub const MAX_RECENT: usize = 10;
 
 /// Saved settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// Light or dark.
     pub theme: Theme,
     /// English or Arabic.
     pub language: Language,
+    /// Whether the app asks GitHub for a newer version when it opens
+    /// (on unless switched off).
+    pub check_updates: bool,
     /// Most recent first; at most [`MAX_RECENT`].
     pub recent: Vec<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: Theme::default(),
+            language: Language::default(),
+            check_updates: true,
+            recent: Vec::new(),
+        }
+    }
 }
 
 impl Settings {
@@ -31,6 +45,7 @@ impl Settings {
             match key.trim() {
                 "theme" => s.theme = Theme::from_code(value.trim()).unwrap_or_default(),
                 "language" => s.language = Language::from_code(value.trim()).unwrap_or_default(),
+                "updates" => s.check_updates = value.trim() != "off",
                 "recent" if s.recent.len() < MAX_RECENT && !value.is_empty() => {
                     s.recent.push(PathBuf::from(value))
                 }
@@ -43,9 +58,10 @@ impl Settings {
     /// Writes settings as text.
     pub fn to_text(&self) -> String {
         let mut out = format!(
-            "theme={}\nlanguage={}\n",
+            "theme={}\nlanguage={}\nupdates={}\n",
             self.theme.code(),
-            self.language.code()
+            self.language.code(),
+            if self.check_updates { "on" } else { "off" }
         );
         for p in &self.recent {
             out.push_str(&format!("recent={}\n", p.display()));
@@ -85,6 +101,7 @@ mod tests {
         let mut s = Settings {
             theme: Theme::Dark,
             language: Language::Arabic,
+            check_updates: false,
             recent: Vec::new(),
         };
         s.opened(Path::new("/home/omar/تقرير الأشعة.pdf"));
@@ -120,6 +137,9 @@ mod tests {
         assert_eq!(s.theme, Theme::Light);
         assert_eq!(s.language, Language::Arabic);
         assert!(s.recent.is_empty());
+        // the update check is on unless the file says off
+        assert!(s.check_updates);
+        assert!(!Settings::from_text("updates=off\n").check_updates);
     }
 
     #[test]

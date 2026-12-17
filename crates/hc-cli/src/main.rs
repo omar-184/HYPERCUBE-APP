@@ -33,6 +33,9 @@ Usage:
                  Draw one page (counted from 1) to a PNG, N pixels wide (default 1200)
   hc pdf print FILE
                  Print through the system's print dialog (Windows for now)
+  hc update      Ask GitHub for the latest release and say if it is newer
+                 (the only network call; the app does it each time it opens,
+                 unless switched off on its Home screen)
   hc --version   Print the version
   hc --help      Print this help
 ";
@@ -52,6 +55,27 @@ fn print(file: &str) -> Result<String, String> {
     match hc_platform::print::print(file, doc.page_count(), &mut draw) {
         Ok(Printed::Pages(n)) => Ok(format!("sent {n} pages to the printer\n")),
         Ok(Printed::Cancelled) => Ok("not printed\n".into()),
+        Err(e) => Err(format!("{e}\n")),
+    }
+}
+
+/// `hc update`: the update check, as the app does it.
+fn update() -> Result<String, String> {
+    use hc_platform::update;
+    let this = update::current();
+    match update::latest() {
+        Ok(Some(r)) if update::is_newer(&r.version, this) => Ok(format!(
+            "version {} is out (this is {this}): {}\n",
+            r.version, r.page
+        )),
+        Ok(Some(r)) => Ok(format!(
+            "this is {this}, the latest release is {}: up to date\n",
+            r.version
+        )),
+        Ok(None) => Ok(format!(
+            "this is {this}; {} has no release yet\n",
+            update::repository()
+        )),
         Err(e) => Err(format!("{e}\n")),
     }
 }
@@ -173,6 +197,7 @@ fn run(args: &[String]) -> Result<String, String> {
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
+        Some("update") if args.len() == 1 => update(),
         Some("pdf") => pdf(&args[1..]),
         Some("md") => md_tools::run(&args[1..]),
         Some("ocr") => ocr_tools::run(&args[1..]),
@@ -292,5 +317,18 @@ mod tests {
     #[test]
     fn unknown_command_is_an_error() {
         assert!(run(&args(&["frobnicate"])).is_err());
+    }
+
+    #[test]
+    fn update_check_is_offline_off_windows() {
+        // Tests never reach the network: off Windows the check says it is
+        // not there; on Windows only the help is checked.
+        if cfg!(windows) {
+            assert!(run(&args(&["--help"])).unwrap().contains("hc update"));
+        } else {
+            let e = run(&args(&["update"])).unwrap_err();
+            assert!(e.contains("not available on this system"), "{e}");
+        }
+        assert!(run(&args(&["update", "now"])).is_err());
     }
 }

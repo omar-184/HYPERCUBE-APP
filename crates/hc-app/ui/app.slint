@@ -224,6 +224,15 @@ component RecentRow inherits Rectangle {
     }
 }
 
+// The update check: whether it runs when the app opens, and the newer
+// version it found (empty when none).
+export global UpdateBridge {
+    in-out property <bool> check: true;
+    in-out property <string> newer;
+    callback set-check(bool);
+    callback open-page;
+}
+
 component Home inherits Rectangle {
     in property <[RecentItem]> recent;
     in property <string> message;
@@ -281,6 +290,36 @@ component Home inherits Rectangle {
             }
         }
         Rectangle { height: 28px; }
+        if UpdateBridge.newer != "": Rectangle {
+            height: 52px;
+            border-radius: 12px;
+            background: Theme.accent-tint;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 8px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 8px;
+                alignment: space-between;
+                if !Theme.rtl: Text {
+                    text: @tr("Version {} is out.", UpdateBridge.newer);
+                    color: Theme.label;
+                    font-size: Theme.subhead;
+                    vertical-alignment: center;
+                }
+                TextButton {
+                    text: @tr("See what's new");
+                    clicked => { UpdateBridge.open-page(); }
+                }
+                if Theme.rtl: Text {
+                    text: @tr("Version {} is out.", UpdateBridge.newer);
+                    color: Theme.label;
+                    font-size: Theme.subhead;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if UpdateBridge.newer != "": Rectangle { height: 16px; }
         open := Rectangle {
             height: 170px;
             border-radius: 16px;
@@ -359,6 +398,30 @@ component Home inherits Rectangle {
             TextButton {
                 text: @tr("All Tools");
                 clicked => { root.show-tools(); }
+            }
+        }
+        Rectangle { height: 8px; }
+        // The update check: said in words, switched with one button.
+        HorizontalLayout {
+            alignment: center;
+            spacing: 2px;
+            height: 36px;
+            if !Theme.rtl: Text {
+                text: UpdateBridge.check ? @tr("Looks for a newer version when it opens.") : @tr("Does not look for newer versions.");
+                font-size: Theme.footnote;
+                color: Theme.label2;
+                vertical-alignment: center;
+            }
+            TextButton {
+                height: 36px;
+                text: UpdateBridge.check ? @tr("Turn off") : @tr("Turn on");
+                clicked => { UpdateBridge.set-check(!UpdateBridge.check); }
+            }
+            if Theme.rtl: Text {
+                text: UpdateBridge.check ? @tr("Looks for a newer version when it opens.") : @tr("Does not look for newer versions.");
+                font-size: Theme.footnote;
+                color: Theme.label2;
+                vertical-alignment: center;
             }
         }
     }
@@ -3004,6 +3067,7 @@ component ScanView inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Hypercube";
+    icon: @image-url("../icons/hypercube.png");
     preferred-width: 1200px;
     preferred-height: 800px;
     min-width: 360px;

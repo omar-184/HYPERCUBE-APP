@@ -581,3 +581,21 @@ msgstr "جدول"
 
 msgid "Add picture"
 msgstr "إضافة صورة"
+
+msgid "Version {} is out."
+msgstr "الإصدار {} متاح الآن"
+
+msgid "See what's new"
+msgstr "ما الجديد"
+
+msgid "Looks for a newer version when it opens."
+msgstr "يبحث عن إصدار أحدث عند فتحه."
+
+msgid "Does not look for newer versions."
+msgstr "لا يبحث عن إصدارات أحدث."
+
+msgid "Turn off"
+msgstr "إيقاف"
+
+msgid "Turn on"
+msgstr "تشغيل"

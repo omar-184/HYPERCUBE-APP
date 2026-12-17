@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer for Hypercube (WiX Toolset 5: `wix build`).
+
+  Built by CI from the folder the Windows build job fills:
+    wix build installer/hypercube.wxs -arch x64 -d SourceDir=FOLDER -d Version=X.Y.Z -o OUT.msi
+
+  What it does:
+  - installs into Program Files\Hypercube for every user of the computer;
+  - adds Hypercube to the Start menu;
+  - puts the folder on PATH, so `hc` works in a terminal;
+  - offers Hypercube in "Open with" (and in Settings > Default apps) for
+    PDF, Word, Excel, CSV, PowerPoint, Markdown and pictures, without
+    taking over any type the user has given to another program;
+  - removes all of this on uninstall (Settings > Apps); settings and
+    recent files in the user's own folder are left alone.
+  A newer installer replaces an older one; an older one will not install
+  over a newer one.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="Hypercube"
+      Manufacturer="Hypercube"
+      Version="$(Version)"
+      UpgradeCode="C8B22F44-83DF-4B97-8951-18236DC0C7F1"
+      Scope="perMachine"
+      Language="1033"
+      Compressed="yes">
+    <SummaryInformation Description="Hypercube $(Version): PDF, OCR, scanning and Office files, offline." />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Hypercube is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="hypercube.ico" SourceFile="$(sys.SOURCEFILEDIR)..\crates\hc-app\icons\hypercube.ico" />
+    <Property Id="ARPPRODUCTICON" Value="hypercube.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/omar-184/HYPERCUBE-APP" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Hypercube">
+        <Component Id="App">
+          <File Id="HypercubeExe" Source="$(SourceDir)\hypercube.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="Cli">
+          <File Id="HcExe" Source="$(SourceDir)\hc.exe" KeyPath="yes" />
+          <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="yes" Permanent="no" />
+        </Component>
+        <!-- "Open with" and Default apps: Hypercube is offered, never forced. -->
+        <Component Id="OpenWith">
+          <RegistryValue Root="HKLM" Key="Software\Classes\Hypercube.File" Value="Hypercube document" Type="string" KeyPath="yes" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Hypercube.File\DefaultIcon" Value="[INSTALLFOLDER]hypercube.exe,0" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Hypercube.File\shell\open\command" Value="&quot;[INSTALLFOLDER]hypercube.exe&quot; &quot;%1&quot;" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe" Name="FriendlyAppName" Value="Hypercube" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\shell\open\command" Value="&quot;[INSTALLFOLDER]hypercube.exe&quot; &quot;%1&quot;" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".pdf" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".docx" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".doc" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".xlsx" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".xls" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".csv" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".pptx" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".ppt" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".md" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".markdown" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".png" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".jpg" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".jpeg" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.docx\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.doc\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.xlsx\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.xls\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.csv\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.pptx\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.ppt\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.md\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.markdown\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.png\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.jpg\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.jpeg\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities" Name="ApplicationName" Value="Hypercube" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities" Name="ApplicationDescription" Value="PDF, OCR, scanning and Office files, offline." Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities" Name="ApplicationIcon" Value="[INSTALLFOLDER]hypercube.exe,0" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".pdf" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".docx" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".doc" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".xlsx" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".xls" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".csv" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".pptx" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".ppt" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".md" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".markdown" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".png" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".jpg" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".jpeg" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\RegisteredApplications" Name="Hypercube" Value="Software\Hypercube\Capabilities" Type="string" />
+        </Component>
+        <!-- PDFium, the OCR models and runtime, licences -->
+        <Files Include="$(SourceDir)\**">
+          <Exclude Files="$(SourceDir)\hypercube.exe" />
+          <Exclude Files="$(SourceDir)\hc.exe" />
+        </Files>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu">
+        <Shortcut Id="StartMenuShortcut" Name="Hypercube" Description="PDF, OCR, scanning and Office files"
+                  Target="[INSTALLFOLDER]hypercube.exe" WorkingDirectory="INSTALLFOLDER" Icon="hypercube.ico" />
+        <RegistryValue Root="HKLM" Key="Software\Hypercube" Name="StartMenuShortcut" Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+  </Package>
+</Wix>

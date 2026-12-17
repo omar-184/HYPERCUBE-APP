@@ -27,6 +27,8 @@ dirs = "6"
 
 [build-dependencies]
 slint-build = "1.19"
+# The program icon and version inside hypercube.exe (used on Windows only).
+winresource = { version = "0.1", default-features = false }
 
 [lints]
 workspace = true

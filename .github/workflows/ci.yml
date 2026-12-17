@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # A version tag (v0.1.0) also publishes a release with the installer.
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -77,8 +79,10 @@ jobs:
           cargo run --locked --bin hc -- ocr info
 
   windows-beta:
-    name: Windows beta build
+    name: Windows build and installer
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain from rust-toolchain.toml
@@ -93,7 +97,10 @@ jobs:
       - name: Put the app, hc, PDFium and the OCR models in one folder
         shell: bash
         run: |
-          out=Hypercube-beta-0.0.4-preview-windows-x64
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          out=Hypercube-$version-windows-x64
+          echo "HC_VERSION=$version" >> "$GITHUB_ENV"
+          echo "HC_OUT=$out" >> "$GITHUB_ENV"
           scripts/fetch-ocr-models.sh ocr-models
           mkdir -p "$out" .pdfium
           cp -r ocr-models "$out/ocr-models"
@@ -106,11 +113,58 @@ jobs:
           "$out/hc.exe" ocr info
           "$out/hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-ar__clean.png lab-ar.md
           grep -q "البوتاسيوم" lab-ar.md
+      - name: Build the installer (WiX Toolset 5)
+        shell: bash
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix build installer/hypercube.wxs -arch x64 -d "SourceDir=$(cygpath -w "$PWD/$HC_OUT")" -d "Version=$HC_VERSION" -o "$HC_OUT.msi"
+          ls -la "$HC_OUT.msi"
+      - name: Install, check and uninstall it
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path "$env:HC_OUT.msi").Path
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /l*v install.log"
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "install failed: $($p.ExitCode)" }
+          $dir = "$env:ProgramFiles\Hypercube"
+          & "$dir\hc.exe" doctor
+          if ($LASTEXITCODE -ne 0) { throw "hc doctor failed" }
+          & "$dir\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
+          if ($LASTEXITCODE -ne 0) { throw "OCR from the installed folder failed" }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Hypercube.lnk")) { throw "no Start menu entry" }
+          $cmd = (Get-ItemProperty "HKLM:\Software\Classes\Hypercube.File\shell\open\command").'(default)'
+          if ($cmd -notlike "*hypercube.exe*") { throw "Open with is not registered: $cmd" }
+          if (-not (Get-ItemProperty "HKLM:\Software\Classes\.pdf\OpenWithProgids" -Name "Hypercube.File" -ErrorAction SilentlyContinue)) { throw ".pdf does not offer Hypercube" }
+          $path = [Environment]::GetEnvironmentVariable("PATH", "Machine")
+          if ($path -notlike "*Hypercube*") { throw "not on PATH" }
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x `"$msi`" /qn /l*v uninstall.log"
+          if ($p.ExitCode -ne 0) { Get-Content uninstall.log -Tail 60; throw "uninstall failed: $($p.ExitCode)" }
+          if (Test-Path "$dir\hc.exe") { throw "files left after uninstall" }
+          if (Test-Path "HKLM:\Software\Classes\Hypercube.File") { throw "registry left after uninstall" }
+          Write-Output "installer checked: install, Start menu, Open with, PATH, uninstall"
       - uses: actions/upload-artifact@v4
         with:
-          name: Hypercube-beta-0.0.4-preview-windows-x64
-          path: Hypercube-beta-0.0.4-preview-windows-x64
+          name: ${{ env.HC_OUT }}
+          path: ${{ env.HC_OUT }}
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.HC_OUT }}-installer
+          path: ${{ env.HC_OUT }}.msi
+          if-no-files-found: error
+      - name: Publish the release (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          if [ "$tag" != "v$HC_VERSION" ]; then
+            echo "tag $tag does not match the version $HC_VERSION in Cargo.toml"; exit 1
+          fi
+          notes="docs/releases/$tag.md"
+          [ -f "$notes" ] || { echo "missing $notes"; exit 1; }
+          7z a -tzip "$HC_OUT.zip" "$HC_OUT" > /dev/null
+          gh release create "$tag" "$HC_OUT.msi" "$HC_OUT.zip" --title "Hypercube $HC_VERSION" --notes-file "$notes"
 
   android:
     name: Build (Android arm64)
