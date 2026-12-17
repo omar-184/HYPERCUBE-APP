@@ -74,6 +74,8 @@ pub const READY: &[&str] = &[
     "repair",
     "extract-images",
     "from-pdf",
+    "overlay",
+    "compare",
 ];
 
 const fn t(

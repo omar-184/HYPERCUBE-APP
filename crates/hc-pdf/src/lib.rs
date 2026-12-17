@@ -16,6 +16,7 @@ use pdfium_render::prelude::*;
 
 pub mod edit;
 pub mod extract;
+pub mod markup;
 pub mod pages;
 pub mod ranges;
 pub mod secure;
@@ -202,7 +203,7 @@ impl Document {
             .filter(|t| !t.is_empty())
     }
 
-    fn page(&self, page: usize) -> Result<PdfPage<'_>> {
+    fn page(&self, page: usize) -> Result<PdfPage<'static>> {
         let pages = self.page_count();
         if page == 0 || page > pages {
             return Err(PdfError::NoSuchPage { page, pages });

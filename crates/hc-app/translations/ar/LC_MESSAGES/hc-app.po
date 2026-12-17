@@ -289,3 +289,24 @@ msgstr "نص عادي (‎.txt)"
 
 msgid "Markdown (.md), headings guessed"
 msgstr "ماركداون (‎.md)، مع تخمين العناوين"
+
+msgid "Compare with"
+msgstr "قارن مع"
+
+msgid "PDF to lay over the pages (its first page is used)"
+msgstr "ملف PDF يوضع على الصفحات (تُستخدم صفحته الأولى)"
+
+msgid "Choose file…"
+msgstr "اختر ملفًا…"
+
+msgid "No file chosen"
+msgstr "لم يُختر ملف"
+
+msgid "Put it"
+msgstr "ضعه"
+
+msgid "On top of the pages (a stamp)"
+msgstr "فوق الصفحات (ختم)"
+
+msgid "Underneath the pages (a letterhead)"
+msgstr "تحت الصفحات (ترويسة)"

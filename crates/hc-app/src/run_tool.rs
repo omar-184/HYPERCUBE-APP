@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use hc_pdf::Document;
 use hc_pdf::edit::{NumberFormat, Numbering, Position, Watermark};
 use hc_pdf::extract::repair;
+use hc_pdf::markup::compare;
 use hc_pdf::pages::{Margins, Paper};
 use hc_pdf::ranges::{self, Sort};
 use hc_pdf::secure;
@@ -79,6 +80,10 @@ pub struct Options {
     pub strength: usize,
     /// 0: plain text, 1: Markdown.
     pub text_format: usize,
+    /// The stamp (overlay) or the second file (compare).
+    pub other: Option<PathBuf>,
+    /// Overlay underneath the pages instead of on top.
+    pub under: bool,
 }
 
 /// Fills the viewer-preference values of `o` from what a file has stored.
@@ -185,7 +190,49 @@ fn save(doc: &Document, source: &Path, tool: &str, lang: Language) -> Result<Pat
 
 /// Runs `tool` on `source` (or on `files`, for merge) and returns the files
 /// written.
+#[cfg(test)]
 pub fn run(
+    tool: &str,
+    source: Option<&Path>,
+    files: &[PathBuf],
+    o: &Options,
+    lang: Language,
+) -> Result<Vec<PathBuf>, String> {
+    run_with_note(tool, source, files, o, lang).map(|(files, _)| files)
+}
+
+/// Like [`run`], also returning a line to show under the result (what
+/// Compare found).
+pub fn run_with_note(
+    tool: &str,
+    source: Option<&Path>,
+    files: &[PathBuf],
+    o: &Options,
+    lang: Language,
+) -> Result<(Vec<PathBuf>, Option<String>), String> {
+    if tool == "compare" {
+        let source = source.ok_or("open a PDF first")?;
+        let other = o.other.as_deref().ok_or(match lang {
+            Language::English => "choose the file to compare with",
+            Language::Arabic => "اختر الملف الذي تريد المقارنة به",
+        })?;
+        let a = Document::open(source).map_err(err)?;
+        let b = Document::open(other).map_err(|e| format!("{}: {e}", other.display()))?;
+        let (sheets, found) = compare(&a, &b).map_err(err)?;
+        let out = save(&sheets, source, tool, lang)?;
+        let pages: Vec<String> = found.changed.iter().map(usize::to_string).collect();
+        let note = match (lang, pages.is_empty()) {
+            (Language::English, true) => "No differences found.".to_string(),
+            (Language::Arabic, true) => "لا توجد اختلافات.".to_string(),
+            (Language::English, false) => format!("Pages that differ: {}", pages.join(", ")),
+            (Language::Arabic, false) => format!("الصفحات المختلفة: {}", pages.join("، ")),
+        };
+        return Ok((vec![out], Some(note)));
+    }
+    run_files(tool, source, files, o, lang).map(|f| (f, None))
+}
+
+fn run_files(
     tool: &str,
     source: Option<&Path>,
     files: &[PathBuf],
@@ -363,6 +410,16 @@ pub fn run(
             }
             return Ok(vec![folder]);
         }
+        "overlay" => {
+            let pages = page_list(&o.pages, count, true)?;
+            let other = o.other.as_deref().ok_or(match lang {
+                Language::English => "choose the PDF to lay over the pages",
+                Language::Arabic => "اختر ملف PDF الذي سيوضع على الصفحات",
+            })?;
+            let stamp = Document::open(other).map_err(|e| format!("{}: {e}", other.display()))?;
+            doc.overlay(&stamp, 1, &pages, o.under).map_err(err)?;
+            doc
+        }
         "extract-images" => {
             let pages = page_list(&o.pages, count, true)?;
             let folder = copy_path_as(source, suffix(tool, lang), Some(""));
@@ -533,6 +590,36 @@ mod tests {
         let md = run("from-pdf", Some(&src), &[], &o, en).unwrap();
         assert_eq!(md, vec![dir.join("book (text).md")]);
         assert!(std::fs::read_to_string(&md[0]).unwrap().contains('3'));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn overlay_and_compare_use_the_other_file() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let dir = std::env::temp_dir().join(format!("hc-app-overlay-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a4 = PageSize {
+            width: 595.0,
+            height: 842.0,
+        };
+        let src = dir.join("letter.pdf");
+        Document::blank(&[a4, a4]).unwrap().save(&src).unwrap();
+        let head = dir.join("head.pdf");
+        let mut h = Document::blank(&[a4]).unwrap();
+        h.number_pages(&[1], Numbering::default()).unwrap();
+        h.save(&head).unwrap();
+        let en = Language::English;
+        assert!(run("overlay", Some(&src), &[], &Options::default(), en).is_err());
+        let o = Options {
+            other: Some(head.clone()),
+            under: true,
+            ..Options::default()
+        };
+        let out = run("overlay", Some(&src), &[], &o, en).unwrap();
+        assert_eq!(out, vec![dir.join("letter (overlaid).pdf")]);
+        let (files, note) = run_with_note("compare", Some(&src), &[], &o, en).unwrap();
+        assert_eq!(files, vec![dir.join("letter (compared).pdf")]);
+        assert_eq!(note.as_deref(), Some("Pages that differ: 1, 2"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

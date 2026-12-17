@@ -58,11 +58,15 @@ pub enum Field {
     Strength,
     /// Plain text or Markdown.
     TextFormat,
+    /// One more PDF: the stamp to overlay, or the file to compare with.
+    OtherFile,
+    /// On top of the pages or underneath them.
+    StampPlace,
 }
 
 impl Field {
     /// Every field, in the order the interface's flag list uses.
-    pub const ALL: [Field; 24] = [
+    pub const ALL: [Field; 26] = [
         Field::Pages,
         Field::PagesOrAll,
         Field::Degrees,
@@ -87,6 +91,8 @@ impl Field {
         Field::ViewerPrefs,
         Field::Strength,
         Field::TextFormat,
+        Field::OtherFile,
+        Field::StampPlace,
     ];
 }
 
@@ -115,6 +121,8 @@ pub fn fields(tool: &str) -> &'static [Field] {
         "compress" => &[Strength],
         "extract-images" => &[PagesOrAll],
         "from-pdf" => &[TextFormat, PagesOrAll],
+        "overlay" => &[OtherFile, StampPlace, PagesOrAll],
+        "compare" => &[OtherFile],
         _ => &[],
     }
 }
@@ -147,6 +155,8 @@ pub fn suffix(tool: &str, lang: Language) -> &'static str {
         "repair" => ("repaired", "مُصلح"),
         "extract-images" => ("pictures", "صور"),
         "from-pdf" => ("text", "نص"),
+        "overlay" => ("overlaid", "مع تراكب"),
+        "compare" => ("compared", "مقارنة"),
         _ => ("edited", "معدل"),
     };
     match lang {

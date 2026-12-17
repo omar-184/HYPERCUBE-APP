@@ -78,6 +78,7 @@ struct State {
     form_source: Option<PathBuf>,
     form_files: Vec<PathBuf>,
     form_results: Vec<PathBuf>,
+    form_other: Option<PathBuf>,
 }
 
 thread_local! {
@@ -131,6 +132,7 @@ fn main() -> Result<(), slint::PlatformError> {
             form_source: None,
             form_files: Vec::new(),
             form_results: Vec::new(),
+            form_other: None,
         })
     });
 
@@ -330,6 +332,18 @@ fn wire(ui: &AppWindow) {
     });
 
     let w = ui.as_weak();
+    ui.on_form_pick_other(move || {
+        let ui = w.unwrap();
+        if let Some(picked) = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf", "PDF"])
+            .pick_file()
+        {
+            ui.set_form_other_name(file_name(&picked).into());
+            with_state(|s| s.form_other = Some(picked));
+        }
+    });
+
+    let w = ui.as_weak();
     ui.on_form_remove_file(move |i| {
         let ui = w.unwrap();
         with_state(|s| {
@@ -390,7 +404,10 @@ fn open_form(ui: &AppWindow, id: &str) {
         s.form_files = source.iter().cloned().collect();
         s.form_source = source.clone();
         s.form_results.clear();
+        s.form_other = None;
     });
+    ui.set_form_other_name(SharedString::new());
+    ui.set_form_under(false);
     let fields = hc_ui::form::fields(tool.id);
     let flags: Vec<bool> = hc_ui::form::Field::ALL
         .iter()
@@ -398,6 +415,7 @@ fn open_form(ui: &AppWindow, id: &str) {
         .collect();
     ui.set_form_fields(ModelRc::new(VecModel::from(flags)));
     ui.set_form_title(tool.name(lang).into());
+    ui.set_form_tool_id(tool.id.into());
     ui.set_form_source(source.as_deref().map(file_name).unwrap_or_default().into());
     // Never carry a password from one sheet to the next.
     ui.set_form_password(SharedString::new());
@@ -501,6 +519,8 @@ fn run_form(ui: &AppWindow) {
         right_to_left: ui.get_form_right_to_left(),
         strength: ui.get_form_strength().max(0) as usize,
         text_format: ui.get_form_text_format().max(0) as usize,
+        other: with_state(|s| s.form_other.clone()),
+        under: ui.get_form_under(),
     };
     let (tool, source, files) =
         with_state(|s| (s.form_tool, s.form_source.clone(), s.form_files.clone()));
@@ -511,11 +531,11 @@ fn run_form(ui: &AppWindow) {
     ui.set_form_status(SharedString::new());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let result = run_tool::run(tool, source.as_deref(), &files, &options, lang);
+        let result = run_tool::run_with_note(tool, source.as_deref(), &files, &options, lang);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_form_busy(false);
             match result {
-                Ok(written) => {
+                Ok((written, note)) => {
                     let names: Vec<String> = written.iter().map(|p| file_name(p)).collect();
                     let mut text = match (lang, names.len()) {
                         (Language::English, 1) => format!("Saved as {}", names[0]),
@@ -534,6 +554,10 @@ fn run_form(ui: &AppWindow) {
                             file_size(before.len()),
                             file_size(after.len())
                         ));
+                    }
+                    if let Some(note) = note {
+                        text.push('\n');
+                        text.push_str(&note);
                     }
                     ui.set_form_status(text.into());
                     ui.set_form_has_result(true);

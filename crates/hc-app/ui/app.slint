@@ -496,6 +496,10 @@ component ToolForm inherits Rectangle {
     in property <bool> show-prefs;
     in property <bool> show-strength;
     in property <bool> show-text-format;
+    in property <bool> show-other;
+    in property <bool> show-stamp-place;
+    in property <string> other-name;
+    in property <bool> other-is-compare;
     in property <[string]> files;
     in-out property <string> text;
     in-out property <string> password;
@@ -521,6 +525,8 @@ component ToolForm inherits Rectangle {
     in-out property <bool> right-to-left;
     in-out property <int> strength;
     in-out property <int> text-format;
+    in-out property <bool> under;
+    callback pick-other;
     in-out property <string> pages;
     in-out property <int> degrees: 0;
     in-out property <int> sort: 0;
@@ -689,6 +695,28 @@ component ToolForm inherits Rectangle {
             if root.show-strength: ComboBox {
                 model: [@tr("Lossless (looks exactly the same)"), @tr("Balanced (pictures 150 dpi)"), @tr("Strong (pictures 100 dpi)")];
                 current-index <=> root.strength;
+            }
+            if root.show-other: FieldLabel {
+                text: root.other-is-compare ? @tr("Compare with") : @tr("PDF to lay over the pages (its first page is used)");
+            }
+            if root.show-other: HorizontalLayout {
+                spacing: 8px;
+                alignment: Theme.rtl ? end : start;
+                if !Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
+                Text {
+                    text: root.other-name == "" ? @tr("No file chosen") : root.other-name;
+                    color: root.other-name == "" ? Theme.label2 : Theme.label;
+                    font-size: Theme.subhead;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
+            }
+            if root.show-stamp-place: FieldLabel { text: @tr("Put it"); }
+            if root.show-stamp-place: ComboBox {
+                model: [@tr("On top of the pages (a stamp)"), @tr("Underneath the pages (a letterhead)")];
+                current-index: root.under ? 1 : 0;
+                selected => { root.under = self.current-index == 1; }
             }
             if root.show-text-format: FieldLabel { text: @tr("Convert to"); }
             if root.show-text-format: ComboBox {
@@ -1126,6 +1154,10 @@ export component AppWindow inherits Window {
     in-out property <bool> form-right-to-left;
     in-out property <int> form-strength: 1;
     in-out property <int> form-text-format;
+    in-out property <string> form-other-name;
+    in-out property <bool> form-under;
+    in-out property <string> form-tool-id;
+    callback form-pick-other;
     callback form-run;
     callback form-add-file;
     callback form-remove-file(int);
@@ -1279,6 +1311,12 @@ export component AppWindow inherits Window {
             show-prefs: root.form-fields[21];
             show-strength: root.form-fields[22];
             show-text-format: root.form-fields[23];
+            show-other: root.form-fields[24];
+            show-stamp-place: root.form-fields[25];
+            other-name: root.form-other-name;
+            other-is-compare: root.form-tool-id == "compare";
+            under <=> root.form-under;
+            pick-other => { root.form-pick-other(); }
             bookmarks <=> root.form-bookmarks;
             open-page <=> root.form-open-page;
             page-layout <=> root.form-layout;

@@ -143,3 +143,143 @@ fn repair_rebuilds_a_broken_cross_reference_table() {
     assert_eq!(Document::from_bytes(fixed).unwrap().page_count(), 3);
     assert!(repair(b"not a pdf at all").is_err());
 }
+
+// ------------------------------------------------------------- markup
+
+use crate::markup::{Area, Comment, compare, draw_strokes};
+
+/// Fraction of dark pixels in a box (fractions of the drawn page).
+fn ink(doc: &Document, page: usize, x0: f32, y0: f32, x1: f32, y1: f32) -> usize {
+    let b = doc.render(page, 300).unwrap();
+    let mut n = 0;
+    for y in (y0 * b.height as f32) as u32..(y1 * b.height as f32) as u32 {
+        for x in (x0 * b.width as f32) as u32..(x1 * b.width as f32) as u32 {
+            let i = ((y * b.width + x) * 4) as usize;
+            if b.rgba[i] < 200 || b.rgba[i + 1] < 200 || b.rgba[i + 2] < 200 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+fn reopen(d: &Document) -> Document {
+    Document::from_bytes(d.to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn overlay_puts_a_page_on_top_or_underneath() {
+    let mut stamp = a4(1);
+    stamp
+        .watermark(
+            &[1],
+            &Watermark {
+                text: "PAID".into(),
+                ..Watermark::default()
+            },
+        )
+        .unwrap();
+    let stamp = reopen(&stamp);
+    let mut d = a4(2);
+    d.rotate(&[2], 90).unwrap();
+    d.overlay(&stamp, 1, &[1, 2], false).unwrap();
+    let d = reopen(&d);
+    for page in 1..=2 {
+        assert!(ink(&d, page, 0.3, 0.3, 0.7, 0.7) > 0, "page {page}");
+    }
+    let mut under = a4(1);
+    under.overlay(&stamp, 1, &[1], true).unwrap();
+    assert!(ink(&reopen(&under), 1, 0.3, 0.3, 0.7, 0.7) > 0);
+}
+
+#[test]
+fn signatures_land_in_their_area() {
+    let mut d = a4(2);
+    d.rotate(&[2], 270).unwrap();
+    let strokes = vec![vec![(0.05, 0.6), (0.3, 0.2), (0.6, 0.8), (0.95, 0.3)]];
+    let pic = image::DynamicImage::ImageRgba8(draw_strokes(&strokes, 600, 3.0));
+    let box1 = Area::parse("1:0.6,0.8,0.3,0.1").unwrap();
+    d.place_image(&pic, box1).unwrap();
+    d.place_typed_signature("Omar F.", Area::parse("2:0.1,0.1,0.4,0.1").unwrap())
+        .unwrap();
+    assert!(d.place_typed_signature("عمر", box1).is_err());
+    let d = reopen(&d);
+    assert!(ink(&d, 1, 0.6, 0.8, 0.9, 0.9) > 0);
+    assert_eq!(ink(&d, 1, 0.0, 0.0, 1.0, 0.75), 0);
+    assert!(
+        ink(&d, 2, 0.1, 0.1, 0.5, 0.2) > 0,
+        "typed, on a turned page"
+    );
+    assert_eq!(ink(&d, 2, 0.0, 0.3, 1.0, 1.0), 0);
+}
+
+#[test]
+fn redaction_removes_the_text_under_the_box() {
+    let mut d = a4(2);
+    d.number_pages(&[1, 2], Numbering::default()).unwrap();
+    let mut d = reopen(&d);
+    assert!(d.page_text(1).unwrap().contains('1'));
+    // Page numbers sit at the bottom middle.
+    let n = d
+        .redact(&[Area::parse("1:0.3,0.85,0.4,0.15").unwrap()], 100)
+        .unwrap();
+    assert_eq!(n, 1);
+    let d = reopen(&d);
+    assert_eq!(d.page_count(), 2);
+    assert!(
+        d.page_text(1).unwrap().trim().is_empty(),
+        "no text survives"
+    );
+    assert!(
+        d.page_text(2).unwrap().contains('2'),
+        "other pages untouched"
+    );
+    assert!(ink(&d, 1, 0.35, 0.9, 0.65, 0.98) > 1000, "black box drawn");
+}
+
+#[test]
+fn comments_are_added_and_listed() {
+    let mut d = a4(1);
+    let area = Area::parse("1:0.1,0.1,0.3,0.05").unwrap();
+    d.comment(area, &Comment::Highlight, [255, 220, 0]).unwrap();
+    d.comment(area, &Comment::Rectangle, [220, 0, 0]).unwrap();
+    d.comment(area, &Comment::Note("راجع هذا".into()), [255, 200, 0])
+        .unwrap();
+    d.comment(area, &Comment::Text("Check".into()), [0, 0, 200])
+        .unwrap();
+    assert!(
+        d.comment(area, &Comment::Text("نص".into()), [0, 0, 0])
+            .is_err()
+    );
+    let d = reopen(&d);
+    let found = d.comments(&[1]).unwrap();
+    assert_eq!(found.len(), 4, "{found:?}");
+    assert!(found.iter().any(|f| f.text == "راجع هذا"));
+    assert!(ink(&d, 1, 0.1, 0.1, 0.4, 0.15) > 0, "drawn");
+}
+
+#[test]
+fn compare_finds_the_changed_page() {
+    let mut a = a4(3);
+    a.number_pages(&[1, 2, 3], Numbering::default()).unwrap();
+    let a = reopen(&a);
+    let mut b = a4(3);
+    b.number_pages(&[1, 2, 3], Numbering::default()).unwrap();
+    b.watermark(
+        &[2],
+        &Watermark {
+            text: "NEW".into(),
+            ..Watermark::default()
+        },
+    )
+    .unwrap();
+    let b = reopen(&b);
+    let (sheets, found) = compare(&a, &b).unwrap();
+    assert_eq!(found.changed, vec![2]);
+    assert_eq!(found.text.len(), 1);
+    assert_eq!(found.text[0].0, 2);
+    assert_eq!(sheets.page_count(), 3);
+    let fewer = reopen(&a4(2));
+    let (_, found) = compare(&a, &fewer).unwrap();
+    assert!(found.changed.contains(&3));
+}
