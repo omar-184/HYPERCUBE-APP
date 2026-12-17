@@ -61,7 +61,14 @@ if [ ! -f "$out/runtime/$dest" ]; then
   fetch "$ort/$archive" "$tmp/$archive" "$sum"
   case "$archive" in
     *.tgz) tar -xzf "$tmp/$archive" -C "$tmp" ;;
-    *.zip) unzip -q "$tmp/$archive" -d "$tmp" ;;
+    *.zip)
+      # Git Bash on Windows has no unzip; the runners have 7-Zip.
+      if command -v unzip >/dev/null; then unzip -q "$tmp/$archive" -d "$tmp"
+      else
+        # 7z is a Windows program: give it Windows paths.
+        win() { cygpath -w "$1"; }
+        7z x -y -o"$(win "$tmp")" "$(win "$tmp/$archive")" >/dev/null
+      fi ;;
   esac
   cp "$tmp/$lib" "$out/runtime/$dest"
   cp "$tmp/${lib%%/*}/LICENSE" "$out/runtime/ONNXRUNTIME-LICENSE.txt"
