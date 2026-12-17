@@ -58,6 +58,8 @@ enum Job {
         base: Option<PathBuf>,
         /// The same file again after an edit: keep the place.
         refresh: bool,
+        /// For a Word file: the file the text was read from.
+        word: Option<std::sync::Arc<hc_office::docx::Docx>>,
     },
 }
 
@@ -176,13 +178,14 @@ fn wire(ui: &AppWindow) {
         let picked = rfd::FileDialog::new()
             .add_filter(
                 match language() {
-                    Language::English => "PDF and Markdown",
-                    Language::Arabic => "PDF و Markdown",
+                    Language::English => "PDF, Word and Markdown",
+                    Language::Arabic => "PDF و Word و Markdown",
                 },
-                &["pdf", "PDF", "md", "MD", "markdown"],
+                &["pdf", "PDF", "md", "MD", "markdown", "docx", "DOCX"],
             )
             .add_filter("PDF", &["pdf", "PDF"])
             .add_filter("Markdown", &["md", "MD", "markdown"])
+            .add_filter("Word", &["docx", "DOCX"])
             .pick_file();
         if let Some(path) = picked {
             open(&ui, path);
@@ -1079,25 +1082,41 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                     text,
                     base,
                     refresh,
+                    word,
                 } => {
                     generation = g;
                     queue.clear();
-                    let blocks = hc_office::markdown::blocks(&text);
-                    let layout = hc_pdf::typeset::Layout::default();
-                    let result = hc_pdf::Document::typeset(&blocks, &layout, base.as_deref())
-                        .map_err(|e| e.to_string())
-                        .and_then(|d| {
-                            let sizes = (1..=d.page_count())
-                                .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
-                                .collect::<Result<Vec<_>, _>>()
-                                .map_err(|e| e.to_string())?;
-                            doc = Some(d);
-                            Ok(Opened {
-                                sizes,
-                                title: None,
-                                refresh,
+                    let laid = match &word {
+                        // A Word file shows as it would be saved, so kept
+                        // pictures and tables show too.
+                        Some(original) => {
+                            let edited = if text == original.markdown() {
+                                Ok(original.as_ref().clone())
+                            } else {
+                                original
+                                    .with_markdown(&text, base.as_deref())
+                                    .and_then(|b| hc_office::docx::Docx::open(&b))
+                            };
+                            edited.map_err(|e| e.to_string()).and_then(|d| {
+                                hc_office::convert::docx_to_pdf(&d, base.as_deref())
+                                    .map_err(|e| e.to_string())
                             })
-                        });
+                        }
+                        None => hc_office::convert::markdown_to_pdf(&text, base.as_deref())
+                            .map_err(|e| e.to_string()),
+                    };
+                    let result = laid.and_then(|d| {
+                        let sizes = (1..=d.page_count())
+                            .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|e| e.to_string())?;
+                        doc = Some(d);
+                        Ok(Opened {
+                            sizes,
+                            title: None,
+                            refresh,
+                        })
+                    });
                     let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
                 }
                 Job::Render {

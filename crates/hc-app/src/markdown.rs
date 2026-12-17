@@ -1,9 +1,14 @@
-//! Markdown files in the viewer: the text is laid out as pages on the PDF
-//! thread (the preview), and the editor changes the text. Save writes the
-//! file itself (the user asked for it); Export writes a PDF or a web page
-//! beside it.
+//! Markdown and Word files in the viewer: the text is laid out as pages on
+//! the PDF thread (the preview), and the editor changes the text (a Word
+//! file is edited as Markdown; what the editor does not understand stays as
+//! `[[keep ...]]` lines). Save writes a Markdown file itself; a Word file is
+//! saved as a copy beside it, since its unedited parts are only kept, not
+//! understood. Export writes a PDF (or a web page or Word file) beside it.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use hc_office::docx::Docx;
 
 use hc_office::markdown;
 use hc_ui::Language;
@@ -13,14 +18,43 @@ use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 use crate::ui::AppWindow;
 use crate::{Job, file_name, language, sync_bars, with_state};
 
-/// Whether a path is a Markdown file.
+fn ext(path: &Path) -> String {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
+/// Whether a path is a file shown through the text editor: Markdown or Word.
 pub fn is_markdown(path: &Path) -> bool {
-    path.extension().is_some_and(|e| {
-        matches!(
-            e.to_string_lossy().to_lowercase().as_str(),
-            "md" | "markdown"
-        )
-    })
+    matches!(ext(path).as_str(), "md" | "markdown" | "docx")
+}
+
+fn is_word(path: &Path) -> bool {
+    ext(path) == "docx"
+}
+
+/// The first free "name (changed).docx" beside a Word file.
+fn copy_path(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let suffix = match language() {
+        Language::English => "changed",
+        Language::Arabic => "معدل",
+    };
+    (1..)
+        .map(|n| {
+            let tag = if n == 1 {
+                suffix.to_string()
+            } else {
+                format!("{suffix} {n}")
+            };
+            dir.join(format!("{stem} ({tag}).docx"))
+        })
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(format!("{stem} ({suffix}).docx")))
 }
 
 /// Whether text reads right to left, by its first strong letter.
@@ -34,6 +68,8 @@ fn reads_rtl(text: &str) -> bool {
 #[derive(Default)]
 pub struct MdState {
     pub saved: String,
+    /// The open Word file, as last opened or saved.
+    pub word: Option<Arc<Docx>>,
     /// Edits not saved yet, kept per file for this session so leaving a
     /// file never loses them.
     pub drafts: Vec<(PathBuf, String)>,
@@ -42,7 +78,20 @@ pub struct MdState {
 /// Opens a Markdown file: shows its text (or the unsaved draft) and asks
 /// the PDF thread to lay it out.
 pub fn open(ui: &AppWindow, path: PathBuf) {
-    let saved = match std::fs::read_to_string(&path) {
+    let read = if is_word(&path) {
+        std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|b| Docx::open(&b).map_err(|e| e.to_string()))
+            .map(|d| {
+                let text = d.markdown();
+                (text, Some(Arc::new(d)))
+            })
+    } else {
+        std::fs::read_to_string(&path)
+            .map(|t| (t, None))
+            .map_err(|e| e.to_string())
+    };
+    let (saved, word) = match read {
         Ok(t) => t,
         Err(e) => {
             let text = match language() {
@@ -56,6 +105,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
     };
     let draft = with_state(|s| {
         s.md.saved = saved.clone();
+        s.md.word = word.clone();
         s.md.drafts
             .iter()
             .find(|(p, _)| *p == path)
@@ -75,6 +125,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
             text,
             base: path.parent().map(Path::to_path_buf),
             refresh: false,
+            word,
         });
     });
     mark_unsaved(ui);
@@ -94,6 +145,7 @@ fn refresh(ui: &AppWindow) {
             text,
             base,
             refresh: true,
+            word: s.md.word.clone(),
         });
     });
 }
@@ -202,14 +254,50 @@ pub fn wire(ui: &AppWindow) {
             return;
         };
         let text = ui.get_md_text().to_string();
-        match std::fs::write(&path, &text) {
-            Ok(()) => {
+        let word = with_state(|s| s.md.word.clone());
+        let written = match &word {
+            Some(doc) => {
+                // Saved as a copy; later saves go to the same copy.
+                let out = if path == copy_path_of(&path) {
+                    path.clone()
+                } else {
+                    copy_path(&path)
+                };
+                doc.with_markdown(&text, path.parent())
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| {
+                        std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+                        Docx::open(&bytes).map_err(|e| e.to_string())
+                    })
+                    .map(|d| {
+                        let text = d.markdown();
+                        with_state(|s| {
+                            s.md.drafts.retain(|(p, _)| *p != path);
+                            s.md.word = Some(Arc::new(d));
+                            s.file = Some(out.clone());
+                            s.settings.opened(&out);
+                        });
+                        (out, text)
+                    })
+            }
+            None => std::fs::write(&path, &text)
+                .map(|()| (path.clone(), text.clone()))
+                .map_err(|e| e.to_string()),
+        };
+        match written {
+            Ok((out, text)) => {
+                if word.is_some() {
+                    crate::save_settings();
+                    ui.set_file_name(file_name(&out).into());
+                    // The text as the saved file reads it back.
+                    ui.set_md_text(text.clone().into());
+                }
                 with_state(|s| s.md.saved = text);
                 mark_unsaved(&ui);
                 say(
                     &ui,
-                    format!("Saved {}", file_name(&path)),
-                    format!("حُفظ {}", file_name(&path)),
+                    format!("Saved {}", file_name(&out)),
+                    format!("حُفظ {}", file_name(&out)),
                 );
             }
             Err(e) => say(
@@ -230,16 +318,20 @@ pub fn wire(ui: &AppWindow) {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "document".into());
-        let mut dialog = rfd::FileDialog::new()
-            .add_filter("PDF", &["pdf"])
-            .add_filter(
-                match language() {
-                    Language::English => "Web page",
-                    Language::Arabic => "صفحة ويب",
-                },
-                &["html"],
-            )
-            .set_file_name(format!("{stem}.pdf"));
+        let word = with_state(|s| s.md.word.clone());
+        let mut dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]);
+        if word.is_none() {
+            dialog = dialog
+                .add_filter(
+                    match language() {
+                        Language::English => "Web page",
+                        Language::Arabic => "صفحة ويب",
+                    },
+                    &["html"],
+                )
+                .add_filter("Word", &["docx"]);
+        }
+        dialog = dialog.set_file_name(format!("{stem}.pdf"));
         if let Some(dir) = path.parent() {
             dialog = dialog.set_directory(dir);
         }
@@ -247,7 +339,19 @@ pub fn wire(ui: &AppWindow) {
             return;
         };
         let text = ui.get_md_text().to_string();
-        match export(&text, &path, &out) {
+        let done = match &word {
+            Some(doc) => doc
+                .with_markdown(&text, path.parent())
+                .map_err(|e| e.to_string())
+                .and_then(|b| Docx::open(&b).map_err(|e| e.to_string()))
+                .and_then(|d| {
+                    hc_office::convert::docx_to_pdf(&d, path.parent())
+                        .and_then(|pdf| pdf.save(&out))
+                        .map_err(|e| e.to_string())
+                }),
+            None => export(&text, &path, &out),
+        };
+        match done {
             Ok(()) => say(
                 &ui,
                 format!("Exported {}", file_name(&out)),
@@ -262,8 +366,21 @@ pub fn wire(ui: &AppWindow) {
     });
 }
 
-/// Writes `text` (from the file `source`) as a PDF or a web page, by the
-/// extension of `out`.
+/// Whether `path` is itself a saved copy ("... (changed).docx").
+fn copy_path_of(path: &Path) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if stem.ends_with("(changed)") || stem.ends_with("(معدل)") {
+        path.to_path_buf()
+    } else {
+        PathBuf::new()
+    }
+}
+
+/// Writes `text` (from the file `source`) as a PDF, a web page or a Word
+/// file, by the extension of `out`.
 pub fn export(text: &str, source: &Path, out: &Path) -> Result<(), String> {
     if out == source {
         return Err("pick another name".into());
@@ -271,6 +388,12 @@ pub fn export(text: &str, source: &Path, out: &Path) -> Result<(), String> {
     let html = out
         .extension()
         .is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "html" | "htm"));
+    if ext(out) == "docx" {
+        let bytes = Docx::blank()
+            .with_markdown(text, source.parent())
+            .map_err(|e| e.to_string())?;
+        return std::fs::write(out, bytes).map_err(|e| e.to_string());
+    }
     if html {
         let title = source
             .file_stem()
@@ -278,13 +401,9 @@ pub fn export(text: &str, source: &Path, out: &Path) -> Result<(), String> {
             .unwrap_or_default();
         std::fs::write(out, markdown::to_html(text, &title)).map_err(|e| e.to_string())
     } else {
-        let doc = hc_pdf::Document::typeset(
-            &markdown::blocks(text),
-            &hc_pdf::typeset::Layout::default(),
-            source.parent(),
-        )
-        .map_err(|e| e.to_string())?;
-        doc.save(out).map_err(|e| e.to_string())
+        hc_office::convert::markdown_to_pdf(text, source.parent())
+            .and_then(|doc| doc.save(out))
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -310,12 +429,19 @@ mod tests {
         std::fs::write(&src, text).unwrap();
         export(text, &src, &dir.join("notes.pdf")).unwrap();
         export(text, &src, &dir.join("notes.html")).unwrap();
+        export(text, &src, &dir.join("notes.docx")).unwrap();
+        let word = Docx::open(&std::fs::read(dir.join("notes.docx")).unwrap()).unwrap();
+        assert!(
+            word.markdown()
+                .starts_with("# عنوان\n\nHaemoglobin **12.0** g/dL.")
+        );
         assert!(export(text, &src, &src).is_err());
         let d = hc_pdf::Document::open(&dir.join("notes.pdf")).unwrap();
         assert!(d.page_text(1).unwrap().contains("Haemoglobin"));
         let html = std::fs::read_to_string(dir.join("notes.html")).unwrap();
         assert!(html.contains("<h1 dir=\"auto\">عنوان</h1>"));
         assert!(is_markdown(&src) && !is_markdown(&dir.join("notes.pdf")));
+        assert!(is_word(&dir.join("a.docx")));
         assert!(reads_rtl("# عنوان") && !reads_rtl("# Title"));
         std::fs::remove_dir_all(&dir).ok();
     }

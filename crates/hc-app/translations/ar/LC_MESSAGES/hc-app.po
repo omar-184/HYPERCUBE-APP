@@ -8,8 +8,8 @@ msgstr ""
 msgid "All Tools"
 msgstr "كل الأدوات"
 
-msgid "PDF or Markdown. Click here or press Ctrl+O"
-msgstr "PDF أو Markdown. انقر هنا أو اضغط Ctrl+O"
+msgid "PDF, Word or Markdown. Click here or press Ctrl+O"
+msgstr "PDF أو Word أو Markdown. انقر هنا أو اضغط Ctrl+O"
 
 msgid "Fit width"
 msgstr "ملاءمة العرض"
