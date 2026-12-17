@@ -14,8 +14,11 @@ use crate::edit_tools::{guard, write_bytes};
 pub const HELP: &str = "\
 Scanner (photos of pages; everything stays on this computer):
   hc scan edges PIC                          Print the page's corners (x,y;x,y;x,y;x,y)
-  hc scan flatten IN OUT [--corners C] [--no-straighten]
-                                             Pull the page flat (and level its text)
+  hc scan flatten IN OUT [--corners C] [--no-straighten] [--curved|--not-curved]
+                                             Pull the page flat (and level its text;
+                                             bent text lines of a curled page are
+                                             straightened when they clearly bend, or
+                                             always with --curved)
   hc scan turn IN OUT --deg 90|180|270 [--flip]
   hc scan filter IN OUT --filter F           F: original, auto, clean, brighter,
                                              no-shadow, grey, bw, ink-saver
@@ -24,6 +27,7 @@ Scanner (photos of pages; everything stays on this computer):
   hc scan remove-faint IN OUT                Faint grey marks become paper
   hc scan erase IN OUT X,Y,W,H               Paint an area with the paper around it
   hc scan pdf OUT.pdf PIC... [--filter F] [--colors C] [--faint] [--whole] [--searchable]
+                [--curved|--not-curved]
                                              Photos to one PDF: found, flattened, cleaned.
                                              A PIC may be a PDF: its pages are levelled
                                              and cleaned, not flattened
@@ -45,6 +49,7 @@ struct Opts<'a> {
     faint: bool,
     whole: bool,
     straighten: bool,
+    curved: Option<bool>,
     searchable: bool,
     window: Option<&'a str>,
 }
@@ -60,6 +65,7 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
         faint: false,
         whole: false,
         straighten: true,
+        curved: None,
         searchable: false,
         window: None,
     };
@@ -100,6 +106,8 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
             "--faint" => o.faint = true,
             "--whole" => o.whole = true,
             "--no-straighten" => o.straighten = false,
+            "--curved" => o.curved = Some(true),
+            "--not-curved" => o.curved = Some(false),
             "--searchable" => o.searchable = true,
             "--window" => o.window = Some(value()?),
             other if other.starts_with("--") => {
@@ -135,6 +143,7 @@ fn bare() -> Settings {
     Settings {
         flatten: false,
         straighten: false,
+        curved: Some(false),
         filter: Filter::Original,
         ..Settings::default()
     }
@@ -170,6 +179,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 corners: o.corners,
                 flatten: true,
                 straighten: o.straighten,
+                curved: o.curved,
                 ..bare()
             };
             let done = hc_imaging::scan(&img, &s);
@@ -182,6 +192,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
             }
             if done.tilt != 0.0 {
                 msg.push_str(&format!("levelled by {:.1}°\n", done.tilt));
+            }
+            if done.curved {
+                msg.push_str("bent text lines straightened\n");
             }
             Ok(msg)
         }
@@ -300,6 +313,8 @@ fn id_card(o: &Opts) -> Result<String, String> {
     guard(out, &inputs)?;
     let settings = Settings {
         straighten: o.straighten,
+        // cards are stiff: their lines never need unbending
+        curved: Some(false),
         remove_ink: o.colours,
         filter: o.filter.unwrap_or(Filter::AutoColour),
         ..Settings::default()
@@ -358,6 +373,7 @@ fn pdf(o: &Opts) -> Result<String, String> {
         corners: None,
         flatten: !o.whole,
         straighten: o.straighten,
+        curved: o.curved,
         remove_ink: o.colours,
         remove_faint: o.faint,
         filter: o.filter.unwrap_or(Filter::Clean),

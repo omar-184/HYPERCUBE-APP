@@ -7,6 +7,7 @@
 //! on the reading direction of the text on the page.
 
 mod background;
+pub mod curve;
 pub mod edges;
 pub mod export;
 pub mod filters;
@@ -123,6 +124,9 @@ pub struct Settings {
     pub flatten: bool,
     /// Take out a small tilt, measured on the text lines.
     pub straighten: bool,
+    /// Straighten text lines that bend (a curled page or an open book):
+    /// `None` does it when the lines clearly bend, `Some` always or never.
+    pub curved: Option<bool>,
     /// Quarter turns clockwise.
     pub quarter_turns: u8,
     /// Mirror left to right.
@@ -144,6 +148,7 @@ impl Default for Settings {
             corners: None,
             flatten: true,
             straighten: true,
+            curved: None,
             quarter_turns: 0,
             flip: false,
             remove_ink: None,
@@ -167,6 +172,8 @@ pub struct Scanned {
     pub paper: Option<Paper>,
     /// The tilt taken out, in degrees.
     pub tilt: f32,
+    /// The bend of the text lines was taken out.
+    pub curved: bool,
 }
 
 /// Turns a photo into a clean page.
@@ -193,6 +200,15 @@ pub fn scan(photo: &RgbImage, s: &Settings) -> Scanned {
             tilt = 0.0;
         }
     }
+    let mut curved = false;
+    if s.curved != Some(false)
+        && let Some(bend) = curve::measure(&img)
+        && (s.curved == Some(true) || bend.is_curved())
+        && bend.amount > 1.0
+    {
+        img = curve::unbend(&img, &bend);
+        curved = true;
+    }
     img = warp::turn(&img, s.quarter_turns);
     if s.flip {
         image::imageops::flip_horizontal_in_place(&mut img);
@@ -216,6 +232,7 @@ pub fn scan(photo: &RgbImage, s: &Settings) -> Scanned {
         whole,
         paper,
         tilt,
+        curved,
     }
 }
 

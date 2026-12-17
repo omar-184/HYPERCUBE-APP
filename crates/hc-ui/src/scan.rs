@@ -93,6 +93,7 @@ impl ScanSession {
             settings: Settings {
                 flatten: false,
                 straighten: false,
+                curved: Some(false),
                 filter: Filter::Original,
                 ..Settings::default()
             },
@@ -219,6 +220,12 @@ impl ScanSession {
     /// Turns faint-mark removal on or off.
     pub fn set_remove_faint(&mut self, on: bool, all: bool) {
         self.each(all, |s| s.remove_faint = on);
+    }
+
+    /// Straightens bent text lines on the page shown always (`true`) or
+    /// never (`false`), instead of only when they clearly bend.
+    pub fn set_curved(&mut self, on: bool) {
+        self.each(false, |s| s.curved = Some(on));
     }
 
     /// Gives every page the look of the page shown (filter and marks).

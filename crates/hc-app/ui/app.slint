@@ -2585,6 +2585,8 @@ export global ScanBridge {
     in property <int> look;
     in property <bool> ink;
     in property <bool> faint;
+    // The bend of the text lines is taken out on the page shown.
+    in property <bool> curved;
     in property <string> status;
     in-out property <bool> searchable: true;
     in-out property <bool> save-open;
@@ -3066,6 +3068,7 @@ component ScanView inherits Rectangle {
             "M4 20l4-1 11-11-3-3L5 16z M14 6l3 3",
             "M5 5h14v14H5z M9 15l6-6",
             "M7 20h11 M4.5 14.5l9-9 5 5-9 9H8z M9 10l5 5",
+            "M4 6c5-3 11-3 16 0 M4 12c5-3 11-3 16 0 M4 18c5-3 11-3 16 0",
         ];
         property <[string]> names: [
             ScanBridge.cropping ? @tr("Done") : @tr("Crop"),
@@ -3077,8 +3080,11 @@ component ScanView inherits Rectangle {
             @tr("Coloured ink"),
             @tr("Faint marks"),
             ScanBridge.erasing ? @tr("Done") : @tr("Erase marks"),
+            @tr("Curved page"),
         ];
-        property <[string]> what: [ScanBridge.cropping ? "crop-done" : "crop", "turn-left", "turn-right", "earlier", "later", "delete", "ink", "faint", ScanBridge.erasing ? "erase-done" : "erase"];
+        property <[string]> what: [ScanBridge.cropping ? "crop-done" : "crop", "turn-left", "turn-right", "earlier", "later", "delete", "ink", "faint", ScanBridge.erasing ? "erase-done" : "erase", "curved"];
+        // In crop mode: Crop, the turns and Curved page.
+        property <[int]> crop-tools: [0, 1, 2, 9];
         HorizontalLayout {
             y: 4px;
             height: 58px;
@@ -3087,12 +3093,12 @@ component ScanView inherits Rectangle {
             spacing: 2px;
             alignment: Theme.rtl ? end : start;
             // In crop mode only Crop and the turns are shown.
-            for n[i] in (ScanBridge.cropping ? 3 : 9): ScanTool {
-                property <int> k: Theme.rtl ? (ScanBridge.cropping ? 2 : 8) - i : i;
+            for n[i] in (ScanBridge.cropping ? 4 : 9): ScanTool {
+                property <int> k: ScanBridge.cropping ? tools.crop-tools[Theme.rtl ? 3 - i : i] : Theme.rtl ? 8 - i : i;
                 icon: tools.icons[self.k];
                 text: tools.names[self.k];
-                on: (self.k == 0 && ScanBridge.cropping) || (self.k == 6 && ScanBridge.ink) || (self.k == 7 && ScanBridge.faint) || (self.k == 8 && ScanBridge.erasing);
-                enabled: ScanBridge.erasing ? self.k == 8 : !ScanBridge.cropping || self.k <= 2;
+                on: (self.k == 0 && ScanBridge.cropping) || (self.k == 6 && ScanBridge.ink) || (self.k == 7 && ScanBridge.faint) || (self.k == 8 && ScanBridge.erasing) || (self.k == 9 && ScanBridge.curved);
+                enabled: ScanBridge.erasing ? self.k == 8 : !ScanBridge.cropping || self.k <= 2 || self.k == 9;
                 clicked => { ScanBridge.action(tools.what[self.k]); }
             }
         }

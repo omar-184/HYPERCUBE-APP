@@ -601,6 +601,7 @@ fn show(ui: &AppWindow) {
     std::thread::spawn(move || {
         let done = hc_imaging::scan(&preview.picture, &settings);
         let size = done.page.size();
+        let curved = done.curved;
         let result = buffer(&page_rgb(&done.page));
         let thumb = buffer(&shrink(&page_rgb(&done.page), THUMB));
         // The looks: the flat page in each, small.
@@ -629,6 +630,7 @@ fn show(ui: &AppWindow) {
             let b = ui.global::<ScanBridge>();
             with(|s| s.shown = size);
             b.set_result(Image::from_rgb8(result));
+            b.set_curved(curved);
             b.set_working(false);
             let rows: Vec<ScanLook> = looks
                 .into_iter()
@@ -1026,6 +1028,11 @@ pub(crate) fn wire(ui: &AppWindow) {
                     let on = s.session.settings().is_some_and(|x| x.remove_ink.is_none());
                     s.session.set_remove_ink(on, false);
                 });
+                show(&ui);
+            }
+            "curved" => {
+                let on = !ui.global::<ScanBridge>().get_curved();
+                with(|s| s.session.set_curved(on));
                 show(&ui);
             }
             "faint" => {
