@@ -153,6 +153,38 @@ fn spike_pass_marks() {
     assert_eq!(en.3 + ar.3, 14, "all 14 lab tables");
 }
 
+/// Scanner pass mark (spec v0.0.4, section 7): the photo pages read at
+/// least as well after the scanner's Clean look as they were taken.
+#[test]
+fn clean_scans_read_as_well_as_photos() {
+    let Some(dir) = std::env::var_os("HC_OCR_MODELS") else {
+        eprintln!("skipped: set HC_OCR_MODELS to run the OCR pass marks");
+        return;
+    };
+    hc_ocr::offline();
+    let engine = Ocria::load(&Models::in_dir(dir), 0).expect("models load");
+    for doc in DOCS {
+        let truth = std::fs::read_to_string(data().join(format!("truth/{doc}.txt"))).unwrap();
+        let mut score = Vec::new();
+        for cond in ["photo", "noisy"] {
+            let photo = hc_imaging::open(&page_file(doc, cond)).unwrap();
+            let scanned = hc_imaging::scan(&photo, &hc_imaging::Settings::default());
+            let clean = scanned.page.to_dynamic().to_rgb8();
+            for img in [&photo, &clean] {
+                let page = hc_ocr::read_picture(&engine, img.as_raw(), img.width(), img.height())
+                    .expect("page reads");
+                score.push(recall(&truth, &page.markdown()));
+            }
+        }
+        let (before, after) = ((score[0] + score[2]) / 2.0, (score[1] + score[3]) / 2.0);
+        eprintln!("{doc}: words as taken {before:.3}, after Clean {after:.3}");
+        assert!(
+            after + 0.005 >= before,
+            "{doc}: Clean reads worse ({after:.3} < {before:.3})"
+        );
+    }
+}
+
 /// Shape checks on one page.
 fn check_page(page: &Page, doc: &str, cond: &str) {
     if doc == "mixed" {

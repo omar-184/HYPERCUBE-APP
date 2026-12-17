@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["spikes"]
 
 [workspace.package]
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 rust-version = "1.97"
 license = "AGPL-3.0-only"
@@ -36,4 +36,6 @@ strip = true
 [profile.dev.package.hc-ocr]
 opt-level = 3
 [profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.hc-imaging]
 opt-level = 3

@@ -241,6 +241,27 @@ fn searchable(input: &str, out: &str, o: &Opts) -> Result<String, String> {
     ))
 }
 
+/// Makes a whole PDF searchable in memory; gives the new file and how many
+/// pages were read.
+pub(crate) fn searchable_bytes(bytes: Vec<u8>) -> Result<(Vec<u8>, usize), String> {
+    let rec = engine()?;
+    let mut doc = Document::from_bytes(bytes).map_err(|e| format!("{e}\n"))?;
+    let pages: Vec<usize> = (1..=doc.page_count()).collect();
+    let results = source::make_searchable(&rec, &mut doc, &pages, &mut progress)
+        .map_err(|e| format!("{e}\n"))?;
+    if pages.len() > 1 {
+        eprintln!();
+    }
+    let read = read_pages(&results);
+    let mut out = doc.to_bytes().map_err(|e| format!("{e}\n"))?;
+    let only: Vec<&Page> = read.iter().map(|(_, p)| *p).collect();
+    if let Some(note) = source::not_checked_note(&only) {
+        out = hc_pdf::secure::set_metadata(&out, &[(NOT_CHECKED_KEY, &note)])
+            .map_err(|e| format!("{e}\n"))?;
+    }
+    Ok((out, read.len()))
+}
+
 fn info() -> String {
     match Models::find() {
         Ok(m) => {

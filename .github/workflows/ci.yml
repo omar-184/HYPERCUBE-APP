@@ -93,7 +93,7 @@ jobs:
       - name: Put the app, hc, PDFium and the OCR models in one folder
         shell: bash
         run: |
-          out=Hypercube-beta-0.0.3-preview-windows-x64
+          out=Hypercube-beta-0.0.4-preview-windows-x64
           scripts/fetch-ocr-models.sh ocr-models
           mkdir -p "$out" .pdfium
           cp -r ocr-models "$out/ocr-models"
@@ -108,8 +108,8 @@ jobs:
           grep -q "البوتاسيوم" lab-ar.md
       - uses: actions/upload-artifact@v4
         with:
-          name: Hypercube-beta-0.0.3-preview-windows-x64
-          path: Hypercube-beta-0.0.3-preview-windows-x64
+          name: Hypercube-beta-0.0.4-preview-windows-x64
+          path: Hypercube-beta-0.0.4-preview-windows-x64
           if-no-files-found: error
 
   android:

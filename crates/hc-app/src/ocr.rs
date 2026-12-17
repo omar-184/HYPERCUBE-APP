@@ -50,7 +50,7 @@ impl Output {
 static ENGINE: Mutex<Option<Arc<Ocria>>> = Mutex::new(None);
 static STOP: AtomicBool = AtomicBool::new(false);
 
-fn engine(lang: Language) -> Result<Arc<Ocria>, String> {
+pub(crate) fn engine(lang: Language) -> Result<Arc<Ocria>, String> {
     let mut slot = ENGINE
         .lock()
         .map_err(|_| "OCR engine unavailable".to_string())?;
@@ -64,6 +64,30 @@ fn engine(lang: Language) -> Result<Arc<Ocria>, String> {
     let e = Arc::new(Ocria::load(&models, 0).map_err(|e| e.to_string())?);
     *slot = Some(e.clone());
     Ok(e)
+}
+
+/// Gives a scanned PDF a hidden text layer, read with OCR. Pages that
+/// already have text are left alone. The "numbers not checked" note goes
+/// into the file's details when any number was read.
+pub(crate) fn searchable_bytes(bytes: Vec<u8>, lang: Language) -> Result<Vec<u8>, String> {
+    let rec = engine(lang)?;
+    let mut doc = Document::from_bytes(bytes).map_err(|e| e.to_string())?;
+    let pages: Vec<usize> = (1..=doc.page_count()).collect();
+    let results = hc_ocr::source::make_searchable(&*rec, &mut doc, &pages, &mut |_, _, _| true)
+        .map_err(|e| e.to_string())?;
+    let mut out = doc.to_bytes().map_err(|e| e.to_string())?;
+    let read: Vec<&Page> = results
+        .iter()
+        .filter_map(|(_, r)| match r {
+            hc_ocr::source::PageResult::Read(p) => Some(p),
+            hc_ocr::source::PageResult::HadText => None,
+        })
+        .collect();
+    if let Some(note) = hc_ocr::source::not_checked_note(&read) {
+        out = hc_pdf::secure::set_metadata(&out, &[(export::NOT_CHECKED_KEY, &note)])
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(out)
 }
 
 /// A small picture of where a number is, with the number boxed.

@@ -4,13 +4,15 @@
 
 use hc_core::{ComponentInfo, Readiness};
 
+pub mod screenshot;
+
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-platform",
         purpose: "camera, screenshots, sharing and file access per system",
-        phase: 1,
-        readiness: Readiness::Planned,
+        phase: 4,
+        readiness: Readiness::Beta,
     }
 }
 

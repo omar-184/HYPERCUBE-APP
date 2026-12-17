@@ -1,0 +1,497 @@
+//! `hc scan`: turn photos of pages into clean, flat pages and small PDFs.
+//! Everything runs on the CPU with classic image methods; nothing is sent
+//! anywhere.
+
+use std::path::Path;
+
+use hc_imaging::{Colours, Filter, Quad, Scanned, Settings, export, marks, warp};
+use hc_pdf::scan::{ScanPage, ScanPicture, scan_pdf};
+
+use hc_platform::screenshot;
+
+use crate::edit_tools::{guard, write_bytes};
+
+pub const HELP: &str = "\
+Scanner (photos of pages; everything stays on this computer):
+  hc scan edges PIC                          Print the page's corners (x,y;x,y;x,y;x,y)
+  hc scan flatten IN OUT [--corners C] [--no-straighten]
+                                             Pull the page flat (and level its text)
+  hc scan turn IN OUT --deg 90|180|270 [--flip]
+  hc scan filter IN OUT --filter F           F: original, auto, clean, brighter,
+                                             no-shadow, grey, bw, ink-saver
+  hc scan remove-ink IN OUT [--colors blue,red,green]
+                                             Coloured pen, stamps and watermarks become paper
+  hc scan remove-faint IN OUT                Faint grey marks become paper
+  hc scan erase IN OUT X,Y,W,H               Paint an area with the paper around it
+  hc scan pdf OUT.pdf PIC... [--filter F] [--colors C] [--faint] [--whole] [--searchable]
+                                             Photos to one PDF: found, flattened, cleaned
+  hc scan id-card OUT FRONT [BACK] [--filter F]
+                                             An ID card's sides on one A4 page at real size
+                                             (OUT .pdf, or a picture); F defaults to auto
+  hc scan screenshot OUT [--window NAME]     The main screen, or the first window whose title
+                                             or program contains NAME (Windows for now)
+  hc scan windows                            List the windows a screenshot can take
+";
+
+struct Opts<'a> {
+    rest: Vec<&'a str>,
+    corners: Option<Quad>,
+    deg: Option<u32>,
+    flip: bool,
+    filter: Option<Filter>,
+    colours: Option<Colours>,
+    faint: bool,
+    whole: bool,
+    straighten: bool,
+    searchable: bool,
+    window: Option<&'a str>,
+}
+
+fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
+    let mut o = Opts {
+        rest: Vec::new(),
+        corners: None,
+        deg: None,
+        flip: false,
+        filter: None,
+        colours: None,
+        faint: false,
+        whole: false,
+        straighten: true,
+        searchable: false,
+        window: None,
+    };
+    let mut it = args.iter();
+    while let Some(&a) = it.next() {
+        let mut value = || {
+            it.next()
+                .copied()
+                .ok_or_else(|| format!("{a} needs a value\n"))
+        };
+        match a {
+            "--corners" => {
+                let v = value()?;
+                o.corners =
+                    Some(Quad::parse(v).ok_or_else(|| format!("`{v}` is not x,y;x,y;x,y;x,y\n"))?);
+            }
+            "--deg" => {
+                let v = value()?;
+                o.deg = match v {
+                    "90" | "180" | "270" | "0" => v.parse().ok(),
+                    _ => return Err(format!("--deg: `{v}` is not 90, 180 or 270\n")),
+                };
+            }
+            "--filter" => {
+                let v = value()?;
+                o.filter = Some(
+                    Filter::from_code(v)
+                        .ok_or_else(|| format!("--filter: no filter `{v}`\n\n{HELP}"))?,
+                );
+            }
+            "--colors" | "--colours" => {
+                let v = value()?;
+                o.colours = Some(Colours::parse(v).ok_or_else(|| {
+                    format!("--colors: `{v}` is not a list of blue, red, green or all\n")
+                })?);
+            }
+            "--flip" => o.flip = true,
+            "--faint" => o.faint = true,
+            "--whole" => o.whole = true,
+            "--no-straighten" => o.straighten = false,
+            "--searchable" => o.searchable = true,
+            "--window" => o.window = Some(value()?),
+            other if other.starts_with("--") => {
+                return Err(format!("unknown option `{other}`\n\n{HELP}"));
+            }
+            other => o.rest.push(other),
+        }
+    }
+    Ok(o)
+}
+
+fn open(path: &str) -> Result<image::RgbImage, String> {
+    hc_imaging::open(Path::new(path)).map_err(|e| format!("{e}\n"))
+}
+
+fn save(page: &hc_imaging::Page, out: &str, input: &str) -> Result<String, String> {
+    guard(out, &[input])?;
+    page.save(Path::new(out)).map_err(|e| format!("{e}\n"))?;
+    let (w, h) = page.size();
+    Ok(format!("wrote {out} ({w} x {h})\n"))
+}
+
+fn two<'a>(o: &Opts<'a>, what: &str) -> Result<(&'a str, &'a str), String> {
+    match o.rest.as_slice() {
+        [a, b] => Ok((a, b)),
+        _ => Err(format!("usage: hc scan {what} IN OUT ...\n\n{HELP}")),
+    }
+}
+
+/// Just the steps asked for: nothing found, flattened or filtered unless
+/// the command does that.
+fn bare() -> Settings {
+    Settings {
+        flatten: false,
+        straighten: false,
+        filter: Filter::Original,
+        ..Settings::default()
+    }
+}
+
+pub fn run(args: &[String]) -> Result<String, String> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let Some((&cmd, rest)) = words.split_first() else {
+        return Ok(HELP.into());
+    };
+    let o = opts(rest)?;
+    match cmd {
+        "edges" => {
+            let [pic] = o.rest.as_slice() else {
+                return Err(format!("usage: hc scan edges PIC\n\n{HELP}"));
+            };
+            let img = open(pic)?;
+            Ok(match hc_imaging::find_page(&img) {
+                Some(q) => format!("{q}\n"),
+                None => {
+                    let (w, h) = img.dimensions();
+                    format!(
+                        "{}\t(no page stands out: whole picture)\n",
+                        Quad::whole(w, h)
+                    )
+                }
+            })
+        }
+        "flatten" => {
+            let (input, out) = two(&o, "flatten")?;
+            let img = open(input)?;
+            let s = Settings {
+                corners: o.corners,
+                flatten: true,
+                straighten: o.straighten,
+                ..bare()
+            };
+            let done = hc_imaging::scan(&img, &s);
+            let mut msg = save(&done.page, out, input)?;
+            if done.whole {
+                msg.push_str("no page stood out; the whole picture was kept\n");
+            }
+            if let Some(p) = done.paper {
+                msg.push_str(&format!("shape matches {}\n", p.name));
+            }
+            if done.tilt != 0.0 {
+                msg.push_str(&format!("levelled by {:.1}°\n", done.tilt));
+            }
+            Ok(msg)
+        }
+        "turn" => {
+            let (input, out) = two(&o, "turn")?;
+            let deg = o.deg.ok_or("hc scan turn needs --deg 90, 180 or 270\n")?;
+            let img = open(input)?;
+            let mut turned = warp::turn(&img, (deg / 90) as u8);
+            if o.flip {
+                image::imageops::flip_horizontal_in_place(&mut turned);
+            }
+            save(&hc_imaging::Page::Colour(turned), out, input)
+        }
+        "filter" => {
+            let (input, out) = two(&o, "filter")?;
+            let f = o.filter.ok_or("hc scan filter needs --filter NAME\n")?;
+            save(&f.apply(&open(input)?), out, input)
+        }
+        "remove-ink" => {
+            let (input, out) = two(&o, "remove-ink")?;
+            let img = marks::remove_ink(&open(input)?, o.colours.unwrap_or(Colours::ALL));
+            save(&hc_imaging::Page::Colour(img), out, input)
+        }
+        "remove-faint" => {
+            let (input, out) = two(&o, "remove-faint")?;
+            let img = marks::remove_faint(&open(input)?);
+            save(&hc_imaging::Page::Colour(img), out, input)
+        }
+        "erase" => {
+            let [input, out, area] = o.rest.as_slice() else {
+                return Err(format!("usage: hc scan erase IN OUT X,Y,W,H\n\n{HELP}"));
+            };
+            let r = area_of(area)?;
+            let mut img = open(input)?;
+            marks::erase(&mut img, r);
+            save(&hc_imaging::Page::Colour(img), out, input)
+        }
+        "pdf" => pdf(&o),
+        "id-card" => id_card(&o),
+        "screenshot" => {
+            let [out] = o.rest.as_slice() else {
+                return Err(format!(
+                    "usage: hc scan screenshot OUT [--window NAME]\n\n{HELP}"
+                ));
+            };
+            let img = match o.window {
+                Some(name) => screenshot::window(name),
+                None => screenshot::screen(),
+            }
+            .map_err(|e| format!("{e}\n"))?;
+            save(&hc_imaging::Page::Colour(img), out, "")
+        }
+        "windows" => {
+            let list = screenshot::windows().map_err(|e| format!("{e}\n"))?;
+            Ok(list
+                .iter()
+                .map(|w| format!("{}\t{}\n", w.app, w.title))
+                .collect())
+        }
+        other => Err(format!("unknown scan command `{other}`\n\n{HELP}")),
+    }
+}
+
+fn area_of(text: &str) -> Result<[u32; 4], String> {
+    let v: Vec<u32> = text
+        .split(',')
+        .map(|s| s.trim().parse::<u32>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| format!("`{text}` is not X,Y,W,H in pixels\n"))?;
+    match v.as_slice() {
+        [x, y, w, h] if *w > 0 && *h > 0 => Ok([*x, *y, *w, *h]),
+        _ => Err(format!("`{text}` is not X,Y,W,H with a width and height\n")),
+    }
+}
+
+/// One scanned photo as a PDF page.
+pub(crate) fn pdf_page(done: &Scanned) -> ScanPage {
+    let points = export::page_points(done);
+    let page = export::fit(&done.page, points);
+    let picture = match export::encode(&page) {
+        export::Encoded::Jpeg {
+            data,
+            width,
+            height,
+            grey,
+        } => ScanPicture::Jpeg {
+            data,
+            width,
+            height,
+            grey,
+        },
+        export::Encoded::Bits {
+            data,
+            width,
+            height,
+        } => ScanPicture::Bits {
+            data,
+            width,
+            height,
+        },
+    };
+    ScanPage {
+        picture,
+        width: points.0,
+        height: points.1,
+    }
+}
+
+fn id_card(o: &Opts) -> Result<String, String> {
+    let (out, front, back) = match o.rest.as_slice() {
+        [out, front] => (*out, *front, None),
+        [out, front, back] => (*out, *front, Some(*back)),
+        _ => return Err(format!("usage: hc scan id-card OUT FRONT [BACK]\n\n{HELP}")),
+    };
+    let inputs: Vec<&str> = std::iter::once(front).chain(back).collect();
+    guard(out, &inputs)?;
+    let settings = Settings {
+        straighten: o.straighten,
+        remove_ink: o.colours,
+        filter: o.filter.unwrap_or(Filter::AutoColour),
+        ..Settings::default()
+    };
+    let mut sides = Vec::new();
+    let mut notes = String::new();
+    for pic in &inputs {
+        let done = hc_imaging::scan(&open(pic)?, &settings);
+        if done.whole {
+            notes.push_str(&format!(
+                "{pic}: no card stood out; the whole picture was kept\n"
+            ));
+        }
+        sides.push(done.page);
+    }
+    let sheet = hc_imaging::layout::id_card(&sides[0], sides.get(1));
+    if out.to_ascii_lowercase().ends_with(".pdf") {
+        let bytes = scan_pdf(&[pdf_page(&sheet)]).map_err(|e| format!("{out}: {e}\n"))?;
+        write_bytes(&bytes, out, &inputs)?;
+        Ok(format!(
+            "wrote {out} (A4, {} sides at real size)\n{notes}",
+            inputs.len()
+        ))
+    } else {
+        let msg = save(&sheet.page, out, front)?;
+        Ok(format!("{msg}{notes}"))
+    }
+}
+
+fn pdf(o: &Opts) -> Result<String, String> {
+    let [out, pics @ ..] = o.rest.as_slice() else {
+        return Err(format!("usage: hc scan pdf OUT.pdf PIC...\n\n{HELP}"));
+    };
+    if pics.is_empty() {
+        return Err(format!("usage: hc scan pdf OUT.pdf PIC...\n\n{HELP}"));
+    }
+    guard(out, pics)?;
+    let settings = Settings {
+        corners: None,
+        flatten: !o.whole,
+        straighten: o.straighten,
+        remove_ink: o.colours,
+        remove_faint: o.faint,
+        filter: o.filter.unwrap_or(Filter::Clean),
+        ..Settings::default()
+    };
+    let mut pages = Vec::new();
+    let mut notes = String::new();
+    for (i, pic) in pics.iter().enumerate() {
+        if pics.len() > 1 {
+            eprint!("\rpage {} of {}   ", i + 1, pics.len());
+        }
+        let img = open(pic)?;
+        let done = hc_imaging::scan(&img, &settings);
+        if done.whole && !o.whole {
+            notes.push_str(&format!(
+                "{pic}: no page stood out; the whole picture was kept\n"
+            ));
+        }
+        pages.push(pdf_page(&done));
+    }
+    if pics.len() > 1 {
+        eprintln!();
+    }
+    let mut bytes = scan_pdf(&pages).map_err(|e| format!("{out}: {e}\n"))?;
+    let mut msg = String::new();
+    if o.searchable {
+        let (b, read) = crate::ocr_tools::searchable_bytes(bytes)?;
+        bytes = b;
+        msg.push_str(&format!("{read} pages read by OCR\n"));
+    }
+    let size = bytes.len();
+    write_bytes(&bytes, out, pics)?;
+    Ok(format!(
+        "wrote {out} ({} pages, {})\n{msg}{notes}",
+        pages.len(),
+        human(size)
+    ))
+}
+
+fn human(bytes: usize) -> String {
+    if bytes >= 1 << 20 {
+        format!("{:.1} MB", bytes as f64 / (1 << 20) as f64)
+    } else {
+        format!("{} KB", bytes.div_ceil(1024))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn photo() -> String {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../hc-imaging/tests/data/tilted-photo.jpg"
+        )
+        .into()
+    }
+
+    fn hc(args: &[&str]) -> Result<String, String> {
+        run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn edges_flatten_filter_and_marks() {
+        let dir = std::env::temp_dir().join(format!("hc-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let pic = photo();
+        let corners = hc(&["edges", &pic]).unwrap();
+        assert!(Quad::parse(corners.trim()).is_some(), "{corners}");
+        let msg = hc(&["flatten", &pic, &p("flat.png")]).unwrap();
+        assert!(msg.contains("wrote"), "{msg}");
+        let flat = image::open(p("flat.png")).unwrap();
+        assert!(flat.width() > 1000 && flat.height() > flat.width());
+        hc(&["filter", &p("flat.png"), &p("bw.png"), "--filter", "bw"]).unwrap();
+        let bw = image::open(p("bw.png")).unwrap().to_luma8();
+        assert!(bw.pixels().all(|q| q[0] == 0 || q[0] == 255));
+        hc(&[
+            "remove-ink",
+            &p("flat.png"),
+            &p("clean.jpg"),
+            "--colors",
+            "blue,red",
+        ])
+        .unwrap();
+        hc(&["turn", &p("flat.png"), &p("turned.png"), "--deg", "90"]).unwrap();
+        let t = image::open(p("turned.png")).unwrap();
+        assert_eq!((t.width(), t.height()), (flat.height(), flat.width()));
+        hc(&["erase", &p("flat.png"), &p("erased.png"), "10,10,50,50"]).unwrap();
+        assert!(hc(&["filter", &pic, &p("x.png"), "--filter", "sepia"]).is_err());
+        assert!(
+            hc(&["flatten", &pic, &pic]).is_err(),
+            "never overwrite the input"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ten_black_and_white_pages_stay_under_a_megabyte() {
+        let dir = std::env::temp_dir().join(format!("hc-scan-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("scan.pdf").to_string_lossy().into_owned();
+        let pic = photo();
+        let mut args = vec!["pdf", out.as_str()];
+        args.extend(std::iter::repeat_n(pic.as_str(), 10));
+        args.extend(["--filter", "bw", "--colors", "all"]);
+        let msg = hc(&args).unwrap();
+        assert!(msg.contains("10 pages"), "{msg}");
+        let size = std::fs::metadata(&out).unwrap().len();
+        assert!(size < 1 << 20, "{size} bytes");
+        let doc = hc_pdf::Document::open(Path::new(&out)).unwrap();
+        assert_eq!(doc.page_count(), 10);
+        // Upright, with the long side as long as A4's.
+        let size = doc.page_size(1).unwrap();
+        assert!(
+            (size.height - 841.9).abs() < 1.0 && size.width < size.height,
+            "{size:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn screenshots_say_where_they_work() {
+        let out = std::env::temp_dir()
+            .join(format!("hc-shot-{}.png", std::process::id()))
+            .display()
+            .to_string();
+        let r = hc(&["screenshot", out.as_str()]);
+        if screenshot::available() {
+            assert!(r.unwrap().contains("wrote"));
+            let _ = std::fs::remove_file(&out);
+        } else {
+            assert_eq!(r.unwrap_err(), "screenshots work on Windows for now\n");
+            assert!(hc(&["windows"]).is_err());
+        }
+    }
+
+    #[test]
+    fn id_card_is_one_a4_page() {
+        let dir = std::env::temp_dir().join(format!("hc-scan-id-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pic = photo();
+        let out = dir.join("card.pdf").display().to_string();
+        let msg = hc(&["id-card", out.as_str(), pic.as_str(), pic.as_str()]).unwrap();
+        assert!(msg.contains("2 sides"), "{msg}");
+        let doc = hc_pdf::Document::open(Path::new(&out)).unwrap();
+        assert_eq!(doc.page_count(), 1);
+        let size = doc.page_size(1).unwrap();
+        assert!((size.width - 595.3).abs() < 1.0 && (size.height - 841.9).abs() < 1.0);
+        let png = dir.join("card.png").display().to_string();
+        hc(&["id-card", png.as_str(), pic.as_str()]).unwrap();
+        assert_eq!(image::image_dimensions(&png).unwrap(), (1654, 2339));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
