@@ -947,6 +947,11 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
         return;
     }
     let path = with_state(|s| s.file.clone()).unwrap_or_default();
+    #[cfg(target_os = "android")]
+    android::note(&match &result {
+        Ok(found) => format!("opened {} ({} pages)", path.display(), found.sizes.len()),
+        Err(e) => format!("could not open {}: {e}", path.display()),
+    });
     match result {
         Err(e) if markdown::is_markdown(&path) => {
             ui.set_message(markdown::failed(&path, &e));

@@ -52,6 +52,16 @@ adb shell am start -a android.intent.action.VIEW -t application/pdf \
 sleep 15
 adb exec-out screencap -p > "$out/2-pdf.png"
 
+# small copies of the screenshots in the log, for reading where the
+# artifacts cannot be downloaded
+for f in "$out"/1-home.png "$out"/2-pdf.png; do
+  if command -v convert > /dev/null && [ -s "$f" ]; then
+    echo "--- $(basename "$f") (JPEG, base64)"
+    convert "$f" -resize 360x -quality 60 jpg:- | base64 -w0
+    echo
+  fi
+done
+
 # 3. what happened
 adb logcat -d > "$out/logcat.txt"
 adb logcat -d -s Hypercube:V > "$out/hypercube-log.txt"
