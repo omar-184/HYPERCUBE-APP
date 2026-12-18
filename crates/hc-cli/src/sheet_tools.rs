@@ -22,6 +22,9 @@ Spreadsheets, .xlsx or .csv (nothing overwrites IN; OUT can be .xlsx or .csv):
   hc office filter IN.xlsx SHEET off OUT      Show all rows again
   hc office to-pdf|to-text IN.xlsx OUT        All sheets as pages or text
   hc office to-csv IN.xlsx [SHEET] OUT.csv    One sheet as CSV
+  hc office chart IN.xlsx [SHEET] OUT.pdf|OUT.png
+                                              Draw the charts (of one sheet, or
+                                              all); several PNGs are numbered
   hc convert IN.xlsx OUT.pdf|OUT.txt|OUT.csv, hc convert IN.csv OUT.xlsx
 ";
 
@@ -120,12 +123,17 @@ fn run_sheet(all: &[&str]) -> Result<String, String> {
         ["info", input] => {
             let wb = open(input)?;
             let mut out = format!("{input}: {} sheets\n", wb.sheets.len());
-            for s in &wb.sheets {
+            for (i, s) in wb.sheets.iter().enumerate() {
                 let (rows, cols) = s.size();
                 let formulas = s.cells.values().filter(|c| c.formula.is_some()).count();
                 out.push_str(&format!(
-                    "  {}: {rows} rows, {cols} columns, {formulas} formulas{}{}{}\n",
+                    "  {}: {rows} rows, {cols} columns, {formulas} formulas{}{}{}{}\n",
                     s.name,
+                    match wb.charts(i).len() {
+                        0 => String::new(),
+                        1 => ", 1 chart".to_string(),
+                        n => format!(", {n} charts"),
+                    },
                     if s.rtl { ", right to left" } else { "" },
                     if s.hidden { ", hidden" } else { "" },
                     s.kept
@@ -260,6 +268,8 @@ fn run_sheet(all: &[&str]) -> Result<String, String> {
             let wb = open(input)?;
             save(&wb, out, &[input], 0)
         }
+        ["chart", input, out] => charts(input, None, out),
+        ["chart", input, sheet, out] => charts(input, Some(sheet), out),
         ["to-csv", input, sheet, out] => {
             let wb = open(input)?;
             let s = sheet_of(&wb, sheet)?;
@@ -267,6 +277,64 @@ fn run_sheet(all: &[&str]) -> Result<String, String> {
         }
         _ => Err(format!("wrong arguments for `hc office`\n\n{HELP}")),
     }
+}
+
+/// `hc office chart`: each chart drawn at its own size, as the pages of a
+/// PDF or as PNG pictures at twice their size in points.
+fn charts(input: &str, sheet: Option<&str>, out: &str) -> Result<String, String> {
+    guard(out, &[input])?;
+    let wb = open(input)?;
+    let sheets: Vec<usize> = match sheet {
+        Some(s) => vec![sheet_of(&wb, s)?],
+        None => (0..wb.sheets.len()).collect(),
+    };
+    let mut canvases = Vec::new();
+    for i in sheets {
+        for (chart, place) in wb.charts(i) {
+            let r = wb.chart_rect(i, &place);
+            canvases.push(hc_pdf::typeset::Canvas {
+                width: r[2],
+                height: r[3],
+                background: None,
+                items: chart.draw([0.0, 0.0, r[2], r[3]]),
+            });
+        }
+    }
+    if canvases.is_empty() {
+        return Err(format!("{input}: no charts found\n"));
+    }
+    let doc = hc_pdf::Document::draw_canvases(&canvases).map_err(|e| format!("{input}: {e}\n"))?;
+    if ext(out) == "pdf" {
+        doc.save(Path::new(out))
+            .map_err(|e| format!("{out}: {e}\n"))?;
+        return Ok(format!("wrote {out} ({} charts)\n", canvases.len()));
+    }
+    if ext(out) != "png" {
+        return Err(format!("{out}: give a .pdf or .png file\n"));
+    }
+    let mut said = String::new();
+    for (n, c) in canvases.iter().enumerate() {
+        let path = if canvases.len() == 1 {
+            out.to_string()
+        } else {
+            let p = Path::new(out);
+            let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+            p.with_file_name(format!("{stem} ({}).png", n + 1))
+                .to_string_lossy()
+                .into_owned()
+        };
+        guard(&path, &[input])?;
+        let bmp = doc
+            .render(n + 1, (c.width * 2.0).round() as u32)
+            .map_err(|e| format!("{input}: {e}\n"))?;
+        bmp.save_png(Path::new(&path))
+            .map_err(|e| format!("{path}: {e}\n"))?;
+        said.push_str(&format!(
+            "wrote {path} ({} x {} px)\n",
+            bmp.width, bmp.height
+        ));
+    }
+    Ok(said)
 }
 
 /// `hc convert` between spreadsheets, PDF and text.
@@ -289,6 +357,33 @@ pub fn convert(input: &str, out: &str) -> Option<Result<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn charts_are_drawn_to_pdf_and_png() {
+        let dir = std::env::temp_dir().join(format!("hc-chart-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let input = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../hc-office/tests/data/charts.xlsx"
+        );
+        let said = run(&["info", input]).unwrap().unwrap();
+        assert!(said.contains("7 charts"), "{said}");
+        let said = run(&["chart", input, "Lab", &p("c.pdf")]).unwrap().unwrap();
+        assert!(said.contains("7 charts"), "{said}");
+        let said = run(&["chart", input, &p("c.png")]).unwrap().unwrap();
+        assert!(said.contains("c (7).png"), "{said}");
+        assert!(std::fs::metadata(p("c (1).png")).unwrap().len() > 5_000);
+        let lab = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../hc-office/tests/data/lab.xlsx"
+        );
+        run(&["chart", lab, &p("one.png")]).unwrap().unwrap();
+        assert!(std::path::Path::new(&p("one.png")).exists());
+        let none = run(&["chart", &p("../nothing.csv"), &p("x.png")]).unwrap();
+        assert!(none.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn spreadsheet_commands_edit_copies() {

@@ -82,6 +82,18 @@ pub struct TextBox {
     pub text: String,
 }
 
+/// A picture on a slide and where it sits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PictureBox {
+    /// The shape's id on its slide.
+    pub id: u32,
+    /// The shape's name.
+    pub name: String,
+    /// Left, top, width and height in points from the slide's top-left
+    /// corner.
+    pub rect: [f32; 4],
+}
+
 #[derive(Debug, Clone)]
 struct SlideRef {
     /// Its id in the presentation's slide list.
@@ -616,6 +628,99 @@ impl Presentation {
         out
     }
 
+    /// The pictures placed on a slide (not inside groups), in drawing order.
+    pub fn pictures(&self, i: usize) -> Vec<PictureBox> {
+        let Some(xml) = self.slide_xml(i) else {
+            return Vec::new();
+        };
+        let Ok(doc) = Xml::parse(&xml) else {
+            return Vec::new();
+        };
+        let Some(tree) = doc.descendants().find(|n| is_p(n, "spTree")) else {
+            return Vec::new();
+        };
+        tree.children()
+            .filter(|n| is_p(n, "pic"))
+            .filter_map(|pic| {
+                let c = path(pic, &[(P, "nvPicPr"), (P, "cNvPr")])?;
+                Some(PictureBox {
+                    id: c.attribute("id")?.parse().ok()?,
+                    name: c.attribute("name").unwrap_or_default().to_string(),
+                    rect: xfrm(pic)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Moves and resizes picture `id` on slide `i` (rectangle in points, as
+    /// [`PictureBox::rect`]). Nothing else in the slide changes.
+    pub fn place_picture(&mut self, i: usize, id: u32, rect: [f32; 4]) -> Result<()> {
+        if rect.iter().any(|v| !v.is_finite()) || rect[2] < 1.0 || rect[3] < 1.0 {
+            return Err(OfficeError(
+                "a picture needs a width and height of at least 1 point".into(),
+            ));
+        }
+        let part = self.index(i)?.part.clone();
+        let xml = self
+            .package
+            .text(&part)
+            .ok_or_else(|| bad("slide missing"))?;
+        let doc = Xml::parse(&xml).map_err(|e| bad(&e.to_string()))?;
+        let pic = doc
+            .descendants()
+            .find(|n| {
+                is_p(n, "pic")
+                    && path(*n, &[(P, "nvPicPr"), (P, "cNvPr")])
+                        .and_then(|c| c.attribute("id"))
+                        .and_then(|v| v.parse::<u32>().ok())
+                        == Some(id)
+            })
+            .ok_or_else(|| OfficeError(format!("slide {} has no picture {id}", i + 1)))?;
+        let x = child(pic, P, "spPr")
+            .and_then(|sp| child(sp, A, "xfrm"))
+            .ok_or_else(|| OfficeError(format!("picture {id} takes its place from the layout")))?;
+        let (off, ext) = (child(x, A, "off"), child(x, A, "ext"));
+        let (Some(off), Some(ext)) = (off, ext) else {
+            return Err(bad("picture place"));
+        };
+        let emu = |v: f32| (v * EMU).round() as i64;
+        let qname = |n: Node| {
+            let r = n.range();
+            xml[r.start + 1..r.end]
+                .split(|c: char| c.is_whitespace() || c == '/' || c == '>')
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        };
+        let mut edits = vec![
+            (
+                off.range(),
+                format!(
+                    "<{} x=\"{}\" y=\"{}\"/>",
+                    qname(off),
+                    emu(rect[0]),
+                    emu(rect[1])
+                ),
+            ),
+            (
+                ext.range(),
+                format!(
+                    "<{} cx=\"{}\" cy=\"{}\"/>",
+                    qname(ext),
+                    emu(rect[2]),
+                    emu(rect[3])
+                ),
+            ),
+        ];
+        edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+        let mut out = xml.clone();
+        for (r, text) in edits {
+            out.replace_range(r, &text);
+        }
+        self.package.set(&part, out.into_bytes());
+        Ok(())
+    }
+
     /// The slide's title, or its first line of text.
     pub fn title(&self, i: usize) -> String {
         let texts = self.texts(i);
@@ -990,6 +1095,25 @@ impl Presentation {
             .map(<[u8]>::to_vec)
     }
 
+    /// The chart a graphic frame shows, read with the values kept in the
+    /// file.
+    fn chart(&self, part: &str, frame: Node) -> Option<crate::chart::Chart> {
+        let c = frame.descendants().find(|d| {
+            d.tag_name().name() == "chart"
+                && d.tag_name()
+                    .namespace()
+                    .is_some_and(|ns| ns.ends_with("/chart"))
+        })?;
+        let id = c.attribute((R, "id"))?;
+        let rel = self
+            .package
+            .rels(part)
+            .into_iter()
+            .find(|r| r.id == id && !r.external)?;
+        let xml = self.package.text(&resolve(part, &rel.target))?;
+        crate::chart::parse(&xml, &|_| None)
+    }
+
     /// Draws the shapes of a slide, layout or master. Placeholders are only
     /// drawn from the slide itself.
     fn tree(
@@ -1053,6 +1177,8 @@ impl Presentation {
                         .unwrap_or_default();
                     if let Some(tbl) = n.descendants().find(|d| is_a(d, "tbl")) {
                         table(tbl, rect, layers, out);
+                    } else if let Some(chart) = self.chart(part, n) {
+                        out.extend(chart.draw(rect));
                     } else {
                         let kind = if data.ends_with("/chart") || data.contains("chartex") {
                             Kept::Chart

@@ -33,6 +33,8 @@ mod marking;
 mod ocr;
 mod run_tool;
 mod scan;
+#[cfg(not(target_os = "android"))]
+mod scan_devices;
 mod sheet;
 mod updates;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
@@ -149,6 +151,10 @@ fn language() -> Language {
 /// before any thread starts.
 pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    // The Scan screen's handwriting remover uses the OCR's runtime.
+    if hc_ocr::Models::find().is_ok() {
+        hc_imaging::marks::set_handwriting_finder(hc_ocr::handwriting::find_bundled);
+    }
     let settings_path = config_dir.map(|d| d.join("Hypercube").join("settings.txt"));
     let settings = settings_path
         .as_deref()
@@ -220,7 +226,7 @@ fn wire(ui: &AppWindow) {
     ocr::wire(ui);
     scan::wire(ui);
     files::wire_drop(ui);
-    ui.set_can_print(hc_platform::print::available());
+    ui.set_can_print(hc_platform::print::available() || cfg!(target_os = "android"));
     ui.set_can_share(cfg!(target_os = "android"));
     ui.on_share_file(|| {
         #[cfg(target_os = "android")]

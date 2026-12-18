@@ -6,9 +6,13 @@
 //! version as its user agent. Nothing is downloaded or installed; the app
 //! only says that a newer version is out and links to its page.
 //!
-//! The request goes through Windows' own web client (WinHTTP), so it uses
-//! the system's proxy settings and certificates and adds no TLS library to
-//! the program. On other systems [`latest`] says the check is not there yet.
+//! The request goes through the system's own web client, so it uses the
+//! system's proxy settings and certificates and adds no TLS library to the
+//! program: WinHTTP on Windows, and on Android Java's `HttpURLConnection`,
+//! which the app hands in with [`set_web_client`] (this crate has no Java
+//! bridge). On other systems [`latest`] says the check is not there yet.
+
+use std::sync::OnceLock;
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -155,6 +159,24 @@ pub fn parse_release(json: &str) -> Option<Release> {
     })
 }
 
+/// A web client for systems where this crate has none of its own: given
+/// the host and path of an `https` `GET`, it gives the reply's status and
+/// text, or why it failed.
+pub type WebClient = fn(&str, &str) -> Result<(u32, String), String>;
+
+static CLIENT: OnceLock<WebClient> = OnceLock::new();
+
+/// Hands in the system's web client (Android). Only the first one counts.
+pub fn set_web_client(client: WebClient) {
+    let _ = CLIENT.set(client);
+}
+
+/// Whether this build can make the check at all (the Home screen hides the
+/// switch where it cannot, instead of promising a check that never runs).
+pub fn available() -> bool {
+    cfg!(windows) || CLIENT.get().is_some()
+}
+
 /// Asks GitHub for the latest release. `Ok(None)` when the repository has
 /// no release yet. Waits at most about ten seconds.
 pub fn latest() -> Result<Option<Release>, CheckError> {
@@ -192,8 +214,11 @@ pub fn open_page(url: &str) -> std::io::Result<()> {
 mod system {
     use super::CheckError;
 
-    pub fn get(_host: &str, _path: &str) -> Result<(u32, String), CheckError> {
-        Err(CheckError::NotHere)
+    pub fn get(host: &str, path: &str) -> Result<(u32, String), CheckError> {
+        match super::CLIENT.get() {
+            Some(client) => client(host, path).map_err(CheckError::Failed),
+            None => Err(CheckError::NotHere),
+        }
     }
 }
 
@@ -342,6 +367,21 @@ mod tests {
         assert!(!is_newer("nightly", "0.1.0"));
         assert!(!is_newer("v0.1.0-beta", "0.1.0"));
         assert_eq!(numbers("v1.2.3+build"), Some(vec![1, 2, 3]));
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn a_handed_in_web_client_makes_the_check() {
+        fn fake(host: &str, path: &str) -> Result<(u32, String), String> {
+            assert_eq!(host, "api.github.com");
+            assert!(path.ends_with("/releases/latest"), "{path}");
+            Ok((200, r#"{"tag_name":"v99.0.0"}"#.into()))
+        }
+        set_web_client(fake);
+        assert!(available());
+        let r = newer().unwrap().unwrap();
+        assert_eq!(r.version, "99.0.0");
+        assert!(r.page.ends_with("/releases/latest"));
     }
 
     #[test]

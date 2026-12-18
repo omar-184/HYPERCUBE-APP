@@ -140,6 +140,125 @@ pub fn remove_faint(img: &RgbImage) -> RgbImage {
     out
 }
 
+/// Something that finds handwriting on a page: a mask of the page's size,
+/// non-zero on handwriting. The model lives in `hc-ocr` (it needs ONNX
+/// Runtime); programs hand it in with [`set_handwriting_finder`].
+pub type HandwritingFinder = fn(&RgbImage) -> Option<image::GrayImage>;
+
+static FINDER: std::sync::OnceLock<HandwritingFinder> = std::sync::OnceLock::new();
+
+/// Hands in the handwriting finder. Only the first one counts.
+pub fn set_handwriting_finder(f: HandwritingFinder) {
+    let _ = FINDER.set(f);
+}
+
+/// Whether handwriting can be removed in this program.
+pub fn can_remove_handwriting() -> bool {
+    FINDER.get().is_some()
+}
+
+/// The page with its handwriting turned into paper; `None` when no
+/// finder is set or it failed.
+pub fn remove_handwriting(img: &RgbImage) -> Option<RgbImage> {
+    let mask = (FINDER.get()?)(img)?;
+    Some(paint_paper(img, &mask))
+}
+
+/// Paints the pixels `mask` marks (non-zero), and one pixel around them,
+/// with the paper colour there. `mask` is the picture's size.
+///
+/// Printed rules (long straight lines across or down the page, as in
+/// tables) are never painted, even where a pen stroke crosses them: the
+/// finder sometimes takes a stretch of rule along with the stroke.
+pub fn paint_paper(img: &RgbImage, mask: &image::GrayImage) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let mut out = img.clone();
+    if mask.dimensions() != (w, h) {
+        return out;
+    }
+    let bg = Background::of(img);
+    let rules = rules(img, &bg);
+    let on = |x: i64, y: i64| {
+        x >= 0
+            && y >= 0
+            && x < w as i64
+            && y < h as i64
+            && mask.get_pixel(x as u32, y as u32)[0] > 0
+    };
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            let near = (-1..=1).any(|dy| (-1..=1).any(|dx| on(x + dx, y + dy)));
+            if near && !rules[y as usize * w as usize + x as usize] {
+                out.put_pixel(x as u32, y as u32, paper(&bg, x as u32, y as u32));
+            }
+        }
+    }
+    out
+}
+
+/// Marks the pixels of printed rules: dark runs along one row or one
+/// column at least a thirtieth of the page long (gaps of two pixels
+/// allowed), plus one pixel either side for their soft edges.
+fn rules(img: &RgbImage, bg: &Background) -> Vec<bool> {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let luma = |p: [f32; 3]| 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+    let dark: Vec<bool> = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as u32, (i / w) as u32);
+            let p = img.get_pixel(x, y).0.map(f32::from);
+            luma(p) < luma(bg.at(x, y)) * 0.65
+        })
+        .collect();
+    let long = (w.max(h) / 30).max(48);
+    let mut rule = vec![false; w * h];
+    // One line of pixels: `at(k)` is the k-th pixel's index.
+    let scan = |len: usize, at: &dyn Fn(usize) -> usize, rule: &mut Vec<bool>| {
+        let mut k = 0;
+        while k < len {
+            if !dark[at(k)] {
+                k += 1;
+                continue;
+            }
+            let (start, mut end, mut gap) = (k, k, 0);
+            while k < len && gap <= 2 {
+                if dark[at(k)] {
+                    end = k;
+                    gap = 0;
+                } else {
+                    gap += 1;
+                }
+                k += 1;
+            }
+            if end + 1 - start >= long {
+                for j in start..=end {
+                    rule[at(j)] = true;
+                }
+            }
+        }
+    };
+    for y in 0..h {
+        scan(w, &|x| y * w + x, &mut rule);
+    }
+    for x in 0..w {
+        scan(h, &|y| y * w + x, &mut rule);
+    }
+    // Widen by one pixel across the line, for the grey edge of the ink.
+    let core = rule.clone();
+    for y in 0..h {
+        for x in 0..w {
+            if core[y * w + x] {
+                for (dx, dy) in [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)] {
+                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                    if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                        rule[ny as usize * w + nx as usize] = true;
+                    }
+                }
+            }
+        }
+    }
+    rule
+}
+
 /// Paints `[x, y, w, h]` with the paper just outside it, blended across
 /// so the patch does not show.
 pub fn erase(img: &mut RgbImage, area: [u32; 4]) {
@@ -198,6 +317,37 @@ pub fn erase(img: &mut RgbImage, area: [u32; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marked_pixels_become_paper() {
+        let mut img = RgbImage::from_pixel(60, 40, Rgb([240, 236, 228]));
+        let mut mask = image::GrayImage::new(60, 40);
+        for x in 10..30 {
+            img.put_pixel(x, 20, Rgb([10, 10, 10]));
+            mask.put_pixel(x, 20, image::Luma([255]));
+        }
+        // print the mask leaves alone
+        img.put_pixel(45, 5, Rgb([0, 0, 0]));
+        let out = paint_paper(&img, &mask);
+        assert!(out.get_pixel(20, 20)[0] > 200);
+        assert_eq!(out.get_pixel(45, 5)[0], 0);
+        // a printed rule under the mask stays
+        let mut ruled = RgbImage::from_pixel(300, 60, Rgb([240, 236, 228]));
+        let mut over = image::GrayImage::new(300, 60);
+        for x in 0..300 {
+            ruled.put_pixel(x, 30, Rgb([20, 20, 20]));
+        }
+        for x in 100..160 {
+            for y in 26..34 {
+                over.put_pixel(x, y, image::Luma([255]));
+            }
+        }
+        let kept = paint_paper(&ruled, &over);
+        assert_eq!(kept.get_pixel(130, 30)[0], 20);
+        assert!(kept.get_pixel(130, 27)[0] > 200);
+        // a mask of the wrong size changes nothing
+        assert_eq!(paint_paper(&img, &image::GrayImage::new(5, 5)), img);
+    }
 
     /// Off-white paper: a black bar, a blue scribble and a red bar over
     /// the black one.

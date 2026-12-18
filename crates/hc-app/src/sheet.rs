@@ -14,7 +14,7 @@ use hc_ui::bars::Edge;
 use hc_ui::grid::{self, Grid};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use crate::ui::{AppWindow, SheetBridge, SheetCell, SheetHead, SheetLine, SheetTab};
+use crate::ui::{AppWindow, SheetBridge, SheetCell, SheetChart, SheetHead, SheetLine, SheetTab};
 use crate::{file_name, language, save_settings, sync_bars, with_state};
 
 /// Rows and columns shown past the used ones, to type into.
@@ -47,6 +47,16 @@ pub struct SheetState {
     /// The rows and columns handed to the window.
     window: (Range<usize>, Range<usize>),
     undo: Vec<(Workbook, usize)>,
+    /// The charts drawn for the sheet in view, kept until they change.
+    charts: Vec<ChartShown>,
+}
+
+/// A chart drawn as a picture for the grid.
+struct ChartShown {
+    /// What it was drawn from (chart, sheet and size), to know when to draw
+    /// it again.
+    key: String,
+    image: slint::Image,
 }
 
 fn say(ui: &AppWindow, english: String, arabic: String) {
@@ -109,6 +119,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
             view: (0.0, 0.0, 800.0, 600.0),
             window: (0..0, 0..0),
             undo: Vec::new(),
+            charts: Vec::new(),
         });
     });
     save_settings();
@@ -176,6 +187,11 @@ fn show_sheet(ui: &AppWindow, to_start: bool) {
     .unwrap_or_default();
     bridge.set_tabs(ModelRc::new(VecModel::from(tabs)));
     bridge.set_rtl(rtl);
+    let charts = charts(with_state(|s| s.sheet.as_mut().map(place_charts)).unwrap_or_default());
+    let (w, h) = charts
+        .iter()
+        .fold((w, h), |(w, h), c| (w.max(c.x + c.w), h.max(c.y + c.h)));
+    bridge.set_charts(ModelRc::new(VecModel::from(charts)));
     bridge.set_content_w(w);
     bridge.set_content_h(h);
     bridge.set_filtered(with_state(|s| {
@@ -202,6 +218,98 @@ fn show_sheet(ui: &AppWindow, to_start: bool) {
     }
     fill(ui, true);
     show_selection(ui);
+}
+
+/// Where a column starts from the sheet's first column, in pixels (past
+/// the grid, at the default width).
+fn start_x(grid: &Grid, col: u32) -> f32 {
+    let c = col as usize;
+    if c < grid.col_count() {
+        let (x, w) = grid.col_span(c);
+        if grid.rtl { grid.width() - x - w } else { x }
+    } else {
+        grid.width() + (c - grid.col_count()) as f32 * grid::DEFAULT_WIDTH
+    }
+}
+
+fn start_y(grid: &Grid, row: u32) -> f32 {
+    let r = row as usize;
+    if r < grid.row_count() {
+        grid.row_span(r).0
+    } else {
+        grid.height() + (r - grid.row_count()) as f32 * grid::DEFAULT_HEIGHT
+    }
+}
+
+/// The sheet's charts with where they sit on the grid in pixels, drawing
+/// again only those that changed.
+fn place_charts(st: &mut SheetState) -> Vec<(f32, f32, f32, f32, slint::Image)> {
+    let px = 4.0 / 3.0;
+    let found = st.wb.charts(st.sheet);
+    let mut kept = std::mem::take(&mut st.charts);
+    let mut out = Vec::new();
+    for (chart, place) in found {
+        let (c0, r0, dx, dy) = place.from;
+        let x0 = start_x(&st.grid, c0) + dx * px;
+        let y0 = start_y(&st.grid, r0) + dy * px;
+        let (w, h) = match (place.to, place.size) {
+            (Some((c1, r1, dx1, dy1)), _) => (
+                start_x(&st.grid, c1) + dx1 * px - x0,
+                start_y(&st.grid, r1) + dy1 * px - y0,
+            ),
+            (None, Some((w, h))) => (w * px, h * px),
+            (None, None) => (480.0, 288.0),
+        };
+        if w < 8.0 || h < 8.0 {
+            continue;
+        }
+        let x = if st.grid.rtl {
+            st.grid.width() - x0 - w
+        } else {
+            x0
+        };
+        let key = format!("{chart:?}{w}{h}");
+        let image = match kept.iter().position(|k| k.key == key) {
+            Some(i) => kept.swap_remove(i).image,
+            None => match draw_chart(&chart, w, h) {
+                Some(img) => img,
+                None => continue,
+            },
+        };
+        st.charts.push(ChartShown {
+            key,
+            image: image.clone(),
+        });
+        out.push((x, y0, w, h, image));
+    }
+    out
+}
+
+/// A chart drawn as a picture `w` by `h` pixels (at twice that, for sharp
+/// edges on high-density screens).
+fn draw_chart(chart: &hc_office::chart::Chart, w: f32, h: f32) -> Option<slint::Image> {
+    let (wp, hp) = (w * 0.75, h * 0.75);
+    let canvas = hc_pdf::typeset::Canvas {
+        width: wp,
+        height: hp,
+        background: None,
+        items: chart.draw([0.0, 0.0, wp, hp]),
+    };
+    let doc = hc_pdf::Document::draw_canvases(&[canvas])
+        .map_err(|e| eprintln!("chart: {e}"))
+        .ok()?;
+    let bmp = doc.render(1, (w * 2.0).round() as u32).ok()?;
+    let pixels = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        &bmp.rgba, bmp.width, bmp.height,
+    );
+    Some(slint::Image::from_rgba8(pixels))
+}
+
+fn charts(found: Vec<(f32, f32, f32, f32, slint::Image)>) -> Vec<SheetChart> {
+    found
+        .into_iter()
+        .map(|(x, y, w, h, image)| SheetChart { x, y, w, h, image })
+        .collect()
 }
 
 /// Hands the cells near the view to the window.

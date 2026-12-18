@@ -4,8 +4,10 @@
     <!-- Only for the Scan screen's camera; asked for when it is first used. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
-    <!-- No INTERNET permission: the app works offline (the update check
-         is a Windows feature for now). -->
+    <!-- Only for the update check: each time the app opens it reads the
+         latest release number from api.github.com (switch it off on the
+         Home screen). Nothing else goes online. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:label="@string/app_name"

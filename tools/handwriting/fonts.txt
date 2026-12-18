@@ -1,0 +1,14 @@
+Fonts gen.py draws with. All are under the SIL Open Font License 1.1 and
+come from https://github.com/google/fonts (folder ofl/<name>/). Save each
+as <Name>.ttf in one folder (variable fonts renamed, e.g.
+Lato-Regular.ttf -> Lato.ttf, Amiri-Regular.ttf -> Amiri.ttf).
+DejaVu (system) and the repo's NotoSansArabic-Regular are used as well.
+
+Print, Latin:   Roboto, Lato, NotoSerif
+Print, Arabic:  NotoNaskhArabic, Amiri, Cairo
+Hand, Latin:    Caveat, IndieFlower-Regular, ReenieBeanie, ShadowsIntoLight,
+                GloriaHallelujah, NanumPenScript-Regular, DancingScript,
+                Kalam-Regular
+Hand, Arabic:   ArefRuqaa-Regular, Marhey
+
+The fonts are not shipped in the app; only the trained model is.

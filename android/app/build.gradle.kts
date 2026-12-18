@@ -4,7 +4,7 @@ plugins {
 
 // The app's version comes from the workspace (passed in by
 // scripts/build-android.sh); 0.1.0 becomes version code 100.
-val hcVersion = (project.findProperty("hcVersion") as String?) ?: "0.1.0"
+val hcVersion = (project.findProperty("hcVersion") as String?) ?: "0.2.0"
 val hcCode = hcVersion.split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
     .let { (it.getOrElse(0) { 0 } * 10000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
 

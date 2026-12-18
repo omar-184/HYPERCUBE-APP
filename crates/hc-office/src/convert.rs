@@ -85,7 +85,8 @@ pub fn workbook_blocks(wb: &crate::sheet::Workbook) -> Vec<hc_core::flow::Block>
 }
 
 /// A workbook laid out as pages: one table per sheet, across the page
-/// when the sheets are wide.
+/// when the sheets are wide, each sheet's charts after its table, one to a
+/// page.
 pub fn workbook_to_pdf(wb: &crate::sheet::Workbook) -> hc_pdf::Result<Document> {
     let wide = wb.sheets.iter().any(|s| s.size().1 > 6);
     let mut layout = Layout::default();
@@ -97,7 +98,63 @@ pub fn workbook_to_pdf(wb: &crate::sheet::Workbook) -> hc_pdf::Result<Document> 
         layout.size = 9.0;
         layout.margin = 36.0;
     }
-    Document::typeset(&workbook_blocks(wb), &layout, None)
+    let has_charts = (0..wb.sheets.len()).any(|i| !wb.sheets[i].hidden && !wb.charts(i).is_empty());
+    if !has_charts {
+        return Document::typeset(&workbook_blocks(wb), &layout, None);
+    }
+    // Sheet by sheet, so each sheet's charts follow its cells.
+    let mut parts = Vec::new();
+    for (i, sheet) in wb.sheets.iter().enumerate() {
+        if sheet.hidden {
+            continue;
+        }
+        let mut one = wb.clone();
+        for (j, s) in one.sheets.iter_mut().enumerate() {
+            s.hidden = j != i;
+        }
+        let blocks = workbook_blocks(&one);
+        let charts: Vec<(crate::chart::Chart, [f32; 2])> = wb
+            .charts(i)
+            .into_iter()
+            .map(|(c, place)| {
+                let r = wb.chart_rect(i, &place);
+                (c, [r[2], r[3]])
+            })
+            .collect();
+        let cells_shown = sheet.kept.is_none() || charts.is_empty();
+        if cells_shown {
+            parts.push(Document::typeset(&blocks, &layout, None)?);
+        }
+        if !charts.is_empty() {
+            parts.push(charts_to_pdf(&charts, &layout)?);
+        }
+    }
+    let refs: Vec<&Document> = parts.iter().collect();
+    Document::merge(&refs)
+}
+
+/// Charts drawn one to a page, as large as the page's margins allow,
+/// keeping their shape.
+pub fn charts_to_pdf(
+    charts: &[(crate::chart::Chart, [f32; 2])],
+    layout: &Layout,
+) -> hc_pdf::Result<Document> {
+    let (pw, ph, m) = (layout.paper.width, layout.paper.height, layout.margin);
+    let canvases: Vec<hc_pdf::typeset::Canvas> = charts
+        .iter()
+        .map(|(chart, [w, h])| {
+            let room = (pw - 2.0 * m, ph - 2.0 * m);
+            let k = (room.0 / w.max(1.0)).min(room.1 / h.max(1.0));
+            let (w, h) = (w * k, h * k);
+            hc_pdf::typeset::Canvas {
+                width: pw,
+                height: ph,
+                background: None,
+                items: chart.draw([m + (room.0 - w) / 2.0, m, w, h]),
+            }
+        })
+        .collect();
+    Document::draw_canvases(&canvases)
 }
 
 /// A workbook as plain text: each sheet's name, then its rows with tabs

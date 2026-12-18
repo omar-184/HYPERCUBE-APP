@@ -7,23 +7,31 @@ use std::path::Path;
 use hc_imaging::{Colours, Filter, Quad, Scanned, Settings, export, marks, warp};
 use hc_pdf::scan::{ScanPage, ScanPicture, scan_pdf};
 
-use hc_platform::screenshot;
+use hc_platform::{camera, scanner, screenshot};
 
 use crate::edit_tools::{guard, write_bytes};
 
 pub const HELP: &str = "\
 Scanner (photos of pages; everything stays on this computer):
   hc scan edges PIC                          Print the page's corners (x,y;x,y;x,y;x,y)
-  hc scan flatten IN OUT [--corners C] [--no-straighten]
-                                             Pull the page flat (and level its text)
+  hc scan flatten IN OUT [--corners C] [--no-straighten] [--curved|--not-curved]
+                                             Pull the page flat (and level its text;
+                                             bent text lines of a curled page are
+                                             straightened when they clearly bend, or
+                                             always with --curved)
   hc scan turn IN OUT --deg 90|180|270 [--flip]
   hc scan filter IN OUT --filter F           F: original, auto, clean, brighter,
                                              no-shadow, grey, bw, ink-saver
   hc scan remove-ink IN OUT [--colors blue,red,green]
                                              Coloured pen, stamps and watermarks become paper
   hc scan remove-faint IN OUT                Faint grey marks become paper
+  hc scan remove-handwriting IN OUT [--mask MASK.png]
+                                             Handwriting in any pen colour (signatures,
+                                             ticks, notes) becomes paper; printed text
+                                             stays. Uses a small model of our own
   hc scan erase IN OUT X,Y,W,H               Paint an area with the paper around it
-  hc scan pdf OUT.pdf PIC... [--filter F] [--colors C] [--faint] [--whole] [--searchable]
+  hc scan pdf OUT.pdf PIC... [--filter F] [--colors C] [--faint] [--handwriting] [--whole]
+                [--searchable] [--curved|--not-curved]
                                              Photos to one PDF: found, flattened, cleaned.
                                              A PIC may be a PDF: its pages are levelled
                                              and cleaned, not flattened
@@ -33,6 +41,13 @@ Scanner (photos of pages; everything stays on this computer):
   hc scan screenshot OUT [--window NAME]     The main screen, or the first window whose title
                                              or program contains NAME (Windows for now)
   hc scan windows                            List the windows a screenshot can take
+  hc scan devices                            List the scanners and cameras (Windows for now)
+  hc scan from-scanner OUT.pdf [--scanner NAME] [--glass|--feeder] [--grey] [--dpi N]
+                [--filter F] [--handwriting] [--searchable]
+                                             Scan with a flatbed or sheet feeder (every
+                                             sheet in it) into one PDF of clean pages;
+                                             300 dpi colour unless asked
+  hc scan from-camera OUT [--camera NAME]    Take one photo with the webcam
 ";
 
 struct Opts<'a> {
@@ -45,8 +60,15 @@ struct Opts<'a> {
     faint: bool,
     whole: bool,
     straighten: bool,
+    curved: Option<bool>,
     searchable: bool,
     window: Option<&'a str>,
+    device: Option<&'a str>,
+    source: hc_platform::scanner::Source,
+    grey: bool,
+    dpi: Option<u32>,
+    mask: Option<&'a str>,
+    handwriting: bool,
 }
 
 fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
@@ -60,8 +82,15 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
         faint: false,
         whole: false,
         straighten: true,
+        curved: None,
         searchable: false,
         window: None,
+        device: None,
+        source: hc_platform::scanner::Source::Auto,
+        grey: false,
+        dpi: None,
+        mask: None,
+        handwriting: false,
     };
     let mut it = args.iter();
     while let Some(&a) = it.next() {
@@ -100,8 +129,23 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
             "--faint" => o.faint = true,
             "--whole" => o.whole = true,
             "--no-straighten" => o.straighten = false,
+            "--curved" => o.curved = Some(true),
+            "--not-curved" => o.curved = Some(false),
             "--searchable" => o.searchable = true,
             "--window" => o.window = Some(value()?),
+            "--scanner" | "--camera" => o.device = Some(value()?),
+            "--glass" => o.source = hc_platform::scanner::Source::Glass,
+            "--feeder" => o.source = hc_platform::scanner::Source::Feeder,
+            "--grey" | "--gray" => o.grey = true,
+            "--mask" => o.mask = Some(value()?),
+            "--handwriting" => o.handwriting = true,
+            "--dpi" => {
+                let v = value()?;
+                o.dpi = match v.parse::<u32>() {
+                    Ok(n) if (75..=1200).contains(&n) => Some(n),
+                    _ => return Err(format!("--dpi: `{v}` is not a number from 75 to 1200\n")),
+                };
+            }
             other if other.starts_with("--") => {
                 return Err(format!("unknown option `{other}`\n\n{HELP}"));
             }
@@ -135,6 +179,7 @@ fn bare() -> Settings {
     Settings {
         flatten: false,
         straighten: false,
+        curved: Some(false),
         filter: Filter::Original,
         ..Settings::default()
     }
@@ -146,6 +191,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
         return Ok(HELP.into());
     };
     let o = opts(rest)?;
+    if hc_ocr::Models::find().is_ok() {
+        hc_imaging::marks::set_handwriting_finder(hc_ocr::handwriting::find_bundled);
+    }
     match cmd {
         "edges" => {
             let [pic] = o.rest.as_slice() else {
@@ -170,6 +218,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 corners: o.corners,
                 flatten: true,
                 straighten: o.straighten,
+                curved: o.curved,
                 ..bare()
             };
             let done = hc_imaging::scan(&img, &s);
@@ -182,6 +231,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
             }
             if done.tilt != 0.0 {
                 msg.push_str(&format!("levelled by {:.1}°\n", done.tilt));
+            }
+            if done.curved {
+                msg.push_str("bent text lines straightened\n");
             }
             Ok(msg)
         }
@@ -209,6 +261,26 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let (input, out) = two(&o, "remove-faint")?;
             let img = marks::remove_faint(&open(input)?);
             save(&hc_imaging::Page::Colour(img), out, input)
+        }
+        "remove-handwriting" => {
+            let (input, out) = two(&o, "remove-handwriting")?;
+            let img = open(input)?;
+            let models = hc_ocr::Models::find().map_err(|e| format!("{e}\n"))?;
+            let hw =
+                hc_ocr::handwriting::Handwriting::load(&models).map_err(|e| format!("{e}\n"))?;
+            let mask = hw.find(&img).map_err(|e| format!("{e}\n"))?;
+            if let Some(m) = o.mask {
+                guard(m, &[input])?;
+                mask.save(m).map_err(|e| format!("{m}: {e}\n"))?;
+            }
+            let found = mask.pixels().filter(|p| p[0] > 0).count();
+            let cleaned = marks::paint_paper(&img, &mask);
+            let msg = save(&hc_imaging::Page::Colour(cleaned), out, input)?;
+            let share = found as f64 / (img.width() as f64 * img.height() as f64).max(1.0);
+            Ok(format!(
+                "{msg}handwriting found on {:.2}% of the page\n",
+                share * 100.0
+            ))
         }
         "erase" => {
             let [input, out, area] = o.rest.as_slice() else {
@@ -241,8 +313,96 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 .map(|w| format!("{}\t{}\n", w.app, w.title))
                 .collect())
         }
+        "devices" => devices(),
+        "from-scanner" => from_scanner(&o),
+        "from-camera" => from_camera(&o),
         other => Err(format!("unknown scan command `{other}`\n\n{HELP}")),
     }
+}
+
+/// The scanners and cameras Windows knows.
+fn devices() -> Result<String, String> {
+    if !scanner::available() {
+        return Err(format!("{}\n", scanner::ScannerError::NotHere));
+    }
+    let mut out = String::new();
+    match scanner::scanners() {
+        Ok(list) if list.is_empty() => out.push_str("no scanner is connected\n"),
+        Ok(list) => {
+            for s in list {
+                out.push_str(&format!("scanner\t{}\n", s.name));
+            }
+        }
+        Err(e) => out.push_str(&format!("scanners: {e}\n")),
+    }
+    match camera::cameras() {
+        Ok(list) if list.is_empty() => out.push_str("no camera is connected\n"),
+        Ok(list) => {
+            for c in list {
+                out.push_str(&format!("camera\t{}\n", c.name));
+            }
+        }
+        Err(e) => out.push_str(&format!("cameras: {e}\n")),
+    }
+    Ok(out)
+}
+
+/// Scans with a scanner into one PDF. Scanned pages are already flat, so
+/// they are only levelled and cleaned.
+fn from_scanner(o: &Opts) -> Result<String, String> {
+    let [out] = o.rest.as_slice() else {
+        return Err(format!("usage: hc scan from-scanner OUT.pdf\n\n{HELP}"));
+    };
+    let list = scanner::scanners().map_err(|e| format!("{e}\n"))?;
+    let chosen = scanner::pick(&list, o.device.unwrap_or("")).map_err(|e| format!("{e}\n"))?;
+    eprintln!("scanning with {}…", chosen.name);
+    let settings = scanner::ScanSettings {
+        source: o.source,
+        grey: o.grey,
+        dpi: o.dpi.unwrap_or(300),
+    };
+    let scan = scanner::scan(&chosen.id, &settings).map_err(|e| format!("{e}\n"))?;
+    if scan.pages.is_empty() {
+        return Err("the scanner gave no pages (is there paper in it?)\n".into());
+    }
+    let paths: Vec<String> = scan.pages.iter().map(|p| p.display().to_string()).collect();
+    let mut rest = vec![*out];
+    rest.extend(paths.iter().map(String::as_str));
+    let again = Opts {
+        rest,
+        corners: None,
+        deg: None,
+        flip: false,
+        filter: o.filter,
+        colours: o.colours,
+        faint: o.faint,
+        whole: true,
+        straighten: o.straighten,
+        curved: Some(false),
+        searchable: o.searchable,
+        window: None,
+        device: None,
+        source: o.source,
+        grey: o.grey,
+        dpi: o.dpi,
+        mask: None,
+        handwriting: o.handwriting,
+    };
+    pdf(&again)
+}
+
+/// Takes one photo with the webcam.
+fn from_camera(o: &Opts) -> Result<String, String> {
+    let [out] = o.rest.as_slice() else {
+        return Err(format!("usage: hc scan from-camera OUT\n\n{HELP}"));
+    };
+    let cam = camera::Camera::open(o.device.unwrap_or(""), |_| {}).map_err(|e| format!("{e}\n"))?;
+    // Let the camera settle its light and focus first.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let img = cam
+        .wait_for_picture(5000)
+        .ok_or("the camera gave no picture\n")?;
+    save(&hc_imaging::Page::Colour((*img).clone()), out, "")
 }
 
 fn area_of(text: &str) -> Result<[u32; 4], String> {
@@ -300,6 +460,8 @@ fn id_card(o: &Opts) -> Result<String, String> {
     guard(out, &inputs)?;
     let settings = Settings {
         straighten: o.straighten,
+        // cards are stiff: their lines never need unbending
+        curved: Some(false),
         remove_ink: o.colours,
         filter: o.filter.unwrap_or(Filter::AutoColour),
         ..Settings::default()
@@ -358,8 +520,10 @@ fn pdf(o: &Opts) -> Result<String, String> {
         corners: None,
         flatten: !o.whole,
         straighten: o.straighten,
+        curved: o.curved,
         remove_ink: o.colours,
         remove_faint: o.faint,
+        remove_handwriting: o.handwriting,
         filter: o.filter.unwrap_or(Filter::Clean),
         ..Settings::default()
     };
@@ -441,6 +605,39 @@ mod tests {
     }
 
     #[test]
+    fn remove_handwriting_writes_the_page_and_its_mask() {
+        if hc_ocr::Models::find().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("hc-hw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let mut page = image::RgbImage::from_pixel(600, 800, image::Rgb([246, 244, 238]));
+        for i in 0..400u32 {
+            let y = 400 + ((i as f32 / 12.0).sin() * 20.0) as u32;
+            for d in 0..4 {
+                page.put_pixel(100 + i, y + d, image::Rgb([20, 20, 30]));
+            }
+        }
+        page.save(p("in.png")).unwrap();
+        let msg = hc(&[
+            "remove-handwriting",
+            &p("in.png"),
+            &p("out.png"),
+            "--mask",
+            &p("m.png"),
+        ])
+        .unwrap();
+        assert!(msg.contains("handwriting found on"), "{msg}");
+        let out = image::open(p("out.png")).unwrap().to_rgb8();
+        let mask = image::open(p("m.png")).unwrap().to_luma8();
+        assert_eq!(out.dimensions(), (600, 800));
+        assert_eq!(mask.dimensions(), (600, 800));
+        assert!(hc(&["remove-handwriting", &p("in.png")]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn edges_flatten_filter_and_marks() {
         let dir = std::env::temp_dir().join(format!("hc-scan-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -513,6 +710,32 @@ mod tests {
             assert_eq!(r.unwrap_err(), "screenshots work on Windows for now\n");
             assert!(hc(&["windows"]).is_err());
         }
+    }
+
+    #[test]
+    fn scanners_and_cameras_say_where_they_work() {
+        if scanner::available() {
+            // CI machines have neither; the listing still works.
+            assert!(hc(&["devices"]).is_ok());
+        } else {
+            assert_eq!(
+                hc(&["devices"]).unwrap_err(),
+                "scanners work on Windows for now\n"
+            );
+            let out = std::env::temp_dir()
+                .join(format!("hc-from-{}.pdf", std::process::id()))
+                .display()
+                .to_string();
+            assert_eq!(
+                hc(&["from-scanner", out.as_str(), "--feeder", "--grey"]).unwrap_err(),
+                "scanners work on Windows for now\n"
+            );
+            assert_eq!(
+                hc(&["from-camera", out.as_str()]).unwrap_err(),
+                "the webcam works on Windows for now\n"
+            );
+        }
+        assert!(hc(&["from-scanner", "x.pdf", "--dpi", "9000"]).is_err());
     }
 
     #[test]

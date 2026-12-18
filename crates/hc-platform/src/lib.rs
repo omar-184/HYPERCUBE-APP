@@ -2,6 +2,9 @@
 //! desktop, share sheets and file pickers. All image maths stays in
 //! `hc-imaging`.
 //!
+//! The webcam ([`camera`]) and scanners ([`scanner`]) use Windows' own
+//! services through their safe calls, so they need no `unsafe`.
+//!
 //! `unsafe` is allowed in two places only, the Windows parts of [`print`]
 //! and [`update`]: the print dialog, the printer's drawing surface and
 //! Windows' web client (WinHTTP) exist only as Win32 functions, which are
@@ -9,7 +12,9 @@
 
 use hc_core::{ComponentInfo, Readiness};
 
+pub mod camera;
 pub mod print;
+pub mod scanner;
 pub mod screenshot;
 pub mod update;
 

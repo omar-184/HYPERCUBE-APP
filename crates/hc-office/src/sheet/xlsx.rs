@@ -904,6 +904,90 @@ fn fix_part(xml: &str, changes: &[Change], own: Option<u32>, home: &str, names: 
     xml
 }
 
+/// The charts a sheet's drawing places, read with the workbook's current
+/// cell values (references moved by inserted or deleted rows and columns).
+/// A chart sheet gives its one chart.
+pub(super) fn charts(
+    wb: &Workbook,
+    sheet: usize,
+) -> Vec<(crate::chart::Chart, crate::chart::Place)> {
+    let (Some(pkg), Some(part)) = (
+        wb.package.as_deref(),
+        wb.sheets.get(sheet).and_then(|s| s.part.as_deref()),
+    ) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for d in pkg
+        .rels(part)
+        .iter()
+        .filter(|r| r.kind.ends_with("/drawing"))
+    {
+        let drawing = resolve(part, &d.target);
+        let Some(xml) = pkg.text(&drawing) else {
+            continue;
+        };
+        let rels = pkg.rels(&drawing);
+        for (rid, place) in crate::chart::sheet_anchors(&xml) {
+            let Some(rel) = rels.iter().find(|r| r.id == rid) else {
+                continue;
+            };
+            let Some(chart_xml) = pkg.text(&resolve(&drawing, &rel.target)) else {
+                continue;
+            };
+            let chart_xml = if wb.changes.is_empty() {
+                chart_xml
+            } else {
+                let f = format!("{}f", prefix_of(&chart_xml));
+                fix_part(&chart_xml, &wb.changes, None, "", &[&f])
+            };
+            let cells = |f: &str| chart_cells(wb, f, 0);
+            if let Some(chart) = crate::chart::parse(&chart_xml, &cells) {
+                out.push((chart, place));
+            }
+        }
+    }
+    out
+}
+
+/// The values in a chart reference like `'Lab'!$B$2:$B$5` or a defined
+/// name, row by row; `None` when it is not one this reads.
+fn chart_cells(wb: &Workbook, f: &str, depth: u32) -> Option<Vec<crate::chart::Point>> {
+    use crate::chart::Point;
+    let f = f.trim().trim_start_matches('=');
+    let Some((sheet, area)) = f.rsplit_once('!') else {
+        // A defined name.
+        if depth > 3 {
+            return None;
+        }
+        let name = wb.names.iter().find(|n| n.name.eq_ignore_ascii_case(f))?;
+        return chart_cells(wb, &name.formula, depth + 1);
+    };
+    let sheet = sheet.trim();
+    let sheet = match sheet.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        Some(q) => q.replace("''", "'"),
+        None => sheet.to_string(),
+    };
+    let si = wb.sheet_index(&sheet)?;
+    let (top, left, bottom, right) = formula::parse_area(area)?;
+    if (bottom - top + 1) as u64 * (right - left + 1) as u64 > 100_000 {
+        return None;
+    }
+    let s = &wb.sheets[si];
+    let mut out = Vec::new();
+    for r in top..=bottom {
+        for c in left..=right {
+            out.push(match s.value(r, c) {
+                Value::Number(n) => Point::Num(*n),
+                Value::Empty => Point::Blank,
+                Value::Bool(b) => Point::Text(if *b { "TRUE" } else { "FALSE" }.to_string()),
+                Value::Text(_) | Value::Error(_) => Point::Text(wb.shown(si, r, c)),
+            });
+        }
+    }
+    Some(out)
+}
+
 /// Writes a workbook as an Excel file.
 pub fn write(wb: &Workbook) -> Result<Vec<u8>> {
     let mut pkg = match &wb.package {

@@ -228,6 +228,8 @@ component RecentRow inherits Rectangle {
 // version it found (empty when none).
 export global UpdateBridge {
     in-out property <bool> check: true;
+    // false where this system cannot make the check: the switch is hidden
+    in-out property <bool> available: true;
     in-out property <string> newer;
     callback set-check(bool);
     callback open-page;
@@ -402,7 +404,7 @@ component Home inherits Rectangle {
         }
         Rectangle { height: 8px; }
         // The update check: said in words, switched with one button.
-        HorizontalLayout {
+        if UpdateBridge.available: HorizontalLayout {
             alignment: center;
             spacing: 2px;
             height: 36px;
@@ -1209,7 +1211,7 @@ component MdEditor inherits Rectangle {
         alignment: Theme.rtl ? end : start;
         // Listed from the start edge: reversed when the layout is mirrored.
         for _[i] in 9: TextButton {
-            property <int> k: Theme.rtl ? 8 - i : i;
+            property <int> k: Theme.rtl ? 9 - i : i;
             text: root.labels[self.k];
             clicked => { root.format(root.kinds[self.k]); input.focus(); }
         }
@@ -1294,8 +1296,18 @@ export struct SheetTab {
     on: bool,
 }
 
+// A chart on the sheet, drawn as a picture where the workbook puts it.
+export struct SheetChart {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    image: image,
+}
+
 export global SheetBridge {
     in-out property <bool> open;
+    in-out property <[SheetChart]> charts;
     in-out property <[SheetCell]> cells;
     in-out property <[SheetLine]> lines;
     in-out property <[SheetHead]> col-heads;
@@ -1338,8 +1350,24 @@ export struct DeckBox {
 
 // A presentation open in the viewer: its text boxes for the slide in view,
 // the slide tools, and the slide show.
+// A picture on a slide, as fractions of its page, for moving and sizing.
+export struct DeckPic {
+    page: int,
+    id: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+}
+
 export global DeckBridge {
     in property <bool> open;
+    in-out property <[DeckPic]> pics;
+    // The picture picked for moving (its page and id; id -1 for none).
+    in-out property <int> pic-page;
+    in-out property <int> pic-sel: -1;
+    callback place-pic(int, int, float, float, float, float);
+    callback nudge(int, int, bool);
     in property <[DeckBox]> boxes;
     in property <string> heading;
     in property <bool> hidden;
@@ -1563,7 +1591,7 @@ component SheetView inherits Rectangle {
         spacing: 2px;
         alignment: Theme.rtl ? end : start;
         for _[i] in 9: ToolButton {
-            property <int> k: Theme.rtl ? 8 - i : i;
+            property <int> k: Theme.rtl ? 9 - i : i;
             text: root.labels[self.k];
             enabled: root.kinds[self.k] == "clear-filter" ? SheetBridge.filtered : root.kinds[self.k] == "undo" ? SheetBridge.can-undo : true;
             clicked => { SheetBridge.action(root.kinds[self.k]); keys.focus(); }
@@ -1743,6 +1771,14 @@ component SheetView inherits Rectangle {
                     overflow: elide;
                 }
             }
+            for ch in SheetBridge.charts: Image {
+                x: ch.x;
+                y: ch.y;
+                width: ch.w;
+                height: ch.h;
+                source: ch.image;
+                image-fit: fill;
+            }
             Rectangle {
                 x: SheetBridge.sel-x - 1px;
                 y: SheetBridge.sel-y - 1px;
@@ -1798,6 +1834,103 @@ component SheetView inherits Rectangle {
             if !Theme.rtl: ToolButton {
                 text: "+";
                 clicked => { SheetBridge.action("add-sheet"); keys.focus(); }
+            }
+        }
+    }
+}
+
+// A slide picture's frame: drag it to move, drag a corner to size it (its
+// shape is kept). Shown on the slide pages while a presentation is open.
+component PicFrame inherits Rectangle {
+    in property <DeckPic> pic;
+    in property <length> page-w;
+    in property <length> page-h;
+    property <bool> on: DeckBridge.pic-sel == pic.id && DeckBridge.pic-page == pic.page;
+    // The drag in progress, in pixels: move, and growth of the width.
+    property <length> dx;
+    property <length> dy;
+    property <length> dw;
+    // Which corner sizes it: 1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right.
+    property <int> corner;
+    property <length> w0: pic.w * page-w;
+    property <length> h0: pic.h * page-h;
+    property <float> ratio: h0 / max(1px, w0);
+    property <length> bw: max(12px, w0 + dw);
+    property <length> bh: bw * ratio;
+    x: pic.x * page-w + dx + (corner == 1 || corner == 3 ? w0 - bw : 0);
+    y: pic.y * page-h + dy + (corner == 1 || corner == 2 ? h0 - bh : 0);
+    width: bw;
+    height: bh;
+    border-width: on ? 2px : area.has-hover ? 1px : 0;
+    border-color: Theme.accent;
+    background: area.pressed && on ? #0071e314 : transparent;
+    function commit() {
+        DeckBridge.place-pic(pic.page, pic.id, self.x / page-w, self.y / page-h, self.width / page-w, self.height / page-h);
+        self.dx = 0;
+        self.dy = 0;
+        self.dw = 0;
+        self.corner = 0;
+    }
+    area := TouchArea {
+        mouse-cursor: root.on ? move : pointer;
+        property <length> sx;
+        property <length> sy;
+        property <bool> moving;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                self.sx = self.mouse-x;
+                self.sy = self.mouse-y;
+                self.moving = root.on;
+                DeckBridge.pic-page = pic.page;
+                DeckBridge.pic-sel = pic.id;
+            }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                if (self.moving && (abs(root.dx) > 1px || abs(root.dy) > 1px)) {
+                    root.commit();
+                }
+                root.dx = 0;
+                root.dy = 0;
+                self.moving = false;
+            }
+        }
+        moved => {
+            if (self.moving) {
+                root.dx += self.mouse-x - self.sx;
+                root.dy += self.mouse-y - self.sy;
+            }
+        }
+    }
+    for c in [1, 2, 3, 4]: Rectangle {
+        visible: root.on;
+        width: 10px;
+        height: 10px;
+        x: (c == 2 || c == 4 ? parent.width : 0) - 5px;
+        y: (c == 3 || c == 4 ? parent.height : 0) - 5px;
+        background: Theme.paper;
+        border-width: 1.5px;
+        border-color: Theme.accent;
+        border-radius: 2px;
+        handle := TouchArea {
+            mouse-cursor: c == 1 || c == 4 ? nwse-resize : nesw-resize;
+            property <length> sx;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    self.sx = self.mouse-x;
+                    root.corner = c;
+                }
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                    if (abs(root.dw) > 1px) {
+                        root.commit();
+                    } else {
+                        root.dw = 0;
+                        root.corner = 0;
+                    }
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.dw += (c == 2 || c == 4 ? 1 : -1) * (self.mouse-x - self.sx);
+                }
             }
         }
     }
@@ -1914,6 +2047,12 @@ component Viewer inherits Rectangle {
                     }
                     if root.touch && !root.mark-mode: TouchArea {
                         clicked => { root.tapped(); }
+                    }
+                    for q in DeckBridge.pics: PicFrame {
+                        visible: DeckBridge.open && !root.mark-mode && q.page == i + 1;
+                        pic: q;
+                        page-w: parent.width;
+                        page-h: parent.height;
                     }
                     if root.mark-mode: draw := TouchArea {
                         mouse-cursor: crosshair;
@@ -2446,6 +2585,11 @@ export global ScanBridge {
     in property <int> look;
     in property <bool> ink;
     in property <bool> faint;
+    // Handwriting removal (the model is there) and whether it is on.
+    in property <bool> can-handwriting;
+    in property <bool> handwriting;
+    // The bend of the text lines is taken out on the page shown.
+    in property <bool> curved;
     in property <string> status;
     in-out property <bool> searchable: true;
     in-out property <bool> save-open;
@@ -2465,6 +2609,18 @@ export global ScanBridge {
     in property <bool> camera-busy;
     in property <image> camera-frame;
     in property <string> camera-outline;
+    // A flatbed or sheet-feeder scanner (Windows): the sheet, the
+    // scanners found, the one picked, how to scan, and a note.
+    in property <bool> can-scan;
+    // A Paste button (phones and tablets have no Ctrl+V).
+    in property <bool> paste-button;
+    in-out property <bool> scanner-open;
+    in property <bool> scanner-busy;
+    in property <[string]> scanners;
+    in-out property <int> scanner-pick;
+    in-out property <bool> scanner-feeder;
+    in-out property <bool> scanner-grey;
+    in property <string> scanner-note;
     callback action(string);
     // A box dragged on the page, as shares of the page shown.
     callback erase-box(float, float, float, float);
@@ -2604,7 +2760,7 @@ component ScanView inherits Rectangle {
         height: parent.height - root.top;
         background: Theme.bg;
         Flickable {
-            height: parent.height - ((ScanBridge.can-screenshot || ScanBridge.has-camera) ? 108px : 64px);
+            height: parent.height - 20px - 44px * (1 + (ScanBridge.can-screenshot ? 1 : 0) + (ScanBridge.has-camera ? 1 : 0) + (ScanBridge.can-scan ? 1 : 0) + (ScanBridge.paste-button ? 1 : 0));
             content-height: ScanBridge.thumbs.length * 166px + 12px;
             for t[i] in ScanBridge.thumbs: Rectangle {
                 x: 10px;
@@ -2645,21 +2801,33 @@ component ScanView inherits Rectangle {
                 }
             }
         }
-        if ScanBridge.can-screenshot: TextButton {
+        if ScanBridge.can-screenshot || ScanBridge.has-camera || ScanBridge.can-scan || ScanBridge.paste-button: VerticalLayout {
             x: 8px;
-            y: parent.height - 100px;
+            y: parent.height - self.preferred-height - 12px;
             width: parent.width - 16px;
-            text: @tr("Screenshot");
-            clicked => { ScanBridge.action("screenshot"); }
+            spacing: 0px;
+            if ScanBridge.can-screenshot: TextButton {
+                text: @tr("Screenshot");
+                clicked => { ScanBridge.action("screenshot"); }
+            }
+            if ScanBridge.has-camera: TextButton {
+                text: @tr("Camera");
+                clicked => { ScanBridge.action("camera"); }
+            }
+            if ScanBridge.can-scan: TextButton {
+                text: @tr("Scanner");
+                clicked => { ScanBridge.action("scanner"); }
+            }
+            if ScanBridge.paste-button: TextButton {
+                text: @tr("Paste");
+                clicked => { ScanBridge.action("paste"); }
+            }
+            TextButton {
+                text: @tr("Add photos");
+                clicked => { ScanBridge.action("add"); }
+            }
         }
-        if ScanBridge.has-camera: TextButton {
-            x: 8px;
-            y: parent.height - 100px;
-            width: parent.width - 16px;
-            text: @tr("Camera");
-            clicked => { ScanBridge.action("camera"); }
-        }
-        TextButton {
+        if !ScanBridge.can-screenshot && !ScanBridge.has-camera && !ScanBridge.can-scan && !ScanBridge.paste-button: TextButton {
             x: 8px;
             y: parent.height - 56px;
             width: parent.width - 16px;
@@ -2701,6 +2869,8 @@ component ScanView inherits Rectangle {
                 alignment: center;
                 spacing: 8px;
                 if ScanBridge.has-camera: TextButton { text: @tr("Camera"); filled: true; clicked => { ScanBridge.action("camera"); } }
+                if ScanBridge.can-scan: TextButton { text: @tr("Scanner"); clicked => { ScanBridge.action("scanner"); } }
+                if ScanBridge.paste-button: TextButton { text: @tr("Paste"); clicked => { ScanBridge.action("paste"); } }
                 TextButton { text: @tr("Add photos"); filled: !ScanBridge.has-camera; clicked => { ScanBridge.action("add"); } }
             }
         }
@@ -2927,6 +3097,8 @@ component ScanView inherits Rectangle {
             "M4 20l4-1 11-11-3-3L5 16z M14 6l3 3",
             "M5 5h14v14H5z M9 15l6-6",
             "M7 20h11 M4.5 14.5l9-9 5 5-9 9H8z M9 10l5 5",
+            "M4 6c5-3 11-3 16 0 M4 12c5-3 11-3 16 0 M4 18c5-3 11-3 16 0",
+            "M3 17c3-6 5-6 6-2s3 4 5-1 3-5 4-1 M14 5l6 6 M20 5l-6 6",
         ];
         property <[string]> names: [
             ScanBridge.cropping ? @tr("Done") : @tr("Crop"),
@@ -2938,8 +3110,14 @@ component ScanView inherits Rectangle {
             @tr("Coloured ink"),
             @tr("Faint marks"),
             ScanBridge.erasing ? @tr("Done") : @tr("Erase marks"),
+            @tr("Curved page"),
+            @tr("Handwriting"),
         ];
-        property <[string]> what: [ScanBridge.cropping ? "crop-done" : "crop", "turn-left", "turn-right", "earlier", "later", "delete", "ink", "faint", ScanBridge.erasing ? "erase-done" : "erase"];
+        property <[string]> what: [ScanBridge.cropping ? "crop-done" : "crop", "turn-left", "turn-right", "earlier", "later", "delete", "ink", "faint", ScanBridge.erasing ? "erase-done" : "erase", "curved", "handwriting"];
+        // In crop mode: Crop, the turns and Curved page.
+        property <[int]> crop-tools: [0, 1, 2, 9];
+        // Handwriting is offered where its model is there.
+        property <int> count: ScanBridge.can-handwriting ? 11 : 10;
         HorizontalLayout {
             y: 4px;
             height: 58px;
@@ -2947,13 +3125,13 @@ component ScanView inherits Rectangle {
             padding-right: 8px;
             spacing: 2px;
             alignment: Theme.rtl ? end : start;
-            // In crop mode only Crop and the turns are shown.
-            for n[i] in (ScanBridge.cropping ? 3 : 9): ScanTool {
-                property <int> k: Theme.rtl ? (ScanBridge.cropping ? 2 : 8) - i : i;
+            // In crop mode only Crop, the turns and Curved page are shown.
+            for n[i] in (ScanBridge.cropping ? 4 : tools.count): ScanTool {
+                property <int> k: ScanBridge.cropping ? tools.crop-tools[Theme.rtl ? 3 - i : i] : Theme.rtl ? tools.count - 1 - i : i;
                 icon: tools.icons[self.k];
                 text: tools.names[self.k];
-                on: (self.k == 0 && ScanBridge.cropping) || (self.k == 6 && ScanBridge.ink) || (self.k == 7 && ScanBridge.faint) || (self.k == 8 && ScanBridge.erasing);
-                enabled: ScanBridge.erasing ? self.k == 8 : !ScanBridge.cropping || self.k <= 2;
+                on: (self.k == 0 && ScanBridge.cropping) || (self.k == 6 && ScanBridge.ink) || (self.k == 7 && ScanBridge.faint) || (self.k == 8 && ScanBridge.erasing) || (self.k == 9 && ScanBridge.curved) || (self.k == 10 && ScanBridge.handwriting);
+                enabled: ScanBridge.erasing ? self.k == 8 : !ScanBridge.cropping || self.k <= 2 || self.k == 9;
                 clicked => { ScanBridge.action(tools.what[self.k]); }
             }
         }
@@ -3101,6 +3279,81 @@ component ScanView inherits Rectangle {
                     TextButton { text: @tr("Close"); enabled: !ScanBridge.saving; clicked => { ScanBridge.save-open = false; } }
                     if !Theme.rtl: TextButton { text: @tr("Save as pictures"); enabled: !ScanBridge.saving; clicked => { ScanBridge.action("save-pictures"); } }
                     if !Theme.rtl: TextButton { text: ScanBridge.saving ? @tr("Working…") : @tr("Save as PDF"); filled: true; enabled: !ScanBridge.saving; clicked => { ScanBridge.action("save-pdf"); } }
+                }
+            }
+        }
+    }
+    // The scanner sheet: pick a scanner, glass or feeder, colour or grey.
+    if ScanBridge.scanner-open: Rectangle {
+        background: Theme.scrim;
+        TouchArea { clicked => { if (!ScanBridge.scanner-busy) { ScanBridge.scanner-open = false; } } }
+        Rectangle {
+            width: min(parent.width - 32px, 460px);
+            height: scanner-col.preferred-height;
+            border-radius: 18px;
+            background: Theme.bg;
+            drop-shadow-blur: 40px;
+            drop-shadow-color: #00000066;
+            TouchArea { }
+            scanner-col := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text {
+                    text: @tr("Scan from a scanner");
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: Theme.label;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                for name[i] in ScanBridge.scanners: Rectangle {
+                    height: 44px;
+                    border-radius: 10px;
+                    background: i == ScanBridge.scanner-pick ? Theme.fill4 : transparent;
+                    Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        text: (i == ScanBridge.scanner-pick ? "✓  " : "") + name;
+                        font-size: Theme.body;
+                        color: i == ScanBridge.scanner-pick ? Theme.accent : Theme.label;
+                        vertical-alignment: center;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                        overflow: elide;
+                    }
+                    TouchArea {
+                        enabled: !ScanBridge.scanner-busy;
+                        clicked => { ScanBridge.scanner-pick = i; }
+                        mouse-cursor: pointer;
+                    }
+                }
+                if ScanBridge.scanners.length > 0: HorizontalLayout {
+                    alignment: Theme.rtl ? end : start;
+                    CheckBox {
+                        text: @tr("Every sheet in the feeder (not the glass)");
+                        checked <=> ScanBridge.scanner-feeder;
+                        enabled: !ScanBridge.scanner-busy;
+                    }
+                }
+                if ScanBridge.scanners.length > 0: HorizontalLayout {
+                    alignment: Theme.rtl ? end : start;
+                    CheckBox {
+                        text: @tr("Grey (smaller files)");
+                        checked <=> ScanBridge.scanner-grey;
+                        enabled: !ScanBridge.scanner-busy;
+                    }
+                }
+                if ScanBridge.scanner-note != "": Text {
+                    text: ScanBridge.scanner-note;
+                    font-size: Theme.subhead;
+                    color: Theme.label2;
+                    wrap: word-wrap;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: Theme.rtl ? start : end;
+                    if Theme.rtl: TextButton { text: ScanBridge.scanner-busy ? @tr("Working…") : @tr("Scan"); filled: true; enabled: !ScanBridge.scanner-busy && ScanBridge.scanners.length > 0; clicked => { ScanBridge.action("scanner-go"); } }
+                    TextButton { text: @tr("Close"); enabled: !ScanBridge.scanner-busy; clicked => { ScanBridge.scanner-open = false; } }
+                    if !Theme.rtl: TextButton { text: ScanBridge.scanner-busy ? @tr("Working…") : @tr("Scan"); filled: true; enabled: !ScanBridge.scanner-busy && ScanBridge.scanners.length > 0; clicked => { ScanBridge.action("scanner-go"); } }
                 }
             }
         }
@@ -3349,7 +3602,9 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         key-pressed(event) => {
             if (event.text == Key.Escape) {
-                if (root.form-open) {
+                if (DeckBridge.pic-sel >= 0) {
+                    DeckBridge.pic-sel = -1;
+                } else if (root.form-open) {
                     if (!root.form-busy) { root.form-open = false; }
                 } else if (root.tools-open) {
                     root.tools-open = false;
@@ -3367,6 +3622,12 @@ export component AppWindow inherits Window {
             if (root.viewing && root.md-open && event.modifiers.control && (event.text == "e" || event.text == "E")) {
                 root.md-toggle-edit();
                 return accept;
+            }
+            if (root.viewing && DeckBridge.open && DeckBridge.pic-sel >= 0) {
+                if (event.text == Key.LeftArrow) { DeckBridge.nudge(-1, 0, event.modifiers.shift); return accept; }
+                if (event.text == Key.RightArrow) { DeckBridge.nudge(1, 0, event.modifiers.shift); return accept; }
+                if (event.text == Key.UpArrow) { DeckBridge.nudge(0, -1, event.modifiers.shift); return accept; }
+                if (event.text == Key.DownArrow) { DeckBridge.nudge(0, 1, event.modifiers.shift); return accept; }
             }
             if (root.viewing && DeckBridge.open && event.text == Key.F5) {
                 DeckBridge.action("show");

@@ -56,6 +56,7 @@ pub fn id_card(front: &Page, back: Option<&Page>) -> Scanned {
         whole: false,
         paper: Some(Paper::A4),
         tilt: 0.0,
+        curved: false,
     }
 }
 

@@ -134,12 +134,20 @@ fn slides_draw_with_their_layouts_styles_and_kept_things() {
         })
         .unwrap();
     assert_eq!(boxed, ([0xFF, 0xCC, 0x00], [255, 255, 255]));
-    // Chart kept as a labelled box; table drawn cell by cell.
+    // The chart is drawn (bars, from the values kept in the file); the
+    // table cell by cell.
     let c = p.canvas(3, &english);
+    assert!(
+        !c.items
+            .iter()
+            .any(|i| matches!(i, Item::Placeholder { label, .. } if label == "Chart"))
+    );
     assert!(
         c.items
             .iter()
-            .any(|i| matches!(i, Item::Placeholder { label, .. } if label == "Chart"))
+            .filter(|i| matches!(i, Item::Shape { fill: Some(_), .. }))
+            .count()
+            >= 3
     );
     let texts = texts_of(&c);
     for want in ["Test", "Value", "Na", "140"] {
@@ -308,4 +316,41 @@ fn pictures_are_added_in_the_middle_of_a_slide() {
                 .contains("Extension=\"png\"")
         );
     }
+}
+
+#[test]
+fn pictures_move_and_keep_everything_else() {
+    let mut p = Presentation::open(DECK).unwrap();
+    let png = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(40, 20, image::Rgb([200, 0, 0]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    };
+    let id = p.add_picture(1, &png, "red").unwrap();
+    let before = p.slide_xml(1).unwrap();
+    let pics = p.pictures(1);
+    let pic = pics.iter().find(|q| q.id == id).unwrap();
+    assert_eq!(pic.name, "red");
+    assert!((pic.rect[2] / pic.rect[3] - 2.0).abs() < 0.01);
+    p.place_picture(1, id, [10.0, 20.0, 100.0, 50.0]).unwrap();
+    let moved = p.pictures(1).into_iter().find(|q| q.id == id).unwrap();
+    assert_eq!(moved.rect, [10.0, 20.0, 100.0, 50.0]);
+    // Only the two numbers' elements changed.
+    let after = p.slide_xml(1).unwrap();
+    let (a, b) = (
+        before.find("<a:off").unwrap(),
+        after.find("<a:off").unwrap(),
+    );
+    assert_eq!(before[..a], after[..b]);
+    assert!(p.place_picture(1, id, [0.0, 0.0, 0.0, 5.0]).is_err());
+    assert!(p.place_picture(1, 9999, [0.0, 0.0, 5.0, 5.0]).is_err());
+    // It survives saving.
+    let back = Presentation::open(&p.to_pptx().unwrap()).unwrap();
+    assert!(
+        back.pictures(1)
+            .iter()
+            .any(|q| q.rect == [10.0, 20.0, 100.0, 50.0])
+    );
 }
