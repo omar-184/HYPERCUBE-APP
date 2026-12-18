@@ -194,16 +194,42 @@ pub fn picked(id: i32, paths: String) {
         .filter(|l| !l.is_empty())
         .map(PathBuf::from)
         .collect();
-    let _ = slint::invoke_from_event_loop(move || {
+    log::info!("files for request {id}: {}", files.len());
+    let sent = slint::invoke_from_event_loop(move || {
         if id == 0 {
             let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
-            if let Some(ui) = ui {
-                crate::files::open_files(&ui, &files);
+            match ui {
+                Some(ui) => crate::files::open_files(&ui, &files),
+                None => log::warn!("no window for the files sent to the app"),
             }
             return;
         }
-        if let Some(then) = WAITING.with(|w| w.borrow_mut().remove(&id)) {
-            then(files);
+        match WAITING.with(|w| w.borrow_mut().remove(&id)) {
+            Some(then) => then(files),
+            None => log::warn!("nothing waits for request {id}"),
+        }
+    });
+    if let Err(e) = sent {
+        log::error!("the window's thread did not take the files: {e}");
+    }
+}
+
+/// The emulator check pressing a button: `open` (Open a file), `scan`
+/// (Scan photos) or `camera` (the Scan screen's Camera).
+pub fn test_action(action: String) {
+    log::info!("test action {action}");
+    let _ = slint::invoke_from_event_loop(move || {
+        let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+        let Some(ui) = ui else { return };
+        match action.as_str() {
+            "open" => ui.invoke_open_file(),
+            "scan" => ui
+                .global::<crate::ui::ScanBridge>()
+                .invoke_action("start".into()),
+            "camera" => ui
+                .global::<crate::ui::ScanBridge>()
+                .invoke_action("camera".into()),
+            _ => {}
         }
     });
 }
@@ -323,6 +349,8 @@ pub fn camera_capture() -> bool {
 
 /// A preview frame from the camera (RGBA, upright).
 pub fn frame(rgba: Vec<u8>, width: u32, height: u32) {
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    FIRST.call_once(|| log::info!("first camera frame reached Rust: {width}x{height}"));
     let _ = slint::invoke_from_event_loop(move || {
         let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
         if let Some(ui) = ui {

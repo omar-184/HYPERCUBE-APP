@@ -502,6 +502,12 @@ component ToolsSheet inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 height: 44px;
+                if Theme.rtl: IconButton {
+                    y: 0px;
+                    icon: "M6 6l12 12 M18 6L6 18";
+                    label: @tr("Close");
+                    clicked => { root.close(); }
+                }
                 if !Theme.rtl: Text {
                     text: @tr("All Tools");
                     font-size: 22px;
@@ -523,6 +529,12 @@ component ToolsSheet inherits Rectangle {
                     font-weight: 700;
                     color: Theme.label;
                     vertical-alignment: center;
+                }
+                if !Theme.rtl: IconButton {
+                    y: 0px;
+                    icon: "M6 6l12 12 M18 6L6 18";
+                    label: @tr("Close");
+                    clicked => { root.close(); }
                 }
             }
             ScrollView {
@@ -670,7 +682,7 @@ component ToolForm inherits Rectangle {
     // Esc closes the sheet from any of its fields.
     form-keys := FocusScope {
         key-pressed(event) => {
-            if (event.text == Key.Escape && !root.busy) {
+            if ((event.text == Key.Escape || event.text == Key.Back) && !root.busy) {
                 root.close();
                 return accept;
             }
@@ -1065,7 +1077,7 @@ component SignSheet inherits Rectangle {
     background: Theme.scrim;
     sign-keys := FocusScope {
         key-pressed(event) => {
-            if (event.text == Key.Escape) { root.close(); return accept; }
+            if ((event.text == Key.Escape || event.text == Key.Back)) { root.close(); return accept; }
             reject
         }
     }
@@ -1549,7 +1561,7 @@ component SlideShow inherits Rectangle {
     keys := FocusScope {
         init => { self.focus(); }
         key-pressed(event) => {
-            if (event.text == Key.Escape) { DeckBridge.show-key("end"); return accept; }
+            if ((event.text == Key.Escape || event.text == Key.Back)) { DeckBridge.show-key("end"); return accept; }
             if (event.text == Key.RightArrow || event.text == Key.DownArrow || event.text == " " || event.text == Key.PageDown || event.text == Key.Return) {
                 DeckBridge.show-key(Theme.rtl && event.text == Key.RightArrow ? "prev" : "next");
                 return accept;
@@ -1628,7 +1640,7 @@ component SheetView inherits Rectangle {
             x: Theme.rtl ? 8px : 100px;
             width: parent.width - 108px;
             capture-key-pressed(event) => {
-                if (event.text == Key.Escape) {
+                if ((event.text == Key.Escape || event.text == Key.Back)) {
                     SheetBridge.commit("", -1);
                     keys.focus();
                     return accept;
@@ -2424,7 +2436,7 @@ component NumberCheck inherits Rectangle {
     // Holds the whole card, so Esc closes it from any field.
     FocusScope {
         key-pressed(event) => {
-            if (event.text == Key.Escape) { OcrBridge.action("close"); return accept; }
+            if ((event.text == Key.Escape || event.text == Key.Back)) { OcrBridge.action("close"); return accept; }
             reject
         }
         Rectangle {
@@ -2711,8 +2723,10 @@ component ScanView inherits Rectangle {
     property <int> held: -1;
     scan-keys := FocusScope {
         key-pressed(event) => {
-            if (event.text == Key.Escape) {
-                if (ScanBridge.save-open) { ScanBridge.save-open = false; }
+            if ((event.text == Key.Escape || event.text == Key.Back)) {
+                if (ScanBridge.camera-on) { ScanBridge.action("camera-close"); }
+                else if (ScanBridge.scanner-open) { ScanBridge.scanner-open = false; }
+                else if (ScanBridge.save-open) { ScanBridge.save-open = false; }
                 else if (ScanBridge.cropping) { ScanBridge.action("crop-done"); }
                 else { ScanBridge.action("close"); }
                 return accept;
@@ -3601,7 +3615,7 @@ export component AppWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(event) => {
-            if (event.text == Key.Escape) {
+            if ((event.text == Key.Escape || event.text == Key.Back)) {
                 if (DeckBridge.pic-sel >= 0) {
                     DeckBridge.pic-sel = -1;
                 } else if (root.form-open) {
@@ -3610,6 +3624,11 @@ export component AppWindow inherits Window {
                     root.tools-open = false;
                 } else if (root.mark-mode) {
                     if (!root.mark-busy) { root.mark-cancel(); }
+                } else if (event.text == Key.Back) {
+                    // Android's Back: out of a file to Home; on Home the
+                    // system closes the app.
+                    if (!root.viewing) { return reject; }
+                    root.go-home();
                 } else {
                     root.escape();
                 }

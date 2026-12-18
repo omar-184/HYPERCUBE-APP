@@ -145,6 +145,25 @@ fn language() -> Language {
     with_state(|s| s.settings.language)
 }
 
+/// Writes what went wrong to `path` when the app stops on an error, so
+/// a stop on Windows (where the app has no console) leaves a trace.
+#[cfg(not(target_os = "android"))]
+fn crash_log(path: PathBuf) {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let text = format!(
+            "Hypercube {} stopped: {info}\n{}\n",
+            env!("CARGO_PKG_VERSION"),
+            std::backtrace::Backtrace::force_capture()
+        );
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&path, text);
+        before(info);
+    }));
+}
+
 /// Opens the window and runs until it closes. `args` are the program's
 /// arguments (files to open, or `--scan PHOTO...`); settings are kept in
 /// `config_dir/Hypercube/settings.txt`. Call [`hc_ocr::offline`] first,
@@ -156,6 +175,10 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     // The Scan screen's handwriting remover uses the OCR's runtime.
     if hc_ocr::Models::find().is_ok() {
         hc_imaging::marks::set_handwriting_finder(hc_ocr::handwriting::find_bundled);
+    }
+    #[cfg(not(target_os = "android"))]
+    if let Some(dir) = &config_dir {
+        crash_log(dir.join("Hypercube").join("crash.txt"));
     }
     let settings_path = config_dir.map(|d| d.join("Hypercube").join("settings.txt"));
     let settings = settings_path
@@ -202,6 +225,8 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
 
     #[cfg(target_os = "android")]
     android::window_ready(&ui);
+    #[cfg(not(target_os = "android"))]
+    dialog::set_parent(&ui);
     apply_look(&ui);
     show_recent(&ui);
     show_tools(&ui, "");

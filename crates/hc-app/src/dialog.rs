@@ -20,6 +20,40 @@ pub struct FileDialog {
 }
 
 #[cfg(not(target_os = "android"))]
+thread_local! {
+    /// The window dialogs belong to.
+    static PARENT: std::cell::RefCell<Option<slint::Weak<crate::ui::AppWindow>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Makes `ui` the window every dialog belongs to.
+#[cfg(not(target_os = "android"))]
+pub fn set_parent(ui: &crate::ui::AppWindow) {
+    use slint::ComponentHandle;
+    PARENT.with(|p| *p.borrow_mut() = Some(ui.as_weak()));
+}
+
+/// Shows `dialog` (with `show`) as a dialog of the app's window when there
+/// is one.
+#[cfg(not(target_os = "android"))]
+fn shown<T>(dialog: rfd::FileDialog, show: impl FnOnce(rfd::FileDialog) -> T) -> T {
+    use slint::ComponentHandle;
+    use slint::winit_030::WinitWindowAccessor;
+    let ui = PARENT.with(|p| p.borrow().as_ref().and_then(|w| w.upgrade()));
+    let mut parts = Some((dialog, show));
+    if let Some(ui) = ui
+        && let Some(answer) = ui.window().with_winit_window(|w| {
+            let (dialog, show) = parts.take().expect("used once");
+            show(dialog.set_parent(w))
+        })
+    {
+        return answer;
+    }
+    let (dialog, show) = parts.take().expect("not used yet");
+    show(dialog)
+}
+
+#[cfg(not(target_os = "android"))]
 impl FileDialog {
     pub fn new() -> Self {
         FileDialog {
@@ -53,26 +87,32 @@ impl FileDialog {
 
     /// Where to save; `None` when cancelled.
     pub fn save_file(self) -> Option<PathBuf> {
-        self.inner.save_file()
+        shown(self.inner, |d| d.save_file())
     }
 
     /// A folder to save into; `None` when cancelled.
     pub fn pick_folder(self) -> Option<PathBuf> {
-        self.inner.pick_folder()
+        shown(self.inner, |d| d.pick_folder())
     }
 
     /// One file; `then` runs only if one was chosen.
     pub fn pick_file(self, then: impl FnOnce(PathBuf) + 'static) {
-        if let Some(p) = self.inner.pick_file() {
-            then(p);
-        }
+        let inner = self.inner;
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if let Some(p) = shown(inner, |d| d.pick_file()) {
+                then(p);
+            }
+        });
     }
 
     /// Several files; `then` runs only if some were chosen.
     pub fn pick_files(self, then: impl FnOnce(Vec<PathBuf>) + 'static) {
-        if let Some(p) = self.inner.pick_files().filter(|p| !p.is_empty()) {
-            then(p);
-        }
+        let inner = self.inner;
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if let Some(p) = shown(inner, |d| d.pick_files()).filter(|p| !p.is_empty()) {
+                then(p);
+            }
+        });
     }
 }
 

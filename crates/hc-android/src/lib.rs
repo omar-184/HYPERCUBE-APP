@@ -67,6 +67,21 @@ mod android {
         .resolve::<ThrowRuntimeExAndDefault>()
     }
 
+    /// `HypercubeActivity.onTest(String action)`: the emulator check
+    /// pressing a button (`open`, `scan` or `camera`).
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_app_hypercube_HypercubeActivity_onTest<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _this: JObject<'caller>,
+        action: JString<'caller>,
+    ) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            hc_app::android::test_action(action.try_to_string(env)?);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+    }
+
     /// `HypercubeActivity.onPhoto(String path)`: a photo taken (or `!` and
     /// why it failed).
     #[unsafe(no_mangle)]

@@ -84,6 +84,15 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
+# the Java side's native methods must be exported, or its answers (files
+# picked, camera frames) never reach the app
+for f in onPicked onFrame onPhoto onTest; do
+  if ! "$bin/llvm-nm" -D --defined-only "$libs/libhypercube.so" | grep -q "Java_app_hypercube_HypercubeActivity_$f\$"; then
+    echo "libhypercube.so does not export HypercubeActivity.$f" >&2
+    exit 1
+  fi
+done
+
 # 2. PDFium for Android
 fetch "https://github.com/bblanchon/pdfium-binaries/releases/download/${pdfium_release/\//%2F}/$pdfium_asset" \
   "$dl/$pdfium_asset" "$pdfium_sum"

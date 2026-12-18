@@ -101,6 +101,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     private native void onPicked(int id, String paths);
     private native void onFrame(byte[] rgba, int width, int height);
     private native void onPhoto(String path);
+    private native void onTest(String action);
 
     private final LifecycleRegistry lifecycle = new LifecycleRegistry(this);
     private final ExecutorService work = Executors.newSingleThreadExecutor();
@@ -114,6 +115,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     private ImageCapture capture;
     private volatile boolean cameraWanted;
     private long lastFrame;
+    private boolean sentFrame;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -123,6 +125,23 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
         }
         super.onCreate(savedInstanceState);
         lifecycle.setCurrentState(Lifecycle.State.CREATED);
+        Log.i(TAG, "activity created" + (savedInstanceState != null ? " again (restored)" : ""));
+        testAction(getIntent());
+    }
+
+    /**
+     * The emulator check (scripts/android-smoke.sh) presses buttons by
+     * sending {@code --es hypercube.test open|scan|camera}: the same as
+     * pressing Open, Scan photos or Camera. Nothing else reads it.
+     */
+    private void testAction(Intent intent) {
+        String action = intent != null ? intent.getStringExtra("hypercube.test") : null;
+        if (action == null || action.isEmpty()) {
+            return;
+        }
+        Log.i(TAG, "test: " + action);
+        new android.os.Handler(android.os.Looper.getMainLooper())
+                .postDelayed(() -> work.execute(() -> onTest(action)), 2000);
     }
 
     @Override
@@ -254,6 +273,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        testAction(intent);
         work.execute(() -> {
             List<String> paths = copyIn(intent);
             if (!paths.isEmpty()) {
@@ -316,6 +336,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
             return;
         }
         int id = pickId;
+        Log.i(TAG, "picker answered: request " + id + ", result " + resultCode);
         List<Uri> uris = new ArrayList<>();
         if (resultCode == RESULT_OK && data != null) {
             if (data.getClipData() != null) {
@@ -327,7 +348,11 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
                 uris.add(data.getData());
             }
         }
-        work.execute(() -> onPicked(id, String.join("\n", copyAll(uris))));
+        work.execute(() -> {
+            List<String> paths = copyAll(uris);
+            Log.i(TAG, "picked " + paths.size() + " of " + uris.size() + " files");
+            onPicked(id, String.join("\n", paths));
+        });
     }
 
     /** Copies each document into the app's "Opened" folder. */
@@ -611,6 +636,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
                         : CameraSelector.DEFAULT_FRONT_CAMERA;
                 cameraProvider.unbindAll();
                 cameraProvider.bindToLifecycle(this, which, analysis, capture);
+                Log.i(TAG, "camera started");
             } catch (Exception e) {
                 Log.w(TAG, "camera failed", e);
                 onPhoto("!none");
@@ -639,8 +665,12 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
             // ARGB_8888 bitmaps hold their pixels as R, G, B, A bytes
             ByteBuffer buf = ByteBuffer.allocate(bmp.getWidth() * bmp.getHeight() * 4);
             bmp.copyPixelsToBuffer(buf);
+            if (!sentFrame) {
+                sentFrame = true;
+                Log.i(TAG, "first camera frame " + bmp.getWidth() + "x" + bmp.getHeight());
+            }
             onFrame(buf.array(), bmp.getWidth(), bmp.getHeight());
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "camera frame failed", e);
         } finally {
             image.close();

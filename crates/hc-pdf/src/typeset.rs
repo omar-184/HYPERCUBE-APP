@@ -828,26 +828,26 @@ impl Setter<'_> {
             Some(base) => base.join(source),
             None => Path::new(source).to_path_buf(),
         };
-        let Ok(img) = image::open(&path) else {
+        let Ok(data) = std::fs::read(&path) else {
             return Ok(false);
         };
-        let (pw, ph) = (img.width() as f32 * 0.75, img.height() as f32 * 0.75);
+        let Ok((iw, ih)) = image::ImageReader::new(std::io::Cursor::new(&data))
+            .with_guessed_format()
+            .map_err(|_| ())
+            .and_then(|r| r.into_dimensions().map_err(|_| ()))
+        else {
+            return Ok(false);
+        };
+        let (pw, ph) = (iw as f32 * 0.75, ih as f32 * 0.75);
         let most_h = (self.bottom() - self.layout.margin) * 0.7;
         let scale = (self.width() / pw).min(most_h / ph).min(1.0);
         let (w, h) = (pw * scale, ph * scale);
         self.room(h)?;
         let x = self.layout.margin + (self.width() - w) / 2.0;
         let y = self.pdf_y(self.at.y + h);
-        let pg = self.pg.as_mut().ok_or_else(no_page)?;
-        pg.objects_mut()
-            .create_image_object(
-                PdfPoints::new(x),
-                PdfPoints::new(y),
-                &img,
-                Some(PdfPoints::new(w)),
-                Some(PdfPoints::new(h)),
-            )
-            .map_err(engine)?;
+        if !self.place_picture(&data, [x, y, w, h])? {
+            return Ok(false);
+        }
         self.at.y += h;
         Ok(true)
     }
@@ -1143,23 +1143,16 @@ impl Setter<'_> {
                 self.rect(*rect, *fill, *line, *round)?;
                 self.text_box(*rect, *inset, paras, *anchor, *scale)
             }
-            Item::Picture { rect, data } => match image::load_from_memory(data) {
-                Ok(img) => {
-                    let y = self.pdf_y(rect[1] + rect[3]);
-                    let pg = self.pg.as_mut().ok_or_else(no_page)?;
-                    pg.objects_mut()
-                        .create_image_object(
-                            PdfPoints::new(rect[0]),
-                            PdfPoints::new(y),
-                            &img,
-                            Some(PdfPoints::new(rect[2].max(1.0))),
-                            Some(PdfPoints::new(rect[3].max(1.0))),
-                        )
-                        .map_err(engine)?;
+            Item::Picture { rect, data } => {
+                let y = self.pdf_y(rect[1] + rect[3]);
+                let placed =
+                    self.place_picture(data, [rect[0], y, rect[2].max(1.0), rect[3].max(1.0)])?;
+                if placed {
                     Ok(())
+                } else {
+                    self.placeholder(*rect, "Picture")
                 }
-                Err(_) => self.placeholder(*rect, "Picture"),
-            },
+            }
             Item::Placeholder { rect, label } => self.placeholder(*rect, label),
             Item::Shape {
                 points,
@@ -1168,6 +1161,43 @@ impl Setter<'_> {
                 line,
             } => self.shape(points, *closed, *fill, *line),
         }
+    }
+
+    /// Puts a picture (the bytes of a JPEG, PNG or other picture file) in
+    /// `rect` (PDF points: left, bottom, width, height) on the page.
+    /// JPEG files go in as they are (PDF reads JPEG itself), so nothing is
+    /// decoded now; other pictures are decoded and, when they hold far more
+    /// pixels than the box can show, made smaller first. A slide deck full
+    /// of photos used to take seconds and hundreds of megabytes here.
+    /// False when the bytes are not a picture.
+    fn place_picture(&mut self, data: &[u8], rect: [f32; 4]) -> Result<bool> {
+        let [x, y, w, h] = rect;
+        if data.starts_with(&[0xFF, 0xD8])
+            && let Ok(mut obj) =
+                PdfPageImageObject::new_from_jpeg_reader(&self.doc.doc, std::io::Cursor::new(data))
+        {
+            obj.scale(w, h).map_err(engine)?;
+            obj.translate(PdfPoints::new(x), PdfPoints::new(y))
+                .map_err(engine)?;
+            let pg = self.pg.as_mut().ok_or_else(no_page)?;
+            pg.objects_mut().add_image_object(obj).map_err(engine)?;
+            return Ok(true);
+        }
+        let Ok(img) = image::load_from_memory(data) else {
+            return Ok(false);
+        };
+        let img = shrink_for_box(img, w, h);
+        let pg = self.pg.as_mut().ok_or_else(no_page)?;
+        pg.objects_mut()
+            .create_image_object(
+                PdfPoints::new(x),
+                PdfPoints::new(y),
+                &img,
+                Some(PdfPoints::new(w)),
+                Some(PdfPoints::new(h)),
+            )
+            .map_err(engine)?;
+        Ok(true)
     }
 
     /// Straight lines through `points`, closed and filled when asked.
@@ -1341,6 +1371,27 @@ impl Setter<'_> {
         (self.layout, self.align) = saved;
         Ok(())
     }
+}
+
+/// Pixels per point kept for a picture: 300 dots an inch, enough for
+/// print and for zooming in on screen.
+const PICTURE_PX_PER_PT: f32 = 300.0 / 72.0;
+
+/// `img`, made smaller when it holds more pixels than a `w` by `h` point
+/// box shows at [`PICTURE_PX_PER_PT`].
+fn shrink_for_box(img: image::DynamicImage, w: f32, h: f32) -> image::DynamicImage {
+    let most_w = (w * PICTURE_PX_PER_PT).ceil().max(16.0) as u32;
+    let most_h = (h * PICTURE_PX_PER_PT).ceil().max(16.0) as u32;
+    if img.width() <= most_w && img.height() <= most_h {
+        return img;
+    }
+    // the picture is stretched to the box anyway, so each side shrinks
+    // on its own
+    img.resize_exact(
+        img.width().min(most_w),
+        img.height().min(most_h),
+        image::imageops::FilterType::Triangle,
+    )
 }
 
 #[cfg(test)]

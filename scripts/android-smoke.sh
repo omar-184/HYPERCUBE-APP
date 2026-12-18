@@ -52,9 +52,60 @@ adb shell am start -a android.intent.action.VIEW -t application/pdf \
 sleep 15
 adb exec-out screencap -p > "$out/2-pdf.png"
 
+# Taps the first element on screen whose text or description matches
+# (a regular expression), as found by uiautomator; fails when none does.
+tap() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  adb pull /sdcard/ui.xml "$out/ui.xml" > /dev/null 2>&1
+  python3 - "$out/ui.xml" "$1" <<'PY'
+import re, subprocess, sys, xml.etree.ElementTree as ET
+want = re.compile(sys.argv[2], re.I)
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception as e:
+    print("no screen dump:", e); sys.exit(1)
+for n in root.iter("node"):
+    label = (n.get("text") or "") + " " + (n.get("content-desc") or "")
+    if want.search(label):
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+        print("tapping", label.strip(), "at", (x1 + x2) // 2, (y1 + y2) // 2)
+        subprocess.run(["adb", "shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2)])
+        sys.exit(0)
+print("nothing on screen matches", sys.argv[2])
+print(" | ".join(sorted({(n.get("text") or n.get("content-desc") or "") for n in root.iter("node")} - {""}))[:1500])
+sys.exit(1)
+PY
+}
+
+# 3. Open a file: the system file picker, then the file chosen in it
+adb push "$out/test.pdf" /sdcard/Download/picked.pdf
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/picked.pdf > /dev/null
+adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test open
+sleep 8
+adb exec-out screencap -p > "$out/3-picker.png"
+if ! tap '^picked'; then
+  tap 'Show roots|Downloads' && sleep 3 && tap '^Downloads' ; sleep 3
+  tap '^picked' || { echo "could not choose the file in the picker"; fail=1; }
+fi
+sleep 12
+adb exec-out screencap -p > "$out/4-picked.png"
+
+# 4. Scan photos, then the camera (with the camera permission granted
+# the way a person would)
+adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test scan
+sleep 8
+adb shell input keyevent KEYCODE_BACK   # no photos: leave the picker
+sleep 4
+adb exec-out screencap -p > "$out/5-scan.png"
+adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test camera
+sleep 6
+tap 'While using the app|Only this time|^Allow' || true
+sleep 12
+adb exec-out screencap -p > "$out/6-camera.png"
+
 # small copies of the screenshots in the log, for reading where the
 # artifacts cannot be downloaded
-for f in "$out"/1-home.png "$out"/2-pdf.png; do
+for f in "$out"/1-home.png "$out"/2-pdf.png "$out"/3-picker.png "$out"/4-picked.png "$out"/5-scan.png "$out"/6-camera.png; do
   if command -v convert > /dev/null && [ -s "$f" ]; then
     echo "--- $(basename "$f") (JPEG, base64)"
     convert "$f" -resize 360x -quality 60 jpg:- | base64 -w0
