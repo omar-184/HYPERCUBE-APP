@@ -192,6 +192,14 @@ jobs:
           gradle-version: '8.14.3'
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
+      - name: Install the newest Android NDK
+        # Slint's Skia renderer is prebuilt against a recent C++ runtime.
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          ndk="$("$sdk" --list 2>/dev/null | grep -o 'ndk;[0-9][0-9.]*' | sort -t';' -k2 -V | tail -1)"
+          echo "installing $ndk"
+          yes | "$sdk" --install "$ndk" > /dev/null
+          ls "$ANDROID_HOME/ndk"
       - name: Point Slint's Android build at the newest SDK platform
         # cargo-ndk's --platform 29 would otherwise make it look for
         # platforms/android-29, which the runner does not have.
@@ -235,6 +243,14 @@ jobs:
           gradle-version: '8.14.3'
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
+      - name: Install the newest Android NDK
+        # Slint's Skia renderer is prebuilt against a recent C++ runtime.
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          ndk="$("$sdk" --list 2>/dev/null | grep -o 'ndk;[0-9][0-9.]*' | sort -t';' -k2 -V | tail -1)"
+          echo "installing $ndk"
+          yes | "$sdk" --install "$ndk" > /dev/null
+          ls "$ANDROID_HOME/ndk"
       - name: Build the APK for the x86_64 emulator
         run: HC_ABI=x86_64 scripts/build-android.sh
       - name: Let the emulator use KVM

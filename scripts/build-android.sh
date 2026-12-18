@@ -51,6 +51,13 @@ if [ -z "${ANDROID_JAR:-}" ]; then
 fi
 dl="$root/target/android-downloads"
 
+# The newest installed NDK builds the app and gives its C++ runtime: Slint's
+# Android renderer (Skia) comes prebuilt against a recent libc++, and an
+# older runtime lacks symbols it needs (the 0.1.0 APK stopped as it opened).
+ndk="$(ls -d "${ANDROID_HOME:?set ANDROID_HOME}"/ndk/* | sort -V | tail -1)"
+export ANDROID_NDK_HOME="$ndk" ANDROID_NDK_ROOT="$ndk"
+echo "using NDK $ndk"
+
 # 1. the app (16 KB pages, as Android 15 devices may use)
 # C++ parts are linked against the NDK's shared C++ runtime, which ships in
 # the APK (the 0.1.0 APK did not link it and stopped as it opened).
@@ -58,17 +65,22 @@ CXXSTDLIB=c++_shared \
 RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-lc++_shared" \
   cargo ndk --target "$abi" --platform 29 --output-dir "$app/jniLibs" --link-libcxx-shared \
   build -p hc-android --release --locked
-# ... and the runtime itself, next to the app
-if [ ! -f "$libs/libc++_shared.so" ]; then
-  ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}}"
-  case "$abi" in arm64-v8a) triple=aarch64-linux-android ;; x86_64) triple=x86_64-linux-android ;; esac
-  cp "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/"
-fi
-ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}}"
-readelf="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-"$readelf" -d "$libs/libhypercube.so" | grep NEEDED
-if ! "$readelf" -d "$libs/libhypercube.so" | grep -q 'libc++_shared.so'; then
+# ... and that NDK's runtime itself, next to the app
+case "$abi" in arm64-v8a) triple=aarch64-linux-android ;; x86_64) triple=x86_64-linux-android ;; esac
+cp "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/"
+bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+"$bin/llvm-readelf" -d "$libs/libhypercube.so" | grep NEEDED
+if ! "$bin/llvm-readelf" -d "$libs/libhypercube.so" | grep -q 'libc++_shared.so'; then
   echo "libhypercube.so does not link libc++_shared.so: it would not open on Android" >&2
+  exit 1
+fi
+# every C++ symbol the app needs must be in the runtime that ships with it
+missing="$(comm -23 \
+  <("$bin/llvm-nm" -D --undefined-only "$libs/libhypercube.so" | awk '{print $2}' | grep '__ndk1' | sort -u) \
+  <("$bin/llvm-nm" -D --defined-only "$libs/libc++_shared.so" | awk '{print $3}' | sort -u))"
+if [ -n "$missing" ]; then
+  echo "the C++ runtime lacks symbols the app needs:" >&2
+  echo "$missing" | head -20 >&2
   exit 1
 fi
 
