@@ -16,7 +16,10 @@ adb install -r "$apk" || { echo "install failed"; exit 1; }
 
 # 1. open the app and give it time to show Home
 adb shell am start -W -n "$pkg/.HypercubeActivity" | tee "$out/start.txt"
-sleep 25
+for i in 1 2 3 4 5; do
+  sleep 5
+  echo "after $((i * 5)) s: pid $(adb shell pidof "$pkg" || echo none)"
+done
 adb exec-out screencap -p > "$out/1-home.png"
 
 # 2. a PDF sent with "Open with"
@@ -61,5 +64,10 @@ if ! adb shell pidof "$pkg" > /dev/null; then
   echo "the app is not running"
   fail=1
 fi
-grep -E "Hypercube|AndroidRuntime|DEBUG|ActivityManager: ANR" "$out/logcat.txt" | tail -80
+# why the app stopped, as Android recorded it
+adb shell dumpsys activity exit-info "$pkg" > "$out/exit-info.txt" 2>&1
+echo "--- exit info"; head -60 "$out/exit-info.txt"
+echo "--- app log"
+grep -iE "hypercube|AndroidRuntime|DEBUG *:|libc *:|ANR|native_activity|NativeActivity|slint|crash" "$out/logcat.txt" \
+  | grep -vE "WindowManager|Transition|TopTaskTracker|ContentCapture|UserRestrictions" | cut -c1-400 | tail -150
 exit "$fail"
