@@ -99,7 +99,7 @@ sleep 4
 adb exec-out screencap -p > "$out/5-scan.png"
 adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test camera
 sleep 6
-tap 'While using the app|Only this time|^Allow' || true
+tap '^While using the app$' || tap '^Only this time$' || tap '^Allow$' || true
 sleep 12
 adb exec-out screencap -p > "$out/6-camera.png"
 

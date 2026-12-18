@@ -125,9 +125,11 @@ component TextButton inherits Rectangle {
     in property <string> text;
     in property <bool> filled;
     in property <bool> enabled: true;
+    // Smaller text and padding, for narrow phone screens.
+    in property <bool> compact;
     callback clicked;
     height: 44px;
-    min-width: txt.preferred-width + 32px;
+    min-width: txt.preferred-width + (compact ? 12px : 32px);
     border-radius: filled ? 14px : 10px;
     background: !enabled ? Theme.fill3 : filled ? (ta.pressed ? Theme.accent.darker(15%) : Theme.accent) : ta.has-hover ? Theme.fill4 : transparent;
     accessible-role: button;
@@ -136,7 +138,7 @@ component TextButton inherits Rectangle {
     txt := Text {
         text: root.text;
         color: !root.enabled ? Theme.label2 : root.filled ? white : Theme.link;
-        font-size: Theme.body;
+        font-size: root.compact ? Theme.subhead : Theme.body;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -2609,6 +2611,9 @@ export global ScanBridge {
     // Erase marks: drag boxes on the page.
     in property <bool> erasing;
     in property <int> erased;
+    // Undo and Redo of changes to the pages.
+    in property <bool> can-undo;
+    in property <bool> can-redo;
     // Put each two pages (front and back of a card) on one A4 page.
     in-out property <bool> id-card;
     // Screenshots can be taken on this system.
@@ -2715,7 +2720,9 @@ component ScanHandle inherits Rectangle {
 
 component ScanView inherits Rectangle {
     background: Theme.canvas;
-    property <length> strip: 132px;
+    // narrower on phones
+    property <bool> narrow: self.width < 600px;
+    property <length> strip: self.narrow ? 100px : 132px;
     property <length> top: 52px;
     property <length> bottom: 156px;
     // Which handle is held: 0-3 corners, 4-7 edges (top, right, bottom,
@@ -2735,6 +2742,14 @@ component ScanView inherits Rectangle {
                 ScanBridge.action("paste");
                 return accept;
             }
+            if (event.modifiers.control && (event.text == "z" || event.text == "Z")) {
+                ScanBridge.action(event.modifiers.shift ? "redo" : "undo");
+                return accept;
+            }
+            if (event.modifiers.control && (event.text == "y" || event.text == "Y")) {
+                ScanBridge.action("redo");
+                return accept;
+            }
             reject
         }
     }
@@ -2750,18 +2765,23 @@ component ScanView inherits Rectangle {
             padding-left: 8px;
             padding-right: 8px;
             spacing: 8px;
-            if Theme.rtl: TextButton { y: 4px; horizontal-stretch: 0; min-width: 120px; text: @tr("Save"); filled: true; enabled: ScanBridge.thumbs.length > 0; clicked => { ScanBridge.save-open = true; } }
+            if Theme.rtl: TextButton { y: 4px; horizontal-stretch: 0; min-width: root.narrow ? 72px : 120px; text: @tr("Save"); filled: true; enabled: ScanBridge.thumbs.length > 0; clicked => { ScanBridge.save-open = true; } }
             if !Theme.rtl: IconButton { y: 6px; horizontal-stretch: 0; icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Close"); clicked => { ScanBridge.action("close"); } }
+            if !Theme.rtl: IconButton { y: 6px; horizontal-stretch: 0; icon: "M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3"; flip: Theme.rtl; label: @tr("Undo"); opacity: ScanBridge.can-undo ? 1 : 0.35; clicked => { ScanBridge.action("undo"); } }
+            if !Theme.rtl: IconButton { y: 6px; horizontal-stretch: 0; icon: "M15 14l5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3"; flip: Theme.rtl; label: @tr("Redo"); opacity: ScanBridge.can-redo ? 1 : 0.35; clicked => { ScanBridge.action("redo"); } }
             Text {
-                text: ScanBridge.thumbs.length == 0 ? @tr("Scan") : @tr("Scan") + " · " + ScanBridge.place;
+                text: ScanBridge.thumbs.length == 0 ? @tr("Scan") : root.narrow ? ScanBridge.place : @tr("Scan") + " · " + ScanBridge.place;
                 horizontal-stretch: 1;
+                overflow: elide;
                 font-size: Theme.body;
                 font-weight: 600;
                 color: Theme.label;
                 vertical-alignment: center;
                 horizontal-alignment: center;
             }
-            if !Theme.rtl: TextButton { y: 4px; horizontal-stretch: 0; min-width: 120px; text: @tr("Save"); filled: true; enabled: ScanBridge.thumbs.length > 0; clicked => { ScanBridge.save-open = true; } }
+            if !Theme.rtl: TextButton { y: 4px; horizontal-stretch: 0; min-width: root.narrow ? 72px : 120px; text: @tr("Save"); filled: true; enabled: ScanBridge.thumbs.length > 0; clicked => { ScanBridge.save-open = true; } }
+            if Theme.rtl: IconButton { y: 6px; horizontal-stretch: 0; icon: "M15 14l5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3"; flip: Theme.rtl; label: @tr("Redo"); opacity: ScanBridge.can-redo ? 1 : 0.35; clicked => { ScanBridge.action("redo"); } }
+            if Theme.rtl: IconButton { y: 6px; horizontal-stretch: 0; icon: "M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3"; flip: Theme.rtl; label: @tr("Undo"); opacity: ScanBridge.can-undo ? 1 : 0.35; clicked => { ScanBridge.action("undo"); } }
             if Theme.rtl: IconButton { y: 6px; horizontal-stretch: 0; icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Close"); clicked => { ScanBridge.action("close"); } }
         }
     }
@@ -2821,27 +2841,33 @@ component ScanView inherits Rectangle {
             width: parent.width - 16px;
             spacing: 0px;
             if ScanBridge.can-screenshot: TextButton {
+                compact: root.narrow;
                 text: @tr("Screenshot");
                 clicked => { ScanBridge.action("screenshot"); }
             }
             if ScanBridge.has-camera: TextButton {
+                compact: root.narrow;
                 text: @tr("Camera");
                 clicked => { ScanBridge.action("camera"); }
             }
             if ScanBridge.can-scan: TextButton {
+                compact: root.narrow;
                 text: @tr("Scanner");
                 clicked => { ScanBridge.action("scanner"); }
             }
             if ScanBridge.paste-button: TextButton {
+                compact: root.narrow;
                 text: @tr("Paste");
                 clicked => { ScanBridge.action("paste"); }
             }
             TextButton {
+                compact: root.narrow;
                 text: @tr("Add photos");
                 clicked => { ScanBridge.action("add"); }
             }
         }
         if !ScanBridge.can-screenshot && !ScanBridge.has-camera && !ScanBridge.can-scan && !ScanBridge.paste-button: TextButton {
+                compact: root.narrow;
             x: 8px;
             y: parent.height - 56px;
             width: parent.width - 16px;
@@ -3132,21 +3158,33 @@ component ScanView inherits Rectangle {
         property <[int]> crop-tools: [0, 1, 2, 9];
         // Handwriting is offered where its model is there.
         property <int> count: ScanBridge.can-handwriting ? 11 : 10;
-        HorizontalLayout {
+        // The tools scroll sideways where the screen is narrow; the
+        // helpers at the end edge keep their own room (on a tablet they
+        // used to sit on top of the tools).
+        tool-row := Flickable {
+            x: Theme.rtl ? parent.width - self.width : 0;
             y: 4px;
             height: 58px;
-            padding-left: 8px;
-            padding-right: 8px;
-            spacing: 2px;
-            alignment: Theme.rtl ? end : start;
-            // In crop mode only Crop, the turns and Curved page are shown.
-            for n[i] in (ScanBridge.cropping ? 4 : tools.count): ScanTool {
-                property <int> k: ScanBridge.cropping ? tools.crop-tools[Theme.rtl ? 3 - i : i] : Theme.rtl ? tools.count - 1 - i : i;
-                icon: tools.icons[self.k];
-                text: tools.names[self.k];
-                on: (self.k == 0 && ScanBridge.cropping) || (self.k == 6 && ScanBridge.ink) || (self.k == 7 && ScanBridge.faint) || (self.k == 8 && ScanBridge.erasing) || (self.k == 9 && ScanBridge.curved) || (self.k == 10 && ScanBridge.handwriting);
-                enabled: ScanBridge.erasing ? self.k == 8 : !ScanBridge.cropping || self.k <= 2 || self.k == 9;
-                clicked => { ScanBridge.action(tools.what[self.k]); }
+            width: parent.width - helpers.preferred-width - (helpers.preferred-width > 0 ? 20px : 0);
+            content-width: max(self.width, (ScanBridge.cropping ? 4 : tools.count) * 78px + 16px);
+            init => {
+                if (Theme.rtl) { self.content-x = self.width - self.content-width; }
+            }
+            HorizontalLayout {
+                width: tool-row.content-width;
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 2px;
+                alignment: Theme.rtl ? end : start;
+                // In crop mode only Crop, the turns and Curved page are shown.
+                for n[i] in (ScanBridge.cropping ? 4 : tools.count): ScanTool {
+                    property <int> k: ScanBridge.cropping ? tools.crop-tools[Theme.rtl ? 3 - i : i] : Theme.rtl ? tools.count - 1 - i : i;
+                    icon: tools.icons[self.k];
+                    text: tools.names[self.k];
+                    on: (self.k == 0 && ScanBridge.cropping) || (self.k == 6 && ScanBridge.ink) || (self.k == 7 && ScanBridge.faint) || (self.k == 8 && ScanBridge.erasing) || (self.k == 9 && ScanBridge.curved) || (self.k == 10 && ScanBridge.handwriting);
+                    enabled: ScanBridge.erasing ? self.k == 8 : !ScanBridge.cropping || self.k <= 2 || self.k == 9;
+                    clicked => { ScanBridge.action(tools.what[self.k]); }
+                }
             }
         }
         // The looks, each shown on this page.
@@ -3186,32 +3224,27 @@ component ScanView inherits Rectangle {
                 }
             }
         }
-        // Crop helpers sit at the end edge, away from the tools.
-        if ScanBridge.cropping: HorizontalLayout {
-            x: Theme.rtl ? 12px : parent.width - self.width - 12px;
-            y: 7px;
+        // Crop helpers, erase Undo and "Use on every page" sit at the end
+        // edge, next to the tools.
+        helpers := HorizontalLayout {
+            x: Theme.rtl ? 12px : parent.width - self.preferred-width - 12px;
+            y: 11px;
             width: self.preferred-width;
             height: 44px;
             spacing: 8px;
-            if Theme.rtl && ScanBridge.thumbs.length > 1: TextButton { text: @tr("All pages"); clicked => { ScanBridge.action("corners-all"); } }
-            if Theme.rtl: TextButton { text: @tr("Whole photo"); clicked => { ScanBridge.action("whole"); } }
-            TextButton { text: @tr("Find the page"); clicked => { ScanBridge.action("auto"); } }
-            if !Theme.rtl: TextButton { text: @tr("Whole photo"); clicked => { ScanBridge.action("whole"); } }
-            if !Theme.rtl && ScanBridge.thumbs.length > 1: TextButton { text: @tr("All pages"); clicked => { ScanBridge.action("corners-all"); } }
-        }
-        if ScanBridge.erasing && ScanBridge.erased > 0: TextButton {
-            width: self.min-width;
-            x: Theme.rtl ? 12px : parent.width - self.width - 12px;
-            y: 7px;
-            text: @tr("Undo");
-            clicked => { ScanBridge.action("erase-undo"); }
-        }
-        if !ScanBridge.cropping && !ScanBridge.erasing && ScanBridge.thumbs.length > 1: TextButton {
-            width: self.min-width;
-            x: Theme.rtl ? 12px : parent.width - self.width - 12px;
-            y: 7px;
-            text: @tr("Use on every page");
-            clicked => { ScanBridge.action("look-all"); }
+            if ScanBridge.cropping && Theme.rtl && ScanBridge.thumbs.length > 1: TextButton { text: @tr("All pages"); clicked => { ScanBridge.action("corners-all"); } }
+            if ScanBridge.cropping && Theme.rtl: TextButton { text: @tr("Whole photo"); clicked => { ScanBridge.action("whole"); } }
+            if ScanBridge.cropping: TextButton { text: @tr("Find the page"); clicked => { ScanBridge.action("auto"); } }
+            if ScanBridge.cropping && !Theme.rtl: TextButton { text: @tr("Whole photo"); clicked => { ScanBridge.action("whole"); } }
+            if ScanBridge.cropping && !Theme.rtl && ScanBridge.thumbs.length > 1: TextButton { text: @tr("All pages"); clicked => { ScanBridge.action("corners-all"); } }
+            if ScanBridge.erasing && ScanBridge.erased > 0: TextButton {
+                text: @tr("Undo");
+                clicked => { ScanBridge.action("erase-undo"); }
+            }
+            if !ScanBridge.cropping && !ScanBridge.erasing && ScanBridge.thumbs.length > 1: TextButton {
+                text: @tr("Use on every page");
+                clicked => { ScanBridge.action("look-all"); }
+            }
         }
     }
 
@@ -3430,15 +3463,19 @@ component ScanView inherits Rectangle {
                 clicked => { ScanBridge.action("shoot"); }
             }
         }
+        // Without its own width a TextButton stretches across the whole
+        // screen and sits over the shutter, so a tap on the shutter closed
+        // the camera instead (0.2 on tablets).
         TextButton {
+            width: self.min-width;
             x: Theme.rtl ? parent.width - self.width - 16px : 16px;
-            y: parent.height - 82px;
+            y: parent.height - 60px - self.height / 2;
             text: @tr("Done");
             clicked => { ScanBridge.action("camera-close"); }
         }
         Text {
             x: Theme.rtl ? 16px : parent.width - self.width - 16px;
-            y: parent.height - 70px;
+            y: parent.height - 60px - self.height / 2;
             text: ScanBridge.thumbs.length == 1 ? @tr("1 page") : @tr("Pages: {}", ScanBridge.thumbs.length);
             color: white;
             font-size: Theme.subhead;

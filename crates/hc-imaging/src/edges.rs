@@ -1,10 +1,12 @@
 //! Finding the page in a photo.
 //!
-//! Paper is brighter and greyer than what it lies on. On a small copy each
-//! pixel is scored by brightness minus colourfulness, split in two by
-//! Otsu's threshold, and the largest bright region is taken as the page.
-//! Its outline's convex hull gives the corners: the four hull points that
-//! hold the largest area.
+//! Paper is brighter and greyer than what it lies on, and its sides are
+//! long straight edges. On a small copy, guesses come from two places:
+//! bright, grey regions (Otsu's threshold, and regions grown from the
+//! brightest middle point), whose outline's convex hull gives four
+//! corners; and four straight lines of the photo meeting as a page
+//! (`lines.rs`). The guess whose sides most lie on real edges, with paper
+//! inside and not outside, wins.
 
 use image::RgbImage;
 
@@ -102,11 +104,16 @@ pub fn order(pts: [[f32; 2]; 4]) -> [[f32; 2]; 4] {
 /// The page's corners, or `None` when no page stands out from what it
 /// lies on (then the whole picture should be used).
 ///
-/// Two kinds of guess are made: the bright, grey region found by Otsu's
-/// threshold, and regions grown from the brightest middle point while the
-/// colour changes only slowly (shadows change slowly, the page's edge does
-/// not). Each guess becomes four corners, and the one whose four sides lie
-/// on the strongest edges in the photo wins.
+/// Three kinds of guess are made: the bright, grey region found by
+/// Otsu's threshold; regions grown from the brightest middle point while
+/// the colour changes only slowly (shadows change slowly, the page's edge
+/// does not); and four of the photo's straight lines meeting as a page
+/// (a page running out of the photo uses the photo's border). The guess
+/// whose sides most lie on real edges, holding paper inside and little
+/// outside, wins. A page found in 0.2 only when it stood clearly apart on
+/// every side. On two sets of 37 made-up photos (light, white, wooden,
+/// patterned and tiled tables, shadows, lamp light; see
+/// `tools/page-finding`) 0.3 finds 36 and 37, where 0.2 found 22.
 pub fn find_page(img: &RgbImage) -> Option<Quad> {
     let (w0, h0) = img.dimensions();
     if w0 < 16 || h0 < 16 {
@@ -140,7 +147,17 @@ pub fn find_page(img: &RgbImage) -> Option<Quad> {
             guesses.push(grow(&rgb, w, h, seed, step));
         }
     }
-    let mut best: Option<(f32, [[f32; 2]; 4])> = None;
+    // Dark print on the page would give a line at every text row: close
+    // it (brightest nearby, then darkest nearby) so only the page's own
+    // outline stays sharp.
+    let mut edges = crate::lines::Edges::new(&close_grey(&rgb, w, h, 3), w, h);
+    if let Some(first) = guesses.first() {
+        let mut paper = first.clone();
+        close(&mut paper, w, h, 3);
+        edges.paper = Some(paper);
+    }
+    // (weakest side, score, corners)
+    let mut best: Option<(f32, f32, [[f32; 2]; 4])> = crate::lines::find(&edges, MIN_AREA);
     for mut mask in guesses {
         // Close small gaps (text lines) and drop specks.
         close(&mut mask, w, h, 3);
@@ -151,20 +168,71 @@ pub fn find_page(img: &RgbImage) -> Option<Quad> {
         if Quad(quad).area() < MIN_AREA * (w * h) as f32 {
             continue;
         }
-        let support = support(&rgb, w, h, &quad);
-        if best.is_none_or(|(s, _)| support > s) {
-            best = Some((support, quad));
+        // a region's sides on the photo's border are the border exactly
+        let quad = quad.map(|p| {
+            let snap = |v: f32, hi: f32| {
+                if v < 2.0 {
+                    0.0
+                } else if v > hi - 2.0 {
+                    hi
+                } else {
+                    v
+                }
+            };
+            [snap(p[0], (w - 1) as f32), snap(p[1], (h - 1) as f32)]
+        });
+        let (weakest, score) = edges.score(&quad);
+        let whole = Quad(quad).is_whole((w - 1) as u32, (h - 1) as u32);
+        if !whole && weakest >= crate::lines::MIN_SIDE && best.is_none_or(|(_, s, _)| score > s) {
+            best = Some((weakest, score, quad));
         }
     }
-    let (support, quad) = best?;
-    if support < MIN_SUPPORT {
-        return None;
-    }
-    Some(Quad(order(quad.map(|p| [p[0] / scale, p[1] / scale]))))
+    let (_, _, quad) = best?;
+    let quad = crate::lines::refine(&edges, quad);
+    // the copy's last pixel is the photo's edge
+    let (wl, hl) = ((w - 1) as f32, (h - 1) as f32);
+    Some(Quad(order(quad.map(|p| {
+        let x = if p[0] >= wl { w0 as f32 } else { p[0] / scale };
+        let y = if p[1] >= hl { h0 as f32 } else { p[1] / scale };
+        [x.min(w0 as f32), y.min(h0 as f32)]
+    }))))
 }
 
-/// Least colour step across each side of a trusted page edge.
-const MIN_SUPPORT: f32 = 18.0;
+/// `rgb` with dark details narrower than about `2r` pixels filled in
+/// from around them (a grey-level closing of each colour).
+fn close_grey(rgb: &[[f32; 3]], w: usize, h: usize, r: usize) -> Vec<[f32; 3]> {
+    let pass = |src: &[[f32; 3]], horizontal: bool, bigger: bool| -> Vec<[f32; 3]> {
+        let mut out = vec![[0.0; 3]; src.len()];
+        for y in 0..h {
+            for x in 0..w {
+                let mut best = src[y * w + x];
+                let (lo, hi) = if horizontal {
+                    (x.saturating_sub(r), (x + r).min(w - 1))
+                } else {
+                    (y.saturating_sub(r), (y + r).min(h - 1))
+                };
+                for k in lo..=hi {
+                    let p = if horizontal {
+                        src[y * w + k]
+                    } else {
+                        src[k * w + x]
+                    };
+                    for c in 0..3 {
+                        best[c] = if bigger {
+                            best[c].max(p[c])
+                        } else {
+                            best[c].min(p[c])
+                        };
+                    }
+                }
+                out[y * w + x] = best;
+            }
+        }
+        out
+    };
+    let grown = pass(&pass(rgb, true, true), false, true);
+    pass(&pass(&grown, true, false), false, false)
+}
 
 /// The brightest grey point in the middle half of the picture.
 fn seed(score: &[f32], w: usize, h: usize) -> Option<usize> {
@@ -237,51 +305,6 @@ fn quad_of(mask: &[bool], w: usize, h: usize) -> Option<[[f32; 2]; 4]> {
         }
     }
     biggest_quad(&thin(convex_hull(outline), HULL_POINTS))
-}
-
-/// How strongly the photo changes across the quad's weakest side: the
-/// median colour step between points just inside and just outside it.
-fn support(rgb: &[[f32; 3]], w: usize, h: usize, q: &[[f32; 2]; 4]) -> f32 {
-    let at = |x: f32, y: f32| -> Option<[f32; 3]> {
-        (x >= 0.0 && y >= 0.0 && (x as usize) < w && (y as usize) < h)
-            .then(|| rgb[y as usize * w + x as usize])
-    };
-    let (cx, cy) = (
-        q.iter().map(|p| p[0]).sum::<f32>() / 4.0,
-        q.iter().map(|p| p[1]).sum::<f32>() / 4.0,
-    );
-    let mut weakest = f32::MAX;
-    for i in 0..4 {
-        let (a, b) = (q[i], q[(i + 1) % 4]);
-        let len = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2))
-            .sqrt()
-            .max(1.0);
-        // Normal pointing away from the middle.
-        let (mut nx, mut ny) = (-(b[1] - a[1]) / len, (b[0] - a[0]) / len);
-        let (mx, my) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
-        if (mx - cx) * nx + (my - cy) * ny < 0.0 {
-            nx = -nx;
-            ny = -ny;
-        }
-        let mut steps = Vec::new();
-        for k in 1..20 {
-            let t = 0.1 + 0.8 * k as f32 / 20.0;
-            let (px, py) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
-            let step = match (
-                at(px - 3.0 * nx, py - 3.0 * ny),
-                at(px + 3.0 * nx, py + 3.0 * ny),
-            ) {
-                (Some(i), Some(o)) => {
-                    (i[0] - o[0]).abs() + (i[1] - o[1]).abs() + (i[2] - o[2]).abs()
-                }
-                _ => 0.0,
-            };
-            steps.push(step / 3.0);
-        }
-        steps.sort_by(f32::total_cmp);
-        weakest = weakest.min(steps[steps.len() / 2]);
-    }
-    weakest
 }
 
 /// Otsu's threshold over 256 bins.

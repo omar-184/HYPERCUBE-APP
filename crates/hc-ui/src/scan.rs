@@ -35,7 +35,21 @@ pub struct ScanSession {
     pub cropping: bool,
     /// Erase mode: boxes dragged on the page become paper.
     pub erasing: bool,
+    /// The pages as they were before each change, newest last (Undo).
+    undo: Vec<Snapshot>,
+    /// Changes taken back, newest last (Redo).
+    redo: Vec<Snapshot>,
 }
+
+/// The pages and the page shown, at one moment.
+#[derive(Clone, Debug, PartialEq)]
+struct Snapshot {
+    pages: Vec<ScanPage>,
+    current: usize,
+}
+
+/// Changes Undo can take back.
+const UNDO_STEPS: usize = 100;
 
 impl ScanSession {
     /// No photos yet.
@@ -62,6 +76,108 @@ impl ScanSession {
         self.pages.get_mut(self.current).map(|p| &mut p.settings)
     }
 
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            pages: self.pages.clone(),
+            current: self.current,
+        }
+    }
+
+    /// Runs a change a person made; Undo can take it back. Changes that
+    /// change nothing are not remembered.
+    fn change<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let before = self.snapshot();
+        let out = f(self);
+        if self.pages != before.pages {
+            self.undo.push(before);
+            if self.undo.len() > UNDO_STEPS {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+        out
+    }
+
+    fn restore(&mut self, to: Snapshot) {
+        self.pages = to.pages;
+        self.current = to.current.min(self.pages.len().saturating_sub(1));
+    }
+
+    /// Takes back the last change (corners, turns, looks, erased boxes,
+    /// order, deleted pages); false when there is none.
+    pub fn undo(&mut self) -> bool {
+        let Some(before) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(self.snapshot());
+        self.restore(before);
+        true
+    }
+
+    /// Does again the last change Undo took back; false when there is none.
+    pub fn redo(&mut self) -> bool {
+        let Some(after) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(self.snapshot());
+        self.restore(after);
+        true
+    }
+
+    /// Whether Undo has something to take back.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Whether Redo has something to do again.
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// New pages go on the end of every remembered state too, so Undo
+    /// never takes away a photo just added (Delete does that).
+    fn added_to_history(&mut self, from: usize) {
+        let added = &self.pages[from..];
+        for snap in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            snap.pages.extend_from_slice(added);
+        }
+    }
+
+    /// Takes out page `at`, whose photo could not be read, here and in
+    /// every remembered state.
+    pub fn drop_unreadable(&mut self, at: usize) {
+        let Some(path) = self.pages.get(at).map(|p| p.path.clone()) else {
+            return;
+        };
+        self.pages.remove(at);
+        if self.current >= self.pages.len() && self.current > 0 {
+            self.current -= 1;
+        }
+        for snap in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            snap.pages.retain(|p| p.path != path);
+            snap.current = snap.current.min(snap.pages.len().saturating_sub(1));
+        }
+    }
+
+    /// Sets the corners found for page `at` once its photo has loaded.
+    /// Not a change Undo takes back: remembered states get them too.
+    pub fn set_found(&mut self, at: usize, q: Quad) {
+        let Some(path) = self.pages.get(at).map(|p| p.path.clone()) else {
+            return;
+        };
+        let set = |p: &mut ScanPage| {
+            if p.path == path && p.settings.corners.is_none() {
+                p.settings.corners = Some(q);
+            }
+        };
+        if let Some(p) = self.pages.get_mut(at) {
+            set(p);
+        }
+        for snap in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            snap.pages.iter_mut().for_each(set);
+        }
+    }
+
     /// Adds photos after the last page, with the look of the page shown
     /// (Clean for the first), and shows the first one added.
     pub fn add(&mut self, paths: impl IntoIterator<Item = PathBuf>) -> std::ops::Range<usize> {
@@ -81,6 +197,7 @@ impl ScanSession {
         if self.pages.len() > start {
             self.current = start;
         }
+        self.added_to_history(start);
         start..self.pages.len()
     }
 
@@ -99,6 +216,7 @@ impl ScanSession {
             },
         });
         self.current = self.pages.len() - 1;
+        self.added_to_history(self.current);
         self.current
     }
 
@@ -109,6 +227,11 @@ impl ScanSession {
         for p in &mut self.pages[range.clone()] {
             p.settings.flatten = false;
         }
+        let flat: Vec<ScanPage> = self.pages[range.clone()].to_vec();
+        for snap in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            let n = snap.pages.len();
+            snap.pages[n - flat.len()..].clone_from_slice(&flat);
+        }
         range
     }
 
@@ -116,23 +239,25 @@ impl ScanSession {
     /// page. `size` gives each photo's size in pixels (None while it is
     /// still loading: that page is left as it is).
     pub fn corners_to_all(&mut self, size: impl Fn(&std::path::Path) -> Option<(u32, u32)>) {
-        let Some(here) = self.pages.get(self.current) else {
-            return;
-        };
-        let (Some(q), Some((w, h))) = (here.settings.corners, size(&here.path)) else {
-            return;
-        };
-        let share = q.0.map(|c| [c[0] / w as f32, c[1] / h as f32]);
-        for p in &mut self.pages {
-            if let Some((pw, ph)) = size(&p.path) {
-                let mine = Quad(share.map(|c| [c[0] * pw as f32, c[1] * ph as f32]));
-                if p.settings.corners != Some(mine) {
-                    p.settings.corners = Some(mine);
-                    p.settings.erase.clear();
+        self.change(|this| {
+            let Some(here) = this.pages.get(this.current) else {
+                return;
+            };
+            let (Some(q), Some((w, h))) = (here.settings.corners, size(&here.path)) else {
+                return;
+            };
+            let share = q.0.map(|c| [c[0] / w as f32, c[1] / h as f32]);
+            for p in &mut this.pages {
+                if let Some((pw, ph)) = size(&p.path) {
+                    let mine = Quad(share.map(|c| [c[0] * pw as f32, c[1] * ph as f32]));
+                    if p.settings.corners != Some(mine) {
+                        p.settings.corners = Some(mine);
+                        p.settings.erase.clear();
+                    }
+                    p.settings.flatten = true;
                 }
-                p.settings.flatten = true;
             }
-        }
+        })
     }
 
     /// True when the page is kept whole rather than found in a photo (a
@@ -150,99 +275,121 @@ impl ScanSession {
 
     /// Takes the page shown out; the next one (or the last) is shown.
     pub fn remove_current(&mut self) -> Option<ScanPage> {
-        if self.pages.is_empty() {
-            return None;
-        }
-        let gone = self.pages.remove(self.current);
-        if self.current >= self.pages.len() && self.current > 0 {
-            self.current -= 1;
-        }
-        Some(gone)
+        self.change(|this| {
+            if this.pages.is_empty() {
+                return None;
+            }
+            let gone = this.pages.remove(this.current);
+            if this.current >= this.pages.len() && this.current > 0 {
+                this.current -= 1;
+            }
+            Some(gone)
+        })
     }
 
     /// Moves the page shown one place earlier (`-1`) or later (`1`).
     pub fn move_current(&mut self, by: isize) -> bool {
-        let to = self.current as isize + by;
-        if to < 0 || to as usize >= self.pages.len() {
-            return false;
-        }
-        self.pages.swap(self.current, to as usize);
-        self.current = to as usize;
-        true
+        self.change(|this| {
+            let to = this.current as isize + by;
+            if to < 0 || to as usize >= this.pages.len() {
+                return false;
+            }
+            this.pages.swap(this.current, to as usize);
+            this.current = to as usize;
+            true
+        })
     }
 
     /// Sets the corners of the page shown, found or dragged. Erased boxes
     /// are dropped when the corners really change, as they no longer sit
     /// on the same marks.
     pub fn set_corners(&mut self, q: Quad) {
-        if let Some(s) = self.settings_mut() {
-            if s.corners != Some(q) {
-                s.corners = Some(q);
-                s.erase.clear();
+        self.change(|this| {
+            if let Some(s) = this.settings_mut() {
+                if s.corners != Some(q) {
+                    s.corners = Some(q);
+                    s.erase.clear();
+                }
+                // A screenshot cropped to an area is cut out like a page.
+                s.flatten = true;
             }
-            // A screenshot cropped to an area is cut out like a page.
-            s.flatten = true;
-        }
+        })
     }
 
     /// Turns the page shown a quarter turn: clockwise when `right`.
     /// Erased boxes are dropped (they were placed on the page as it lay).
     pub fn turn(&mut self, right: bool) {
-        if let Some(s) = self.settings_mut() {
-            s.quarter_turns = (s.quarter_turns + if right { 1 } else { 3 }) % 4;
-            s.erase.clear();
-        }
+        self.change(|this| {
+            if let Some(s) = this.settings_mut() {
+                s.quarter_turns = (s.quarter_turns + if right { 1 } else { 3 }) % 4;
+                s.erase.clear();
+            }
+        })
     }
 
     /// Paints a box of the page shown (`[x, y, w, h]`, pixels of the
     /// finished page) with the paper around it.
     pub fn add_erase(&mut self, area: [u32; 4]) {
-        if let Some(s) = self.settings_mut() {
-            s.erase.push(area);
-        }
+        self.change(|this| {
+            if let Some(s) = this.settings_mut() {
+                s.erase.push(area);
+            }
+        })
     }
 
     /// Takes back the last erased box; false when there was none.
     pub fn undo_erase(&mut self) -> bool {
-        self.settings_mut().and_then(|s| s.erase.pop()).is_some()
+        self.change(|this| this.settings_mut().and_then(|s| s.erase.pop()).is_some())
     }
 
     /// Gives the page shown a look; with `all`, every page.
     pub fn set_filter(&mut self, f: Filter, all: bool) {
-        self.each(all, |s| s.filter = f);
+        self.change(|this| {
+            this.each(all, |s| s.filter = f);
+        })
     }
 
     /// Turns coloured-ink removal on or off.
     pub fn set_remove_ink(&mut self, on: bool, all: bool) {
-        self.each(all, |s| s.remove_ink = on.then_some(Colours::ALL));
+        self.change(|this| {
+            this.each(all, |s| s.remove_ink = on.then_some(Colours::ALL));
+        })
     }
 
     /// Turns faint-mark removal on or off.
     pub fn set_remove_faint(&mut self, on: bool, all: bool) {
-        self.each(all, |s| s.remove_faint = on);
+        self.change(|this| {
+            this.each(all, |s| s.remove_faint = on);
+        })
     }
 
     /// Turns handwriting removal on or off.
     pub fn set_remove_handwriting(&mut self, on: bool, all: bool) {
-        self.each(all, |s| s.remove_handwriting = on);
+        self.change(|this| {
+            this.each(all, |s| s.remove_handwriting = on);
+        })
     }
 
     /// Straightens bent text lines on the page shown always (`true`) or
     /// never (`false`), instead of only when they clearly bend.
     pub fn set_curved(&mut self, on: bool) {
-        self.each(false, |s| s.curved = Some(on));
+        self.change(|this| {
+            this.each(false, |s| s.curved = Some(on));
+        })
     }
 
     /// Gives every page the look of the page shown (filter and marks).
     pub fn look_to_all(&mut self) {
-        if let Some(s) = self.settings().cloned() {
-            for p in &mut self.pages {
-                p.settings.filter = s.filter;
-                p.settings.remove_ink = s.remove_ink;
-                p.settings.remove_faint = s.remove_faint;
-                p.settings.remove_handwriting = s.remove_handwriting;
+        self.change(|this| {
+            if let Some(s) = this.settings().cloned() {
+                for p in &mut this.pages {
+                    p.settings.filter = s.filter;
+                    p.settings.remove_ink = s.remove_ink;
+                    p.settings.remove_faint = s.remove_faint;
+                    p.settings.remove_handwriting = s.remove_handwriting;
+                }
             }
-        }
+        })
     }
 
     fn each(&mut self, all: bool, f: impl Fn(&mut Settings)) {
@@ -293,6 +440,45 @@ mod tests {
         assert!(is_picture(std::path::Path::new("scan.webp")));
         assert!(!is_picture(std::path::Path::new("a.pdf")));
         assert!(!is_picture(std::path::Path::new("noext")));
+    }
+
+    #[test]
+    fn undo_and_redo_take_back_changes_but_not_new_photos() {
+        let mut s = ScanSession::new();
+        s.add(["أ.jpg", "b.jpg"].map(PathBuf::from));
+        // corners found on loading are not a change to take back
+        s.set_found(0, Quad::whole(100, 100));
+        assert!(!s.can_undo());
+        s.select(0);
+        s.turn(true);
+        s.set_filter(Filter::Grey, false);
+        assert_eq!(s.settings().unwrap().quarter_turns, 1);
+        assert!(s.undo());
+        assert_eq!(s.settings().unwrap().filter, Settings::default().filter);
+        assert!(s.undo());
+        assert_eq!(s.settings().unwrap().quarter_turns, 0);
+        assert!(!s.undo());
+        assert!(s.redo());
+        assert_eq!(s.settings().unwrap().quarter_turns, 1);
+        // a photo added now stays when the turn is taken back
+        s.add([PathBuf::from("c.jpg")]);
+        s.select(0);
+        assert!(s.undo());
+        assert_eq!(s.pages().len(), 3);
+        assert_eq!(s.pages()[0].settings.quarter_turns, 0);
+        // a deleted page comes back; a new change empties Redo
+        s.select(1);
+        s.remove_current();
+        assert_eq!(s.pages().len(), 2);
+        assert!(s.undo());
+        assert_eq!(s.pages()[1].path, PathBuf::from("b.jpg"));
+        assert!(s.can_redo());
+        s.turn(false);
+        assert!(!s.can_redo());
+        // an unreadable photo leaves every remembered state
+        s.drop_unreadable(2);
+        assert!(s.undo());
+        assert_eq!(s.pages().len(), 2);
     }
 
     #[test]

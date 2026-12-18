@@ -522,13 +522,8 @@ fn loaded(ui: &AppWindow, i: usize, path: PathBuf, done: Result<Loaded, String>)
                     .iter()
                     .position(|p| p.path == path && p.settings.corners.is_none());
                 if let Some(at) = at {
-                    let keep = s.session.current();
-                    s.session.select(at);
                     if let Some(q) = corners {
-                        s.session.set_corners(q);
-                    }
-                    if let Some(k) = keep {
-                        s.session.select(k);
+                        s.session.set_found(at, q);
                     }
                     if at < s.thumbs.row_count() {
                         s.thumbs.set_row_data(
@@ -550,8 +545,7 @@ fn loaded(ui: &AppWindow, i: usize, path: PathBuf, done: Result<Loaded, String>)
             ui.global::<ScanBridge>().set_status(e.into());
             with(|s| {
                 if let Some(at) = s.session.pages().iter().position(|p| p.path == path) {
-                    s.session.select(at);
-                    s.session.remove_current();
+                    s.session.drop_unreadable(at);
                     s.thumbs.remove(at);
                 }
             });
@@ -581,6 +575,8 @@ fn show(ui: &AppWindow) {
         ))
     });
     b.set_erasing(with(|s| s.session.erasing));
+    b.set_can_undo(with(|s| s.session.can_undo()));
+    b.set_can_redo(with(|s| s.session.can_redo()));
     let Some((generation, current, page, preview, place, cropping)) = info else {
         b.set_place("".into());
         b.set_cropping(false);
@@ -1085,6 +1081,32 @@ pub(crate) fn wire(ui: &AppWindow) {
                 with(|s| s.session.look_to_all());
                 refresh_strip(&ui);
                 show(&ui);
+            }
+            "undo" | "redo" => {
+                let done = with(|s| {
+                    if what == "undo" {
+                        s.session.undo()
+                    } else {
+                        s.session.redo()
+                    }
+                });
+                if done {
+                    // pages may have come back or moved: draw the strip again
+                    with(|s| {
+                        let n = s.session.pages().len();
+                        while s.thumbs.row_count() > n {
+                            s.thumbs.remove(s.thumbs.row_count() - 1);
+                        }
+                        while s.thumbs.row_count() < n {
+                            s.thumbs.push(ScanThumb {
+                                picture: Image::default(),
+                                ready: false,
+                            });
+                        }
+                    });
+                    refresh_strip(&ui);
+                    show(&ui);
+                }
             }
             "save-pdf" => save(&ui, false),
             "save-pictures" => save(&ui, true),

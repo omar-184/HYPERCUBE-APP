@@ -635,3 +635,6 @@ msgstr "لصق"
 
 msgid "Handwriting"
 msgstr "خط اليد"
+
+msgid "Redo"
+msgstr "إعادة"

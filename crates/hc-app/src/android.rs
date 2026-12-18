@@ -80,6 +80,18 @@ pub fn note(what: &str) {
 /// Remembers the window, so files sent to the app later can open.
 pub fn window_ready(ui: &AppWindow) {
     WINDOW.with(|w| *w.borrow_mut() = Some(ui.as_weak()));
+    let early: Vec<PathBuf> = EARLY
+        .lock()
+        .map(|mut e| std::mem::take(&mut *e))
+        .unwrap_or_default();
+    if !early.is_empty() {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            if let Some(ui) = weak.upgrade() {
+                crate::files::open_files(&ui, &early);
+            }
+        });
+    }
 }
 
 /// The app's Documents folder, where saved files go (visible to file
@@ -195,22 +207,46 @@ pub fn picked(id: i32, paths: String) {
         .map(PathBuf::from)
         .collect();
     log::info!("files for request {id}: {}", files.len());
+    if files.is_empty() {
+        let _ = slint::invoke_from_event_loop(move || {
+            WAITING.with(|w| w.borrow_mut().remove(&id));
+        });
+        return;
+    }
+    let kept = files.clone();
     let sent = slint::invoke_from_event_loop(move || {
-        if id == 0 {
-            let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
-            match ui {
-                Some(ui) => crate::files::open_files(&ui, &files),
-                None => log::warn!("no window for the files sent to the app"),
-            }
-            return;
-        }
         match WAITING.with(|w| w.borrow_mut().remove(&id)) {
             Some(then) => then(files),
-            None => log::warn!("nothing waits for request {id}"),
+            // Sent to the app, or chosen in a picker opened before Android
+            // closed and restarted the app (it may, to free memory, while
+            // the picker is open): open them.
+            None => open_or_keep(files),
         }
     });
     if let Err(e) = sent {
-        log::error!("the window's thread did not take the files: {e}");
+        log::warn!("the window is not there yet ({e}): the files wait for it");
+        keep(kept);
+    }
+}
+
+/// Files that arrived before the window: opened once it is there.
+static EARLY: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn keep(files: Vec<PathBuf>) {
+    if let Ok(mut early) = EARLY.lock() {
+        early.extend(files);
+    }
+}
+
+/// Opens files in the window, or keeps them until it is there.
+fn open_or_keep(files: Vec<PathBuf>) {
+    let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+    match ui {
+        Some(ui) => crate::files::open_files(&ui, &files),
+        None => {
+            log::warn!("no window yet for {} files: they wait for it", files.len());
+            keep(files);
+        }
     }
 }
 

@@ -53,11 +53,19 @@ impl Paper {
 /// How close (as a share) a page's shape must be to snap to a paper size.
 const SNAP: f32 = 0.04;
 
-/// Picks the paper whose shape matches `w` by `h`, either way round.
+/// Picks the paper whose shape matches `w` by `h`, either way round. An ID
+/// card only matches wide: a tall page of that shape is far more often a
+/// sheet of paper (US Legal is within a few percent of it), and snapping
+/// it to a card would print it the size of a bank card.
 pub fn match_paper(w: f32, h: f32) -> Option<Paper> {
     let ratio = h / w;
     for paper in [Paper::A4, Paper::LETTER, Paper::ID_CARD] {
-        for p in [paper, paper.turned()] {
+        let turns: &[Paper] = if paper.name == Paper::ID_CARD.name {
+            &[paper]
+        } else {
+            &[paper, paper.turned()]
+        };
+        for &p in turns {
             let want = p.height_mm / p.width_mm;
             if (ratio / want - 1.0).abs() < SNAP {
                 return Some(p);
@@ -355,6 +363,8 @@ mod tests {
         assert_eq!(match_paper(1000.0, 1420.0), Some(Paper::A4));
         assert_eq!(match_paper(1420.0, 1000.0), Some(Paper::A4.turned()));
         assert_eq!(match_paper(856.0, 540.0).map(|p| p.name), Some("ID card"));
+        // A tall page of the same shape is paper, not a card.
+        assert_eq!(match_paper(540.0, 856.0), None);
         assert_eq!(match_paper(1000.0, 1000.0), None);
     }
 
