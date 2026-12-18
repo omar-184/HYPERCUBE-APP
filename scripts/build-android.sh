@@ -53,8 +53,15 @@ dl="$root/target/android-downloads"
 
 # 1. the app (16 KB pages, as Android 15 devices may use)
 RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384" \
-  cargo ndk --target "$abi" --platform 29 --output-dir "$app/jniLibs" \
+  cargo ndk --target "$abi" --platform 29 --output-dir "$app/jniLibs" --link-libcxx-shared \
   build -p hc-android --release --locked
+# Some of the app's libraries are C++: they need the NDK's C++ runtime next
+# to the app (the 0.1.0 APK lacked it and stopped as it opened).
+if [ ! -f "$libs/libc++_shared.so" ]; then
+  ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}}"
+  case "$abi" in arm64-v8a) triple=aarch64-linux-android ;; x86_64) triple=x86_64-linux-android ;; esac
+  cp "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/"
+fi
 
 # 2. PDFium for Android
 fetch "https://github.com/bblanchon/pdfium-binaries/releases/download/${pdfium_release/\//%2F}/$pdfium_asset" \
