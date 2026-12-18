@@ -306,8 +306,9 @@ jobs:
           ls "$ANDROID_HOME/ndk"
       - name: Build the APK for the x86_64 emulator
         run: HC_ABI=x86_64 scripts/build-android.sh
-      - name: Let the emulator use KVM
+      - name: Let the emulator use KVM (and make screenshots small for the log)
         run: |
+          sudo apt-get install -y -qq imagemagick > /dev/null
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
@@ -318,7 +319,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back emulated
           script: scripts/android-smoke.sh android/app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v4
         if: always()

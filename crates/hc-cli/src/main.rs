@@ -14,6 +14,7 @@ mod form_tools;
 mod legacy_tools;
 mod markup_tools;
 mod md_tools;
+mod new_tools;
 mod ocr_tools;
 mod office_tools;
 mod page_tools;
@@ -181,7 +182,8 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            new_tools::HELP,
             page_tools::HELP,
             edit_tools::HELP,
             structure_tools::HELP,
@@ -200,6 +202,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some("update") if args.len() == 1 => update(),
         Some("pdf") => pdf(&args[1..]),
         Some("md") => md_tools::run(&args[1..]),
+        Some("new") => new_tools::run(&args[1..]),
         Some("ocr") => ocr_tools::run(&args[1..]),
         Some("scan") => scan_tools::run(&args[1..]),
         Some("office") => office_tools::run(&args[1..]),

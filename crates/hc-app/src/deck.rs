@@ -81,6 +81,7 @@ fn open_old(ui: &AppWindow, path: PathBuf) {
                 Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
             };
             ui.set_message(text.into());
+            crate::tabs::failed(ui);
             ui.set_viewing(false);
             return;
         }
@@ -152,6 +153,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
                 Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
             };
             ui.set_message(text.into());
+            crate::tabs::failed(ui);
             ui.set_viewing(false);
             return;
         }
@@ -162,19 +164,31 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
             Language::Arabic => format!("لا شرائح في {}", file_name(&path)),
         };
         ui.set_message(text.into());
+        crate::tabs::failed(ui);
         ui.set_viewing(false);
         return;
     }
-    let canvases = pres.canvases(&labels(language()));
-    with_state(|s| {
-        s.deck = Some(DeckState {
+    resume(
+        ui,
+        path,
+        DeckState {
             pres,
             undo: Vec::new(),
             shown: None,
             typing: None,
             go: None,
             show_at: 0,
-        });
+        },
+    );
+}
+
+/// Shows slides already read: just opened, or back from their tab with
+/// their edits.
+pub fn resume(ui: &AppWindow, path: PathBuf, deck: DeckState) {
+    let canvases = deck.pres.canvases(&labels(language()));
+    let can_undo = !deck.undo.is_empty();
+    with_state(|s| {
+        s.deck = Some(deck);
         s.generation += 1;
         s.file = Some(path.clone());
         let _ = s.jobs.send(Job::Slides {
@@ -185,7 +199,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
     });
     let bridge = ui.global::<DeckBridge>();
     bridge.set_open(true);
-    bridge.set_can_undo(false);
+    bridge.set_can_undo(can_undo);
     bridge.set_pic_sel(-1);
     show_pics(ui);
     ui.set_md_open(true);
@@ -407,7 +421,10 @@ fn mark_unsaved(ui: &AppWindow) {
 fn action(ui: &AppWindow, kind: &str) {
     match kind {
         "show" => return start_show(ui),
-        "save" => return save(ui),
+        "save" => {
+            save(ui);
+            return;
+        }
         "edit" => return toggle_edit(ui),
         _ => {}
     }
@@ -510,21 +527,25 @@ fn edited(ui: &AppWindow, id: i32, text: &str, timer: &Timer) {
 }
 
 /// Saves a copy beside the file (later saves go to the same copy).
-pub fn save(ui: &AppWindow) {
+/// Saves the slides (a copy the first time). False when not saved.
+pub fn save(ui: &AppWindow) -> bool {
     if old_open() {
         read_only(ui);
-        return;
+        return false;
     }
     let Some(file) = with_state(|s| s.deck.as_ref().and(s.file.clone())) else {
-        return;
+        return false;
     };
-    let out = if file == crate::markdown::copy_path_of(&file) {
+    let usual = if file == crate::markdown::copy_path_of(&file) {
         file.clone()
     } else {
         crate::markdown::copy_path(&file)
     };
+    let Some(out) = crate::tabs::save_target(&file, usual) else {
+        return false;
+    };
     let bytes = with_state(|s| s.deck.as_ref().map(|d| d.pres.to_pptx()));
-    let Some(bytes) = bytes else { return };
+    let Some(bytes) = bytes else { return false };
     let written = bytes
         .map_err(|e| e.0)
         .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
@@ -535,16 +556,21 @@ pub fn save(ui: &AppWindow) {
                 s.settings.opened(&out);
             });
             save_settings();
+            crate::tabs::saved_as(ui, &file, &out);
             ui.set_file_name(file_name(&out).into());
             ui.set_md_unsaved(false);
             let name = file_name(&out);
             say(ui, format!("Saved {name}"), format!("حُفظ {name}"));
+            true
         }
-        Err(e) => say(
-            ui,
-            format!("Could not save: {e}"),
-            format!("تعذّر الحفظ: {e}"),
-        ),
+        Err(e) => {
+            say(
+                ui,
+                format!("Could not save: {e}"),
+                format!("تعذّر الحفظ: {e}"),
+            );
+            false
+        }
     }
 }
 

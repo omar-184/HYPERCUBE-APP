@@ -125,6 +125,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
                 Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
             };
             ui.set_message(text.into());
+            crate::tabs::failed(ui);
             ui.set_viewing(false);
             return;
         }
@@ -295,67 +296,7 @@ pub fn wire(ui: &AppWindow) {
 
     let w = ui.as_weak();
     ui.on_md_save(move || {
-        let ui = w.unwrap();
-        if crate::deck::is_open() {
-            crate::deck::save(&ui);
-            return;
-        }
-        let Some(path) = with_state(|s| s.file.clone()) else {
-            return;
-        };
-        let text = ui.get_md_text().to_string();
-        let word = with_state(|s| s.md.word.clone());
-        let written = match &word {
-            Some(doc) => {
-                // Saved as a copy; later saves go to the same copy.
-                let out = if path == copy_path_of(&path) {
-                    path.clone()
-                } else {
-                    copy_path(&path)
-                };
-                doc.with_markdown(&text, path.parent())
-                    .map_err(|e| e.to_string())
-                    .and_then(|bytes| {
-                        std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
-                        Docx::open(&bytes).map_err(|e| e.to_string())
-                    })
-                    .map(|d| {
-                        let text = d.markdown();
-                        with_state(|s| {
-                            s.md.drafts.retain(|(p, _)| *p != path);
-                            s.md.word = Some(Arc::new(d));
-                            s.file = Some(out.clone());
-                            s.settings.opened(&out);
-                        });
-                        (out, text)
-                    })
-            }
-            None => std::fs::write(&path, &text)
-                .map(|()| (path.clone(), text.clone()))
-                .map_err(|e| e.to_string()),
-        };
-        match written {
-            Ok((out, text)) => {
-                if word.is_some() {
-                    crate::save_settings();
-                    ui.set_file_name(file_name(&out).into());
-                    // The text as the saved file reads it back.
-                    ui.set_md_text(text.clone().into());
-                }
-                with_state(|s| s.md.saved = text);
-                mark_unsaved(&ui);
-                say(
-                    &ui,
-                    format!("Saved {}", file_name(&out)),
-                    format!("حُفظ {}", file_name(&out)),
-                );
-            }
-            Err(e) => say(
-                &ui,
-                format!("Could not save: {e}"),
-                format!("تعذّر الحفظ: {e}"),
-            ),
-        }
+        crate::tabs::save_in_view(&w.unwrap());
     });
 
     let w = ui.as_weak();
@@ -418,6 +359,88 @@ pub fn wire(ui: &AppWindow) {
             ),
         }
     });
+}
+
+/// Saves the Markdown or Word file in view (a Word file as a copy the
+/// first time; a new file where the person picks). False when not saved.
+pub fn save(ui: &AppWindow) -> bool {
+    let Some(path) = with_state(|s| s.file.clone()) else {
+        return false;
+    };
+    let text = ui.get_md_text().to_string();
+    let word = with_state(|s| s.md.word.clone());
+    let written = match &word {
+        Some(doc) => {
+            // Saved as a copy; later saves go to the same copy.
+            let usual = if path == copy_path_of(&path) {
+                path.clone()
+            } else {
+                copy_path(&path)
+            };
+            let Some(out) = crate::tabs::save_target(&path, usual) else {
+                return false;
+            };
+            doc.with_markdown(&text, path.parent())
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| {
+                    std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+                    Docx::open(&bytes).map_err(|e| e.to_string())
+                })
+                .map(|d| {
+                    let text = d.markdown();
+                    with_state(|s| {
+                        s.md.drafts.retain(|(p, _)| *p != path);
+                        s.md.word = Some(Arc::new(d));
+                        s.file = Some(out.clone());
+                        s.settings.opened(&out);
+                    });
+                    (out, text)
+                })
+        }
+        None => {
+            let Some(out) = crate::tabs::save_target(&path, path.clone()) else {
+                return false;
+            };
+            std::fs::write(&out, &text)
+                .map(|()| {
+                    if out != path {
+                        with_state(|s| {
+                            s.md.drafts.retain(|(p, _)| *p != path);
+                            s.file = Some(out.clone());
+                        });
+                    }
+                    (out, text.clone())
+                })
+                .map_err(|e| e.to_string())
+        }
+    };
+    match written {
+        Ok((out, text)) => {
+            crate::tabs::saved_as(ui, &path, &out);
+            if word.is_some() || out != path {
+                crate::save_settings();
+                ui.set_file_name(file_name(&out).into());
+                // The text as the saved file reads it back.
+                ui.set_md_text(text.clone().into());
+            }
+            with_state(|s| s.md.saved = text);
+            mark_unsaved(ui);
+            say(
+                ui,
+                format!("Saved {}", file_name(&out)),
+                format!("حُفظ {}", file_name(&out)),
+            );
+            true
+        }
+        Err(e) => {
+            say(
+                ui,
+                format!("Could not save: {e}"),
+                format!("تعذّر الحفظ: {e}"),
+            );
+            false
+        }
+    }
 }
 
 /// `path` itself when it is a saved copy ("... (changed).docx"), else an

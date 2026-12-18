@@ -12,6 +12,7 @@ pub mod grid;
 pub mod marks;
 pub mod scan;
 pub mod settings;
+pub mod tabs;
 pub mod tools;
 pub mod zoom;
 

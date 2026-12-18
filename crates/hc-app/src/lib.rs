@@ -36,6 +36,7 @@ mod scan;
 #[cfg(not(target_os = "android"))]
 mod scan_devices;
 mod sheet;
+mod tabs;
 mod updates;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
 
@@ -127,6 +128,23 @@ struct State {
     old_deck: Option<deck::OldDeck>,
     /// Which pages of the open PDF are pictures with no text.
     picture: Vec<bool>,
+    /// The open files, one tab each.
+    tabs: tabs::AppTabs,
+    /// The page and zoom to come back to once the file in view is drawn.
+    restore: Option<(usize, f32)>,
+    /// A marking tool to start once the file in view is drawn (a new PDF
+    /// starts with Add text).
+    after_open: Option<&'static str>,
+}
+
+impl State {
+    /// Puts a file at the top of the recent list, unless it is a new file
+    /// not saved anywhere yet.
+    fn note_opened(&mut self, path: &Path) {
+        if !self.tabs.is_fresh(path) {
+            self.settings.opened(path);
+        }
+    }
 }
 
 thread_local! {
@@ -145,6 +163,25 @@ fn language() -> Language {
     with_state(|s| s.settings.language)
 }
 
+/// Writes what went wrong to `path` when the app stops on an error, so
+/// a stop on Windows (where the app has no console) leaves a trace.
+#[cfg(not(target_os = "android"))]
+fn crash_log(path: PathBuf) {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let text = format!(
+            "Hypercube {} stopped: {info}\n{}\n",
+            env!("CARGO_PKG_VERSION"),
+            std::backtrace::Backtrace::force_capture()
+        );
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&path, text);
+        before(info);
+    }));
+}
+
 /// Opens the window and runs until it closes. `args` are the program's
 /// arguments (files to open, or `--scan PHOTO...`); settings are kept in
 /// `config_dir/Hypercube/settings.txt`. Call [`hc_ocr::offline`] first,
@@ -156,6 +193,10 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     // The Scan screen's handwriting remover uses the OCR's runtime.
     if hc_ocr::Models::find().is_ok() {
         hc_imaging::marks::set_handwriting_finder(hc_ocr::handwriting::find_bundled);
+    }
+    #[cfg(not(target_os = "android"))]
+    if let Some(dir) = &config_dir {
+        crash_log(dir.join("Hypercube").join("crash.txt"));
     }
     let settings_path = config_dir.map(|d| d.join("Hypercube").join("settings.txt"));
     let settings = settings_path
@@ -197,11 +238,16 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
             deck: None,
             old_deck: None,
             picture: Vec::new(),
+            tabs: tabs::AppTabs::default(),
+            restore: None,
+            after_open: None,
         })
     });
 
     #[cfg(target_os = "android")]
     android::window_ready(&ui);
+    #[cfg(not(target_os = "android"))]
+    dialog::set_parent(&ui);
     apply_look(&ui);
     show_recent(&ui);
     show_tools(&ui, "");
@@ -245,6 +291,7 @@ fn wire(ui: &AppWindow) {
         files::print(&ui, file);
     });
     markdown::wire(ui);
+    tabs::wire(ui);
     sheet::wire(ui);
     deck::wire(ui);
     updates::wire(ui);
@@ -326,21 +373,8 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_go_home(move || {
         let ui = w.unwrap();
-        with_state(|s| {
-            s.generation += 1;
-            s.file = None;
-            s.sizes.clear();
-            s.asked.clear();
-            s.pages.set_vec(Vec::new());
-            s.bars = Bars::default();
-        });
-        markdown::close(&ui);
-        sheet::close(&ui);
-        deck::close(&ui);
-        ui.set_viewing(false);
-        ui.set_message(SharedString::new());
-        sync_bars(&ui);
-        show_recent(&ui);
+        tabs::home(&ui);
+        show_home(&ui);
     });
 
     let w = ui.as_weak();
@@ -912,6 +946,28 @@ fn sync_bars(ui: &AppWindow) {
 }
 
 /// Opens a file: the PDF thread reads it and answers through `opened`.
+/// Home: no file in view (open files wait in their tabs).
+pub(crate) fn show_home(ui: &AppWindow) {
+    with_state(|s| {
+        s.generation += 1;
+        s.file = None;
+        s.sizes.clear();
+        s.asked.clear();
+        s.pages.set_vec(Vec::new());
+        s.bars = Bars::default();
+        s.sheet = None;
+        s.deck = None;
+    });
+    markdown::close(ui);
+    sheet::close(ui);
+    deck::close(ui);
+    ui.set_viewing(false);
+    ui.set_message(SharedString::new());
+    sync_bars(ui);
+    show_recent(ui);
+}
+
+/// Opens a file in its own tab (or the tab already showing it).
 pub(crate) fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
     let path = std::fs::canonicalize(&path).unwrap_or(path);
@@ -920,6 +976,14 @@ pub(crate) fn open(ui: &AppWindow, path: PathBuf) {
         scan::open_with(ui, vec![path]);
         return;
     }
+    if tabs::take(ui, &path) {
+        open_in_view(ui, path);
+    }
+}
+
+/// Shows `path` in the tab in view, read from the file.
+pub(crate) fn open_in_view(ui: &AppWindow, path: PathBuf) {
+    ui.set_message(SharedString::new());
     sheet::close(ui);
     deck::close(ui);
     if deck::is_slides(&path) {
@@ -963,6 +1027,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             ui.set_message(markdown::failed(&path, &e));
             with_state(|s| s.file = None);
             markdown::close(ui);
+            tabs::failed(ui);
             ui.set_viewing(false);
         }
         Ok(found) if found.refresh => {
@@ -992,6 +1057,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             };
             ui.set_message(text.into());
             with_state(|s| s.file = None);
+            tabs::failed(ui);
             ui.set_viewing(false);
         }
         Ok(found) => {
@@ -1001,7 +1067,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                 .unwrap_or_else(|| file_name(&path));
             ui.set_file_name(name.into());
             with_state(|s| {
-                s.settings.opened(&path);
+                s.note_opened(&path);
                 s.sizes = found.sizes;
                 s.picture = found.picture;
                 s.asked = vec![0; s.sizes.len()];
@@ -1013,12 +1079,27 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             sync_bars(ui);
             ui.set_scroll_y(0.0);
             ui.set_viewing(true);
+            // Back in a tab: its zoom and page.
+            let restore = with_state(|s| {
+                let r = s.restore.take();
+                if let Some((_, zoom)) = r {
+                    s.zoom = zoom;
+                }
+                r
+            });
             relayout(ui);
+            if let Some((page, _)) = restore {
+                go_to(ui, page);
+            }
+            if let Some(tool) = with_state(|s| s.after_open.take()) {
+                marking::start(ui, tool);
+                marking::pick_kind(ui, hc_ui::marks::MarkKind::AddText);
+            }
         }
     }
 }
 
-fn file_name(path: &Path) -> String {
+pub(crate) fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())

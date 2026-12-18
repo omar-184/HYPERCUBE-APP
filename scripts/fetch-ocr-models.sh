@@ -31,7 +31,7 @@ sha() {
 
 fetch() { # url file sha
   if [ -f "$2" ] && [ "$(sha "$2")" = "$3" ]; then return; fi
-  curl -fsSL --retry 3 -o "$2.part" "$1"
+  curl -fsSL --retry 6 --retry-delay 20 -o "$2.part" "$1"
   if [ "$(sha "$2.part")" != "$3" ]; then
     echo "checksum mismatch: $1" >&2
     rm -f "$2.part"
@@ -45,7 +45,7 @@ echo "$files" | while read -r sum name; do
   if [ -n "$name" ]; then fetch "$models/$name" "$out/$name" "$sum"; fi
 done
 # the model licence travels with the models (its use restrictions apply)
-[ -f "$out/LICENSE" ] || curl -fsSL --retry 3 -o "$out/LICENSE" "$models/LICENSE"
+[ -f "$out/LICENSE" ] || curl -fsSL --retry 6 --retry-delay 20 -o "$out/LICENSE" "$models/LICENSE"
 
 case "$(uname -s)" in
   Linux)

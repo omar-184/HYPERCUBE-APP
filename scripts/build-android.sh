@@ -33,7 +33,7 @@ ort_sum=d4d50660300ed2c4f38ffdfd5ab5bfa3a22f995f282dda24f42ea3ea55467b49
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 fetch() { # url file sha
   if [ -f "$2" ] && [ "$(sha "$2")" = "$3" ]; then return; fi
-  curl -fsSL --retry 3 -o "$2.part" "$1"
+  curl -fsSL --retry 6 --retry-delay 20 -o "$2.part" "$1"
   if [ "$(sha "$2.part")" != "$3" ]; then
     echo "checksum mismatch: $1" >&2
     rm -f "$2.part"
@@ -83,6 +83,15 @@ if [ -n "$missing" ]; then
   echo "$missing" | head -20 >&2
   exit 1
 fi
+
+# the Java side's native methods must be exported, or its answers (files
+# picked, camera frames) never reach the app
+for f in onPicked onFrame onPhoto onTest; do
+  if ! "$bin/llvm-nm" -D --defined-only "$libs/libhypercube.so" | grep -q "Java_app_hypercube_HypercubeActivity_$f\$"; then
+    echo "libhypercube.so does not export HypercubeActivity.$f" >&2
+    exit 1
+  fi
+done
 
 # 2. PDFium for Android
 fetch "https://github.com/bblanchon/pdfium-binaries/releases/download/${pdfium_release/\//%2F}/$pdfium_asset" \

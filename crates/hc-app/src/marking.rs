@@ -147,6 +147,14 @@ pub fn start(ui: &AppWindow, tool: &'static str) {
     begin(ui, tool);
 }
 
+/// Picks a kind on the markup bar (a new PDF starts on Add text).
+pub fn pick_kind(ui: &AppWindow, kind: MarkKind) {
+    let tool = with(|m| m.tool);
+    if let Some(i) = marks::kinds(tool).iter().position(|&k| k == kind) {
+        ui.set_mark_kind(i as i32);
+    }
+}
+
 /// Markup mode for `tool` on the open file.
 fn begin(ui: &AppWindow, tool: &'static str) {
     let lang = language();
@@ -363,6 +371,9 @@ fn apply(ui: &AppWindow) {
         return;
     }
     let lang = language();
+    // A new PDF, not saved anywhere yet, changes in place: Save puts it
+    // where the person picks.
+    let fresh = crate::tabs::is_fresh(&source);
     ui.set_mark_busy(true);
     ui.set_mark_status(SharedString::new());
     let weak = ui.as_weak();
@@ -416,7 +427,20 @@ fn apply(ui: &AppWindow) {
             if !blacken.is_empty() {
                 doc.redact(&blacken, 200).map_err(|e| e.to_string())?;
             }
-            let out = copy_path(&source, suffix(tool, lang));
+            let out = if fresh {
+                // Each change goes in a folder of its own under the same
+                // name: the old one may still be open for viewing.
+                let dir = source.parent().unwrap_or(std::path::Path::new("."));
+                let name = source.file_name().unwrap_or_default();
+                let next = (1..)
+                    .map(|n| dir.join(format!("edit {n}")))
+                    .find(|d| !d.exists())
+                    .expect("some folder name is free");
+                std::fs::create_dir_all(&next).map_err(|e| e.to_string())?;
+                next.join(name)
+            } else {
+                copy_path(&source, suffix(tool, lang))
+            };
             if fields.is_empty() {
                 doc.save(&out).map_err(|e| e.to_string())?;
             } else {
@@ -443,7 +467,17 @@ fn apply(ui: &AppWindow) {
                     with(|m| m.marks.clear());
                     ui.set_mark_mode(false);
                     show(&ui);
+                    if fresh {
+                        // Still the same new file, in the same tab, and
+                        // ready for more text.
+                        crate::tabs::moved(&source, &out);
+                        ui.set_md_unsaved(true);
+                        crate::with_state(|s| s.after_open = Some(tool));
+                    }
                     open(&ui, out);
+                    if fresh {
+                        ui.set_md_unsaved(true);
+                    }
                 }
                 Err(e) => ui.set_mark_status(e.into()),
             }

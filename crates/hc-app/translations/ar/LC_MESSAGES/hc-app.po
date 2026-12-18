@@ -635,3 +635,51 @@ msgstr "لصق"
 
 msgid "Handwriting"
 msgstr "خط اليد"
+
+msgid "Redo"
+msgstr "إعادة"
+
+msgid "NEW"
+msgstr "جديد"
+
+msgid "New {}"
+msgstr "{} جديد"
+
+msgid "OPEN"
+msgstr "مفتوح"
+
+msgid "Open files"
+msgstr "الملفات المفتوحة"
+
+msgid "Open files: {}"
+msgstr "الملفات المفتوحة: {}"
+
+msgid "Close {}"
+msgstr "إغلاق {}"
+
+msgid "Open or make another file"
+msgstr "افتح ملفًا آخر أو أنشئه"
+
+msgid "Save changes to {}?"
+msgstr "حفظ التغييرات في {}؟"
+
+msgid "If you close it without saving, the changes are lost."
+msgstr "إذا أغلقته دون حفظ، تضيع التغييرات."
+
+msgid "Don't save"
+msgstr "لا تحفظ"
+
+msgid "Add to the page"
+msgstr "أضف إلى الصفحة"
+
+msgid "Close Hypercube without saving?"
+msgstr "إغلاق Hypercube دون حفظ؟"
+
+msgid "These files have changes that are not saved: {}"
+msgstr "في هذه الملفات تغييرات غير محفوظة: {}"
+
+msgid "Close without saving"
+msgstr "أغلق دون حفظ"
+
+msgid "Go back and save"
+msgstr "ارجع واحفظ"
