@@ -6,6 +6,7 @@ pub mod convert;
 pub mod docx;
 pub mod legacy;
 pub mod markdown;
+pub mod new;
 pub mod package;
 pub mod sheet;
 pub mod slides;

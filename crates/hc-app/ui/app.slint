@@ -73,6 +73,20 @@ export struct RecentItem {
     folder: string,
 }
 
+// One open file's tab.
+export struct TabItem {
+    name: string,
+    unsaved: bool,
+}
+
+// A kind of new file on Home.
+struct NewItem {
+    id: string,
+    name: string,
+    mark: string,
+    tint: color,
+}
+
 export struct ToolItem {
     id: string,
     name: string,
@@ -237,9 +251,337 @@ export global UpdateBridge {
     callback open-page;
 }
 
+// A kind of new file: a coloured mark and its name.
+component NewTile inherits Rectangle {
+    in property <NewItem> item;
+    callback clicked;
+    height: 76px;
+    border-radius: 12px;
+    background: ta.pressed ? Theme.fill3 : ta.has-hover ? Theme.fill4 : Theme.surface;
+    accessible-role: button;
+    accessible-label: @tr("New {}", item.name);
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        y: 10px;
+        x: (parent.width - self.width) / 2;
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        background: root.item.tint;
+        Text {
+            text: root.item.mark;
+            color: white;
+            font-size: root.item.mark.character-count > 2 ? 10px : 15px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        y: 50px;
+        x: 2px;
+        width: parent.width - 4px;
+        height: 18px;
+        text: root.item.name;
+        color: Theme.label;
+        // Phones: small enough for "PowerPoint" in a fifth of the width.
+        font-size: root.width < 68px ? 9px : root.width < 78px ? 10px : Theme.caption;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+// One open file in a list (Home, and the phone's tab list).
+component OpenRow inherits Rectangle {
+    in property <TabItem> item;
+    in property <bool> first;
+    in property <bool> current;
+    callback clicked;
+    callback close;
+    height: 52px;
+    background: ta.pressed ? Theme.fill3 : ta.has-hover ? Theme.fill4 : root.current ? Theme.accent-tint : transparent;
+    if !first: Rectangle {
+        y: 0;
+        height: 0.5px;
+        x: Theme.rtl ? 0 : 16px;
+        width: parent.width - 16px;
+        background: Theme.separator;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+    Text {
+        x: Theme.rtl ? 52px : 16px;
+        width: parent.width - 68px;
+        text: root.item.unsaved ? root.item.name + " •" : root.item.name;
+        font-size: 16px;
+        color: Theme.label;
+        overflow: elide;
+        vertical-alignment: center;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+    IconButton {
+        x: Theme.rtl ? 6px : parent.width - self.width - 6px;
+        y: 6px;
+        icon: "M7 7l10 10 M17 7L7 17";
+        label: @tr("Close {}", root.item.name);
+        clicked => { root.close(); }
+    }
+}
+
+// Browser-style tabs above the toolbar (laptops and tablets).
+component TabRow inherits Rectangle {
+    in property <[TabItem]> tabs;
+    in property <int> active;
+    // The tab in view shows the live name and unsaved mark.
+    in property <string> active-name;
+    in property <bool> active-unsaved;
+    callback pick(int);
+    callback close(int);
+    callback add;
+    height: 36px;
+    background: Theme.fill4;
+    property <length> tab-w: max(110px, min(220px, (self.width - 48px) / max(1, root.tabs.length)));
+    Flickable {
+        x: Theme.rtl ? 44px : 0;
+        width: parent.width - 44px;
+        content-width: max(self.width, root.tabs.length * root.tab-w);
+        for t[i] in root.tabs: Rectangle {
+            property <bool> on: i == root.active;
+            x: Theme.rtl ? parent.width - (i + 1) * root.tab-w : i * root.tab-w;
+            y: 4px;
+            width: root.tab-w - 2px;
+            height: 32px;
+            border-radius: 8px;
+            background: self.on ? Theme.bar : tab-ta.has-hover ? Theme.fill3 : transparent;
+            accessible-role: tab;
+            accessible-label: t.name;
+            tab-ta := TouchArea {
+                clicked => { root.pick(i); }
+                mouse-cursor: pointer;
+            }
+            Text {
+                x: Theme.rtl ? 30px : 10px;
+                width: parent.width - 40px;
+                text: (parent.on ? root.active-name : t.name) + ((parent.on ? root.active-unsaved : t.unsaved) ? " •" : "");
+                font-size: Theme.footnote;
+                font-weight: parent.on ? 600 : 400;
+                color: parent.on ? Theme.label : Theme.label2;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            Rectangle {
+                x: Theme.rtl ? 4px : parent.width - self.width - 4px;
+                y: 4px;
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                background: x-ta.has-hover ? Theme.fill3 : transparent;
+                accessible-role: button;
+                accessible-label: @tr("Close {}", t.name);
+                Icon {
+                    width: 14px;
+                    height: 14px;
+                    stroke-width: 2px;
+                    tint: Theme.label2;
+                    commands: "M7 7l10 10 M17 7L7 17";
+                }
+                x-ta := TouchArea {
+                    clicked => { root.close(i); }
+                    mouse-cursor: pointer;
+                }
+            }
+        }
+    }
+    IconButton {
+        x: Theme.rtl ? 2px : parent.width - self.width - 2px;
+        y: -2px;
+        icon: "M12 6v12 M6 12h12";
+        label: @tr("Open or make another file");
+        clicked => { root.add(); }
+    }
+}
+
+// The open files as a list (phones: from the tabs button).
+component TabList inherits Rectangle {
+    in property <[TabItem]> tabs;
+    in property <int> active;
+    callback pick(int);
+    callback close(int);
+    callback add;
+    callback dismiss;
+    background: Theme.scrim;
+    TouchArea { clicked => { root.dismiss(); } }
+    Rectangle {
+        width: min(parent.width - 24px, 480px);
+        height: min(parent.height - 48px, 120px + root.tabs.length * 52px);
+        x: (parent.width - self.width) / 2;
+        y: 24px;
+        border-radius: 18px;
+        background: Theme.bg;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000066;
+        TouchArea { }
+        Text {
+            x: 16px;
+            y: 12px;
+            width: parent.width - 32px;
+            height: 32px;
+            text: @tr("Open files");
+            font-size: 20px;
+            font-weight: 700;
+            color: Theme.label;
+            vertical-alignment: center;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        Group {
+            x: 12px;
+            y: 52px;
+            width: parent.width - 24px;
+            height: parent.height - 52px - 60px;
+            Flickable {
+                content-height: root.tabs.length * 52px;
+                for t[i] in root.tabs: OpenRow {
+                    y: i * 52px;
+                    width: parent.width;
+                    item: t;
+                    first: i == 0;
+                    current: i == root.active;
+                    clicked => { root.pick(i); }
+                    close => { root.close(i); }
+                }
+            }
+        }
+        TextButton {
+            x: (parent.width - self.width) / 2;
+            width: self.min-width;
+            y: parent.height - 52px;
+            text: @tr("Open or make another file");
+            clicked => { root.add(); }
+        }
+    }
+}
+
+// "Save changes?" before a tab with unsaved changes closes.
+component AskClose inherits Rectangle {
+    in property <string> name;
+    callback answer(int);
+    background: Theme.scrim;
+    TouchArea { }
+    Rectangle {
+        width: min(parent.width - 32px, 420px);
+        height: col.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 18px;
+        background: Theme.bg;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000066;
+        col := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text {
+                text: @tr("Save changes to {}?", root.name);
+                font-size: 18px;
+                font-weight: 700;
+                color: Theme.label;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            Text {
+                text: @tr("If you close it without saving, the changes are lost.");
+                font-size: Theme.subhead;
+                color: Theme.label2;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: Theme.rtl ? start : end;
+                if Theme.rtl: TextButton { text: @tr("Save"); filled: true; clicked => { root.answer(0); } }
+                if Theme.rtl: TextButton { text: @tr("Don't save"); clicked => { root.answer(1); } }
+                TextButton { text: @tr("Cancel"); clicked => { root.answer(2); } }
+                if !Theme.rtl: TextButton { text: @tr("Don't save"); clicked => { root.answer(1); } }
+                if !Theme.rtl: TextButton { text: @tr("Save"); filled: true; clicked => { root.answer(0); } }
+            }
+        }
+    }
+}
+
+// Closing the window while files have unsaved changes.
+component AskQuit inherits Rectangle {
+    in property <string> names;
+    callback answer(bool);
+    background: Theme.scrim;
+    TouchArea { }
+    Rectangle {
+        width: min(parent.width - 32px, 440px);
+        height: col.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 18px;
+        background: Theme.bg;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000066;
+        col := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text {
+                text: @tr("Close Hypercube without saving?");
+                font-size: 18px;
+                font-weight: 700;
+                color: Theme.label;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            Text {
+                text: @tr("These files have changes that are not saved: {}", root.names);
+                font-size: Theme.subhead;
+                color: Theme.label2;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: Theme.rtl ? start : end;
+                if Theme.rtl: TextButton { text: @tr("Close without saving"); clicked => { root.answer(true); } }
+                TextButton { text: @tr("Go back and save"); filled: true; clicked => { root.answer(false); } }
+                if !Theme.rtl: TextButton { text: @tr("Close without saving"); clicked => { root.answer(true); } }
+            }
+        }
+    }
+}
+
 component Home inherits Rectangle {
     in property <[RecentItem]> recent;
     in property <string> message;
+    // Files open in tabs, and the one last in view.
+    in property <[TabItem]> tabs;
+    callback tab-pick(int);
+    callback tab-close(int);
+    callback new-file(string);
+    property <[NewItem]> kinds: [
+        { id: "word", name: "Word", mark: "W", tint: #185abd },
+        { id: "excel", name: "Excel", mark: "X", tint: #107c41 },
+        { id: "powerpoint", name: "PowerPoint", mark: "P", tint: #c43e1c },
+        { id: "markdown", name: "Markdown", mark: "MD", tint: #4b4b4f },
+        { id: "pdf", name: "PDF", mark: "PDF", tint: #d93025 },
+    ];
+    property <[NewItem]> kinds-rtl: [
+        { id: "pdf", name: "PDF", mark: "PDF", tint: #d93025 },
+        { id: "markdown", name: "Markdown", mark: "MD", tint: #4b4b4f },
+        { id: "powerpoint", name: "PowerPoint", mark: "P", tint: #c43e1c },
+        { id: "excel", name: "Excel", mark: "X", tint: #107c41 },
+        { id: "word", name: "Word", mark: "W", tint: #185abd },
+    ];
+    // Short screens: the Open box is smaller.
+    property <bool> short: self.height < 760px;
     callback open-file;
     callback open-recent(int);
     callback show-tools;
@@ -325,7 +667,7 @@ component Home inherits Rectangle {
         }
         if UpdateBridge.newer != "": Rectangle { height: 16px; }
         open := Rectangle {
-            height: 170px;
+            height: max(root.short ? 120px : 170px, open-col.preferred-height + 20px);
             border-radius: 16px;
             background: open-ta.has-hover ? Theme.accent-tint : Theme.surface;
             border-width: 1.5px;
@@ -333,7 +675,9 @@ component Home inherits Rectangle {
             accessible-role: button;
             accessible-label: @tr("Open a file");
             accessible-action-default => { root.open-file(); }
-            VerticalLayout {
+            open-col := VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
                 alignment: center;
                 spacing: 6px;
                 HorizontalLayout {
@@ -362,6 +706,7 @@ component Home inherits Rectangle {
                     font-size: Theme.subhead;
                     color: Theme.label2;
                     horizontal-alignment: center;
+                    wrap: word-wrap;
                 }
             }
             open-ta := TouchArea {
@@ -376,16 +721,48 @@ component Home inherits Rectangle {
             wrap: word-wrap;
             horizontal-alignment: center;
         }
-        Rectangle { height: 28px; }
+        Rectangle { height: root.short ? 14px : 22px; }
+        SectionHeader {
+            text: @tr("NEW");
+            height: 24px;
+        }
+        HorizontalLayout {
+            spacing: root.width < 400px ? 4px : 8px;
+            height: 76px;
+            for k in Theme.rtl ? root.kinds-rtl : root.kinds: NewTile {
+                item: k;
+                clicked => { root.new-file(k.id); }
+            }
+        }
+        if root.tabs.length > 0: Rectangle { height: root.short ? 14px : 22px; }
+        if root.tabs.length > 0: SectionHeader {
+            text: @tr("OPEN");
+            height: 24px;
+        }
+        if root.tabs.length > 0: Group {
+            height: min(root.tabs.length, 4) * 52px;
+            Flickable {
+                content-height: root.tabs.length * 52px;
+                for t[i] in root.tabs: OpenRow {
+                    y: i * 52px;
+                    width: parent.width;
+                    item: t;
+                    first: i == 0;
+                    clicked => { root.tab-pick(i); }
+                    close => { root.tab-close(i); }
+                }
+            }
+        }
+        Rectangle { height: root.short ? 14px : 22px; }
         if root.recent.length > 0: SectionHeader {
             text: @tr("RECENT");
             height: 24px;
         }
         if root.recent.length > 0: Group {
-            height: min(root.recent.length, 5) * 60px;
+            height: min(root.recent.length, root.short || root.tabs.length > 0 ? 3 : 5) * 60px;
             for r[i] in root.recent: RecentRow {
                 y: i * 60px;
-                visible: i < 5;
+                visible: i < (root.short || root.tabs.length > 0 ? 3 : 5);
                 item: r;
                 first: i == 0;
                 clicked => { root.open-recent(i); }
@@ -395,11 +772,15 @@ component Home inherits Rectangle {
         HorizontalLayout {
             alignment: center;
             spacing: 8px;
+            if Theme.rtl: TextButton {
+                text: @tr("All Tools");
+                clicked => { root.show-tools(); }
+            }
             TextButton {
                 text: @tr("Scan photos");
                 clicked => { ScanBridge.action("start"); }
             }
-            TextButton {
+            if !Theme.rtl: TextButton {
                 text: @tr("All Tools");
                 clicked => { root.show-tools(); }
             }
@@ -409,12 +790,14 @@ component Home inherits Rectangle {
         if UpdateBridge.available: HorizontalLayout {
             alignment: center;
             spacing: 2px;
-            height: 36px;
+            min-height: 36px;
             if !Theme.rtl: Text {
                 text: UpdateBridge.check ? @tr("Looks for a newer version when it opens.") : @tr("Does not look for newer versions.");
                 font-size: Theme.footnote;
                 color: Theme.label2;
                 vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-alignment: right;
             }
             TextButton {
                 height: 36px;
@@ -426,6 +809,8 @@ component Home inherits Rectangle {
                 font-size: Theme.footnote;
                 color: Theme.label2;
                 vertical-alignment: center;
+                wrap: word-wrap;
+                horizontal-alignment: left;
             }
         }
     }
@@ -998,6 +1383,8 @@ component MarkBar inherits Rectangle {
     in property <int> count;
     // False for tools that only read the page, such as copying text.
     in property <bool> saves: true;
+    // A new file not saved anywhere yet: changes go into it ("Add").
+    in property <bool> in-place;
     callback undo;
     callback cancel;
     callback apply;
@@ -1046,7 +1433,7 @@ component MarkBar inherits Rectangle {
             spacing: 8px;
             alignment: Theme.rtl ? start : end;
             if Theme.rtl && root.saves: TextButton {
-                text: root.busy ? @tr("Working…") : @tr("Save as a copy");
+                text: root.busy ? @tr("Working…") : root.in-place ? @tr("Add to the page") : @tr("Save as a copy");
                 filled: true;
                 enabled: !root.busy && root.count > 0;
                 clicked => { root.apply(); }
@@ -1054,7 +1441,7 @@ component MarkBar inherits Rectangle {
             if root.saves: TextButton { text: @tr("Undo"); enabled: !root.busy && root.count > 0; clicked => { root.undo(); } }
             TextButton { text: root.saves ? @tr("Cancel") : @tr("Done"); enabled: !root.busy; clicked => { root.cancel(); } }
             if !Theme.rtl && root.saves: TextButton {
-                text: root.busy ? @tr("Working…") : @tr("Save as a copy");
+                text: root.busy ? @tr("Working…") : root.in-place ? @tr("Add to the page") : @tr("Save as a copy");
                 filled: true;
                 enabled: !root.busy && root.count > 0;
                 clicked => { root.apply(); }
@@ -1952,6 +2339,17 @@ component PicFrame inherits Rectangle {
 
 component Viewer inherits Rectangle {
     in property <[PageItem]> pages;
+    // Open files: a row of tabs on wide windows, a button on phones.
+    in property <[TabItem]> tabs;
+    in property <int> active-tab;
+    // The file in view is new, not saved anywhere yet.
+    in property <bool> fresh;
+    callback tab-pick(int);
+    callback tab-close(int);
+    callback tab-list;
+    property <bool> narrow: root.width < 720px;
+    property <bool> tab-row: root.tabs.length > 1 && root.width >= 600px;
+    property <length> bar-h: self.tab-row ? 92px : 56px;
     in property <string> file-name;
     in property <string> page-label;
     in property <int> current-page;
@@ -2017,7 +2415,7 @@ component Viewer inherits Rectangle {
         updated => { self.last = self.scale; }
         ended => { root.pinched(self.last); }
         list := ListView {
-            y: root.top-pinned ? 56px : 0;
+            y: root.top-pinned ? root.bar-h : 0;
             height: parent.height - self.y;
             visible: (!root.editing || root.side) && !SheetBridge.open;
             x: Theme.rtl ? end-dock : (root.side ? parent.width - end-dock - root.pages-width : start-dock);
@@ -2104,14 +2502,14 @@ component Viewer inherits Rectangle {
     changed scroll-y => { root.scrolled(-self.scroll-y); }
 
     if SheetBridge.open: SheetView {
-        y: root.top-pinned ? 56px : 0;
+        y: root.top-pinned ? root.bar-h : 0;
         height: parent.height - self.y;
         width: parent.width - start-dock - end-dock;
         x: Theme.rtl ? end-dock : start-dock;
     }
 
     if root.editing && DeckBridge.open: DeckPanel {
-        y: root.top-pinned ? 56px : 0;
+        y: root.top-pinned ? root.bar-h : 0;
         height: parent.height - self.y;
         width: root.side ? root.pages-width : parent.width - start-dock - end-dock;
         x: Theme.rtl ? parent.width - end-dock - self.width : start-dock;
@@ -2119,7 +2517,7 @@ component Viewer inherits Rectangle {
 
     editor := MdEditor {
         visible: root.editing && !SheetBridge.open && !DeckBridge.open;
-        y: root.top-pinned ? 56px : 0;
+        y: root.top-pinned ? root.bar-h : 0;
         height: parent.height - self.y;
         width: root.side ? root.pages-width : parent.width - start-dock - end-dock;
         x: Theme.rtl ? parent.width - end-dock - self.width : start-dock;
@@ -2159,7 +2557,7 @@ component Viewer inherits Rectangle {
         width: w;
         x: Theme.rtl ? (root.start-visible ? parent.width - w : parent.width) : (root.start-visible ? 0 : -w);
         animate x { duration: 220ms; easing: ease-out; }
-        y: root.top-visible ? 56px : 0;
+        y: root.top-visible ? root.bar-h : 0;
         height: parent.height - self.y;
         background: Theme.bar;
         visible: root.start-visible || self.x != (Theme.rtl ? parent.width : -w);
@@ -2227,7 +2625,7 @@ component Viewer inherits Rectangle {
         width: w;
         x: Theme.rtl ? (root.end-visible ? 0 : -w) : (root.end-visible ? parent.width - w : parent.width);
         animate x { duration: 220ms; easing: ease-out; }
-        y: root.top-visible ? 56px : 0;
+        y: root.top-visible ? root.bar-h : 0;
         height: parent.height - self.y;
         background: Theme.bar;
         visible: root.end-visible || self.x != (Theme.rtl ? -w : parent.width);
@@ -2280,10 +2678,10 @@ component Viewer inherits Rectangle {
 
     // Toolbar (top edge).
     top-panel := Rectangle {
-        height: 56px;
-        y: root.top-visible ? 0 : -56px;
+        height: root.bar-h;
+        y: root.top-visible ? 0 : -root.bar-h;
         animate y { duration: 200ms; easing: ease-out; }
-        visible: root.top-visible || self.y > -56px;
+        visible: root.top-visible || self.y > -root.bar-h;
         background: Theme.bar;
         top-ta := TouchArea {
         // Wraps the panel so hovering any button inside still counts.
@@ -2292,16 +2690,42 @@ component Viewer inherits Rectangle {
             height: 0.5px;
             background: Theme.separator;
         }
-        // Start group: Home and the file name.
+        if root.tab-row: TabRow {
+            y: 0;
+            tabs: root.tabs;
+            active: root.active-tab;
+            active-name: root.file-name;
+            active-unsaved: root.unsaved;
+            pick(i) => { root.tab-pick(i); }
+            close(i) => { root.tab-close(i); }
+            add => { root.go-home(); }
+        }
+        Rectangle {
+        y: root.tab-row ? 36px : 0;
+        height: 56px;
+        // Start group: Home and the file name (on phones, all the room the
+        // end group leaves).
         HorizontalLayout {
             x: Theme.rtl ? parent.width - self.width - 8px : 8px;
-            width: min(self.preferred-width, parent.width / 2 - 160px);
+            width: min(self.preferred-width, root.narrow ? parent.width - end-group.width - 24px : parent.width / 2 - 160px);
             spacing: 6px;
             if !Theme.rtl: IconButton {
                 y: 8px;
                 icon: "M15 6l-6 6 6 6";
                 label: @tr("Home");
                 clicked => { root.go-home(); }
+            }
+            if !Theme.rtl && root.tabs.length > 1 && !root.tab-row: Rectangle {
+                y: 10px;
+                width: 36px;
+                height: 36px;
+                border-radius: 8px;
+                border-width: 1.5px;
+                border-color: Theme.link;
+                accessible-role: button;
+                accessible-label: @tr("Open files: {}", root.tabs.length);
+                Text { text: root.tabs.length; color: Theme.link; font-weight: 700; font-size: Theme.subhead; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { root.tab-list(); } }
             }
             Text {
                 text: root.unsaved ? root.file-name + " •" : root.file-name;
@@ -2312,6 +2736,18 @@ component Viewer inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-alignment: Theme.rtl ? right : left;
             }
+            if Theme.rtl && root.tabs.length > 1 && !root.tab-row: Rectangle {
+                y: 10px;
+                width: 36px;
+                height: 36px;
+                border-radius: 8px;
+                border-width: 1.5px;
+                border-color: Theme.link;
+                accessible-role: button;
+                accessible-label: @tr("Open files: {}", root.tabs.length);
+                Text { text: root.tabs.length; color: Theme.link; font-weight: 700; font-size: Theme.subhead; horizontal-alignment: center; vertical-alignment: center; }
+                TouchArea { clicked => { root.tab-list(); } }
+            }
             if Theme.rtl: IconButton {
                 y: 8px;
                 icon: "M9 6l6 6-6 6";
@@ -2319,8 +2755,8 @@ component Viewer inherits Rectangle {
                 clicked => { root.go-home(); }
             }
         }
-        // Centre: page and zoom.
-        HorizontalLayout {
+        // Centre: page and zoom (not on phones: two fingers zoom there).
+        if !root.narrow: HorizontalLayout {
             x: (parent.width - self.width) / 2;
             width: self.preferred-width;
             spacing: 4px;
@@ -2345,7 +2781,7 @@ component Viewer inherits Rectangle {
             if !SheetBridge.open: IconButton { y: 8px; icon: "M4 9V5h4 M20 9V5h-4 M4 15v4h4 M20 15v4h-4"; label: @tr("Fit width"); clicked => { root.zoom-fit(); } }
         }
         // End group: Markdown buttons, tools and pin.
-        HorizontalLayout {
+        end-group := HorizontalLayout {
             x: Theme.rtl ? 8px : parent.width - self.width - 8px;
             width: self.preferred-width;
             spacing: 4px;
@@ -2369,17 +2805,20 @@ component Viewer inherits Rectangle {
             }
             if root.markdown: TextButton {
                 y: 6px;
+                compact: root.narrow;
                 text: root.editing ? @tr("Preview") : @tr("Edit");
                 clicked => { root.toggle-edit(); }
             }
-            if root.markdown || SheetBridge.open: TextButton {
+            if root.markdown || SheetBridge.open || root.fresh: TextButton {
                 y: 6px;
+                compact: root.narrow;
                 text: @tr("Save");
-                enabled: root.unsaved;
+                enabled: root.unsaved || root.fresh;
                 clicked => { if (SheetBridge.open) { SheetBridge.save(); } else { root.save-doc(); } }
             }
             if root.markdown || SheetBridge.open: TextButton {
                 y: 6px;
+                compact: root.narrow;
                 text: @tr("Export");
                 clicked => { if (SheetBridge.open) { SheetBridge.export(); } else { root.export-doc(); } }
             }
@@ -2396,6 +2835,7 @@ component Viewer inherits Rectangle {
                 on: root.top-pinned;
                 clicked => { root.pin(0); }
             }
+        }
         }
         }
     }
@@ -2892,11 +3332,14 @@ component ScanView inherits Rectangle {
         if ScanBridge.thumbs.length == 0: VerticalLayout {
             alignment: center;
             spacing: 12px;
+            padding-left: 16px;
+            padding-right: 16px;
             Text {
                 text: @tr("Add photos of the pages you want to scan.");
                 font-size: Theme.body;
                 color: Theme.label;
                 horizontal-alignment: center;
+                wrap: word-wrap;
             }
             Text {
                 text: @tr("Pictures or PDF pages. Each photo becomes a flat, clean page. You can also drop or paste them here.");
@@ -2908,10 +3351,10 @@ component ScanView inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 spacing: 8px;
-                if ScanBridge.has-camera: TextButton { text: @tr("Camera"); filled: true; clicked => { ScanBridge.action("camera"); } }
-                if ScanBridge.can-scan: TextButton { text: @tr("Scanner"); clicked => { ScanBridge.action("scanner"); } }
-                if ScanBridge.paste-button: TextButton { text: @tr("Paste"); clicked => { ScanBridge.action("paste"); } }
-                TextButton { text: @tr("Add photos"); filled: !ScanBridge.has-camera; clicked => { ScanBridge.action("add"); } }
+                if ScanBridge.has-camera: TextButton { compact: root.narrow; text: @tr("Camera"); filled: true; clicked => { ScanBridge.action("camera"); } }
+                if ScanBridge.can-scan: TextButton { compact: root.narrow; text: @tr("Scanner"); clicked => { ScanBridge.action("scanner"); } }
+                if ScanBridge.paste-button: TextButton { compact: root.narrow; text: @tr("Paste"); clicked => { ScanBridge.action("paste"); } }
+                TextButton { compact: root.narrow; text: @tr("Add photos"); filled: !ScanBridge.has-camera; clicked => { ScanBridge.action("add"); } }
             }
         }
         if ScanBridge.thumbs.length > 0 && !ScanBridge.cropping: Rectangle {
@@ -3493,6 +3936,25 @@ export component AppWindow inherits Window {
     background: Theme.bg;
 
     in-out property <bool> viewing;
+    // Open files, one tab each, and the one in view (-1 on Home).
+    in property <[TabItem]> tabs;
+    in property <int> active-tab: -1;
+    in property <bool> fresh;
+    callback tab-pick(int);
+    callback tab-close(int);
+    callback tab-step(int);
+    callback tab-close-in-view;
+    callback new-file(string);
+    // "Save changes?" for this tab (-1: not asking).
+    in-out property <int> ask-close: -1;
+    in property <string> ask-close-name;
+    callback ask-close-answer(int);
+    in-out property <bool> tab-list-open;
+    // Closing the window with unsaved changes: which files, and the answer.
+    in-out property <bool> quit-open;
+    in property <string> quit-names;
+    in-out property <bool> quit-asked;
+    callback quit-answer(bool);
     in property <[RecentItem]> recent;
     in property <string> message;
     in property <[PageItem]> pages;
@@ -3650,10 +4112,19 @@ export component AppWindow inherits Window {
     property <bool> dark: Theme.dark;
     changed dark => { Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light; }
 
+    // Phones and tablets: keep clear of the status and navigation bars.
     keys := FocusScope {
+        x: root.safe-area-insets.left;
+        y: root.safe-area-insets.top;
+        width: root.width - root.safe-area-insets.left - root.safe-area-insets.right;
+        height: root.height - root.safe-area-insets.top - root.safe-area-insets.bottom;
         key-pressed(event) => {
             if ((event.text == Key.Escape || event.text == Key.Back)) {
-                if (DeckBridge.pic-sel >= 0) {
+                if (root.ask-close >= 0) {
+                    root.ask-close-answer(2);
+                } else if (root.tab-list-open) {
+                    root.tab-list-open = false;
+                } else if (DeckBridge.pic-sel >= 0) {
                     DeckBridge.pic-sel = -1;
                 } else if (root.form-open) {
                     if (!root.form-busy) { root.form-open = false; }
@@ -3689,12 +4160,30 @@ export component AppWindow inherits Window {
                 DeckBridge.action("show");
                 return accept;
             }
-            if (root.viewing && root.md-open && event.modifiers.control && (event.text == "s" || event.text == "S")) {
+            if (root.viewing && (root.md-open || root.fresh) && event.modifiers.control && (event.text == "s" || event.text == "S")) {
                 root.md-save();
                 return accept;
             }
             if (root.viewing && !root.md-open && root.can-print && event.modifiers.control && (event.text == "p" || event.text == "P")) {
                 root.print-doc();
+                return accept;
+            }
+            // Tabs: Ctrl+Tab and Ctrl+Shift+Tab switch, Ctrl+W closes,
+            // Ctrl+T goes to Home to open or make another file.
+            if (event.modifiers.control && event.text == Key.Tab) {
+                root.tab-step(event.modifiers.shift ? -1 : 1);
+                return accept;
+            }
+            if (event.modifiers.control && event.text == Key.Backtab) {
+                root.tab-step(-1);
+                return accept;
+            }
+            if (root.viewing && event.modifiers.control && (event.text == "w" || event.text == "W")) {
+                root.tab-close-in-view();
+                return accept;
+            }
+            if (root.viewing && event.modifiers.control && (event.text == "t" || event.text == "T")) {
+                root.go-home();
                 return accept;
             }
             if (event.modifiers.control && (event.text == "o" || event.text == "O")) {
@@ -3728,6 +4217,10 @@ export component AppWindow inherits Window {
         if !root.viewing: Home {
             recent: root.recent;
             message: root.message;
+            tabs: root.tabs;
+            tab-pick(i) => { root.tab-pick(i); }
+            tab-close(i) => { root.tab-close(i); }
+            new-file(k) => { root.new-file(k); keys.focus(); }
             open-file => { root.open-file(); }
             open-recent(i) => { root.open-recent(i); }
             show-tools => { root.tools-open = true; }
@@ -3737,6 +4230,12 @@ export component AppWindow inherits Window {
         viewer := Viewer {
             visible: root.viewing;
             pages: root.pages;
+            tabs: root.tabs;
+            active-tab: root.active-tab;
+            fresh: root.fresh;
+            tab-pick(i) => { root.tab-pick(i); }
+            tab-close(i) => { root.tab-close(i); }
+            tab-list => { root.tab-list-open = true; }
             file-name: root.file-name;
             page-label: root.page-label;
             current-page: root.current-page;
@@ -3791,6 +4290,7 @@ export component AppWindow inherits Window {
             status: root.mark-status;
             busy: root.mark-busy;
             saves: root.mark-saves;
+            in-place: root.fresh;
             count: root.marks.length;
             undo => { root.mark-undo(); }
             cancel => { root.mark-cancel(); keys.focus(); }
@@ -3908,6 +4408,22 @@ export component AppWindow inherits Window {
         }
         if OcrBridge.check-open: NumberCheck { }
         if ScanBridge.open: ScanView { }
+        if root.tab-list-open: TabList {
+            tabs: root.tabs;
+            active: root.active-tab;
+            pick(i) => { root.tab-list-open = false; root.tab-pick(i); keys.focus(); }
+            close(i) => { root.tab-close(i); if (root.tabs.length <= 1) { root.tab-list-open = false; } }
+            add => { root.tab-list-open = false; root.go-home(); keys.focus(); }
+            dismiss => { root.tab-list-open = false; keys.focus(); }
+        }
+        if root.quit-open: AskQuit {
+            names: root.quit-names;
+            answer(c) => { root.quit-answer(c); keys.focus(); }
+        }
+        if root.ask-close >= 0: AskClose {
+            name: root.ask-close-name;
+            answer(a) => { root.ask-close-answer(a); keys.focus(); }
+        }
     }
     init => {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;

@@ -95,37 +95,47 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
                 Language::Arabic => format!("تعذّر فتح {name}: {e}"),
             };
             ui.set_message(text.into());
+            crate::tabs::failed(ui);
             ui.set_viewing(false);
             return;
         }
     };
     let first = wb.sheets.iter().position(|s| !s.hidden).unwrap_or(0);
+    let st = SheetState {
+        wb,
+        sheet: first,
+        row: 0,
+        col: 0,
+        grid: Grid::default(),
+        view: (0.0, 0.0, 800.0, 600.0),
+        window: (0..0, 0..0),
+        undo: Vec::new(),
+        charts: Vec::new(),
+    };
+    resume(ui, path, st);
+    // An old .xls file is never written; Save is ready to make the .xlsx copy.
+    ui.set_md_unsaved(name.to_lowercase().ends_with(".xls"));
+}
+
+/// Shows a spreadsheet already read: just opened, or back from its tab
+/// with its edits and place.
+pub fn resume(ui: &AppWindow, path: PathBuf, st: SheetState) {
+    let name = file_name(&path);
     with_state(|s| {
         s.generation += 1;
         s.file = Some(path.clone());
         s.sizes.clear();
         s.asked.clear();
         s.pages.set_vec(Vec::new());
-        s.settings.opened(&path);
+        s.note_opened(&path);
         s.bars = hc_ui::bars::Bars::default();
         // The tools above the grid need the toolbar (Save, Export).
         s.bars.toggle_pin(Edge::Top);
-        s.sheet = Some(SheetState {
-            wb,
-            sheet: first,
-            row: 0,
-            col: 0,
-            grid: Grid::default(),
-            view: (0.0, 0.0, 800.0, 600.0),
-            window: (0..0, 0..0),
-            undo: Vec::new(),
-            charts: Vec::new(),
-        });
+        s.sheet = Some(st);
     });
     save_settings();
-    ui.set_file_name(name.clone().into());
-    // An old .xls file is never written; Save is ready to make the .xlsx copy.
-    ui.set_md_unsaved(name.to_lowercase().ends_with(".xls"));
+    ui.set_file_name(name.into());
+    ui.set_md_unsaved(false);
     ui.global::<SheetBridge>().set_open(true);
     ui.set_viewing(true);
     sync_bars(ui);
@@ -779,15 +789,19 @@ fn action(ui: &AppWindow, kind: &str) {
 
 /// Saves a copy beside the file (later saves go to the same copy). A CSV
 /// keeps the sheet on show.
-fn save(ui: &AppWindow) {
+/// Saves the spreadsheet (a copy the first time). False when not saved.
+pub fn save(ui: &AppWindow) -> bool {
     let Some(file) = with_state(|s| s.sheet.as_ref().and(s.file.clone())) else {
-        return;
+        return false;
     };
     // `copy_path` reads the language, so it runs outside the state borrow.
-    let out = if file == crate::markdown::copy_path_of(&file) {
+    let usual = if file == crate::markdown::copy_path_of(&file) {
         file.clone()
     } else {
         crate::markdown::copy_path(&file)
+    };
+    let Some(out) = crate::tabs::save_target(&file, usual) else {
+        return false;
     };
     let Some((path, bytes, csv_note)) = with_state(|s| {
         let st = s.sheet.as_ref()?;
@@ -801,7 +815,7 @@ fn save(ui: &AppWindow) {
             matches!(st.wb.kind, Kind::Csv { .. }) && st.wb.sheets.len() > 1,
         ))
     }) else {
-        return;
+        return false;
     };
     let written = bytes.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string()));
     match written {
@@ -811,6 +825,7 @@ fn save(ui: &AppWindow) {
                 s.settings.opened(&path);
             });
             save_settings();
+            crate::tabs::saved_as(ui, &file, &path);
             ui.set_file_name(file_name(&path).into());
             ui.set_md_unsaved(false);
             let name = file_name(&path);
@@ -823,12 +838,16 @@ fn save(ui: &AppWindow) {
             } else {
                 say(ui, format!("Saved {name}"), format!("حُفظ {name}"));
             }
+            true
         }
-        Err(e) => say(
-            ui,
-            format!("Could not save: {e}"),
-            format!("تعذّر الحفظ: {e}"),
-        ),
+        Err(e) => {
+            say(
+                ui,
+                format!("Could not save: {e}"),
+                format!("تعذّر الحفظ: {e}"),
+            );
+            false
+        }
     }
 }
 
@@ -970,7 +989,9 @@ pub fn wire(ui: &AppWindow) {
     });
 
     let w = ui.as_weak();
-    bridge.on_save(move || save(&w.unwrap()));
+    bridge.on_save(move || {
+        save(&w.unwrap());
+    });
     let w = ui.as_weak();
     bridge.on_export(move || export(&w.unwrap()));
 }

@@ -1793,9 +1793,14 @@ impl Presentation {
             .index(after.min(self.count().saturating_sub(1)))?
             .part
             .clone();
-        let layout = self
+        let mut layout = self
             .related(&from, "/slideLayout")
             .ok_or_else(|| bad("a slide has no layout"))?;
+        // After a title slide, the next slide gets title and text, as in
+        // PowerPoint, when the master has such a layout.
+        if let Some(next) = self.content_layout_after(&layout) {
+            layout = next;
+        }
         let layout_xml = self
             .package
             .text(&layout)
@@ -1846,6 +1851,30 @@ impl Presentation {
         self.package
             .add_rel(&part, &format!("{REL}/slideLayout"), &target, false);
         Ok(self.register(part, Some(after)))
+    }
+
+    /// For a title-slide layout, its master's title-and-text layout.
+    fn content_layout_after(&self, layout: &str) -> Option<String> {
+        let kind_of = |part: &str| {
+            let xml = self.package.text(part)?;
+            let doc = Xml::parse(&xml).ok()?;
+            Some(
+                doc.root_element()
+                    .attribute("type")
+                    .unwrap_or("")
+                    .to_string(),
+            )
+        };
+        if kind_of(layout)? != "title" {
+            return None;
+        }
+        let master = self.related(layout, "/slideMaster")?;
+        self.package
+            .rels(&master)
+            .into_iter()
+            .filter(|r| r.kind.ends_with("/slideLayout"))
+            .map(|r| resolve(&master, &r.target))
+            .find(|part| kind_of(part).as_deref() == Some("obj"))
     }
 
     /// Puts a picture (PNG, JPEG or GIF bytes) in the middle of slide `i`,
