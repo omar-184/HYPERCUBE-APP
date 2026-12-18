@@ -149,6 +149,8 @@ fn language() -> Language {
 /// before any thread starts.
 pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    #[cfg(target_os = "android")]
+    android::note("window made");
     let settings_path = config_dir.map(|d| d.join("Hypercube").join("settings.txt"));
     let settings = settings_path
         .as_deref()
@@ -211,6 +213,8 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         Some((first, _)) => open(&ui, first.clone()),
         None => {}
     }
+    #[cfg(target_os = "android")]
+    android::note("window set up, running");
     ui.run()
 }
 

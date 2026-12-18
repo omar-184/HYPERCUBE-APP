@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Starts Hypercube on a running Android emulator and checks that it opens
+# (no crash, no "not responding"), then opens a PDF sent to it with "Open
+# with". Leaves the log and screenshots in out/android-smoke for CI to keep.
+# Usage: scripts/android-smoke.sh APK
+set -uo pipefail
+
+apk="$1"
+out="out/android-smoke"
+pkg="app.hypercube"
+mkdir -p "$out"
+fail=0
+
+adb logcat -c
+adb install -r "$apk" || { echo "install failed"; exit 1; }
+
+# 1. open the app and give it time to show Home
+adb shell am start -W -n "$pkg/.HypercubeActivity" | tee "$out/start.txt"
+sleep 25
+adb exec-out screencap -p > "$out/1-home.png"
+
+# 2. a PDF sent with "Open with"
+python3 - "$out/test.pdf" <<'PY'
+import sys
+objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        None,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+text = b"BT /F1 36 Tf 72 700 Td (Hypercube test page) Tj ET"
+objs[3] = b"<< /Length %d >>\nstream\n" % len(text) + text + b"\nendstream"
+pdf = b"%PDF-1.4\n"
+offs = []
+for i, o in enumerate(objs, 1):
+    offs.append(len(pdf))
+    pdf += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+x = len(pdf)
+pdf += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+for o in offs:
+    pdf += b"%010d 00000 n \n" % o
+pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
+open(sys.argv[1], "wb").write(pdf)
+PY
+dest="/sdcard/Android/data/$pkg/files/Documents"
+adb shell mkdir -p "$dest"
+adb push "$out/test.pdf" "$dest/test.pdf"
+adb shell am start -a android.intent.action.VIEW -t application/pdf \
+  -d "file://$dest/test.pdf" -n "$pkg/.HypercubeActivity"
+sleep 15
+adb exec-out screencap -p > "$out/2-pdf.png"
+
+# 3. what happened
+adb logcat -d > "$out/logcat.txt"
+adb logcat -d -s Hypercube:V > "$out/hypercube-log.txt"
+adb shell dumpsys activity processes > "$out/processes.txt" 2>&1
+if grep -E "ANR in $pkg|FATAL EXCEPTION|Fatal signal|crashed:" "$out/logcat.txt"; then
+  echo "the app crashed or stopped responding"
+  fail=1
+fi
+if ! adb shell pidof "$pkg" > /dev/null; then
+  echo "the app is not running"
+  fail=1
+fi
+grep -E "Hypercube|AndroidRuntime|DEBUG|ActivityManager: ANR" "$out/logcat.txt" | tail -80
+exit "$fail"
