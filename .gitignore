@@ -4,3 +4,4 @@
 # Model files are downloaded, never committed
 /models/
 /ocr-models/
+__pycache__/

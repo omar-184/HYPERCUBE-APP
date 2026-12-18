@@ -2013,7 +2013,7 @@ dependencies = [
 
 [[package]]
 name = "hc-android"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "hc-app",
  "jni 0.22.5",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "hc-app"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "android_logger",
  "arboard",
@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "hc-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "hc-core",
  "hc-imaging",
@@ -2059,11 +2059,11 @@ dependencies = [
 
 [[package]]
 name = "hc-core"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "hc-imaging"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "hc-core",
  "image",
@@ -2071,7 +2071,7 @@ dependencies = [
 
 [[package]]
 name = "hc-ocr"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "hc-core",
  "hc-imaging",
@@ -2086,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "hc-office"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "cfb",
  "hc-core",
@@ -2099,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "hc-pdf"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.3.4",
  "hc-core",
@@ -2112,7 +2112,7 @@ dependencies = [
 
 [[package]]
 name = "hc-platform"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "hc-core",
  "image",
@@ -2122,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "hc-ui"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "hc-core",
  "hc-imaging",

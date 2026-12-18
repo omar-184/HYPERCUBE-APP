@@ -23,7 +23,11 @@ daccb2e3ce3891b7cb95037ada3861e05fd288d7678d2a1e662d9483e04dd361 router.onnx
 1094046ecf470064c93cf757f569691e81f664fb62fbd1cbca0cc8421dd8c488 rec_rtl.meta.json
 "
 
-sha() { sha256sum "$1" | cut -d' ' -f1; }
+# (macOS has shasum instead of sha256sum)
+sha() {
+  if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
 
 fetch() { # url file sha
   if [ -f "$2" ] && [ "$(sha "$2")" = "$3" ]; then return; fi
@@ -54,6 +58,13 @@ case "$(uname -s)" in
     sum=5869e26bb25314375f2d5ef1877e3ea06b1543d6c710e6e4a1ec2f7177ab4b2c
     lib=onnxruntime-win-x64-1.31.1/lib/onnxruntime.dll
     dest=onnxruntime.dll ;;
+  Darwin)
+    # ONNX Runtime 1.31 is built for Apple silicon only.
+    if [ "$(uname -m)" != arm64 ]; then echo "ONNX Runtime 1.31 has no Intel Mac build" >&2; exit 1; fi
+    archive=onnxruntime-osx-arm64-1.31.1.tgz
+    sum=2e1344a1926ee50eb25b38153cb6992c3567515aef0e677a1a520a1798896d6f
+    lib=onnxruntime-osx-arm64-1.31.1/lib/libonnxruntime.1.31.1.dylib
+    dest=libonnxruntime.dylib ;;
   *) echo "no ONNX Runtime pinned for $(uname -s)" >&2; exit 1 ;;
 esac
 if [ ! -f "$out/runtime/$dest" ]; then

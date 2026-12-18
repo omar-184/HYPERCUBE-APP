@@ -1,7 +1,8 @@
 //! The app on Android: started by `hc-android`, and the bridge to the app's
 //! Java side (`android/app/src/main/java/.../HypercubeActivity.java`) for
 //! what only Android's own Java interfaces offer: the system file picker,
-//! the share sheet, the clipboard and the camera.
+//! the share sheet, the clipboard, the camera, printing, opening a web page
+//! and the update check's one web request.
 //!
 //! Rust asks with a JNI call on the activity; Java answers later through
 //! the native methods in `hc-android`, which hand the answer to
@@ -61,6 +62,8 @@ pub fn main(app: AndroidApp) {
     }
     let config = app.internal_data_path();
     let _ = APP.set(app);
+    // The update check's request goes through Java's web client.
+    hc_platform::update::set_web_client(web_get);
     // files sent to the app before the window was there
     let opened = take_opened();
     log::info!("ready to open the window after {:?}", started.elapsed());
@@ -226,6 +229,71 @@ fn take_opened() -> Vec<PathBuf> {
     .filter(|l| !l.is_empty())
     .map(PathBuf::from)
     .collect()
+}
+
+/// Calls a method of the activity that takes no arguments and gives a
+/// string (empty when it gave none).
+fn call_for_text(method: &'static str, sig_arg: Option<&str>) -> Option<String> {
+    with_activity(|env, activity| {
+        let name = jni::strings::JNIString::from(method);
+        let s = match sig_arg {
+            Some(arg) => {
+                let a = env.new_string(arg)?;
+                env.call_method(
+                    activity,
+                    &name,
+                    jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                    &[JValue::Object(&a)],
+                )?
+            }
+            None => env.call_method(activity, &name, jni_sig!("()Ljava/lang/String;"), &[])?,
+        };
+        let obj = s.l()?;
+        if obj.is_null() {
+            return Ok(String::new());
+        }
+        let js = env.cast_local::<jni::objects::JString>(obj)?;
+        js.try_to_string(env)
+    })
+}
+
+/// The update check's request, through Java's `HttpURLConnection` (which
+/// only ever asks `api.github.com`). Java answers "status, a new line, the
+/// text", or "!" and why it failed.
+fn web_get(host: &str, path: &str) -> Result<(u32, String), String> {
+    if host != "api.github.com" {
+        return Err(format!("{host} is not asked"));
+    }
+    let answer = call_for_text("webGet", Some(path)).ok_or("Java did not answer")?;
+    if let Some(why) = answer.strip_prefix('!') {
+        return Err(why.to_string());
+    }
+    let (status, body) = answer.split_once('\n').unwrap_or((answer.as_str(), ""));
+    let status = status
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| "no status in the reply".to_string())?;
+    Ok((status, body.to_string()))
+}
+
+/// Opens a web page in the phone's browser.
+pub fn open_page(url: &str) -> bool {
+    url.starts_with("https://") && call_with_text("openPage", url)
+}
+
+/// Shows Android's print dialog for a PDF.
+pub fn print(pdf: &std::path::Path) -> bool {
+    call_with_text("printPdf", &pdf.to_string_lossy())
+}
+
+/// The pictures on the clipboard, copied into the app's folder.
+pub fn paste_pictures() -> Vec<PathBuf> {
+    call_for_text("pastePictures", None)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .collect()
 }
 
 /// Puts text on the clipboard.

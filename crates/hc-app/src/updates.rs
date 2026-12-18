@@ -19,6 +19,7 @@ pub fn wire(ui: &AppWindow) {
     let bridge = ui.global::<UpdateBridge>();
     let on = with_state(|s| s.settings.check_updates);
     bridge.set_check(on);
+    bridge.set_available(update::available());
     let w = ui.as_weak();
     bridge.on_set_check(move |on| {
         let ui = w.unwrap();
@@ -31,13 +32,19 @@ pub fn wire(ui: &AppWindow) {
         }
     });
     bridge.on_open_page(|| {
-        if let Some(page) = PAGE.with(|p| p.borrow().clone())
-            && let Err(e) = update::open_page(&page)
-        {
+        let Some(page) = PAGE.with(|p| p.borrow().clone()) else {
+            return;
+        };
+        #[cfg(target_os = "android")]
+        if !crate::android::open_page(&page) {
+            eprintln!("could not open {page}");
+        }
+        #[cfg(not(target_os = "android"))]
+        if let Err(e) = update::open_page(&page) {
             eprintln!("could not open {page}: {e}");
         }
     });
-    if on {
+    if on && update::available() {
         start(ui);
     }
 }

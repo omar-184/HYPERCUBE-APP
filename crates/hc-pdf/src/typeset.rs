@@ -1012,6 +1012,18 @@ pub enum Item {
         /// The file's bytes.
         data: Vec<u8>,
     },
+    /// Straight lines through points (x, y from the top-left corner),
+    /// maybe closed into a filled shape: chart bars, lines and slices.
+    Shape {
+        /// The corners, in order.
+        points: Vec<[f32; 2]>,
+        /// Joined back to the first point.
+        closed: bool,
+        /// Fill colour (closed shapes only).
+        fill: Option<Rgb>,
+        /// Line colour and width.
+        line: Option<(Rgb, f32)>,
+    },
     /// Something not drawn (a chart, a diagram): a grey box with a label.
     Placeholder {
         /// Where.
@@ -1149,7 +1161,49 @@ impl Setter<'_> {
                 Err(_) => self.placeholder(*rect, "Picture"),
             },
             Item::Placeholder { rect, label } => self.placeholder(*rect, label),
+            Item::Shape {
+                points,
+                closed,
+                fill,
+                line,
+            } => self.shape(points, *closed, *fill, *line),
         }
+    }
+
+    /// Straight lines through `points`, closed and filled when asked.
+    fn shape(
+        &mut self,
+        points: &[[f32; 2]],
+        closed: bool,
+        fill: Option<Rgb>,
+        line: Option<(Rgb, f32)>,
+    ) -> Result<()> {
+        let fill = if closed { fill } else { None };
+        if points.len() < 2 || (fill.is_none() && line.is_none()) {
+            return Ok(());
+        }
+        let page_h = self.layout.paper.height;
+        let at = |p: [f32; 2]| (PdfPoints::new(p[0]), PdfPoints::new(page_h - p[1]));
+        let (x0, y0) = at(points[0]);
+        let mut path = PdfPagePathObject::new(
+            &self.doc.doc,
+            x0,
+            y0,
+            line.map(|(c, _)| color(c)),
+            line.map(|(_, w)| PdfPoints::new(w.max(0.25))),
+            fill.map(color),
+        )
+        .map_err(engine)?;
+        for p in &points[1..] {
+            let (x, y) = at(*p);
+            path.line_to(x, y).map_err(engine)?;
+        }
+        if closed {
+            path.close_path().map_err(engine)?;
+        }
+        let pg = self.pg.as_mut().ok_or_else(no_page)?;
+        pg.objects_mut().add_path_object(path).map_err(engine)?;
+        Ok(())
     }
 
     /// A light grey box with its label in the middle.

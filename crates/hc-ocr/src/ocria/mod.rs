@@ -249,7 +249,7 @@ pub(crate) fn telemetry_off() {
     });
 }
 
-fn init_runtime(path: Option<&Path>, threads: usize) -> Result<(), OcriaError> {
+pub(crate) fn init_runtime(path: Option<&Path>, threads: usize) -> Result<(), OcriaError> {
     static INIT: OnceLock<Result<(), String>> = OnceLock::new();
     INIT.get_or_init(|| {
         let threads = if threads == 0 {

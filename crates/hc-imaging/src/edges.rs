@@ -27,6 +27,16 @@ impl Quad {
         Quad([[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]])
     }
 
+    /// The whole of a `w` by `h` picture, give or take a pixel (corners
+    /// scaled to a preview and back pick up rounding).
+    pub fn is_whole(&self, w: u32, h: u32) -> bool {
+        let whole = Quad::whole(w, h);
+        self.0
+            .iter()
+            .zip(whole.0.iter())
+            .all(|(a, b)| (a[0] - b[0]).abs() <= 1.5 && (a[1] - b[1]).abs() <= 1.5)
+    }
+
     /// Reads `x,y;x,y;x,y;x,y`.
     pub fn parse(s: &str) -> Option<Quad> {
         let pts: Vec<[f32; 2]> = s
@@ -473,6 +483,21 @@ mod tests {
         let q = Quad::parse("10,20; 300,25;290,400;5,390").unwrap();
         assert_eq!(q.to_string(), "10,20;300,25;290,400;5,390");
         assert!(Quad::parse("1,2;3,4").is_none());
+    }
+
+    #[test]
+    fn corners_off_by_rounding_are_the_whole_picture() {
+        let q = Quad([
+            [0.0, 0.0],
+            [1130.9999, 0.0],
+            [1130.9999, 1600.1622],
+            [0.0, 1600.1622],
+        ]);
+        assert!(q.is_whole(1131, 1600));
+        assert!(
+            !Quad([[12.0, 0.0], [1131.0, 0.0], [1131.0, 1600.0], [0.0, 1600.0]])
+                .is_whole(1131, 1600)
+        );
     }
 
     #[test]

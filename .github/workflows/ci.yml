@@ -173,6 +173,59 @@ jobs:
             gh release create "$tag" "$HC_OUT.msi" "$HC_OUT.zip" --title "Hypercube $HC_VERSION" --notes-file "$notes"
           fi
 
+  mac-preview:
+    name: Mac preview (Apple silicon, unsigned .dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Download PDFium
+        run: |
+          mkdir -p .pdfium
+          curl -fsSL -o .pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE/\//%2F}/pdfium-mac-arm64.tgz"
+          tar -xzf .pdfium.tgz -C .pdfium
+          echo "HC_PDFIUM_DIR=$PWD/.pdfium/lib" >> "$GITHUB_ENV"
+      - name: Cache the OCR models
+        uses: actions/cache@v4
+        with:
+          path: ocr-models
+          key: ocr-models-${{ runner.os }}-${{ hashFiles('scripts/fetch-ocr-models.sh') }}
+      - name: Fetch the OCR models (checked against pinned checksums)
+        run: |
+          scripts/fetch-ocr-models.sh ocr-models
+          echo "HC_OCR_MODELS=$PWD/ocr-models" >> "$GITHUB_ENV"
+          echo "HC_OCR_REQUIRE=1" >> "$GITHUB_ENV"
+      - run: cargo test --workspace --locked
+      - name: Build Hypercube.app and the .dmg
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "HC_DMG=Hypercube-$version-mac-arm64-preview.dmg" >> "$GITHUB_ENV"
+          scripts/build-mac.sh .pdfium ocr-models mac-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.HC_DMG }}
+          path: mac-out/${{ env.HC_DMG }}
+          if-no-files-found: error
+
+  mac-release:
+    name: Add the Mac preview to the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows-beta, mac-preview]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Hypercube-*-mac-arm64-preview.dmg
+          path: out
+          merge-multiple: true
+      - name: Upload to the release the Windows job made
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF#refs/tags/}" out/*.dmg --clobber --repo "$GITHUB_REPOSITORY"
+
   android:
     name: Android app (arm64 APK)
     runs-on: ubuntu-latest
