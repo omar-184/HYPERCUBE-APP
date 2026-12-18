@@ -42,9 +42,22 @@ thread_local! {
 
 /// Runs the app until Android closes it.
 pub fn main(app: AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("Hypercube"),
+    );
+    std::panic::set_hook(Box::new(|info| {
+        log::error!(
+            "crashed: {info}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        );
+    }));
+    let started = std::time::Instant::now();
+    log::info!("starting");
     hc_ocr::offline();
     if let Err(e) = slint::android::init(app.clone()) {
-        eprintln!("Slint could not start on Android: {e}");
+        log::error!("Slint could not start on Android: {e}");
         return;
     }
     let config = app.internal_data_path();
@@ -53,9 +66,15 @@ pub fn main(app: AndroidApp) {
     hc_platform::update::set_web_client(web_get);
     // files sent to the app before the window was there
     let opened = take_opened();
+    log::info!("ready to open the window after {:?}", started.elapsed());
     if let Err(e) = crate::run(opened, config) {
-        eprintln!("the app stopped: {e}");
+        log::error!("the app stopped: {e}");
     }
+}
+
+/// Writes a progress note to Android's log.
+pub fn note(what: &str) {
+    log::info!("{what}");
 }
 
 /// Remembers the window, so files sent to the app later can open.
@@ -91,7 +110,7 @@ fn with_activity<T>(f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>
     match result {
         Ok(v) => Some(v),
         Err(e) => {
-            eprintln!("Java call failed: {e}");
+            log::warn!("Java call failed: {e}");
             None
         }
     }

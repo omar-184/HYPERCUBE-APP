@@ -151,6 +151,8 @@ fn language() -> Language {
 /// before any thread starts.
 pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    #[cfg(target_os = "android")]
+    android::note("window made");
     // The Scan screen's handwriting remover uses the OCR's runtime.
     if hc_ocr::Models::find().is_ok() {
         hc_imaging::marks::set_handwriting_finder(hc_ocr::handwriting::find_bundled);
@@ -217,6 +219,8 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         Some((first, _)) => open(&ui, first.clone()),
         None => {}
     }
+    #[cfg(target_os = "android")]
+    android::note("window set up, running");
     ui.run()
 }
 
@@ -949,6 +953,11 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
         return;
     }
     let path = with_state(|s| s.file.clone()).unwrap_or_default();
+    #[cfg(target_os = "android")]
+    android::note(&match &result {
+        Ok(found) => format!("opened {} ({} pages)", path.display(), found.sizes.len()),
+        Err(e) => format!("could not open {}: {e}", path.display()),
+    });
     match result {
         Err(e) if markdown::is_markdown(&path) => {
             ui.set_message(markdown::failed(&path, &e));

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build Hypercube for Android (arm64 phones and tablets) into
 # android/app/build/outputs/apk/release/app-release.apk.
+# HC_ABI=x86_64 builds for the x86_64 emulator instead (used by CI to start
+# the app and check it opens).
 #
 # Needs: the Android SDK (ANDROID_HOME) with an NDK, JDK 17, Gradle 8.9 or
 # newer, `rustup target add aarch64-linux-android` and `cargo install
@@ -13,10 +15,18 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 app="$root/android/app/src/main"
-libs="$app/jniLibs/arm64-v8a"
+abi="${HC_ABI:-arm64-v8a}"
+case "$abi" in
+  arm64-v8a) pdfium_asset=pdfium-android-arm64.tgz
+             pdfium_sum=e74f8d3deb968dcf7e09a15152f19393df932ffc4e519149e61e8e0ee15c9753 ;;
+  x86_64) pdfium_asset=pdfium-android-x64.tgz
+          pdfium_sum=fd7f3afdae094549e77b44a95e88ff00cb59e84ba5eb5fc79470ccf10c85ccf9 ;;
+  *) echo "HC_ABI must be arm64-v8a or x86_64" >&2; exit 1 ;;
+esac
+rm -rf "$app/jniLibs"
+libs="$app/jniLibs/$abi"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
 pdfium_release="chromium/8179"
-pdfium_sum=e74f8d3deb968dcf7e09a15152f19393df932ffc4e519149e61e8e0ee15c9753
 ort_version=1.31.1
 ort_sum=d4d50660300ed2c4f38ffdfd5ab5bfa3a22f995f282dda24f42ea3ea55467b49
 
@@ -41,21 +51,50 @@ if [ -z "${ANDROID_JAR:-}" ]; then
 fi
 dl="$root/target/android-downloads"
 
+# The newest installed NDK builds the app and gives its C++ runtime: Slint's
+# Android renderer (Skia) comes prebuilt against a recent libc++, and an
+# older runtime lacks symbols it needs (the 0.1.0 APK stopped as it opened).
+ndk="$(ls -d "${ANDROID_HOME:?set ANDROID_HOME}"/ndk/* | sort -V | tail -1)"
+export ANDROID_NDK_HOME="$ndk" ANDROID_NDK_ROOT="$ndk"
+echo "using NDK $ndk"
+
 # 1. the app (16 KB pages, as Android 15 devices may use)
-RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384" \
-  cargo ndk --target arm64-v8a --platform 29 --output-dir "$app/jniLibs" \
+# C++ parts are linked against the NDK's shared C++ runtime, which ships in
+# the APK (the 0.1.0 APK did not link it and stopped as it opened).
+CXXSTDLIB=c++_shared \
+RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-lc++_shared" \
+  cargo ndk --target "$abi" --platform 29 --output-dir "$app/jniLibs" --link-libcxx-shared \
   build -p hc-android --release --locked
+# ... and that NDK's runtime itself, next to the app
+case "$abi" in arm64-v8a) triple=aarch64-linux-android ;; x86_64) triple=x86_64-linux-android ;; esac
+cp "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/"
+bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+"$bin/llvm-readelf" -d "$libs/libhypercube.so" | grep NEEDED
+if ! "$bin/llvm-readelf" -d "$libs/libhypercube.so" | grep -q 'libc++_shared.so'; then
+  echo "libhypercube.so does not link libc++_shared.so: it would not open on Android" >&2
+  exit 1
+fi
+# every C++ symbol the app needs must be in the runtime that ships with it
+missing="$(comm -23 \
+  <("$bin/llvm-nm" -D --undefined-only "$libs/libhypercube.so" | awk '{print $2}' | grep '__ndk1' | sort -u) \
+  <("$bin/llvm-nm" -D --defined-only "$libs/libc++_shared.so" | awk '{print $3}' | sort -u))"
+if [ -n "$missing" ]; then
+  echo "the C++ runtime lacks symbols the app needs:" >&2
+  echo "$missing" | head -20 >&2
+  exit 1
+fi
 
 # 2. PDFium for Android
-fetch "https://github.com/bblanchon/pdfium-binaries/releases/download/${pdfium_release/\//%2F}/pdfium-android-arm64.tgz" \
-  "$dl/pdfium-android-arm64.tgz" "$pdfium_sum"
-tar -xzf "$dl/pdfium-android-arm64.tgz" -C "$dl" lib/libpdfium.so
+fetch "https://github.com/bblanchon/pdfium-binaries/releases/download/${pdfium_release/\//%2F}/$pdfium_asset" \
+  "$dl/$pdfium_asset" "$pdfium_sum"
+rm -rf "$dl/lib"
+tar -xzf "$dl/$pdfium_asset" -C "$dl" lib/libpdfium.so
 cp "$dl/lib/libpdfium.so" "$libs/libpdfium.so"
 
 # 3. ONNX Runtime for Android (only the library; its Java part is not used)
 fetch "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$ort_version/onnxruntime-android-$ort_version.aar" \
   "$dl/onnxruntime-android.aar" "$ort_sum"
-unzip -o -q -j "$dl/onnxruntime-android.aar" jni/arm64-v8a/libonnxruntime.so -d "$libs"
+unzip -o -q -j "$dl/onnxruntime-android.aar" "jni/$abi/libonnxruntime.so" -d "$libs"
 
 # 4. the OCR models (and their licence) into the APK
 "$root/scripts/fetch-ocr-models.sh" "$dl/ocr-models"
@@ -65,5 +104,5 @@ for f in "$dl"/ocr-models/*; do
 done
 
 # 5. the APK
-gradle -p "$root/android" --no-daemon -PhcVersion="$version" assembleRelease
+gradle -p "$root/android" --no-daemon -PhcVersion="$version" -PhcAbi="$abi" assembleRelease
 ls -l "$root/android/app/build/outputs/apk/release/"
