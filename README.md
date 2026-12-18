@@ -4,8 +4,9 @@ One light, offline Rust app for PDF, OCR, scanning, screenshots and office files
 tablets and laptops. It replaces [Hypercube Office](https://github.com/omar-184/Hypercube-Office)
 and [HYPER-OCR](https://github.com/omar-184/HYPER-OCR).
 
-> **Status:** version 0.1: PDF tools, OCR (English and Arabic), scanning, Word, Excel,
-> PowerPoint and Markdown on Windows and Android.
+> **Status:** version 0.2: PDF tools, OCR (English and Arabic), scanning (photos, webcam,
+> scanners, handwriting remover), Word, Excel (with charts), PowerPoint and Markdown on Windows
+> and Android, and a first Mac preview.
 
 ## Install (Windows)
 
@@ -24,6 +25,14 @@ browser or file manager you used. The APK is test-signed for now, so it is not i
 From version 0.2 the Android app asks for internet access only for the update check (switch it off
 on the Home screen); everything else stays on the phone.
 
+## Install (Mac, preview)
+
+`Hypercube-x.y.z-mac-arm64-preview.dmg` is for Macs with Apple silicon (M1 or newer). It is not
+signed by Apple, so macOS blocks it the first time: after that first try, open **System Settings >
+Privacy & Security** and choose **Open Anyway** next to Hypercube (on older macOS, Control-click
+the app and choose **Open**). It is a preview: it is built and tested by CI on a Mac, but
+nobody has tried it by hand yet.
+
 ![Mind map of the plan](docs/assets/mindmap.png)
 
 ## Goals
@@ -33,7 +42,7 @@ on the Home screen); everything else stays on the phone.
   Home screen).
 - **Light.** Runs well on a 4 GB RAM laptop and a low-end Android phone. No GPU needed, including OCR.
 - **English and Arabic** first, with a full right-to-left interface.
-- **Platforms:** Windows, Android and Linux first; macOS, iPhone and iPad later.
+- **Platforms:** Windows, Android and Linux first; a Mac preview now; iPhone and iPad later.
 
 ## Workspace
 

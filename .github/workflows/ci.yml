@@ -208,6 +208,24 @@ jobs:
           path: mac-out/${{ env.HC_DMG }}
           if-no-files-found: error
 
+  mac-release:
+    name: Add the Mac preview to the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows-beta, mac-preview]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Hypercube-*-mac-arm64-preview.dmg
+          path: out
+          merge-multiple: true
+      - name: Upload to the release the Windows job made
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF#refs/tags/}" out/*.dmg --clobber --repo "$GITHUB_REPOSITORY"
+
   android:
     name: Android app (arm64 APK)
     runs-on: ubuntu-latest
