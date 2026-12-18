@@ -151,6 +151,10 @@ fn language() -> Language {
 /// before any thread starts.
 pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    // The Scan screen's handwriting remover uses the OCR's runtime.
+    if hc_ocr::Models::find().is_ok() {
+        hc_imaging::marks::set_handwriting_finder(hc_ocr::handwriting::find_bundled);
+    }
     let settings_path = config_dir.map(|d| d.join("Hypercube").join("settings.txt"));
     let settings = settings_path
         .as_deref()

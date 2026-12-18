@@ -632,3 +632,6 @@ msgstr "رمادي (ملفات أصغر)"
 
 msgid "Paste"
 msgstr "لصق"
+
+msgid "Handwriting"
+msgstr "خط اليد"

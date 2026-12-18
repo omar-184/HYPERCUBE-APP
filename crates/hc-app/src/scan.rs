@@ -127,6 +127,7 @@ fn start(ui: &AppWindow) {
     b.set_can_screenshot(hc_platform::screenshot::available());
     b.set_has_camera(cfg!(target_os = "android") || hc_platform::camera::available());
     b.set_can_scan(hc_platform::scanner::available());
+    b.set_can_handwriting(hc_imaging::marks::can_remove_handwriting());
     b.set_paste_button(cfg!(target_os = "android"));
     b.set_status("".into());
     let empty = with(|s| s.session.pages().is_empty());
@@ -146,6 +147,7 @@ pub(crate) fn open_with(ui: &AppWindow, photos: Vec<PathBuf>) {
     b.set_can_screenshot(hc_platform::screenshot::available());
     b.set_has_camera(cfg!(target_os = "android") || hc_platform::camera::available());
     b.set_can_scan(hc_platform::scanner::available());
+    b.set_can_handwriting(hc_imaging::marks::can_remove_handwriting());
     b.set_paste_button(cfg!(target_os = "android"));
     b.set_thumbs(ModelRc::from(with(|s| s.thumbs.clone())));
     add_paths(ui, photos);
@@ -597,6 +599,7 @@ fn show(ui: &AppWindow) {
     );
     b.set_ink(page.settings.remove_ink.is_some());
     b.set_faint(page.settings.remove_faint);
+    b.set_handwriting(page.settings.remove_handwriting);
     b.set_erased(page.settings.erase.len() as i32);
     let Some(preview) = preview else {
         b.set_working(true);
@@ -1062,6 +1065,13 @@ pub(crate) fn wire(ui: &AppWindow) {
             "curved" => {
                 let on = !ui.global::<ScanBridge>().get_curved();
                 with(|s| s.session.set_curved(on));
+                show(&ui);
+            }
+            "handwriting" => {
+                with(|s| {
+                    let on = s.session.settings().is_some_and(|x| !x.remove_handwriting);
+                    s.session.set_remove_handwriting(on, false);
+                });
                 show(&ui);
             }
             "faint" => {

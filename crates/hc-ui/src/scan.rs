@@ -222,6 +222,11 @@ impl ScanSession {
         self.each(all, |s| s.remove_faint = on);
     }
 
+    /// Turns handwriting removal on or off.
+    pub fn set_remove_handwriting(&mut self, on: bool, all: bool) {
+        self.each(all, |s| s.remove_handwriting = on);
+    }
+
     /// Straightens bent text lines on the page shown always (`true`) or
     /// never (`false`), instead of only when they clearly bend.
     pub fn set_curved(&mut self, on: bool) {
@@ -235,6 +240,7 @@ impl ScanSession {
                 p.settings.filter = s.filter;
                 p.settings.remove_ink = s.remove_ink;
                 p.settings.remove_faint = s.remove_faint;
+                p.settings.remove_handwriting = s.remove_handwriting;
             }
         }
     }

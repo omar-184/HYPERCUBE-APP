@@ -17,6 +17,7 @@
 
 mod engine;
 pub mod export;
+pub mod handwriting;
 pub mod layout;
 pub mod numbers;
 pub mod ocria;

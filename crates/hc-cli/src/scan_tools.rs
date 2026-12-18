@@ -25,9 +25,13 @@ Scanner (photos of pages; everything stays on this computer):
   hc scan remove-ink IN OUT [--colors blue,red,green]
                                              Coloured pen, stamps and watermarks become paper
   hc scan remove-faint IN OUT                Faint grey marks become paper
+  hc scan remove-handwriting IN OUT [--mask MASK.png]
+                                             Handwriting in any pen colour (signatures,
+                                             ticks, notes) becomes paper; printed text
+                                             stays. Uses a small model of our own
   hc scan erase IN OUT X,Y,W,H               Paint an area with the paper around it
-  hc scan pdf OUT.pdf PIC... [--filter F] [--colors C] [--faint] [--whole] [--searchable]
-                [--curved|--not-curved]
+  hc scan pdf OUT.pdf PIC... [--filter F] [--colors C] [--faint] [--handwriting] [--whole]
+                [--searchable] [--curved|--not-curved]
                                              Photos to one PDF: found, flattened, cleaned.
                                              A PIC may be a PDF: its pages are levelled
                                              and cleaned, not flattened
@@ -39,7 +43,7 @@ Scanner (photos of pages; everything stays on this computer):
   hc scan windows                            List the windows a screenshot can take
   hc scan devices                            List the scanners and cameras (Windows for now)
   hc scan from-scanner OUT.pdf [--scanner NAME] [--glass|--feeder] [--grey] [--dpi N]
-                [--filter F] [--searchable]
+                [--filter F] [--handwriting] [--searchable]
                                              Scan with a flatbed or sheet feeder (every
                                              sheet in it) into one PDF of clean pages;
                                              300 dpi colour unless asked
@@ -63,6 +67,8 @@ struct Opts<'a> {
     source: hc_platform::scanner::Source,
     grey: bool,
     dpi: Option<u32>,
+    mask: Option<&'a str>,
+    handwriting: bool,
 }
 
 fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
@@ -83,6 +89,8 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
         source: hc_platform::scanner::Source::Auto,
         grey: false,
         dpi: None,
+        mask: None,
+        handwriting: false,
     };
     let mut it = args.iter();
     while let Some(&a) = it.next() {
@@ -129,6 +137,8 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
             "--glass" => o.source = hc_platform::scanner::Source::Glass,
             "--feeder" => o.source = hc_platform::scanner::Source::Feeder,
             "--grey" | "--gray" => o.grey = true,
+            "--mask" => o.mask = Some(value()?),
+            "--handwriting" => o.handwriting = true,
             "--dpi" => {
                 let v = value()?;
                 o.dpi = match v.parse::<u32>() {
@@ -181,6 +191,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
         return Ok(HELP.into());
     };
     let o = opts(rest)?;
+    if hc_ocr::Models::find().is_ok() {
+        hc_imaging::marks::set_handwriting_finder(hc_ocr::handwriting::find_bundled);
+    }
     match cmd {
         "edges" => {
             let [pic] = o.rest.as_slice() else {
@@ -248,6 +261,26 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let (input, out) = two(&o, "remove-faint")?;
             let img = marks::remove_faint(&open(input)?);
             save(&hc_imaging::Page::Colour(img), out, input)
+        }
+        "remove-handwriting" => {
+            let (input, out) = two(&o, "remove-handwriting")?;
+            let img = open(input)?;
+            let models = hc_ocr::Models::find().map_err(|e| format!("{e}\n"))?;
+            let hw =
+                hc_ocr::handwriting::Handwriting::load(&models).map_err(|e| format!("{e}\n"))?;
+            let mask = hw.find(&img).map_err(|e| format!("{e}\n"))?;
+            if let Some(m) = o.mask {
+                guard(m, &[input])?;
+                mask.save(m).map_err(|e| format!("{m}: {e}\n"))?;
+            }
+            let found = mask.pixels().filter(|p| p[0] > 0).count();
+            let cleaned = marks::paint_paper(&img, &mask);
+            let msg = save(&hc_imaging::Page::Colour(cleaned), out, input)?;
+            let share = found as f64 / (img.width() as f64 * img.height() as f64).max(1.0);
+            Ok(format!(
+                "{msg}handwriting found on {:.2}% of the page\n",
+                share * 100.0
+            ))
         }
         "erase" => {
             let [input, out, area] = o.rest.as_slice() else {
@@ -352,6 +385,8 @@ fn from_scanner(o: &Opts) -> Result<String, String> {
         source: o.source,
         grey: o.grey,
         dpi: o.dpi,
+        mask: None,
+        handwriting: o.handwriting,
     };
     pdf(&again)
 }
@@ -488,6 +523,7 @@ fn pdf(o: &Opts) -> Result<String, String> {
         curved: o.curved,
         remove_ink: o.colours,
         remove_faint: o.faint,
+        remove_handwriting: o.handwriting,
         filter: o.filter.unwrap_or(Filter::Clean),
         ..Settings::default()
     };
@@ -566,6 +602,39 @@ mod tests {
 
     fn hc(args: &[&str]) -> Result<String, String> {
         run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn remove_handwriting_writes_the_page_and_its_mask() {
+        if hc_ocr::Models::find().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("hc-hw-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let mut page = image::RgbImage::from_pixel(600, 800, image::Rgb([246, 244, 238]));
+        for i in 0..400u32 {
+            let y = 400 + ((i as f32 / 12.0).sin() * 20.0) as u32;
+            for d in 0..4 {
+                page.put_pixel(100 + i, y + d, image::Rgb([20, 20, 30]));
+            }
+        }
+        page.save(p("in.png")).unwrap();
+        let msg = hc(&[
+            "remove-handwriting",
+            &p("in.png"),
+            &p("out.png"),
+            "--mask",
+            &p("m.png"),
+        ])
+        .unwrap();
+        assert!(msg.contains("handwriting found on"), "{msg}");
+        let out = image::open(p("out.png")).unwrap().to_rgb8();
+        let mask = image::open(p("m.png")).unwrap().to_luma8();
+        assert_eq!(out.dimensions(), (600, 800));
+        assert_eq!(mask.dimensions(), (600, 800));
+        assert!(hc(&["remove-handwriting", &p("in.png")]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
