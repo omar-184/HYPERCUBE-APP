@@ -3162,7 +3162,10 @@ component ScanView inherits Rectangle {
     background: Theme.canvas;
     // narrower on phones
     property <bool> narrow: self.width < 600px;
-    property <length> strip: self.narrow ? 100px : 132px;
+    // On a phone with no pages yet the strip would only repeat the
+    // buttons in the middle, so it steps aside.
+    property <bool> no-strip: self.narrow && ScanBridge.thumbs.length == 0;
+    property <length> strip: self.no-strip ? 0px : self.narrow ? 100px : 132px;
     property <length> top: 52px;
     property <length> bottom: 156px;
     // Which handle is held: 0-3 corners, 4-7 edges (top, right, bottom,
@@ -3227,7 +3230,7 @@ component ScanView inherits Rectangle {
     }
 
     // Page strip at the start edge.
-    Rectangle {
+    if !root.no-strip: Rectangle {
         x: Theme.rtl ? parent.width - root.strip : 0;
         y: root.top;
         width: root.strip;
@@ -3348,13 +3351,24 @@ component ScanView inherits Rectangle {
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
-            HorizontalLayout {
+            if !root.narrow: HorizontalLayout {
                 alignment: center;
                 spacing: 8px;
                 if ScanBridge.has-camera: TextButton { compact: root.narrow; text: @tr("Camera"); filled: true; clicked => { ScanBridge.action("camera"); } }
                 if ScanBridge.can-scan: TextButton { compact: root.narrow; text: @tr("Scanner"); clicked => { ScanBridge.action("scanner"); } }
                 if ScanBridge.paste-button: TextButton { compact: root.narrow; text: @tr("Paste"); clicked => { ScanBridge.action("paste"); } }
                 TextButton { compact: root.narrow; text: @tr("Add photos"); filled: !ScanBridge.has-camera; clicked => { ScanBridge.action("add"); } }
+            }
+            // A column on phones, where four buttons do not fit in a row.
+            if root.narrow: VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                padding-left: 32px;
+                padding-right: 32px;
+                if ScanBridge.has-camera: TextButton { text: @tr("Camera"); filled: true; clicked => { ScanBridge.action("camera"); } }
+                if ScanBridge.can-scan: TextButton { text: @tr("Scanner"); clicked => { ScanBridge.action("scanner"); } }
+                if ScanBridge.paste-button: TextButton { text: @tr("Paste"); clicked => { ScanBridge.action("paste"); } }
+                TextButton { text: @tr("Add photos"); filled: !ScanBridge.has-camera; clicked => { ScanBridge.action("add"); } }
             }
         }
         if ScanBridge.thumbs.length > 0 && !ScanBridge.cropping: Rectangle {
@@ -3879,10 +3893,20 @@ component ScanView inherits Rectangle {
             stroke-width: 3px;
             fill: Theme.accent.with-alpha(0.15);
         }
-        Text {
-            x: 0;
+        // The hint sits on a dark pill so it reads on a white page too.
+        Rectangle {
+            x: (parent.width - self.width) / 2;
             y: 12px;
-            width: parent.width;
+            width: min(parent.width - 24px, hint.preferred-width + 24px);
+            height: hint.preferred-height + 12px;
+            border-radius: self.height / 2;
+            background: #000000a0;
+        }
+        hint := Text {
+            x: 24px;
+            y: 18px;
+            width: parent.width - 48px;
+            wrap: word-wrap;
             text: ScanBridge.camera-outline != "" ? @tr("Page found. Hold still and take the photo.") : @tr("Point the camera at the page.");
             color: white;
             font-size: Theme.subhead;
