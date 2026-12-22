@@ -2735,10 +2735,11 @@ component WordView inherits Rectangle {
                 }
                 // Keys come here. The text field shows only what an input
                 // method is composing; typed text goes to the page.
+                // It stays inside the view: the pages would scroll to it.
                 scope := FocusScope {
                     x: WordBridge.caret-x;
                     y: WordBridge.caret-y;
-                    width: 400px;
+                    width: clamp(flick.width - flick.content-x - WordBridge.caret-x, 2px, 400px);
                     height: max(WordBridge.caret-h, 1px);
                     capture-key-pressed(event) => {
                         if (event.text == Key.Escape || event.text == Key.Back) {
@@ -2753,7 +2754,7 @@ component WordView inherits Rectangle {
                         reject
                     }
                     field := TextInput {
-                        width: 400px;
+                        width: parent.width;
                         height: parent.height;
                         text: "\u{200b}";
                         color: #000000;
@@ -2903,7 +2904,7 @@ component WordView inherits Rectangle {
                         letter: parent.tool.letter;
                         label: parent.tool.label;
                         value: parent.id == "style" ? WordBridge.style : parent.id == "font" ? WordBridge.font : parent.id == "size" ? WordBridge.size : "";
-                        value-w: parent.id == "style" ? 124px : parent.id == "font" ? 140px : parent.id == "size" ? 60px : 0px;
+                        value-w: parent.id == "style" ? 110px : parent.id == "font" ? 120px : parent.id == "size" ? 56px : 0px;
                         enabled: parent.id == "undo" ? WordBridge.can-undo : parent.id == "redo" ? WordBridge.can-redo : parent.id == "cut" || parent.id == "copy" ? WordBridge.selected : true;
                         flip: WordBridge.text-rtl && (parent.id == "indent" || parent.id == "outdent" || parent.id == "bullets");
                         on: root.menu == parent.id
@@ -2948,8 +2949,8 @@ component WordView inherits Rectangle {
         property <length> second-x: root.narrow ? 12px : 12px + self.field-w + 164px;
         property <length> second-y: root.narrow ? 50px : 8px;
         property <int> asked: root.fb;
-        changed asked => { first.focus(); }
-        init => { first.focus(); }
+        changed asked => { first.focus(); first.select-all(); }
+        init => { first.focus(); first.select-all(); }
         FocusScope {
             capture-key-pressed(event) => {
                 if (event.text == Key.Escape || event.text == Key.Back) { WordBridge.action("close-bar"); return accept; }
@@ -3053,7 +3054,7 @@ component WordView inherits Rectangle {
         property <bool> swatches: root.menu == "color" || root.menu == "highlight";
         property <bool> picking: root.menu == "table" && !WordBridge.in-table;
         property <length> w: self.swatches ? 172px : self.picking ? 212px : root.menu == "size" || root.menu == "spacing" ? 96px : 232px;
-        x: clamp(Theme.rtl ? root.menu-x + (root.menu == "size" ? 60px : root.menu == "style" ? 124px : root.menu == "font" ? 140px : 34px) - self.w : root.menu-x, 4px, max(root.width - self.w - 4px, 4px));
+        x: clamp(Theme.rtl ? root.menu-x + (root.menu == "size" ? 56px : root.menu == "style" ? 110px : root.menu == "font" ? 120px : 34px) - self.w : root.menu-x, 4px, max(root.width - self.w - 4px, 4px));
         y: 46px;
         width: self.w;
         height: self.swatches ? 16px + ceil(WordBridge.items.length / 4) * 40px : self.picking ? 194px : min(WordBridge.items.length * 34px + 12px, root.height - 60px);

@@ -49,8 +49,8 @@ pub struct WordState {
     drawn: Vec<Drawn>,
     /// The last press: when, where, and which in a row.
     press: Option<(Instant, f32, f32, u32)>,
-    /// Whether the zoom was set to suit the view's width.
-    fitted: bool,
+    /// Whether the person picked the zoom; until then it suits the view.
+    picked: bool,
 }
 
 impl WordState {
@@ -62,16 +62,15 @@ impl WordState {
             view: (0.0, 0.0, 0.0, 0.0),
             drawn: Vec::new(),
             press: None,
-            fitted: false,
+            picked: false,
         }
     }
 
     /// Lays the pages out for the zoom and the view's width.
     fn lay(&mut self) {
         let sizes = self.word.pages();
-        // A narrow screen starts with the page's whole width in view.
-        if !self.fitted && self.view.2 > 0.0 {
-            self.fitted = true;
+        // A narrow screen shows the page's whole width.
+        if !self.picked && self.view.2 > 0.0 {
             self.zoom = Stack::fit(&sizes, self.view.2).min(1.0);
         }
         self.stack = Stack::new(&sizes, self.zoom, self.view.2);
@@ -179,10 +178,15 @@ fn show(ui: &AppWindow, follow: bool) {
         let st = s.word.as_mut()?;
         st.lay();
         let caret = st.word.caret();
-        let scroll = caret.filter(|_| follow && st.view.3 > 0.0).map(|c| {
-            let at = st.stack.place(c.page, c.x, c.y, c.w, c.h);
-            st.stack.reveal(at, st.view)
-        });
+        let to = match caret.filter(|_| follow && st.view.3 > 0.0) {
+            Some(c) => {
+                let at = st.stack.place(c.page, c.x, c.y, c.w, c.h);
+                st.stack.reveal(at, st.view)
+            }
+            // Smaller pages than before must not leave the view empty.
+            None => st.stack.within((st.view.0, st.view.1), st.view),
+        };
+        let scroll = (to != (st.view.0, st.view.1)).then_some(to);
         if let Some((x, y)) = scroll {
             st.view.0 = x;
             st.view.1 = y;
@@ -488,56 +492,6 @@ fn menu_items(kind: &str) -> Vec<WordItem> {
     }
 }
 
-/// The change a toolbar button or menu item stands for.
-fn edit_for(id: &str) -> Option<Edit> {
-    if let Some((kind, value)) = id.split_once(':') {
-        return Some(match kind {
-            "style" => Edit::Style(value.into()),
-            "font" => Edit::Font(value.into()),
-            "size" => Edit::Size(value.parse().ok()?),
-            "spacing" => Edit::LineSpacing(value.parse().ok()?),
-            "color" => Edit::Color(value.into()),
-            "highlight" => Edit::Highlight(value.into()),
-            "table" => {
-                let (rows, cols) = value.split_once('x')?;
-                Edit::Table(rows.parse().ok()?, cols.parse().ok()?)
-            }
-            "link" => Edit::Link(value.into()),
-            _ => return None,
-        });
-    }
-    Some(match id {
-        "bold" => Edit::Bold,
-        "italic" => Edit::Italic,
-        "underline" => Edit::Underline,
-        "strike" => Edit::Strike,
-        "subscript" => Edit::Subscript,
-        "superscript" => Edit::Superscript,
-        "larger" => Edit::Larger,
-        "smaller" => Edit::Smaller,
-        "clear-format" => Edit::ClearFormat,
-        "left" => Edit::Align(Align::Left),
-        "center" => Edit::Align(Align::Center),
-        "right" => Edit::Align(Align::Right),
-        "justify" => Edit::Align(Align::Justify),
-        "rtl" => Edit::RightToLeft(true),
-        "ltr" => Edit::RightToLeft(false),
-        "bullets" => Edit::Bullets,
-        "numbers" => Edit::Numbers,
-        "indent" => Edit::Indent,
-        "outdent" => Edit::Outdent,
-        "page-break" => Edit::PageBreak,
-        "row-above" => Edit::RowAbove,
-        "row-below" => Edit::RowBelow,
-        "column-left" => Edit::ColumnLeft,
-        "column-right" => Edit::ColumnRight,
-        "delete-row" => Edit::DeleteRow,
-        "delete-column" => Edit::DeleteColumn,
-        "delete-table" => Edit::DeleteTable,
-        _ => return None,
-    })
-}
-
 /// A toolbar button, menu item or shortcut.
 fn act(ui: &AppWindow, id: &str) {
     let bridge = ui.global::<WordBridge>();
@@ -580,6 +534,7 @@ fn act(ui: &AppWindow, id: &str) {
                     .map(|st| st.word.selected_text())
                     .unwrap_or_default()
             });
+            let picked = picked.trim();
             if bar == "find" && !picked.is_empty() && !picked.contains('\n') {
                 bridge.set_find_text(picked.into());
             }
@@ -594,7 +549,7 @@ fn act(ui: &AppWindow, id: &str) {
             return;
         }
         _ => {
-            if let Some(edit) = edit_for(id) {
+            if let Some(edit) = Edit::named(id) {
                 change(ui, &edit);
             }
         }
@@ -819,7 +774,7 @@ pub fn set_zoom(ui: &AppWindow, step: impl Fn(f32) -> f32) {
         let middle = st.view.1 + st.view.3 / 2.0;
         let (page, _, py) = st.stack.locate(0.0, middle)?;
         st.zoom = zoom::clamp(step(st.zoom));
-        st.fitted = true;
+        st.picked = true;
         st.lay();
         let y = st.stack.place(page, 0.0, py, 0.0, 0.0).1 - st.view.3 / 2.0;
         let x = (st.stack.width() - st.view.2) / 2.0;
@@ -1120,11 +1075,11 @@ mod tests {
             "color:auto",
             "highlight:none",
         ] {
-            assert!(edit_for(id).is_some(), "{id}");
+            assert!(Edit::named(id).is_some(), "{id}");
         }
-        assert_eq!(edit_for("table:3x4"), Some(Edit::Table(3, 4)));
-        assert_eq!(edit_for("nothing"), None);
-        assert_eq!(edit_for("size:big"), None);
+        assert_eq!(Edit::named("table:3x4"), Some(Edit::Table(3, 4)));
+        assert_eq!(Edit::named("nothing"), None);
+        assert_eq!(Edit::named("size:big"), None);
     }
 
     /// Every colour, size and highlight in the menus is one the document
@@ -1142,7 +1097,7 @@ mod tests {
             .chain(SIZES.iter().map(|n| format!("size:{n}")))
             .chain(SPACINGS.iter().map(|n| format!("spacing:{n}")));
         for id in ids {
-            let edit = edit_for(&id).unwrap();
+            let edit = Edit::named(&id).unwrap();
             assert!(w.edit(&edit).is_ok(), "{id}");
         }
     }

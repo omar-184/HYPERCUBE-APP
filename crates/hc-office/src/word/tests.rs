@@ -153,7 +153,11 @@ fn paragraphs_take_styles_lists_and_direction() {
 #[test]
 fn tables_and_pictures_are_put_in() {
     let mut w = blank();
+    let page = w.draw(0, 1.0).unwrap();
     w.edit(&Edit::Table(2, 2)).unwrap();
+    // Its lines show, also after saving.
+    let dark = |p: &super::Picture| p.rgba.chunks(4).filter(|c| c[0] < 100).count();
+    assert!(dark(&again(&w).draw(0, 1.0).unwrap()) > dark(&page) + 500);
     assert!(w.looks().table);
     typed(&mut w, "Test");
     w.edit(&Edit::Tab).unwrap();

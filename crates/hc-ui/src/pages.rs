@@ -99,6 +99,14 @@ impl Stack {
         first..last.max(first)
     }
 
+    /// A scroll kept between the first and last place `view` can show.
+    pub fn within(&self, to: (f32, f32), view: (f32, f32, f32, f32)) -> (f32, f32) {
+        (
+            to.0.clamp(0.0, (self.width - view.2).max(0.0)),
+            to.1.clamp(0.0, (self.height - view.3).max(0.0)),
+        )
+    }
+
     /// The scroll (x, y) that brings a rectangle of the content into the
     /// view (x, y, w, h), moving no more than needed.
     pub fn reveal(&self, at: (f32, f32, f32, f32), view: (f32, f32, f32, f32)) -> (f32, f32) {
@@ -165,6 +173,8 @@ mod tests {
         assert_eq!(s.reveal((500.0, 300.0, 1.0, 20.0), view), (0.0, 100.0));
         assert_eq!(s.reveal((500.0, 600.0, 1.0, 20.0), view), (0.0, 244.0));
         assert_eq!(s.reveal((500.0, 50.0, 1.0, 20.0), view), (0.0, 26.0));
+        assert_eq!(s.within((361.0, 9999.0), view).0, 0.0);
+        assert_eq!(s.within((0.0, 9999.0), view).1, s.height() - 400.0);
         assert_eq!(s.reveal((500.0, 5.0, 1.0, 20.0), view), (0.0, 0.0));
     }
 }

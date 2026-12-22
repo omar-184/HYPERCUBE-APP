@@ -163,6 +163,66 @@ pub enum Edit {
     Link(String),
 }
 
+impl Edit {
+    /// The change that goes by a name, as toolbar buttons and `hc office
+    /// word` give it: `bold`, `size:12`, `style:Heading 1`, `table:3x4`.
+    pub fn named(id: &str) -> Option<Edit> {
+        if let Some((kind, value)) = id.split_once(':') {
+            return Some(match kind {
+                "style" => Edit::Style(value.into()),
+                "font" => Edit::Font(value.into()),
+                "size" => Edit::Size(value.parse().ok()?),
+                "spacing" => Edit::LineSpacing(value.parse().ok()?),
+                "color" => Edit::Color(value.into()),
+                "highlight" => Edit::Highlight(value.into()),
+                "table" => {
+                    let (rows, cols) = value.split_once('x')?;
+                    Edit::Table(rows.parse().ok()?, cols.parse().ok()?)
+                }
+                "link" => Edit::Link(value.into()),
+                "type" => Edit::Type(value.into()),
+                _ => return None,
+            });
+        }
+        Some(match id {
+            "bold" => Edit::Bold,
+            "italic" => Edit::Italic,
+            "underline" => Edit::Underline,
+            "strike" => Edit::Strike,
+            "subscript" => Edit::Subscript,
+            "superscript" => Edit::Superscript,
+            "larger" => Edit::Larger,
+            "smaller" => Edit::Smaller,
+            "clear-format" => Edit::ClearFormat,
+            "left" => Edit::Align(Align::Left),
+            "center" => Edit::Align(Align::Center),
+            "right" => Edit::Align(Align::Right),
+            "justify" => Edit::Align(Align::Justify),
+            "rtl" => Edit::RightToLeft(true),
+            "ltr" => Edit::RightToLeft(false),
+            "bullets" => Edit::Bullets,
+            "numbers" => Edit::Numbers,
+            "indent" => Edit::Indent,
+            "outdent" => Edit::Outdent,
+            "page-break" => Edit::PageBreak,
+            "paragraph" => Edit::Paragraph,
+            "line" => Edit::Line,
+            "tab" => Edit::Tab,
+            "back-tab" => Edit::BackTab,
+            "backspace" => Edit::Backspace,
+            "delete" => Edit::Delete,
+            "row-above" => Edit::RowAbove,
+            "row-below" => Edit::RowBelow,
+            "column-left" => Edit::ColumnLeft,
+            "column-right" => Edit::ColumnRight,
+            "delete-row" => Edit::DeleteRow,
+            "delete-column" => Edit::DeleteColumn,
+            "delete-table" => Edit::DeleteTable,
+            _ => return None,
+        })
+    }
+}
+
 /// The looks of the selected text, for the toolbar.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Looks {
@@ -324,6 +384,10 @@ impl Word {
     fn from_doc(doc: Document) -> Self {
         let mut s = Session::new(doc);
         s.author = "Hypercube".into();
+        // Its spelling check has no Arabic or medical words, and would
+        // underline much that is right.
+        s.view.proofing = false;
+        s.prefs.check_spelling = false;
         Self { s, grip: None }
     }
 
@@ -574,6 +638,10 @@ impl Word {
         let none = || json!({});
         if let Edit::Style(name) = edit {
             self.define_style(name);
+        }
+        if let Edit::Table(..) = edit {
+            // The style that draws a table's lines.
+            self.define_style("Table Grid");
         }
         let (id, params) = match edit {
             Edit::Type(t) if t.contains(['\n', '\r']) => (

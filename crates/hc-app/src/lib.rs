@@ -1161,6 +1161,10 @@ fn page_width(ui: &AppWindow, zoom_level: f32) -> f32 {
 
 /// Sizes every page for the window width and zoom, then draws what shows.
 fn relayout(ui: &AppWindow) {
+    // A Word file lays its own pages out.
+    if word::is_open() {
+        return;
+    }
     let zoom_level = with_state(|s| s.zoom);
     let width = page_width(ui, zoom_level);
     with_state(|s| {

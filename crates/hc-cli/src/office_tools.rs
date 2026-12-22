@@ -50,6 +50,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
     if let Some(done) = crate::legacy_tools::run(&all) {
         return done;
     }
+    if let Some(done) = crate::word_tools::run(&all) {
+        return done;
+    }
     if let Some(done) = crate::sheet_tools::run(&all) {
         return done;
     }
@@ -83,11 +86,8 @@ pub fn run(args: &[String]) -> Result<String, String> {
         ["to-md", input, out] => write(out, open(input)?.markdown().as_bytes(), &[input]),
         ["to-pdf", input, out] => {
             guard(out, &[input])?;
-            let doc = hc_office::convert::docx_to_pdf(&open(input)?, Path::new(input).parent())
-                .map_err(|e| format!("{input}: {e}\n"))?;
-            doc.save(Path::new(out))
-                .map_err(|e| format!("{out}: {e}\n"))?;
-            Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+            open(input)?;
+            crate::word_tools::to_pdf(input, out)
         }
         ["edit", input, md, out] => {
             let d = open(input)?;
@@ -130,7 +130,8 @@ pub fn run(args: &[String]) -> Result<String, String> {
             write(out, &bytes, &[input, picture])
         }
         _ => Err(format!(
-            "wrong arguments for `hc office`\n\n{HELP}\n{}\n{}\n{}",
+            "wrong arguments for `hc office`\n\n{HELP}\n{}\n{}\n{}\n{}",
+            crate::word_tools::HELP,
             crate::sheet_tools::HELP,
             crate::slide_tools::HELP,
             crate::legacy_tools::HELP

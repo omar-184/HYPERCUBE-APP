@@ -427,7 +427,7 @@ mod tests {
         let html = std::fs::read_to_string(dir.join("notes.html")).unwrap();
         assert!(html.contains("<h1 dir=\"auto\">عنوان</h1>"));
         assert!(is_markdown(&src) && !is_markdown(&dir.join("notes.pdf")));
-        assert!(is_word(&dir.join("a.docx")));
+        assert!(!is_markdown(&dir.join("a.docx")));
         assert!(reads_rtl("# عنوان") && !reads_rtl("# Title"));
         std::fs::remove_dir_all(&dir).ok();
     }
