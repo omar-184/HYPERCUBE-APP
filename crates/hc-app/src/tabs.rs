@@ -1,8 +1,8 @@
 //! Tabs: several files open at once, and new files from Home.
 //!
-//! One file is in view at a time; the others wait in their tabs. A
-//! spreadsheet or presentation keeps its whole state (edits, undo, place)
-//! in its tab; Markdown and Word keep their unsaved text in the editor's
+//! One file is in view at a time; the others wait in their tabs. A Word
+//! file, spreadsheet or presentation keeps its whole state (edits, undo,
+//! place) in its tab; Markdown keeps its unsaved text in the editor's
 //! drafts; a PDF keeps its page and zoom and is opened again. New files
 //! live in a scratch folder until their first Save asks where to put them.
 
@@ -12,12 +12,13 @@ use hc_ui::Language;
 use hc_ui::tabs::{NewKind, Tabs};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::ui::{AppWindow, DeckBridge, SheetBridge, TabItem};
-use crate::{deck, file_name, language, markdown, save_settings, sheet, with_state};
+use crate::ui::{AppWindow, DeckBridge, SheetBridge, TabItem, WordBridge};
+use crate::{deck, file_name, language, markdown, save_settings, sheet, with_state, word};
 
 /// What a tab keeps while another is in view.
 #[derive(Default)]
 pub struct Parked {
+    word: Option<word::WordState>,
     sheet: Option<sheet::SheetState>,
     deck: Option<deck::DeckState>,
     /// The page in view and the zoom.
@@ -37,6 +38,7 @@ pub fn leave(ui: &AppWindow) {
     let name = ui.get_file_name().to_string();
     with_state(|s| {
         let Some(a) = s.tabs.active() else { return };
+        let word = s.word.take();
         let sheet = s.sheet.take();
         let deck = s.deck.take();
         let place = Some((s.current, s.zoom));
@@ -50,7 +52,12 @@ pub fn leave(ui: &AppWindow) {
                 t.name = name;
             }
             t.unsaved = unsaved;
-            t.parked = Parked { sheet, deck, place };
+            t.parked = Parked {
+                word,
+                sheet,
+                deck,
+                place,
+            };
         }
     });
 }
@@ -80,13 +87,21 @@ pub fn show(ui: &AppWindow, i: usize) {
         return;
     };
     ui.set_message(SharedString::new());
-    if let Some(st) = parked.sheet {
+    if let Some(st) = parked.word {
         markdown::close(ui);
+        sheet::close(ui);
+        deck::close(ui);
+        word::resume(ui, path, st);
+        ui.set_md_unsaved(unsaved);
+    } else if let Some(st) = parked.sheet {
+        markdown::close(ui);
+        word::close(ui);
         deck::close(ui);
         sheet::resume(ui, path, st);
         ui.set_md_unsaved(unsaved);
     } else if let Some(d) = parked.deck {
         markdown::close(ui);
+        word::close(ui);
         sheet::close(ui);
         with_state(|s| s.restore = parked.place);
         deck::resume(ui, path, d);
@@ -185,6 +200,7 @@ fn close_now(ui: &AppWindow, i: usize) {
     if was_active {
         // The closed file's state goes with it, not into another tab.
         with_state(|s| {
+            s.word = None;
             s.sheet = None;
             s.deck = None;
         });
@@ -202,7 +218,9 @@ fn close_now(ui: &AppWindow, i: usize) {
 /// Saves the file in view (Save, or "Save" when closing). False when it
 /// was not saved (cancelled or failed).
 pub fn save_in_view(ui: &AppWindow) -> bool {
-    if ui.global::<SheetBridge>().get_open() {
+    if ui.global::<WordBridge>().get_open() {
+        word::save(ui)
+    } else if ui.global::<SheetBridge>().get_open() {
         sheet::save(ui)
     } else if ui.global::<DeckBridge>().get_open() {
         deck::save(ui)
@@ -390,12 +408,12 @@ pub fn new_file(ui: &AppWindow, id: &str) {
     }
     crate::open_in_view(ui, path);
     match kind {
-        NewKind::Word | NewKind::Markdown | NewKind::PowerPoint => {
+        NewKind::Markdown | NewKind::PowerPoint => {
             if !ui.get_md_editing() {
                 ui.invoke_md_toggle_edit();
             }
         }
-        NewKind::Excel | NewKind::Pdf => {}
+        NewKind::Word | NewKind::Excel | NewKind::Pdf => {}
     }
     // Nothing typed yet: closing it asks nothing (Save still works).
     ui.set_md_unsaved(false);

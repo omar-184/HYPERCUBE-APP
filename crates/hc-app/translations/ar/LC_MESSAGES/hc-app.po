@@ -689,3 +689,84 @@ msgstr "قص"
 
 msgid "Copy"
 msgstr "نسخ"
+
+msgid "Font"
+msgstr "الخط"
+
+msgid "Text size"
+msgstr "حجم النص"
+
+msgid "Bold"
+msgstr "غامق"
+
+msgid "Italic"
+msgstr "مائل"
+
+msgid "Underline"
+msgstr "تحته خط"
+
+msgid "Strikethrough"
+msgstr "يتوسطه خط"
+
+msgid "Text colour"
+msgstr "لون النص"
+
+msgid "Highlight"
+msgstr "تمييز"
+
+msgid "Clear formatting"
+msgstr "إزالة التنسيق"
+
+msgid "Align left"
+msgstr "محاذاة لليسار"
+
+msgid "Centre"
+msgstr "توسيط"
+
+msgid "Align right"
+msgstr "محاذاة لليمين"
+
+msgid "Align both sides"
+msgstr "ضبط الجانبين"
+
+msgid "Left to right"
+msgstr "من اليسار إلى اليمين"
+
+msgid "Right to left"
+msgstr "من اليمين إلى اليسار"
+
+msgid "Bullets"
+msgstr "نقاط"
+
+msgid "Numbered list"
+msgstr "قائمة مرقمة"
+
+msgid "Less indent"
+msgstr "تقليل المسافة البادئة"
+
+msgid "More indent"
+msgstr "زيادة المسافة البادئة"
+
+msgid "Line spacing"
+msgstr "تباعد الأسطر"
+
+msgid "New page"
+msgstr "صفحة جديدة"
+
+msgid "Find and replace"
+msgstr "بحث واستبدال"
+
+msgid "Find"
+msgstr "بحث"
+
+msgid "Replace with"
+msgstr "استبدال بـ"
+
+msgid "Replace"
+msgstr "استبدال"
+
+msgid "All"
+msgstr "الكل"
+
+msgid "Add link"
+msgstr "إضافة رابط"

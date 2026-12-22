@@ -1,0 +1,908 @@
+//! Word files edited on the page: the text, its looks, the pages it falls
+//! on, and what a click or a key does to it.
+//!
+//! The work is done by WordCraft's engine (see docs/specs/v0.4.md). This
+//! module is the only place that knows it: the app and the `hc` command
+//! speak of pages, points, and the plain commands below. Positions and
+//! sizes are in points (1/72 inch) from the top left corner of a page.
+//! Which side text starts from is the text's own affair: left and right
+//! here always mean the sides of the page.
+
+use std::sync::{Arc, Once};
+
+use serde_json::{Value, json};
+use wordcraft_engine::doc::props::Align as EngineAlign;
+use wordcraft_engine::doc::styles::StyleSheet;
+use wordcraft_engine::doc::{Document, Pos, StoryRef};
+use wordcraft_engine::layout::DocLayout;
+use wordcraft_engine::render::{RenderOptions, render_page};
+use wordcraft_engine::{Selection, Session, io};
+use wordcraft_fonts::FontDb;
+
+use crate::{OfficeError, Result};
+
+/// Where text stands between the margins, as seen on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    /// At the left margin.
+    #[default]
+    Left,
+    /// In the middle.
+    Center,
+    /// At the right margin.
+    Right,
+    /// Stretched to both margins.
+    Justify,
+}
+
+/// The kind of list a paragraph is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum List {
+    /// None.
+    #[default]
+    None,
+    /// Bullets.
+    Bullets,
+    /// Numbers.
+    Numbers,
+}
+
+/// A place the caret can go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    /// One letter to the left.
+    Left,
+    /// One letter to the right.
+    Right,
+    /// A line up.
+    Up,
+    /// A line down.
+    Down,
+    /// A word to the left.
+    WordLeft,
+    /// A word to the right.
+    WordRight,
+    /// The start of the line.
+    LineStart,
+    /// The end of the line.
+    LineEnd,
+    /// The start of the document.
+    Start,
+    /// The end of the document.
+    End,
+    /// A page up.
+    PageUp,
+    /// A page down.
+    PageDown,
+}
+
+/// A change made at the caret or to the selected text.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    /// Types text; each line of it becomes a paragraph.
+    Type(String),
+    /// Starts a new paragraph.
+    Paragraph,
+    /// Starts a new line in the same paragraph.
+    Line,
+    /// Starts a new page.
+    PageBreak,
+    /// The Tab key: the next cell in a table, a deeper list level, or a tab.
+    Tab,
+    /// Shift+Tab.
+    BackTab,
+    /// Deletes the selection, or the letter before the caret.
+    Backspace,
+    /// Deletes the selection, or the letter after the caret.
+    Delete,
+    /// Deletes the word before the caret.
+    BackspaceWord,
+    /// Deletes the word after the caret.
+    DeleteWord,
+    /// Bold on or off.
+    Bold,
+    /// Italic on or off.
+    Italic,
+    /// Underline on or off.
+    Underline,
+    /// Strikethrough on or off.
+    Strike,
+    /// Below the line, small.
+    Subscript,
+    /// Above the line, small.
+    Superscript,
+    /// The font, by name.
+    Font(String),
+    /// The text size in points.
+    Size(f32),
+    /// The next larger size.
+    Larger,
+    /// The next smaller size.
+    Smaller,
+    /// The text colour, `RRGGBB` or `auto`.
+    Color(String),
+    /// The highlight behind text: a Word highlight name (`yellow`), or `none`.
+    Highlight(String),
+    /// Takes the text's own looks off, back to its style.
+    ClearFormat,
+    /// A paragraph style, by name (`Heading 1`).
+    Style(String),
+    /// Where the paragraph stands.
+    Align(Align),
+    /// Which way the paragraph reads: true from right to left.
+    RightToLeft(bool),
+    /// Bullets on or off.
+    Bullets,
+    /// Numbers on or off.
+    Numbers,
+    /// Further from the margin.
+    Indent,
+    /// Closer to the margin.
+    Outdent,
+    /// Space between lines, as a multiple of single spacing.
+    LineSpacing(f32),
+    /// A table of rows and columns.
+    Table(u32, u32),
+    /// A row above the caret's.
+    RowAbove,
+    /// A row below the caret's.
+    RowBelow,
+    /// A column to the left of the caret's.
+    ColumnLeft,
+    /// A column to the right of the caret's.
+    ColumnRight,
+    /// Deletes the caret's row.
+    DeleteRow,
+    /// Deletes the caret's column.
+    DeleteColumn,
+    /// Deletes the whole table.
+    DeleteTable,
+    /// A picture (PNG, JPEG or GIF), fitted between the margins.
+    Picture(Vec<u8>),
+    /// A link to an address on the selected text, or the address itself.
+    Link(String),
+}
+
+impl Edit {
+    /// The change that goes by a name, as toolbar buttons and `hc office
+    /// word` give it: `bold`, `size:12`, `style:Heading 1`, `table:3x4`.
+    pub fn named(id: &str) -> Option<Edit> {
+        if let Some((kind, value)) = id.split_once(':') {
+            return Some(match kind {
+                "style" => Edit::Style(value.into()),
+                "font" => Edit::Font(value.into()),
+                "size" => Edit::Size(value.parse().ok()?),
+                "spacing" => Edit::LineSpacing(value.parse().ok()?),
+                "color" => Edit::Color(value.into()),
+                "highlight" => Edit::Highlight(value.into()),
+                "table" => {
+                    let (rows, cols) = value.split_once('x')?;
+                    Edit::Table(rows.parse().ok()?, cols.parse().ok()?)
+                }
+                "link" => Edit::Link(value.into()),
+                "type" => Edit::Type(value.into()),
+                _ => return None,
+            });
+        }
+        Some(match id {
+            "bold" => Edit::Bold,
+            "italic" => Edit::Italic,
+            "underline" => Edit::Underline,
+            "strike" => Edit::Strike,
+            "subscript" => Edit::Subscript,
+            "superscript" => Edit::Superscript,
+            "larger" => Edit::Larger,
+            "smaller" => Edit::Smaller,
+            "clear-format" => Edit::ClearFormat,
+            "left" => Edit::Align(Align::Left),
+            "center" => Edit::Align(Align::Center),
+            "right" => Edit::Align(Align::Right),
+            "justify" => Edit::Align(Align::Justify),
+            "rtl" => Edit::RightToLeft(true),
+            "ltr" => Edit::RightToLeft(false),
+            "bullets" => Edit::Bullets,
+            "numbers" => Edit::Numbers,
+            "indent" => Edit::Indent,
+            "outdent" => Edit::Outdent,
+            "page-break" => Edit::PageBreak,
+            "paragraph" => Edit::Paragraph,
+            "line" => Edit::Line,
+            "tab" => Edit::Tab,
+            "back-tab" => Edit::BackTab,
+            "backspace" => Edit::Backspace,
+            "delete" => Edit::Delete,
+            "row-above" => Edit::RowAbove,
+            "row-below" => Edit::RowBelow,
+            "column-left" => Edit::ColumnLeft,
+            "column-right" => Edit::ColumnRight,
+            "delete-row" => Edit::DeleteRow,
+            "delete-column" => Edit::DeleteColumn,
+            "delete-table" => Edit::DeleteTable,
+            _ => return None,
+        })
+    }
+}
+
+/// The looks of the selected text, for the toolbar.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Looks {
+    /// All of it is bold.
+    pub bold: bool,
+    /// All of it is italic.
+    pub italic: bool,
+    /// All of it is underlined.
+    pub underline: bool,
+    /// All of it is struck through.
+    pub strike: bool,
+    /// Its font, when it has one only.
+    pub font: Option<String>,
+    /// Its size in points, when it has one only.
+    pub size: Option<f32>,
+    /// The paragraph's style.
+    pub style: String,
+    /// Where the paragraph stands.
+    pub align: Align,
+    /// The paragraph reads from right to left.
+    pub rtl: bool,
+    /// The list it is in.
+    pub list: List,
+    /// The caret is in a table.
+    pub table: bool,
+}
+
+/// A rectangle on a page, in points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    /// The page, from 0.
+    pub page: usize,
+    /// Left side.
+    pub x: f32,
+    /// Top side.
+    pub y: f32,
+    /// Width.
+    pub w: f32,
+    /// Height.
+    pub h: f32,
+}
+
+/// A drawn page: `width` by `height` pixels of red, green, blue and
+/// (premultiplied) alpha bytes.
+#[derive(Clone)]
+pub struct Picture {
+    /// Pixels across.
+    pub width: u32,
+    /// Pixels down.
+    pub height: u32,
+    /// The bytes, row by row.
+    pub rgba: Vec<u8>,
+}
+
+impl Picture {
+    /// The picture as a PNG file.
+    pub fn to_png(&self) -> Vec<u8> {
+        wordcraft_engine::render::Rendered {
+            width: self.width,
+            height: self.height,
+            pixels: self.rgba.clone(),
+        }
+        .to_png()
+    }
+}
+
+/// Text on its way to the clipboard.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Copied {
+    /// The plain text.
+    pub text: String,
+    /// The same with its looks, for programs that read HTML.
+    pub html: String,
+}
+
+/// An open Word file.
+pub struct Word {
+    s: Session,
+    /// The other end of a word or paragraph selected by clicks, while a
+    /// drag extends it.
+    grip: Option<(Pos, Pos)>,
+}
+
+/// The styles every file can use, whether it lists them or not.
+const BASIC_STYLES: [&str; 7] = [
+    "Normal",
+    "Title",
+    "Subtitle",
+    "Heading 1",
+    "Heading 2",
+    "Heading 3",
+    "Quote",
+];
+
+fn fail(e: impl std::fmt::Display) -> OfficeError {
+    OfficeError(e.to_string())
+}
+
+/// Gives the engine the fonts it cannot find itself: the Arabic font the
+/// app carries, and on Android the system's (the engine does not know
+/// where Android keeps them).
+fn fonts() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let mut files = Vec::new();
+        if cfg!(target_os = "android") {
+            for name in [
+                "Roboto-Regular.ttf",
+                "NotoNaskhArabic-Regular.ttf",
+                "NotoNaskhArabic-Bold.ttf",
+                "NotoSerif-Regular.ttf",
+                "NotoSerif-Bold.ttf",
+                "NotoSerif-Italic.ttf",
+                "NotoSerif-BoldItalic.ttf",
+            ] {
+                if let Ok(data) = std::fs::read(format!("/system/fonts/{name}")) {
+                    files.push((data, name.split('-').next().unwrap_or(name).to_string()));
+                }
+            }
+        }
+        files.push((hc_pdf::arabic_font().to_vec(), "Noto Sans Arabic".into()));
+        FontDb::global().add_document_fonts(files);
+    });
+}
+
+fn base64(data: &[u8]) -> String {
+    const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for part in data.chunks(3) {
+        let n = u32::from(part[0]) << 16
+            | u32::from(*part.get(1).unwrap_or(&0)) << 8
+            | u32::from(*part.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= part.len() {
+                out.push(char::from(SET[(n >> (18 - 6 * i)) as usize & 63]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+impl Word {
+    /// Opens a Word file from its bytes: .docx, or an old .doc (which is
+    /// only ever saved as a .docx). `name` tells which by its extension.
+    pub fn open(name: &str, bytes: &[u8]) -> Result<Self> {
+        fonts();
+        let doc = io::open_bytes(name, bytes).map_err(|e| {
+            if io::needs_password(&e) {
+                OfficeError("This file has a password. Take it off in Word first.".into())
+            } else {
+                OfficeError(e)
+            }
+        })?;
+        Ok(Self::from_doc(doc))
+    }
+
+    fn from_doc(doc: Document) -> Self {
+        let mut s = Session::new(doc);
+        s.author = "Hypercube".into();
+        // Its spelling check has no Arabic or medical words, and would
+        // underline much that is right.
+        s.view.proofing = false;
+        s.prefs.check_spelling = false;
+        Self { s, grip: None }
+    }
+
+    /// The file as .docx bytes.
+    pub fn to_docx(&self) -> Result<Vec<u8>> {
+        io::save_bytes("document.docx", &self.s.doc).map_err(OfficeError)
+    }
+
+    /// The pages as a PDF file.
+    pub fn to_pdf(&self) -> Result<Vec<u8>> {
+        io::save_bytes("document.pdf", &self.s.doc).map_err(OfficeError)
+    }
+
+    /// The text, a paragraph a line.
+    pub fn text(&self) -> String {
+        io::save_bytes("document.txt", &self.s.doc)
+            .map(|b| {
+                String::from_utf8_lossy(&b)
+                    .trim_start_matches('\u{feff}')
+                    .replace("\r\n", "\n")
+            })
+            .unwrap_or_default()
+    }
+
+    /// Counts up with every change to the document.
+    pub fn revision(&self) -> u64 {
+        self.s.rev()
+    }
+
+    /// Whether there are changes since the file was opened or last marked
+    /// as saved.
+    pub fn changed(&self) -> bool {
+        self.s.dirty
+    }
+
+    /// The document as it is now is saved.
+    pub fn mark_saved(&mut self) {
+        self.s.dirty = false;
+    }
+
+    fn run(&mut self, id: &str, params: Value) -> Result<Value> {
+        self.grip = None;
+        let done = self.s.run(id, &params).map_err(fail);
+        // Requests to open the engine's own windows mean nothing here.
+        self.s.ui_requests.clear();
+        done
+    }
+
+    fn layout(&mut self) -> Arc<DocLayout> {
+        self.s.layout()
+    }
+
+    /// The size of every page, in points.
+    pub fn pages(&mut self) -> Vec<(f32, f32)> {
+        self.layout().pages.iter().map(|p| (p.w, p.h)).collect()
+    }
+
+    /// Draws a page at `scale` pixels to the point.
+    pub fn draw(&mut self, page: usize, scale: f32) -> Option<Picture> {
+        let layout = self.layout();
+        let options = RenderOptions {
+            baseline_snap: true,
+            ..RenderOptions::default()
+        };
+        let r = render_page(&self.s.doc, layout.pages.get(page)?, scale, &options);
+        Some(Picture {
+            width: r.width,
+            height: r.height,
+            rgba: r.pixels,
+        })
+    }
+
+    /// The caret, as a thin upright line. None when it cannot be seen.
+    pub fn caret(&mut self) -> Option<Rect> {
+        let layout = self.layout();
+        let c = layout.caret_on(&self.s.sel.focus, self.s.page_hint)?;
+        Some(Rect {
+            page: c.page,
+            x: c.x,
+            y: c.top,
+            w: c.width,
+            h: c.height,
+        })
+    }
+
+    /// The carets at the selection's start and end. None when nothing is
+    /// selected or an end cannot be seen.
+    pub fn ends(&mut self) -> Option<(Rect, Rect)> {
+        if !self.has_selection() {
+            return None;
+        }
+        let layout = self.layout();
+        let (a, b) = self.s.sel.ordered();
+        let at = |p: &Pos| {
+            layout.caret_on(p, self.s.page_hint).map(|c| Rect {
+                page: c.page,
+                x: c.x,
+                y: c.top,
+                w: c.width,
+                h: c.height,
+            })
+        };
+        Some((at(&a)?, at(&b)?))
+    }
+
+    /// The marked areas behind the selected text.
+    pub fn selection(&mut self) -> Vec<Rect> {
+        if !self.has_selection() {
+            return Vec::new();
+        }
+        let layout = self.layout();
+        let (a, b) = self.s.sel.ordered();
+        layout
+            .selection_rects(&self.s.doc, &a, &b, self.s.page_hint)
+            .into_iter()
+            .map(|(page, r)| Rect {
+                page,
+                x: r.x,
+                y: r.y,
+                w: r.w,
+                h: r.h,
+            })
+            .collect()
+    }
+
+    /// Whether some text is selected.
+    pub fn has_selection(&self) -> bool {
+        !self.s.sel.is_collapsed()
+    }
+
+    /// The selected text.
+    pub fn selected_text(&self) -> String {
+        self.s.selected_text()
+    }
+
+    fn at(&mut self, page: usize, x: f32, y: f32) -> Option<Pos> {
+        let layout = self.layout();
+        layout.hit(page, x, y, self.s.sel.focus.story)
+    }
+
+    /// A press on a page: puts the caret there, or with `extend` selects
+    /// up to there.
+    pub fn press(&mut self, page: usize, x: f32, y: f32, extend: bool) {
+        self.grip = None;
+        let Some(to) = self.at(page, x, y) else {
+            return;
+        };
+        self.s.set_page_hint(page);
+        let anchor = if extend {
+            self.s.sel.anchor.clone()
+        } else {
+            to.clone()
+        };
+        self.set(anchor, to);
+    }
+
+    fn set(&mut self, anchor: Pos, focus: Pos) {
+        self.s.close_typing();
+        self.s.goal_x = None;
+        self.s.set_selection(Selection { anchor, focus });
+    }
+
+    /// The pointer moved while pressed: the selection follows it, by whole
+    /// words or paragraphs when it began with one.
+    pub fn drag(&mut self, page: usize, x: f32, y: f32) {
+        let Some(to) = self.at(page, x, y) else {
+            return;
+        };
+        self.s.set_page_hint(page);
+        match self.grip.clone() {
+            None => self.set(self.s.sel.anchor.clone(), to),
+            Some((a, b)) => {
+                if to < a {
+                    self.set(b, to);
+                } else {
+                    self.set(a, to.max(b));
+                }
+            }
+        }
+    }
+
+    /// A double press: selects the word there. In the margin above or
+    /// below the text it goes into the header or footer, and back.
+    pub fn press_word(&mut self, page: usize, x: f32, y: f32) {
+        let layout = self.layout();
+        let story = layout.story_at(page, x, y).unwrap_or(StoryRef::Body);
+        if story != self.s.sel.focus.story {
+            if let Some(to) = layout.hit(page, x, y, story) {
+                self.s.set_page_hint(page);
+                self.set(to.clone(), to);
+            }
+            return;
+        }
+        self.press(page, x, y, false);
+        self.select("select.word");
+    }
+
+    /// A triple press: selects the paragraph there.
+    pub fn press_paragraph(&mut self, page: usize, x: f32, y: f32) {
+        self.press(page, x, y, false);
+        self.select("select.paragraph");
+    }
+
+    fn select(&mut self, how: &str) {
+        if self.run(how, json!({})).is_ok() {
+            self.grip = Some(self.s.sel.ordered());
+        }
+    }
+
+    /// Takes hold of one end of the selection, the start with `start`,
+    /// for a drag to move.
+    pub fn hold(&mut self, start: bool) {
+        self.grip = None;
+        let (a, b) = self.s.sel.ordered();
+        if start {
+            self.set(b, a);
+        } else {
+            self.set(a, b);
+        }
+    }
+
+    /// Selects the whole document.
+    pub fn select_all(&mut self) {
+        self.run("select.all", json!({})).ok();
+    }
+
+    /// Moves the caret; with `extend` the selection grows to it.
+    pub fn go(&mut self, to: Move, extend: bool) {
+        let id = match to {
+            Move::Left => "caret.left",
+            Move::Right => "caret.right",
+            Move::Up => "caret.up",
+            Move::Down => "caret.down",
+            Move::WordLeft => "caret.wordLeft",
+            Move::WordRight => "caret.wordRight",
+            Move::LineStart => "caret.home",
+            Move::LineEnd => "caret.end",
+            Move::Start => "caret.docStart",
+            Move::End => "caret.docEnd",
+            Move::PageUp => "caret.pageUp",
+            Move::PageDown => "caret.pageDown",
+        };
+        self.run(id, json!({ "extend": extend })).ok();
+    }
+
+    /// Makes a change. On an error the document is as it was.
+    pub fn edit(&mut self, edit: &Edit) -> Result<()> {
+        let none = || json!({});
+        if let Edit::Style(name) = edit {
+            self.define_style(name);
+        }
+        if let Edit::Table(..) = edit {
+            // The style that draws a table's lines.
+            self.define_style("Table Grid");
+        }
+        let (id, params) = match edit {
+            Edit::Type(t) if t.contains(['\n', '\r']) => (
+                "text.insert",
+                json!({ "text": t.replace("\r\n", "\n").replace('\r', "\n"), "paragraphs": true }),
+            ),
+            Edit::Type(t) => ("text.insert", json!({ "text": t })),
+            Edit::Paragraph => ("text.newParagraph", none()),
+            Edit::Line => ("text.lineBreak", none()),
+            Edit::PageBreak => ("insert.pageBreak", none()),
+            Edit::Tab => ("text.tab", none()),
+            Edit::BackTab => ("text.backTab", none()),
+            Edit::Backspace => ("text.backspace", none()),
+            Edit::Delete => ("text.delete", none()),
+            Edit::BackspaceWord => ("text.deleteWordBack", none()),
+            Edit::DeleteWord => ("text.deleteWordForward", none()),
+            Edit::Bold => ("format.bold", none()),
+            Edit::Italic => ("format.italic", none()),
+            Edit::Underline => ("format.underline", none()),
+            Edit::Strike => ("format.strikethrough", none()),
+            Edit::Subscript => ("format.subscript", none()),
+            Edit::Superscript => ("format.superscript", none()),
+            Edit::Font(name) => ("format.font", json!({ "name": name })),
+            Edit::Size(size) => ("format.size", json!({ "size": size })),
+            Edit::Larger => ("format.growFont", none()),
+            Edit::Smaller => ("format.shrinkFont", none()),
+            Edit::Color(c) => ("format.color", json!({ "color": c })),
+            Edit::Highlight(c) => ("format.highlight", json!({ "color": c })),
+            Edit::ClearFormat => ("format.clear", none()),
+            Edit::Style(name) => ("para.style", json!({ "style": name })),
+            Edit::Align(a) => (
+                match a {
+                    Align::Left => "para.alignLeft",
+                    Align::Center => "para.alignCenter",
+                    Align::Right => "para.alignRight",
+                    Align::Justify => "para.justify",
+                },
+                none(),
+            ),
+            Edit::RightToLeft(on) => ("para.rtl", json!({ "value": on })),
+            Edit::Bullets => ("para.bullets", none()),
+            Edit::Numbers => ("para.numbering", none()),
+            Edit::Indent => ("para.indent", none()),
+            Edit::Outdent => ("para.outdent", none()),
+            Edit::LineSpacing(n) => ("para.lineSpacing", json!({ "value": n })),
+            Edit::Table(rows, cols) => ("insert.table", json!({ "rows": rows, "cols": cols })),
+            Edit::RowAbove => ("table.insertRowAbove", none()),
+            Edit::RowBelow => ("table.insertRowBelow", none()),
+            Edit::ColumnLeft => ("table.insertColumnLeft", none()),
+            Edit::ColumnRight => ("table.insertColumnRight", none()),
+            Edit::DeleteRow => ("table.deleteRow", none()),
+            Edit::DeleteColumn => ("table.deleteColumn", none()),
+            Edit::DeleteTable => ("table.deleteTable", none()),
+            Edit::Picture(data) => ("insert.picture", json!({ "data": base64(data) })),
+            Edit::Link(url) => ("insert.link", json!({ "url": url })),
+        };
+        self.run(id, params).map(|_| ())
+    }
+
+    /// Word lists its own styles only in the files that use them: the
+    /// first use of one here writes it into the file.
+    fn define_style(&mut self, name: &str) {
+        if self.s.doc.styles.find(name).is_none()
+            && let Some(style) = StyleSheet::builtin().find(name)
+        {
+            Arc::make_mut(&mut self.s.doc.styles).upsert(style.clone());
+        }
+    }
+
+    /// Takes the last change back. False when there is none.
+    pub fn undo(&mut self) -> bool {
+        self.s.can_undo() && self.run("edit.undo", json!({})).is_ok()
+    }
+
+    /// Makes the change taken back again. False when there is none.
+    pub fn redo(&mut self) -> bool {
+        self.s.can_redo() && self.run("edit.redo", json!({})).is_ok()
+    }
+
+    /// Whether there is a change to take back.
+    pub fn can_undo(&self) -> bool {
+        self.s.can_undo()
+    }
+
+    /// Whether there is a change to make again.
+    pub fn can_redo(&self) -> bool {
+        self.s.can_redo()
+    }
+
+    /// Copies the selected text (and with `cut` deletes it). None when
+    /// nothing is selected.
+    pub fn copy(&mut self, cut: bool) -> Option<Copied> {
+        if !self.has_selection() {
+            return None;
+        }
+        let id = if cut { "edit.cut" } else { "edit.copy" };
+        self.run(id, json!({})).ok()?;
+        Some(Copied {
+            text: self.s.clipboard_text.clone(),
+            html: self.s.clipboard_html.clone(),
+        })
+    }
+
+    /// Pastes what the system clipboard holds: text copied here with all
+    /// its looks, anything else as its HTML or plain text gives it.
+    pub fn paste(&mut self, from: &Copied) -> Result<()> {
+        let plain = |t: &str| t.replace("\r\n", "\n").trim_end_matches('\n').to_string();
+        let ours = self.s.clipboard.is_some() && plain(&self.s.clipboard_text) == plain(&from.text);
+        let mut params = json!({ "privateClipboard": ours });
+        if !ours {
+            if from.text.is_empty() && from.html.is_empty() {
+                return Err(OfficeError("There is nothing to paste.".into()));
+            }
+            params["text"] = json!(from.text);
+            if !from.html.is_empty() {
+                params["html"] = json!(from.html);
+            }
+        }
+        self.run("edit.paste", params).map(|_| ())
+    }
+
+    /// The looks of the selected text.
+    pub fn looks(&mut self) -> Looks {
+        let state = self.run_quiet("format.state");
+        let on = |k: &str| state[k].as_bool().unwrap_or_default();
+        let layout = self.layout();
+        let focus = self.s.sel.focus.clone();
+        let para = layout.para_props_at(&focus, self.s.page_hint);
+        let rtl = para.is_some_and(|p| p.bidi);
+        // The engine keeps alignment by the reading direction.
+        let align = match para.map(|p| p.align).unwrap_or_default() {
+            EngineAlign::Left if rtl => Align::Right,
+            EngineAlign::Right if rtl => Align::Left,
+            EngineAlign::Left => Align::Left,
+            EngineAlign::Right => Align::Right,
+            EngineAlign::Center => Align::Center,
+            EngineAlign::Justify | EngineAlign::Distribute => Align::Justify,
+        };
+        let list = para
+            .and_then(|p| p.numbering.as_ref())
+            .filter(|n| n.num != 0)
+            .map(|_| self.list_kind())
+            .unwrap_or_default();
+        Looks {
+            bold: on("bold"),
+            italic: on("italic"),
+            underline: on("underline"),
+            strike: on("strike"),
+            font: state["font"].as_str().map(str::to_string),
+            size: state["size"].as_f64().map(|n| n as f32),
+            style: state["styleName"].as_str().unwrap_or_default().to_string(),
+            align,
+            rtl,
+            list,
+            table: focus.path.cell().is_some(),
+        }
+    }
+
+    /// Runs a command that only answers a question.
+    fn run_quiet(&mut self, id: &str) -> Value {
+        self.s.run(id, &json!({})).unwrap_or_default()
+    }
+
+    /// Bullets or numbers, for a caret known to be in a list.
+    fn list_kind(&mut self) -> List {
+        let list = self.run_quiet("list.get");
+        match list["levels"][0]["format"].as_str() {
+            Some("bullet") => List::Bullets,
+            Some(_) => List::Numbers,
+            None => List::None,
+        }
+    }
+
+    /// The paragraph styles offered, by name: Word's basic ones, then the
+    /// file's own.
+    pub fn styles(&mut self) -> Vec<String> {
+        let mut names: Vec<String> = BASIC_STYLES.iter().map(|s| s.to_string()).collect();
+        let all = self.run_quiet("styles.list");
+        for style in all.as_array().into_iter().flatten() {
+            let paragraph = style["kind"]
+                .as_str()
+                .is_some_and(|k| k.eq_ignore_ascii_case("paragraph"));
+            if let Some(name) = style["name"].as_str()
+                && paragraph
+                && style["quick"].as_bool() == Some(true)
+                && !names.iter().any(|n| n.eq_ignore_ascii_case(name))
+            {
+                names.push(name.to_string());
+            }
+        }
+        names
+    }
+
+    /// Selects the next place `text` is found, from the caret on and then
+    /// from the start (backwards with `back`). Returns which of how many
+    /// it is, from 1; None when it is nowhere.
+    pub fn find(&mut self, text: &str, back: bool) -> Option<(usize, usize)> {
+        if text.is_empty() {
+            return None;
+        }
+        let id = if back {
+            "edit.findPrevious"
+        } else {
+            "edit.findNext"
+        };
+        // Taken as it is typed: ^ and * mean themselves.
+        self.run(id, json!({ "text": text, "special": false }))
+            .ok()?;
+        let count = self.s.find_results().len();
+        if count == 0 {
+            return None;
+        }
+        let start = self.s.sel.ordered().0;
+        let at = self
+            .s
+            .find_results()
+            .iter()
+            .position(|(a, _)| *a == start)
+            .unwrap_or(0);
+        Some((at + 1, count))
+    }
+
+    /// Replaces the selected find and goes to the next one. The first
+    /// call only finds.
+    pub fn replace(&mut self, text: &str, with: &str) -> Result<()> {
+        self.run(
+            "edit.replace",
+            json!({ "text": text, "with": with, "special": false }),
+        )
+        .map(|_| ())
+    }
+
+    /// Replaces every find in the document. Returns how many.
+    pub fn replace_all(&mut self, text: &str, with: &str) -> Result<usize> {
+        if text.is_empty() {
+            return Ok(0);
+        }
+        let done = self.run(
+            "edit.replaceAll",
+            json!({ "text": text, "with": with, "special": false }),
+        )?;
+        Ok(["replaced", "count"]
+            .iter()
+            .find_map(|k| done[*k].as_u64())
+            .unwrap_or_default() as usize)
+    }
+
+    /// How many words the document has.
+    pub fn words(&self) -> usize {
+        self.s.word_count()
+    }
+}
+
+/// The names of the fonts text can be set in, A to Z.
+pub fn font_names() -> Vec<String> {
+    fonts();
+    let mut names: Vec<String> = FontDb::global().families();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names
+}
+
+#[cfg(test)]
+mod tests;

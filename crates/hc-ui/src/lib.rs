@@ -10,6 +10,7 @@ pub mod checks;
 pub mod form;
 pub mod grid;
 pub mod marks;
+pub mod pages;
 pub mod scan;
 pub mod settings;
 pub mod tabs;

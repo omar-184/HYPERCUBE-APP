@@ -109,6 +109,7 @@ jobs:
           cp target/release/hypercube.exe target/release/hc.exe .pdfium/bin/pdfium.dll "$out/"
           cp LICENSE "$out/LICENSE.txt"
           cp .pdfium/LICENSE "$out/PDFIUM-LICENSE.txt"
+          cp THIRD-PARTY-NOTICES.md "$out/THIRD-PARTY-NOTICES.txt"
           "$out/hc.exe" doctor
           "$out/hc.exe" ocr info
           "$out/hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-ar__clean.png lab-ar.md
