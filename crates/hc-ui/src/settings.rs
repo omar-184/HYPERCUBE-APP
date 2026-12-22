@@ -29,6 +29,9 @@ pub struct Settings {
     pub outside: bool,
     /// Whether unknown words in Word files are underlined.
     pub spelling: bool,
+    /// The colour under the pages of Word files on screen, by its name;
+    /// empty for the file's own.
+    pub paper: String,
     /// Most recent first; at most [`MAX_RECENT`].
     pub recent: Vec<PathBuf>,
 }
@@ -43,6 +46,7 @@ impl Default for Settings {
             languages: false,
             outside: false,
             spelling: false,
+            paper: String::new(),
             recent: Vec::new(),
         }
     }
@@ -64,6 +68,7 @@ impl Settings {
                 "languages" => s.languages = value.trim() == "on",
                 "outside" => s.outside = value.trim() == "on",
                 "spelling" => s.spelling = value.trim() == "on",
+                "paper" => s.paper = value.trim().to_string(),
                 "recent" if s.recent.len() < MAX_RECENT && !value.is_empty() => {
                     s.recent.push(PathBuf::from(value))
                 }
@@ -76,7 +81,7 @@ impl Settings {
     /// Writes settings as text.
     pub fn to_text(&self) -> String {
         let mut out = format!(
-            "theme={}\nlanguage={}\nupdates={}\nzotero={}\nlanguages={}\noutside={}\nspelling={}\n",
+            "theme={}\nlanguage={}\nupdates={}\nzotero={}\nlanguages={}\noutside={}\nspelling={}\npaper={}\n",
             self.theme.code(),
             self.language.code(),
             on_off(self.check_updates),
@@ -84,6 +89,7 @@ impl Settings {
             on_off(self.languages),
             on_off(self.outside),
             on_off(self.spelling),
+            self.paper,
         );
         for p in &self.recent {
             out.push_str(&format!("recent={}\n", p.display()));
@@ -138,6 +144,7 @@ mod tests {
             languages: true,
             outside: true,
             spelling: true,
+            paper: "cream".into(),
             recent: Vec::new(),
         };
         s.opened(Path::new("/home/omar/تقرير الأشعة.pdf"));

@@ -15,8 +15,7 @@ use wordcraft_engine::doc::props::Align as EngineAlign;
 use wordcraft_engine::doc::styles::{Style, StyleKind, StyleSheet};
 use wordcraft_engine::doc::{Document, Pos, StoryRef};
 use wordcraft_engine::layout::DocLayout;
-use wordcraft_engine::layout::display::DisplayOptions;
-use wordcraft_engine::render::{RenderOptions, render_page};
+use wordcraft_engine::render::{render_area_to, render_page};
 use wordcraft_engine::{Selection, Session, io};
 use wordcraft_fonts::FontDb;
 
@@ -25,11 +24,13 @@ mod equations;
 mod hands;
 mod spelling;
 mod things;
+mod views;
 pub mod zotero;
 
 pub use hands::{Hand, Trace};
 pub use spelling::Doubt;
 pub use things::{Frame, Hold};
+pub use views::{Mark, ScreenLines};
 
 use crate::tools::{self, Raw, Tool};
 use crate::{NEEDS_PASSWORD, OfficeError, Result, WRONG_PASSWORD};
@@ -526,19 +527,26 @@ impl Word {
     /// Draws a page at `scale` pixels to the point.
     pub fn draw(&mut self, page: usize, scale: f32) -> Option<Picture> {
         let layout = self.layout();
-        let options = RenderOptions {
-            baseline_snap: true,
-            display: DisplayOptions {
-                marks: self.s.view.marks,
-                markup: self.s.view.show_markup,
-                hide_ink: self.s.view.hide_ink,
-                placeholders: true,
-                revisions: self.s.prefs.markup.clone(),
-                ..DisplayOptions::default()
-            },
-            ..RenderOptions::default()
-        };
+        let options = self.drawing();
         let r = render_page(&self.s.doc, layout.pages.get(page)?, scale, &options);
+        Some(Picture {
+            width: r.width,
+            height: r.height,
+            rgba: r.pixels,
+        })
+    }
+
+    /// Draws only the part of a page that is `height` points tall from
+    /// `top`: the views that run on have the whole file on one page.
+    pub fn draw_part(&mut self, page: usize, top: f32, height: f32, scale: f32) -> Option<Picture> {
+        let layout = self.layout();
+        let options = self.drawing();
+        let page = layout.pages.get(page)?;
+        let mut area = page.body;
+        (area.x, area.y, area.w, area.h) = (0.0, top, page.w, height);
+        let pixels = |points: f32| (points * scale).round().max(1.0) as u32;
+        let (w, h) = (pixels(area.w), pixels(area.h));
+        let r = render_area_to(&self.s.doc, page, area, w, h, &options);
         Some(Picture {
             width: r.width,
             height: r.height,
@@ -633,7 +641,7 @@ impl Word {
     /// up to there.
     pub fn press(&mut self, page: usize, x: f32, y: f32, extend: bool) {
         self.grip = None;
-        if !extend && self.enter_equation(page, x, y) {
+        if !extend && !self.reading() && self.enter_equation(page, x, y) {
             return;
         }
         let to = if extend {
@@ -1017,10 +1025,24 @@ impl Word {
         if let Some(name) = params["style"].as_str() {
             self.define_style(name);
         }
+        if id == views::READ {
+            self.leave_thing();
+        }
+        // How to read is asked while reading.
+        if id.starts_with("view.read") && id != views::READ && !self.reading() {
+            self.run(views::READ, json!({}))?;
+        }
         let before = self.revision();
         let answer = self.run(id, params).map_err(tools::plainly)?;
         if id == "review.addToDictionary" {
             crate::languages::keep_own_words()?;
+        }
+        // The pages themselves show which view is on.
+        if tool.group == "Views"
+            || tool.tab == "Reading"
+            || matches!(id, "view.paperColor" | "draw.replay")
+        {
+            return Ok(String::new());
         }
         Ok(tools::tell(&answer, self.revision() != before))
     }

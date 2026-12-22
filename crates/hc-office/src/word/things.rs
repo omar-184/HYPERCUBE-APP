@@ -407,6 +407,9 @@ impl Word {
     /// What a press there would take hold of. `reach` is how near, in
     /// points, counts as on a point or an edge.
     pub fn over(&mut self, page: usize, x: f32, y: f32, reach: f32) -> Hold {
+        if self.reading() {
+            return Hold::Text;
+        }
         if !matches!(self.hand, None | Some(Hand::Crop)) {
             return Hold::Use;
         }
@@ -444,6 +447,9 @@ impl Word {
     /// there is only text. With `more` a thing joins those picked already,
     /// for grouping them.
     pub fn take(&mut self, page: usize, x: f32, y: f32, reach: f32, more: bool) -> bool {
+        if self.reading() {
+            return false;
+        }
         self.drag = None;
         self.grasp = None;
         let mut how = self.over(page, x, y, reach);

@@ -1787,6 +1787,11 @@ export struct WordPage {
     y: length,
     w: length,
     h: length,
+    // What is hidden above, and the height with all that is hidden.
+    above: length,
+    whole: length,
+    // One of several that a long page is drawn in.
+    piece: bool,
     image: image,
 }
 
@@ -1868,7 +1873,14 @@ export global WordBridge {
     // The tool in the hand, by name; "" for none.
     in-out property <string> hand;
     callback put-down();
-    in-out property <WordTrace> trace;
+    // What it draws, or the ink being drawn again.
+    in-out property <[WordTrace]> traces;
+    // The file is only being read.
+    in-out property <bool> reading;
+    // Lines that only the screen has: the drawing grid, and the edges of
+    // table cells.
+    in-out property <[WordMark]> grid;
+    in-out property <[WordMark]> cells;
     // Between two rows or columns: a press adds one.
     in-out property <bool> add;
     in-out property <length> add-x;
@@ -2364,7 +2376,8 @@ component WordView inherits Rectangle {
 
     area := Rectangle {
         x: Theme.rtl ? root.side-w : 0px;
-        y: 45px + root.bar-h;
+        // Reading, the way out stands above the text and not on it.
+        y: 45px + root.bar-h + (WordBridge.reading ? 52px : 0px);
         width: parent.width - root.side-w;
         height: parent.height - self.y - root.side-h;
         clip: true;
@@ -2393,14 +2406,30 @@ component WordView inherits Rectangle {
                     width: p.w;
                     height: p.h;
                     background: Theme.paper;
-                    drop-shadow-blur: 8px;
+                    drop-shadow-blur: p.piece ? 0px : 8px;
                     drop-shadow-color: #00000033;
+                    clip: true;
                     Image {
+                        y: -p.above;
                         width: parent.width;
-                        height: parent.height;
+                        height: p.whole;
                         source: p.image;
                         image-fit: fill;
                     }
+                }
+                for m in WordBridge.grid: Rectangle {
+                    x: m.x;
+                    y: m.y;
+                    width: m.w;
+                    height: m.h;
+                    background: #7f7f7f40;
+                }
+                for m in WordBridge.cells: Rectangle {
+                    x: m.x;
+                    y: m.y;
+                    width: m.w;
+                    height: m.h;
+                    background: Theme.accent.with-alpha(55%);
                 }
                 for m in WordBridge.marks: Rectangle {
                     x: m.x;
@@ -2446,6 +2475,8 @@ component WordView inherits Rectangle {
                         width: parent.width;
                         height: parent.height;
                         text: "\u{200b}";
+                        // No keyboard comes up on a tablet for that.
+                        read-only: WordBridge.reading;
                         color: #000000;
                         font-size: max(WordBridge.caret-h * 0.75, 8px);
                         single-line: true;
@@ -2464,7 +2495,7 @@ component WordView inherits Rectangle {
                     property <bool> lit: true;
                     property <int> moved: WordBridge.blink;
                     changed moved => { self.lit = true; blinker.restart(); }
-                    visible: field.has-focus && self.lit && !WordBridge.selected && !WordBridge.thing;
+                    visible: field.has-focus && self.lit && !WordBridge.reading && !WordBridge.selected && !WordBridge.thing;
                     x: WordBridge.caret-x - 0.75px;
                     y: WordBridge.caret-y;
                     width: 1.5px;
@@ -2504,14 +2535,14 @@ component WordView inherits Rectangle {
                     border-color: Theme.accent;
                     background: #ffffff;
                 }
-                if WordBridge.trace.path != "": Path {
+                for t in WordBridge.traces: Path {
                     width: flick.content-width;
                     height: flick.content-height;
                     viewbox-width: self.width / 1px;
                     viewbox-height: self.height / 1px;
-                    commands: WordBridge.trace.path;
-                    stroke: WordBridge.trace.ink ? WordBridge.trace.color : Theme.accent;
-                    stroke-width: WordBridge.trace.width * 1px;
+                    commands: t.path;
+                    stroke: t.ink ? t.color : Theme.accent;
+                    stroke-width: t.width * 1px;
                     stroke-line-cap: round;
                 }
                 if WordBridge.add && touch.has-hover && !touch.pressed: Rectangle {
@@ -2613,7 +2644,7 @@ component WordView inherits Rectangle {
 
     if WordBridge.hand != "": HandPill {
         x: area.x + (area.width - self.width) / 2;
-        y: area.y + 12px;
+        y: area.y + (WordBridge.reading ? -48px : 12px);
         room: area.width;
         name: WordBridge.hand;
         done => { WordBridge.put-down(); }
