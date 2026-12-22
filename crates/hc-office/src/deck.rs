@@ -311,7 +311,7 @@ fn spot(p: Point) -> Spot {
 
 /// Gives the engine the Arabic font the app carries, and on Android the
 /// system's fonts (the engine does not know where Android keeps them).
-fn fonts() {
+pub(crate) fn fonts() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         for data in crate::word::own_fonts() {

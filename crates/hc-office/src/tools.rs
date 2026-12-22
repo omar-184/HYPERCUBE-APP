@@ -7,6 +7,8 @@
 //! commands by hand. Tools that are not offered this way are named in
 //! `left_out`, with the reason; a test keeps that list complete.
 
+pub(crate) mod grid;
+
 use serde_json::{Map, Value, json};
 
 use crate::{OfficeError, Result};
@@ -92,7 +94,7 @@ impl Tool {
 
 /// A command as an engine lists it.
 pub(crate) struct Raw {
-    /// Its engine: `W` for Word, `D` for presentations.
+    /// Its engine: `W` for Word, `D` for presentations, `E` for Excel.
     pub engine: char,
     pub id: &'static str,
     pub label: &'static str,
@@ -113,7 +115,13 @@ pub(crate) fn tool(raw: Raw) -> Tool {
         Some((_, to)) => to.to_string(),
         None => tab,
     };
-    let mut asks = asks(raw.params);
+    let form = (raw.engine == 'E')
+        .then(|| grid::FORMS.iter().find(|(id, _)| *id == raw.id))
+        .flatten();
+    let mut asks = match form {
+        Some((_, form)) => asked(form),
+        None => asks(raw.params),
+    };
     for (id, key, spec) in FIXES {
         let (engine, id) = id.split_at(2);
         if id != raw.id || !engine.starts_with(raw.engine) {
@@ -794,6 +802,7 @@ pub(crate) fn plainly(e: OfficeError) -> OfficeError {
         .or_else(|| {
             let rest = text
                 .strip_prefix("invalid parameters for ")
+                .or_else(|| text.strip_prefix("command "))
                 .or_else(|| text.strip_prefix("not available: "))?;
             rest.split_once(": ").map(|(_, why)| why)
         })
@@ -1142,6 +1151,36 @@ pub(crate) fn asks(params: &str) -> Vec<Ask> {
         }
     }
     out
+}
+
+/// Reads a form written here: each ask with its kind, and an example after
+/// ` = `.
+fn asked(form: &str) -> Vec<Ask> {
+    let inside = form.trim_start_matches('{');
+    let inside = inside.strip_suffix('}').unwrap_or(inside);
+    split(inside, ',')
+        .into_iter()
+        .filter_map(|field| {
+            let (name, kind) = field.split_once(": ")?;
+            let (kind, example) = kind.split_once(" = ").unwrap_or((kind, ""));
+            let key = name.trim_end_matches('?');
+            Some(Ask {
+                key: key.to_string(),
+                label: ask_name(key),
+                kind: match kind {
+                    "text" => Kind::Text,
+                    "number" => Kind::Number,
+                    "bool" => Kind::Switch,
+                    k if k.contains('|') => {
+                        Kind::Choice(k.split('|').map(str::to_string).collect())
+                    }
+                    k => kind_of("", k)?,
+                },
+                hint: example.to_string(),
+                needed: !name.ends_with('?'),
+            })
+        })
+        .collect()
 }
 
 /// The insides of the outermost braces before any `→` (what comes back).
@@ -2029,7 +2068,7 @@ pub(crate) fn tell(answer: &Value, changed: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn kinds(params: &str) -> Vec<(String, Kind, bool)> {
@@ -2091,7 +2130,7 @@ mod tests {
     }
 
     /// What the engine must be told that a form does not ask for.
-    fn beyond(tool: &Tool, params: &str) -> Vec<String> {
+    pub(crate) fn beyond(tool: &Tool, params: &str) -> Vec<String> {
         let forms = braces(params);
         let [form] = forms.as_slice() else {
             return Vec::new();
@@ -2103,6 +2142,15 @@ mod tests {
             .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric()))
             // Without a place, a new shape lands in the middle.
             .filter(|n| n != "rect")
+            // What an object is follows from which one it is.
+            .filter(|n| {
+                n != "kind"
+                    || !tool.asks.iter().any(|a| {
+                        matches!(a.key.as_str(), "id" | "ids") || tool.id == "chart.shapeOutline"
+                    })
+            })
+            // `2–8,760` is a number, not a name.
+            .filter(|n| n.parse::<f64>().is_err())
             .filter(|n| {
                 let inside = format!("{n}.");
                 !tool
@@ -2157,6 +2205,17 @@ mod tests {
             .map(|c| (c.id, c.params))
             .collect();
         complete(&deck, crate::deck::Deck::tools(), DECK_LEFT_OUT);
+        let grid: Vec<(&str, &str)> = gridcraft_engine::Session::new()
+            .commands()
+            .iter()
+            .map(|c| (c.id, c.params))
+            .collect();
+        complete(&grid, crate::book::Book::tools(), grid::LEFT_OUT);
+        for (id, form) in grid::FORMS {
+            let tool = crate::book::Book::tools().iter().find(|t| t.id == *id);
+            let tool = tool.unwrap_or_else(|| panic!("{id}: a form for no tool"));
+            assert_eq!(tool.asks.len(), form.matches(": ").count(), "{id}");
+        }
         // Each repair is of a tool there is.
         for (id, key, _) in FIXES {
             let (engine, id) = id.split_at(2);
