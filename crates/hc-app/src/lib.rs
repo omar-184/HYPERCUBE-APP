@@ -399,7 +399,10 @@ fn wire(ui: &AppWindow) {
             set_zoom(&ui, |_| 1.0);
         }
     });
-    ui.set_touch(cfg!(target_os = "android"));
+    // HYPERCUBE_TOUCH=1 shows the phone and tablet layout on a computer.
+    let touch = cfg!(target_os = "android")
+        || std::env::var_os("HYPERCUBE_TOUCH").is_some_and(|v| v == "1");
+    ui.set_touch(touch);
     let w = ui.as_weak();
     ui.on_pinched(move |scale| {
         if scale.is_finite() && (scale - 1.0).abs() > 0.05 {
@@ -409,13 +412,24 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_tapped(move || {
         let ui = w.unwrap();
-        with_state(|s| s.bars.tap());
+        with_state(|s| s.bars.tap_outside());
+        sync_bars(&ui);
+    });
+    let w = ui.as_weak();
+    ui.on_handle_tapped(move |edge| {
+        let ui = w.unwrap();
+        with_state(|s| s.bars.tap_handle(edge_of(edge)));
         sync_bars(&ui);
     });
 
     let w = ui.as_weak();
     ui.on_hover(move |edge, inside| {
         let ui = w.unwrap();
+        // A finger "hovers" only while it presses: bars would flash open and
+        // shut under it.
+        if ui.get_touch() {
+            return;
+        }
         with_state(|s| s.bars.hover(edge_of(edge), inside));
         sync_bars(&ui);
     });
