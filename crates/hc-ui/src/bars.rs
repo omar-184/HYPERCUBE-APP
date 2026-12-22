@@ -1,5 +1,6 @@
 //! The viewer's edge bars. The document fills the window; a bar shows while
-//! the pointer is at its edge or over the bar, or while it is pinned.
+//! the pointer is at its edge or over the bar, or while it is pinned. Touch
+//! screens have no pointer to rest at an edge: there each bar has a handle.
 
 /// A screen edge with a bar. Start and end follow the reading direction:
 /// start is left in English and right in Arabic.
@@ -12,8 +13,6 @@ pub enum Edge {
     /// Tools for this file.
     End,
 }
-
-const EDGES: [Edge; 3] = [Edge::Top, Edge::Start, Edge::End];
 
 fn index(edge: Edge) -> usize {
     match edge {
@@ -66,11 +65,25 @@ impl Bars {
         }
     }
 
-    /// A tap in the middle of the page on a touch screen: shows every bar,
-    /// or hides them all if any shows.
-    pub fn tap(&mut self) {
-        let any = EDGES.iter().any(|&e| self.visible(e));
-        self.pinned = [!any; 3];
+    /// A tap on a bar's handle (touch screens): opens that bar, or closes it.
+    /// The toolbar opens pinned, so the page moves down instead of hiding
+    /// under it. The side menus lie over the page, one at a time.
+    pub fn tap_handle(&mut self, edge: Edge) {
+        let i = index(edge);
+        if self.visible(edge) {
+            self.pinned[i] = false;
+            self.hot[i] = false;
+        } else if edge == Edge::Top {
+            self.pinned[i] = true;
+        } else {
+            self.hot = [false; 3];
+            self.hot[i] = true;
+        }
+    }
+
+    /// A tap beside an open menu (touch screens): closes what is not pinned.
+    /// It never opens anything.
+    pub fn tap_outside(&mut self) {
         self.hot = [false; 3];
     }
 }
@@ -78,6 +91,8 @@ impl Bars {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const EDGES: [Edge; 3] = [Edge::Top, Edge::Start, Edge::End];
 
     #[test]
     fn everything_starts_hidden() {
@@ -117,11 +132,44 @@ mod tests {
     }
 
     #[test]
-    fn tap_toggles_all() {
+    fn a_tap_on_the_page_opens_nothing() {
         let mut bars = Bars::default();
-        bars.tap();
-        assert!(EDGES.iter().all(|&e| bars.visible(e)));
-        bars.tap();
+        bars.tap_outside();
         assert!(EDGES.iter().all(|&e| !bars.visible(e)));
+    }
+
+    #[test]
+    fn a_handle_opens_and_closes_only_its_own_bar() {
+        for edge in EDGES {
+            let mut bars = Bars::default();
+            bars.tap_handle(edge);
+            assert!(EDGES.iter().all(|&e| bars.visible(e) == (e == edge)));
+            bars.tap_handle(edge);
+            assert!(EDGES.iter().all(|&e| !bars.visible(e)));
+        }
+    }
+
+    #[test]
+    fn side_menus_open_one_at_a_time() {
+        let mut bars = Bars::default();
+        bars.tap_handle(Edge::Top);
+        bars.tap_handle(Edge::Start);
+        bars.tap_handle(Edge::End);
+        assert!(!bars.visible(Edge::Start) && bars.visible(Edge::End));
+        assert!(bars.visible(Edge::Top));
+    }
+
+    #[test]
+    fn a_tap_outside_leaves_pinned_bars() {
+        let mut bars = Bars::default();
+        bars.tap_handle(Edge::Top);
+        bars.tap_handle(Edge::Start);
+        bars.toggle_pin(Edge::Start);
+        bars.tap_handle(Edge::End);
+        bars.tap_outside();
+        assert!(bars.visible(Edge::Top) && bars.visible(Edge::Start));
+        assert!(!bars.visible(Edge::End));
+        bars.tap_handle(Edge::Start);
+        assert!(!bars.visible(Edge::Start));
     }
 }

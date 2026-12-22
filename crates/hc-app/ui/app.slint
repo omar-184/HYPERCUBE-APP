@@ -4119,6 +4119,56 @@ component SheetView inherits Rectangle {
     }
 }
 
+// Touch screens: the tab at a screen edge that opens the menu there, and
+// closes it again. It moves with the menu.
+component EdgeHandle inherits Rectangle {
+    // 0 toolbar, 1 pages, 2 tools (as in `hover` and `pin`).
+    in property <int> edge;
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> open;
+    // Whether the menu comes from the left side of the screen.
+    in property <bool> from-left;
+    callback clicked;
+    property <bool> top: root.edge == 0;
+    // Larger than the drawn tab, so a finger finds it.
+    width: self.top ? 96px : 40px;
+    height: self.top ? 36px : 96px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        // The side at the screen edge stays square.
+        x: root.top ? 12px : root.from-left ? 0 : parent.width - self.width;
+        y: root.top ? 0 : 8px;
+        width: root.top ? 72px : 28px;
+        height: root.top ? 22px : 80px;
+        border-top-left-radius: root.top || root.from-left ? 0 : 12px;
+        border-top-right-radius: root.top || !root.from-left ? 0 : 12px;
+        border-bottom-left-radius: !root.top && root.from-left ? 0 : 12px;
+        border-bottom-right-radius: !root.top && !root.from-left ? 0 : 12px;
+        background: ta.pressed ? Theme.accent-tint : Theme.bar;
+        border-width: 1px;
+        border-color: Theme.separator;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000033;
+        if !root.top: Icon {
+            x: (parent.width - self.width) / 2;
+            y: 16px;
+            commands: root.icon;
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: root.top ? 3px : 46px;
+            width: 16px;
+            height: 16px;
+            stroke-width: 2.6px;
+            commands: root.top ? "M6 9l6 6 6-6" : root.from-left != root.open ? "M9 6l6 6-6 6" : "M15 6l-6 6 6 6";
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
 component Viewer inherits Rectangle {
     in property <[PageItem]> pages;
     // Open files: a row of tabs on wide windows, a button on phones.
@@ -4178,18 +4228,24 @@ component Viewer inherits Rectangle {
     callback go-to(int);
     callback scrolled(length);
     callback show-tools;
-    // Touch screens: a pinch ended at this scale; a tap on a page.
+    // Touch screens: a pinch ended at this scale; a tap beside an open side
+    // menu; a tap on a menu's handle.
     in property <bool> touch;
     callback pinched(float);
     callback tapped;
+    callback handle-tapped(int);
     background: Theme.canvas;
 
     // Pinned bars dock: the pages move out from under them.
-    property <length> start-dock: root.start-pinned ? 168px : 0;
-    property <length> end-dock: root.end-pinned ? 280px : 0;
+    // A phone has no room for that: there the side menus lie over the pages.
+    property <bool> can-dock: !(root.touch && root.narrow);
+    property <length> start-dock: root.start-pinned && root.can-dock ? 168px : 0;
+    property <length> end-dock: root.end-pinned && root.can-dock ? 280px : 0;
+    // Touch screens: files with their own tools at the top leave a strip for
+    // the toolbar's handle, so it covers none of them.
+    property <length> top-dock: root.top-pinned ? root.bar-h : root.touch && (root.editing || WordBridge.open || SheetBridge.open || DeckBridge.open) ? 24px : 0;
     property <length> pages-width: root.side ? (root.width - start-dock - end-dock) / 2 : root.width - start-dock - end-dock;
-    // Phones and tablets: two fingers zoom the pages, a tap on a page
-    // shows or hides the bars.
+    // Phones and tablets: two fingers zoom the pages.
     pinch := ScaleRotateGestureHandler {
         enabled: root.touch;
         property <float> last: 1;
@@ -4197,7 +4253,7 @@ component Viewer inherits Rectangle {
         updated => { self.last = self.scale; }
         ended => { root.pinched(self.last); }
         list := ListView {
-            y: root.top-pinned ? root.bar-h : 0;
+            y: root.top-dock;
             height: parent.height - self.y;
             visible: (!root.editing || root.side) && !SheetBridge.open && !WordBridge.open && !DeckBridge.open;
             x: Theme.rtl ? end-dock : (root.side ? parent.width - end-dock - root.pages-width : start-dock);
@@ -4239,9 +4295,6 @@ component Viewer inherits Rectangle {
                             overflow: elide;
                         }
                     }
-                    if root.touch && !root.mark-mode: TouchArea {
-                        clicked => { root.tapped(); }
-                    }
                     if root.mark-mode: draw := TouchArea {
                         mouse-cursor: crosshair;
                         property <length> sx;
@@ -4278,21 +4331,21 @@ component Viewer inherits Rectangle {
     changed scroll-y => { root.scrolled(-self.scroll-y); }
 
     if WordBridge.open: WordView {
-        y: root.top-pinned ? root.bar-h : 0;
+        y: root.top-dock;
         height: parent.height - self.y;
         width: parent.width - start-dock - end-dock;
         x: Theme.rtl ? end-dock : start-dock;
     }
 
     if DeckBridge.open: DeckView {
-        y: root.top-pinned ? root.bar-h : 0;
+        y: root.top-dock;
         height: parent.height - self.y;
         width: parent.width - start-dock - end-dock;
         x: Theme.rtl ? end-dock : start-dock;
     }
 
     if SheetBridge.open: SheetView {
-        y: root.top-pinned ? root.bar-h : 0;
+        y: root.top-dock;
         height: parent.height - self.y;
         width: parent.width - start-dock - end-dock;
         x: Theme.rtl ? end-dock : start-dock;
@@ -4300,7 +4353,7 @@ component Viewer inherits Rectangle {
 
     editor := MdEditor {
         visible: root.editing && !SheetBridge.open && !DeckBridge.open && !WordBridge.open;
-        y: root.top-pinned ? root.bar-h : 0;
+        y: root.top-dock;
         height: parent.height - self.y;
         width: root.side ? root.pages-width : parent.width - start-dock - end-dock;
         x: Theme.rtl ? parent.width - end-dock - self.width : start-dock;
@@ -4312,7 +4365,8 @@ component Viewer inherits Rectangle {
         toggle => { root.toggle-edit(); }
     }
 
-    // Edge strips: reaching one shows its bar.
+    // Edge strips: reaching one with the pointer shows its bar (touch screens
+    // have handles instead).
     property <bool> top-hot: top-strip.has-hover || top-ta.has-hover;
     property <bool> start-hot: (start-strip.has-hover && !WordBridge.open && !SheetBridge.open && !DeckBridge.open) || start-ta.has-hover;
     property <bool> end-hot: end-strip.has-hover || end-ta.has-hover;
@@ -4320,8 +4374,9 @@ component Viewer inherits Rectangle {
     changed start-hot => { root.hover(1, self.start-hot); }
     changed end-hot => { root.hover(2, self.end-hot); }
 
-    top-strip := TouchArea { y: 0; height: 8px; }
+    top-strip := TouchArea { visible: !root.touch; y: 0; height: 8px; }
     start-strip := TouchArea {
+        visible: !root.touch;
         // A Word file or spreadsheet has no list of pages here; a
         // presentation has its own.
         enabled: !WordBridge.open && !SheetBridge.open && !DeckBridge.open;
@@ -4331,10 +4386,16 @@ component Viewer inherits Rectangle {
         height: parent.height - 8px;
     }
     end-strip := TouchArea {
+        visible: !root.touch;
         x: Theme.rtl ? 0 : parent.width - 8px;
         width: 8px;
         y: 8px;
         height: parent.height - 8px;
+    }
+
+    // Touch screens: a tap beside an open side menu closes it.
+    if root.touch && ((root.start-visible && !root.start-pinned) || (root.end-visible && !root.end-pinned)): TouchArea {
+        clicked => { root.tapped(); }
     }
 
     // Page thumbnails (start edge).
@@ -4365,6 +4426,7 @@ component Viewer inherits Rectangle {
             y: 2px;
             icon: "M12 17v5 M8 3h8l-1 6 3 4H6l3-4z";
             label: @tr("Pin pages");
+            visible: root.can-dock;
             on: root.start-pinned;
             clicked => { root.pin(1); }
         }
@@ -4387,7 +4449,11 @@ component Viewer inherits Rectangle {
                         height: parent.height;
                     }
                     thumb-ta := TouchArea {
-                        clicked => { root.go-to(i); }
+                        clicked => {
+                            root.go-to(i);
+                            // On a phone the menu hides the page just picked.
+                            if (!root.can-dock) { root.tapped(); }
+                        }
                         mouse-cursor: pointer;
                     }
                 }
@@ -4422,6 +4488,7 @@ component Viewer inherits Rectangle {
             y: 2px;
             icon: "M12 17v5 M8 3h8l-1 6 3 4H6l3-4z";
             label: @tr("Pin tools");
+            visible: root.can-dock;
             on: root.end-pinned;
             clicked => { root.pin(2); }
         }
@@ -4616,15 +4683,46 @@ component Viewer inherits Rectangle {
             }
             IconButton {
                 y: 8px;
-                icon: "M12 17v5 M8 3h8l-1 6 3 4H6l3-4z";
-                label: @tr("Pin toolbar");
-                on: root.top-pinned;
-                clicked => { root.pin(0); }
+                icon: root.touch ? "M6 15l6-6 6 6" : "M12 17v5 M8 3h8l-1 6 3 4H6l3-4z";
+                label: root.touch ? @tr("Hide toolbar") : @tr("Pin toolbar");
+                on: root.top-pinned && !root.touch;
+                clicked => { if (root.touch) { root.handle-tapped(0); } else { root.pin(0); } }
             }
         }
         }
         }
     }
+    // Touch screens: a handle for each menu. Not while marking a page, where
+    // a drag may start at the page's edge.
+    if root.touch && !root.mark-mode && !root.top-visible: EdgeHandle {
+        edge: 0;
+        x: (parent.width - self.width) / 2;
+        y: 0;
+        label: @tr("Show toolbar");
+        clicked => { root.handle-tapped(0); }
+    }
+    if root.touch && !root.mark-mode && (start-strip.enabled || root.start-visible): EdgeHandle {
+        edge: 1;
+        from-left: !Theme.rtl;
+        open: root.start-visible;
+        x: Theme.rtl ? start-panel.x - self.width : start-panel.x + start-panel.width;
+        y: (parent.height - self.height) / 2;
+        icon: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5";
+        label: root.start-visible ? @tr("Hide pages") : @tr("Show pages");
+        clicked => { root.handle-tapped(1); }
+    }
+    // The "All tools" panel of an Office file has this edge while it is open.
+    if root.touch && !root.mark-mode && (root.end-visible || !(ToolsBridge.open && (WordBridge.open || SheetBridge.open || DeckBridge.open))): EdgeHandle {
+        edge: 2;
+        from-left: Theme.rtl;
+        open: root.end-visible;
+        x: Theme.rtl ? end-panel.x + end-panel.width : end-panel.x - self.width;
+        y: (parent.height - self.height) / 2;
+        icon: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z";
+        label: root.end-visible ? @tr("Hide tools") : @tr("Show tools");
+        clicked => { root.handle-tapped(2); }
+    }
+
     // A page with no text: offer to read it.
     if OcrBridge.picture-page && !root.markdown && !SheetBridge.open && !DeckBridge.open && !WordBridge.open: Rectangle {
         width: min(parent.width - 24px, pill.preferred-width);
@@ -5874,6 +5972,7 @@ export component AppWindow inherits Window {
     in property <bool> touch;
     callback pinched(float);
     callback tapped;
+    callback handle-tapped(int);
     in-out property <bool> md-editing;
     in property <bool> md-unsaved;
     in property <bool> md-rtl;
@@ -5940,6 +6039,8 @@ export component AppWindow inherits Window {
                     root.tools-open = false;
                 } else if (root.mark-mode) {
                     if (!root.mark-busy) { root.mark-cancel(); }
+                } else if (event.text == Key.Back && root.viewing && ((root.start-visible && !root.start-pinned) || (root.end-visible && !root.end-pinned))) {
+                    root.tapped();
                 } else if (event.text == Key.Back) {
                     // Android's Back: out of a file to Home; on Home the
                     // system closes the app.
@@ -6060,6 +6161,7 @@ export component AppWindow inherits Window {
             touch: root.touch;
             pinched(f) => { root.pinched(f); }
             tapped => { root.tapped(); }
+            handle-tapped(e) => { root.handle-tapped(e); }
             hover(e, on) => { root.hover(e, on); }
             pin(e) => { root.pin(e); }
             go-to(i) => { root.go-to(i); }
