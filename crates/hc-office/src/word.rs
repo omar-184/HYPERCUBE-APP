@@ -321,34 +321,38 @@ fn fail(e: impl std::fmt::Display) -> OfficeError {
     OfficeError(e.to_string())
 }
 
-/// Gives the engine the fonts it cannot find itself: the Arabic font the
-/// app carries, and on Android the system's (the engine does not know
-/// where Android keeps them).
+/// The fonts the engines cannot find themselves, with their names: the
+/// Arabic font the app carries, and on Android the system's (the engines do
+/// not know where Android keeps them).
+pub(crate) fn own_fonts() -> Vec<(Vec<u8>, String)> {
+    let mut files = Vec::new();
+    if cfg!(target_os = "android") {
+        for name in [
+            "Roboto-Regular.ttf",
+            "NotoNaskhArabic-Regular.ttf",
+            "NotoNaskhArabic-Bold.ttf",
+            "NotoSerif-Regular.ttf",
+            "NotoSerif-Bold.ttf",
+            "NotoSerif-Italic.ttf",
+            "NotoSerif-BoldItalic.ttf",
+        ] {
+            if let Ok(data) = std::fs::read(format!("/system/fonts/{name}")) {
+                files.push((data, name.split('-').next().unwrap_or(name).to_string()));
+            }
+        }
+    }
+    files.push((hc_pdf::arabic_font().to_vec(), "Noto Sans Arabic".into()));
+    files
+}
+
 fn fonts() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let mut files = Vec::new();
-        if cfg!(target_os = "android") {
-            for name in [
-                "Roboto-Regular.ttf",
-                "NotoNaskhArabic-Regular.ttf",
-                "NotoNaskhArabic-Bold.ttf",
-                "NotoSerif-Regular.ttf",
-                "NotoSerif-Bold.ttf",
-                "NotoSerif-Italic.ttf",
-                "NotoSerif-BoldItalic.ttf",
-            ] {
-                if let Ok(data) = std::fs::read(format!("/system/fonts/{name}")) {
-                    files.push((data, name.split('-').next().unwrap_or(name).to_string()));
-                }
-            }
-        }
-        files.push((hc_pdf::arabic_font().to_vec(), "Noto Sans Arabic".into()));
-        FontDb::global().add_document_fonts(files);
+        FontDb::global().add_document_fonts(own_fonts());
     });
 }
 
-fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for part in data.chunks(3) {

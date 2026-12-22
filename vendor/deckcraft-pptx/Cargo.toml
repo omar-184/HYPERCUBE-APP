@@ -1,0 +1,24 @@
+# DeckCraft's PowerPoint reader and writer, from
+# https://github.com/storytold/deckcraft at 1263edbb5bc542006fb620a59ca582cd8b2acae0
+# (MIT or Apache-2.0), with src/convert.rs made to fit the newer craft-libs
+# that the Word editor's engine uses. Drop this copy, and its lines in the
+# root Cargo.toml, once DeckCraft itself moves to that version or later.
+[package]
+name = "deckcraft-pptx"
+description = "DeckCraft PPTX: PowerPoint file import and export"
+version = "0.20.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+craft-audio = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4", default-features = false, features = ["opus-decode", "flac-decode"] }
+craft-pptx = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-opc = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-xml = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-cfb = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-drawingml = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+deckcraft-model = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+deckcraft-geom = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+deckcraft-color = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+thiserror = "2"

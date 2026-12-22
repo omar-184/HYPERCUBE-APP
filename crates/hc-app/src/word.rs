@@ -388,7 +388,7 @@ fn style_label(name: &str, lang: Language) -> String {
     }
 }
 
-fn size_label(size: f32) -> String {
+pub(crate) fn size_label(size: f32) -> String {
     format!("{}", (size * 10.0).round() / 10.0)
 }
 
@@ -416,9 +416,9 @@ const SIZES: [f32; 16] = [
     8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 28.0, 36.0, 48.0, 60.0, 72.0,
 ];
 
-const SPACINGS: [f32; 6] = [1.0, 1.15, 1.5, 2.0, 2.5, 3.0];
+pub(crate) const SPACINGS: [f32; 6] = [1.0, 1.15, 1.5, 2.0, 2.5, 3.0];
 
-fn swatch(rgb: u32) -> slint::Brush {
+pub(crate) fn swatch(rgb: u32) -> slint::Brush {
     slint::Color::from_argb_encoded(0xFF00_0000 | rgb).into()
 }
 
@@ -597,7 +597,7 @@ fn paste(ui: &AppWindow) {
 
 /// The Latin letter on the same key as an Arabic one, so shortcuts work
 /// with the Arabic keyboard on.
-fn latin(key: &str) -> String {
+pub(crate) fn latin(key: &str) -> String {
     let on = match key {
         "ض" => "q",
         "ص" => "w",

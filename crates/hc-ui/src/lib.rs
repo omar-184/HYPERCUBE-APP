@@ -13,6 +13,7 @@ pub mod marks;
 pub mod pages;
 pub mod scan;
 pub mod settings;
+pub mod stage;
 pub mod tabs;
 pub mod tools;
 pub mod zoom;

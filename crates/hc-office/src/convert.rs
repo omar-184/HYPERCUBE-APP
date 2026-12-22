@@ -174,14 +174,6 @@ pub fn workbook_text(wb: &crate::sheet::Workbook) -> String {
     out
 }
 
-/// Draws every slide of a presentation as a page of its own size.
-pub fn slides_to_pdf(
-    p: &crate::slides::Presentation,
-    label: &dyn Fn(crate::slides::Kept) -> String,
-) -> hc_pdf::Result<Document> {
-    Document::draw_canvases(&p.canvases(label))
-}
-
 /// Whether [`file_to_pdf`] takes this file, by its extension.
 pub fn can_make_pdf(path: &Path) -> bool {
     let ext = path
@@ -196,11 +188,7 @@ pub fn can_make_pdf(path: &Path) -> bool {
 
 /// Any office file or Markdown file as a PDF: Word at its paper size,
 /// workbooks sheet by sheet, slides each on a page of its own size.
-/// `label` names what a slide keeps but does not draw (a chart, ...).
-pub fn file_to_pdf(
-    path: &Path,
-    label: &dyn Fn(crate::slides::Kept) -> String,
-) -> crate::Result<Document> {
+pub fn file_to_pdf(path: &Path) -> crate::Result<Document> {
     use crate::OfficeError;
     let err = |e: &dyn std::fmt::Display| OfficeError(format!("{}: {e}", path.display()));
     let bytes = std::fs::read(path).map_err(|e| err(&e))?;
@@ -218,19 +206,16 @@ pub fn file_to_pdf(
         "xlsx" | "xlsm" | "csv" => {
             workbook_to_pdf(&crate::sheet::Workbook::open(&bytes, &name).map_err(|e| err(&e))?)
         }
-        "pptx" => slides_to_pdf(
-            &crate::slides::Presentation::open(&bytes).map_err(|e| err(&e))?,
-            label,
+        "pptx" | "ppt" => Document::from_bytes(
+            crate::deck::Deck::open(&name, &bytes)
+                .and_then(|d| d.to_pdf())
+                .map_err(|e| err(&e))?,
         ),
         "doc" => markdown_to_pdf(
             &crate::legacy::doc_markdown(&bytes).map_err(|e| err(&e))?,
             base,
         ),
         "xls" => workbook_to_pdf(&crate::legacy::xls_workbook(&bytes).map_err(|e| err(&e))?),
-        "ppt" => {
-            let (list, size) = crate::legacy::ppt_slides(&bytes).map_err(|e| err(&e))?;
-            Document::draw_canvases(&crate::legacy::ppt_canvases(&list, size))
-        }
         "md" | "markdown" => {
             let text = String::from_utf8_lossy(&bytes);
             markdown_to_pdf(&text, base)
@@ -256,14 +241,13 @@ mod file_tests {
         std::fs::write(&md, "# Hello\n\nالنتيجة طبيعية.\n").unwrap();
         let csv = dir.join("t.csv");
         std::fs::write(&csv, "Test,Value\nHb,12.0\n").unwrap();
-        let label = |_| String::from("kept");
         for f in [&md, &csv] {
             assert!(can_make_pdf(f));
-            let doc = file_to_pdf(f, &label).unwrap();
+            let doc = file_to_pdf(f).unwrap();
             assert!(doc.page_count() >= 1);
         }
         assert!(!can_make_pdf(Path::new("a.pdf")));
-        assert!(file_to_pdf(&dir.join("x.png"), &label).is_err());
+        assert!(file_to_pdf(&dir.join("x.png")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

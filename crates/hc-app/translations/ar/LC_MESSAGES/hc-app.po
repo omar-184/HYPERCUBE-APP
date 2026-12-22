@@ -404,23 +404,8 @@ msgstr "إظهار الكل"
 msgid "New slide"
 msgstr "شريحة جديدة"
 
-msgid "Duplicate"
-msgstr "تكرار"
-
-msgid "Hide slide"
-msgstr "إخفاء الشريحة"
-
-msgid "Show slide"
-msgstr "إظهار الشريحة"
-
-msgid "Delete slide"
-msgstr "حذف الشريحة"
-
 msgid "Slide show"
 msgstr "عرض الشرائح"
-
-msgid "This slide has no text boxes."
-msgstr "لا مربعات نص في هذه الشريحة."
 
 msgid "Save the text as"
 msgstr "حفظ النص بصيغة"
@@ -578,9 +563,6 @@ msgstr "Excel ‏(.xlsx)، ورقة لكل صفحة"
 
 msgid "Table"
 msgstr "جدول"
-
-msgid "Add picture"
-msgstr "إضافة صورة"
 
 msgid "Version {} is out."
 msgstr "الإصدار {} متاح الآن"
@@ -770,3 +752,36 @@ msgstr "الكل"
 
 msgid "Add link"
 msgstr "إضافة رابط"
+
+msgid "Arrange"
+msgstr "ترتيب"
+
+msgid "Background"
+msgstr "الخلفية"
+
+msgid "Fill colour"
+msgstr "لون التعبئة"
+
+msgid "Outline"
+msgstr "المخطط الخارجي"
+
+msgid "Paragraph"
+msgstr "الفقرة"
+
+msgid "Shape"
+msgstr "شكل"
+
+msgid "Slide"
+msgstr "الشريحة"
+
+msgid "Slide {}"
+msgstr "الشريحة {}"
+
+msgid "Speaker notes"
+msgstr "ملاحظات المتحدث"
+
+msgid "Text box"
+msgstr "مربع نص"
+
+msgid "Theme"
+msgstr "النسق"

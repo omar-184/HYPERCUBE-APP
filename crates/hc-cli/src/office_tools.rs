@@ -50,13 +50,13 @@ pub fn run(args: &[String]) -> Result<String, String> {
     if let Some(done) = crate::legacy_tools::run(&all) {
         return done;
     }
+    if let Some(done) = crate::slide_tools::run(&all) {
+        return done;
+    }
     if let Some(done) = crate::word_tools::run(&all) {
         return done;
     }
     if let Some(done) = crate::sheet_tools::run(&all) {
-        return done;
-    }
-    if let Some(done) = crate::slide_tools::run(&all) {
         return done;
     }
     match all.as_slice() {
