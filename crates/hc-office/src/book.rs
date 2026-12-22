@@ -213,7 +213,20 @@ impl Book {
     fn of(name: &str, wb: Workbook, trust: Trust) -> Self {
         let mut s = Session::new();
         s.prefs.user_name = "Hypercube".into();
-        s.add_document(DocState::from_saved(wb, None, name.into(), trust));
+        // Files written by programs, not by a spreadsheet, hold formulas
+        // without their results: those are worked out now.
+        let unknown = wb.sheets.iter().any(|sheet| {
+            sheet
+                .cells
+                .iter()
+                .any(|(_, c)| c.formula.is_some() && c.value == Held::Empty)
+        });
+        let make = if unknown {
+            DocState::new
+        } else {
+            DocState::from_saved
+        };
+        s.add_document(make(wb, None, name.into(), trust));
         let mut book = Self {
             s,
             saved: 0,

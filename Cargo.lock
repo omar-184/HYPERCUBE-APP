@@ -3670,6 +3670,7 @@ dependencies = [
  "serde_json",
  "wordcraft-engine",
  "wordcraft-fonts",
+ "wordcraft-zotero",
  "zip",
 ]
 
@@ -9605,6 +9606,19 @@ dependencies = [
  "wordcraft-fonts",
  "wordcraft-geom",
  "wordcraft-layout",
+]
+
+[[package]]
+name = "wordcraft-zotero"
+version = "0.21.0"
+source = "git+https://github.com/storytold/wordcraft?rev=485b2c255c14b9c9b96f7e93fe6e1ee1d2d1fede#485b2c255c14b9c9b96f7e93fe6e1ee1d2d1fede"
+dependencies = [
+ "log",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wordcraft-doc",
+ "wordcraft-engine",
+ "wordcraft-formats",
 ]
 
 [[package]]

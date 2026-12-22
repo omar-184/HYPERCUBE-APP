@@ -1453,6 +1453,26 @@ fn words(key: &str) -> String {
 /// Names for asks whose engine name says too little.
 const ASKED: &[(&str, &str)] = &[
     ("indices", "Slides"),
+    ("fg", "Color"),
+    ("bg", "Second color"),
+    ("chars", "Width in characters"),
+    ("ids", "Which ones"),
+    ("multi", "Keep the others"),
+    ("func", "Worked out by"),
+    ("set", "Cell to reach the value"),
+    ("changing", "Cell to change"),
+    ("centerH", "Center across the page"),
+    ("centerV", "Center down the page"),
+    ("titleRows", "Rows on every page"),
+    ("titleCols", "Columns on every page"),
+    ("grandTotalsRows", "Grand totals for rows"),
+    ("grandTotalsCols", "Grand totals for columns"),
+    ("xTitle", "Horizontal axis title"),
+    ("yTitle", "Vertical axis title"),
+    ("xRange", "Horizontal values"),
+    ("inputX", "Input X"),
+    ("inputY", "Input Y"),
+    ("nonNegative", "No negative numbers"),
     ("segment", "Side"),
     ("use", "Colours"),
     ("mode", "Drawn as"),
@@ -1593,6 +1613,18 @@ const ASKED: &[(&str, &str)] = &[
 
 /// Names for choices whose engine name says too little.
 const CHOICES: &[(&str, &str)] = &[
+    ("asc", "Ascending"),
+    ("desc", "Descending"),
+    ("cols", "Columns"),
+    ("counta", "Count all"),
+    ("countNums", "Count numbers"),
+    ("var", "Variance"),
+    ("varP", "Variance (all)"),
+    ("stdDevP", "Standard deviation (all)"),
+    ("grg", "GRG nonlinear"),
+    ("simplex", "Simplex LP"),
+    ("anovaTwoFactorWith", "Anova two factor, repeated"),
+    ("anovaTwoFactorWithout", "Anova two factor, not repeated"),
     ("dnDiag", "Falling lines"),
     ("upDiag", "Rising lines"),
     ("diagCross", "Crossed diagonals"),
@@ -1756,11 +1788,22 @@ pub fn choice_name(choice: &str) -> String {
     named(choice, CHOICES)
 }
 
+/// Whether a word is a language with its country: `ar-EG`.
+pub fn language_tag(word: &str) -> bool {
+    word.split_once('-').is_some_and(|(language, country)| {
+        language.len() == 2
+            && country.len() == 2
+            && language.chars().all(|c| c.is_ascii_lowercase())
+            && country.chars().all(|c| c.is_ascii_uppercase())
+    })
+}
+
 fn named(word: &str, names: &[(&str, &str)]) -> String {
     match names.iter().find(|(from, _)| *from == word) {
         Some((_, to)) => to.to_string(),
-        // Codes and names stay: `A4`, `ISO 690`, `letter-3x10`.
+        // Codes and names stay: `A4`, `ISO 690`, `letter-3x10`, `ar-EG`.
         None if word.contains(' ')
+            || language_tag(word)
             || word.contains(|c: char| c.is_ascii_digit())
             || word.chars().all(|c| !c.is_lowercase()) =>
         {

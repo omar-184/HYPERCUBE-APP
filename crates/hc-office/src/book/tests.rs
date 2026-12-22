@@ -376,3 +376,17 @@ fn a_sheet_prints_and_tells_its_links_and_notes() {
     assert_eq!(b.comments()[0].0, (1, 0));
     assert!(Book::by_hand("draw.pen") && !Book::by_hand("home.bold"));
 }
+
+#[test]
+fn formulas_saved_without_results_are_worked_out() {
+    let mut wb = Workbook::new();
+    let sheet = Arc::make_mut(&mut wb.sheets[0]);
+    let formula = gridcraft_model::Formula::new("1+2");
+    sheet
+        .cells
+        .set(CellRef::new(0, 0), gridcraft_model::Cell::formula(formula));
+    let bytes = io::save_bytes(&wb, "a.xlsx").unwrap();
+    let b = Book::open("a.xlsx", &bytes, None).unwrap();
+    assert_eq!(b.shown(0, 0), "3");
+    assert!(!b.changed());
+}

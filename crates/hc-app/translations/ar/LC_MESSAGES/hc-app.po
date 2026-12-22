@@ -377,27 +377,6 @@ msgstr "حفظ"
 msgid "Export"
 msgstr "تصدير"
 
-msgid "Insert row"
-msgstr "إدراج صف"
-
-msgid "Delete row"
-msgstr "حذف صف"
-
-msgid "Insert column"
-msgstr "إدراج عمود"
-
-msgid "Delete column"
-msgstr "حذف عمود"
-
-msgid "Sort A to Z"
-msgstr "فرز تصاعدي"
-
-msgid "Sort Z to A"
-msgstr "فرز تنازلي"
-
-msgid "Filter"
-msgstr "تصفية"
-
 msgid "Show all"
 msgstr "إظهار الكل"
 
@@ -809,3 +788,51 @@ msgstr "كلمة المرور غير صحيحة. حاول مرة أخرى."
 
 msgid "Open"
 msgstr "فتح"
+
+msgid "Borders"
+msgstr "الحدود"
+
+msgid "Copy the looks"
+msgstr "نسخ المظهر"
+
+msgid "Fewer decimals"
+msgstr "منازل عشرية أقل"
+
+msgid "More decimals"
+msgstr "منازل عشرية أكثر"
+
+msgid "Freeze rows and columns"
+msgstr "تجميد الصفوف والأعمدة"
+
+msgid "Go to"
+msgstr "الانتقال إلى"
+
+msgid "Insert"
+msgstr "إدراج"
+
+msgid "Join cells"
+msgstr "دمج الخلايا"
+
+msgid "Number format"
+msgstr "تنسيق الأرقام"
+
+msgid "Percent"
+msgstr "نسبة مئوية"
+
+msgid "Place in the cell"
+msgstr "الموضع في الخلية"
+
+msgid "Rows and columns"
+msgstr "الصفوف والأعمدة"
+
+msgid "Sort and filter"
+msgstr "ترتيب وتصفية"
+
+msgid "Strike through"
+msgstr "يتوسطه خط"
+
+msgid "Sum"
+msgstr "المجموع"
+
+msgid "Wrap text"
+msgstr "التفاف النص"

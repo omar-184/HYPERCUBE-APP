@@ -398,8 +398,7 @@ pub fn items(kind: &str) -> (Vec<WordItem>, Vec<WordItem>) {
 }
 
 /// The values a filter lets through, each with whether it does now.
-pub fn filter_items(values: &[(String, bool)]) -> Vec<WordItem> {
-    let lang = language();
+pub fn filter_items(values: &[(String, bool)], lang: Language) -> Vec<WordItem> {
     let word = |english: &str, arabic: &str| match lang {
         Language::English => english.to_string(),
         Language::Arabic => arabic.to_string(),
@@ -502,7 +501,10 @@ mod tests {
 
     #[test]
     fn a_filter_lists_its_values_marked() {
-        let all = filter_items(&[("A".into(), true), (String::new(), false)]);
+        let all = filter_items(
+            &[("A".into(), true), (String::new(), false)],
+            Language::English,
+        );
         assert_eq!(all.len(), 6);
         assert!(all[4].on && !all[5].on && !all[3].on);
     }

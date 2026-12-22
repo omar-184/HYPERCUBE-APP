@@ -477,6 +477,9 @@ fn scaled(p: Prim, k: f32) -> Prim {
     }
 }
 
+/// The entries of a comment thread: who wrote each, and the words.
+pub type Entries = Vec<(String, String)>;
+
 impl Book {
     /// What lies over the sheet in view, from the back to the front.
     pub fn objects(&self) -> Vec<Object> {
@@ -988,7 +991,7 @@ impl Book {
 
     /// The comment threads of the sheet: the cell, and each entry with who
     /// wrote it.
-    pub fn comments(&self) -> Vec<((u32, u32), Vec<(String, String)>)> {
+    pub fn comments(&self) -> Vec<((u32, u32), Entries)> {
         self.sheet()
             .comments
             .iter()

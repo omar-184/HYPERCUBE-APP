@@ -19,6 +19,7 @@ use slint::{
 };
 
 /// Code generated from `ui/app.slint`.
+mod ask;
 mod ui {
     #![allow(missing_docs, clippy::all)]
     slint::include_modules!();
@@ -42,6 +43,7 @@ mod sheet;
 mod tabs;
 mod updates;
 mod word;
+mod zotero;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
 
 /// Widest a page is drawn at 100 % zoom, in logical pixels, so lines of text
@@ -298,6 +300,7 @@ fn wire(ui: &AppWindow) {
     sheet::wire(ui);
     deck::wire(ui);
     all_tools::wire(ui);
+    ask::wire(ui);
     password::wire(ui);
     updates::wire(ui);
     let w = ui.as_weak();

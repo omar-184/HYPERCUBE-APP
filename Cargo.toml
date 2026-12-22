@@ -23,6 +23,7 @@ hc-platform = { path = "crates/hc-platform" }
 # The Word editor's engine (WordCraft, MIT or Apache-2.0). One pinned
 # version, updated on purpose; see docs/specs/v0.4.md.
 wordcraft-engine = { git = "https://github.com/storytold/wordcraft", rev = "485b2c255c14b9c9b96f7e93fe6e1ee1d2d1fede" }
+wordcraft-zotero = { git = "https://github.com/storytold/wordcraft", rev = "485b2c255c14b9c9b96f7e93fe6e1ee1d2d1fede" }
 wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", rev = "485b2c255c14b9c9b96f7e93fe6e1ee1d2d1fede" }
 
 # The PowerPoint editor's engine (DeckCraft, MIT or Apache-2.0), pinned the

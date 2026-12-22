@@ -14,6 +14,7 @@ use hc_office::book::Book;
 use hc_office::deck::Deck;
 use hc_office::tools::{Ask, Kind, Tool, choice_name};
 use hc_office::word::Word;
+use hc_office::word::zotero::is_tool as is_zotero;
 use hc_ui::Language;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -88,6 +89,9 @@ fn tools() -> &'static [Tool] {
 
 /// Why the open file's engine will not use a tool now.
 fn off(id: &str) -> Option<String> {
+    if is_zotero(id) {
+        return crate::zotero::off(id);
+    }
     with_state(|s| match (&s.word, &s.deck, &s.sheet) {
         (Some(st), ..) => st.word.tool_off(id),
         (_, Some(st), _) => st.deck.tool_off(id),
@@ -260,7 +264,7 @@ fn focus(ui: &AppWindow) {
     }
 }
 
-fn say(ui: &AppWindow, text: &str, failed: bool) {
+pub fn say(ui: &AppWindow, text: &str, failed: bool) {
     let bridge = ui.global::<ToolsBridge>();
     bridge.set_answer(text.into());
     bridge.set_failed(failed);
@@ -556,6 +560,10 @@ fn cannot(why: &str) -> String {
 
 /// Uses a tool and says what came of it.
 fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
+    if is_zotero(tool.id) {
+        crate::zotero::run(ui, tool.id);
+        return;
+    }
     // What is being typed in a cell goes there first.
     if sheet::is_open() && !sheet::flush(ui) {
         return;
@@ -658,6 +666,7 @@ mod tests {
     fn code(name: &str) -> bool {
         name.contains(|c: char| c.is_ascii_digit() || ('٠'..='٩').contains(&c))
             || !name.contains(char::is_lowercase)
+            || hc_office::tools::language_tag(name)
             || name.trim_end_matches(['.', ')']).chars().count() == 1
     }
 

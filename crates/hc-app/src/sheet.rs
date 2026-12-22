@@ -1213,7 +1213,7 @@ fn open_filter(ui: &AppWindow) {
         Some(st.filter.clone())
     });
     if let Some(values) = values {
-        list_below(ui, "filter-list", menus::filter_items(&values));
+        list_below(ui, "filter-list", menus::filter_items(&values, language()));
     }
 }
 
@@ -1233,7 +1233,7 @@ fn filter_press(ui: &AppWindow, id: &str) -> bool {
     });
     let Some(values) = stays else { return false };
     let bridge = ui.global::<SheetBridge>();
-    let items = menus::filter_items(&values);
+    let items = menus::filter_items(&values, language());
     bridge.set_items(ModelRc::new(VecModel::from(items)));
     true
 }

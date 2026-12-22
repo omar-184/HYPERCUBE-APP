@@ -19,6 +19,9 @@ pub struct Settings {
     /// Whether the app asks GitHub for a newer version when it opens
     /// (on unless switched off).
     pub check_updates: bool,
+    /// Whether Word files may take citations from the Zotero program on
+    /// this computer (off until switched on).
+    pub zotero: bool,
     /// Most recent first; at most [`MAX_RECENT`].
     pub recent: Vec<PathBuf>,
 }
@@ -29,6 +32,7 @@ impl Default for Settings {
             theme: Theme::default(),
             language: Language::default(),
             check_updates: true,
+            zotero: false,
             recent: Vec::new(),
         }
     }
@@ -46,6 +50,7 @@ impl Settings {
                 "theme" => s.theme = Theme::from_code(value.trim()).unwrap_or_default(),
                 "language" => s.language = Language::from_code(value.trim()).unwrap_or_default(),
                 "updates" => s.check_updates = value.trim() != "off",
+                "zotero" => s.zotero = value.trim() == "on",
                 "recent" if s.recent.len() < MAX_RECENT && !value.is_empty() => {
                     s.recent.push(PathBuf::from(value))
                 }
@@ -58,10 +63,11 @@ impl Settings {
     /// Writes settings as text.
     pub fn to_text(&self) -> String {
         let mut out = format!(
-            "theme={}\nlanguage={}\nupdates={}\n",
+            "theme={}\nlanguage={}\nupdates={}\nzotero={}\n",
             self.theme.code(),
             self.language.code(),
-            if self.check_updates { "on" } else { "off" }
+            on_off(self.check_updates),
+            on_off(self.zotero),
         );
         for p in &self.recent {
             out.push_str(&format!("recent={}\n", p.display()));
@@ -92,6 +98,10 @@ impl Settings {
     }
 }
 
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,6 +112,7 @@ mod tests {
             theme: Theme::Dark,
             language: Language::Arabic,
             check_updates: false,
+            zotero: true,
             recent: Vec::new(),
         };
         s.opened(Path::new("/home/omar/تقرير الأشعة.pdf"));
@@ -137,6 +148,8 @@ mod tests {
         assert_eq!(s.theme, Theme::Light);
         assert_eq!(s.language, Language::Arabic);
         assert!(s.recent.is_empty());
+        // what talks to other programs is off unless the file says on
+        assert!(!s.zotero);
         // the update check is on unless the file says off
         assert!(s.check_updates);
         assert!(!Settings::from_text("updates=off\n").check_updates);

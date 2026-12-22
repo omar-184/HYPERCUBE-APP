@@ -296,7 +296,7 @@ impl SheetState {
 
     /// A place on the sheet as objects count it: from the sheet's start, at
     /// 100 %.
-    fn from_start(&self, x: f32, y: f32) -> (f32, f32) {
+    fn start_of(&self, x: f32, y: f32) -> (f32, f32) {
         let x = if self.grid.rtl {
             self.grid.width() - x
         } else {
@@ -328,7 +328,7 @@ impl SheetState {
 
     /// The object on top at a place on the sheet.
     fn object_under(&self, x: f32, y: f32) -> Option<(u32, &'static str)> {
-        let (sx, sy) = self.from_start(x, y);
+        let (sx, sy) = self.start_of(x, y);
         let o = self.objects.iter().rev().find(|o| {
             let [l, t, w, h] = o.rect;
             // Lines are thin: near is enough.
@@ -463,7 +463,7 @@ fn press(ui: &AppWindow, x: f32, y: f32, shift: bool, ctrl: bool, finger: bool) 
     let then = with_state(|s| {
         let st = s.sheet.as_mut()?;
         let (sx, sy) = st.on_sheet(x, y);
-        let (ox, oy) = st.from_start(sx, sy);
+        let (ox, oy) = st.start_of(sx, sy);
         match st.tool {
             Some(Tool::Pen { .. }) => {
                 st.held = Held::Ink(vec![[ox, oy]]);
@@ -656,7 +656,7 @@ fn drag(ui: &AppWindow, x: f32, y: f32) {
     let then = with_state(|s| {
         let st = s.sheet.as_mut()?;
         let (sx, sy) = st.on_sheet(x, y);
-        let (ox, oy) = st.from_start(sx, sy);
+        let (ox, oy) = st.start_of(sx, sy);
         let cell = st.cell_at(sx, sy);
         Some(match &mut st.held {
             Held::Block => {
@@ -724,7 +724,7 @@ fn rub(ui: &AppWindow, x: f32, y: f32) {
     let gone = with_state(|s| {
         let st = s.sheet.as_mut()?;
         let (sx, sy) = st.on_sheet(x, y);
-        let (ox, oy) = st.from_start(sx, sy);
+        let (ox, oy) = st.start_of(sx, sy);
         let size = RUBBER / st.zoom;
         let mut any = false;
         while st.book.rub(ox, oy, size).unwrap_or(false) {

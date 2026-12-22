@@ -24,6 +24,7 @@ mod clips;
 mod equations;
 mod hands;
 mod things;
+pub mod zotero;
 
 pub use hands::{Hand, Trace};
 pub use things::{Frame, Hold};
@@ -836,7 +837,7 @@ impl Word {
     pub fn tools() -> &'static [Tool] {
         static ALL: OnceLock<Vec<Tool>> = OnceLock::new();
         ALL.get_or_init(|| {
-            tools::offered(
+            let mut all = tools::offered(
                 wordcraft_engine::cmd::registry().all().iter().map(|c| Raw {
                     engine: 'W',
                     id: c.id,
@@ -845,7 +846,9 @@ impl Word {
                     params: c.params,
                 }),
                 tools::WORD_LEFT_OUT,
-            )
+            );
+            all.extend(zotero::tools());
+            all
         })
     }
 
@@ -963,6 +966,9 @@ impl Word {
     /// people to read; empty when there is nothing to say.
     pub fn use_tool(&mut self, id: &str, given: &[(String, String)]) -> Result<String> {
         let tool = tools::find(Self::tools(), id)?;
+        if zotero::is_tool(id) {
+            return self.use_zotero(id);
+        }
         let mut params = tools::params(tool, given)?;
         self.complete(id, &mut params)?;
         // Styles the file does not list yet are written in on first use.

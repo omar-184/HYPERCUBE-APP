@@ -54,6 +54,8 @@ pub struct WordState {
     drawn: Vec<Drawn>,
     /// The last press: when, where, and which in a row.
     press: Option<(Instant, f32, f32, u32)>,
+    /// Zotero's command under way in this file.
+    pub(crate) zotero: Option<hc_office::word::zotero::Link>,
     /// Whether the person picked the zoom; until then it suits the view.
     picked: bool,
 }
@@ -67,6 +69,7 @@ impl WordState {
             view: (0.0, 0.0, 0.0, 0.0),
             drawn: Vec::new(),
             press: None,
+            zotero: None,
             picked: false,
         }
     }
@@ -170,6 +173,8 @@ pub fn resume(ui: &AppWindow, path: PathBuf, st: WordState) {
     bridge.set_scroll_x(-x);
     bridge.set_scroll_y(-y);
     focus(ui);
+    // Zotero waited while another file was in view.
+    crate::zotero::go_on(ui);
 }
 
 /// Leaves the Word file.

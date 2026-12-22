@@ -8,10 +8,11 @@
 import { LineEdit, ScrollView, ListView, Palette, ComboBox, CheckBox, TextEdit } from "std-widgets.slint";
 import { Theme, Icon, IconButton, TextButton, Group, SectionHeader } from "theme.slint";
 import { ToolsPanel, ToolsBridge } from "tools.slint";
+import { AskBox, AskBridge } from "ask.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView } from "sheet.slint";
 
-export { Theme, ToolsBridge, PasswordBridge, SheetBridge }
+export { Theme, ToolsBridge, PasswordBridge, AskBridge, SheetBridge }
 
 export struct PageItem {
     image: image,
@@ -3497,6 +3498,8 @@ component SheetView inherits Rectangle {
     // The cell's address and what it holds (formula or value).
     Rectangle {
         y: root.top;
+        x: Theme.rtl ? root.side-w : 0px;
+        width: parent.width - root.side-w;
         height: 40px;
         background: Theme.surface;
         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.separator; }
@@ -3908,6 +3911,8 @@ component SheetView inherits Rectangle {
 
     // The tabs of the sheets, and what the selected cells add up to.
     foot := Rectangle {
+        x: Theme.rtl ? root.side-w : 0px;
+        width: parent.width - root.side-w;
         y: parent.height - root.side-h - 36px;
         height: 36px;
         background: Theme.bg;
@@ -6195,6 +6200,9 @@ export component AppWindow inherits Window {
             answer(c) => { root.quit-answer(c); keys.focus(); }
         }
         if PasswordBridge.name != "": AskPassword {
+            done => { keys.focus(); }
+        }
+        if AskBridge.text != "": AskBox {
             done => { keys.focus(); }
         }
         if root.ask-close >= 0: AskClose {

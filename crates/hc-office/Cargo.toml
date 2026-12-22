@@ -19,6 +19,7 @@ cfb = "0.17"
 # Word files are edited on the page with WordCraft's engine.
 wordcraft-engine.workspace = true
 wordcraft-fonts.workspace = true
+wordcraft-zotero.workspace = true
 # Presentations are edited on the slide with DeckCraft's.
 deckcraft-engine.workspace = true
 deckcraft-fonts.workspace = true
