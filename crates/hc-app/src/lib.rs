@@ -434,7 +434,8 @@ fn wire(ui: &AppWindow) {
                 .iter()
                 .any(|&e| s.bars.visible(e) || s.bars.pinned(e))
         });
-        if any_bar {
+        // Esc is pressed a lot while writing: Save stays where it is.
+        if any_bar && !word::is_open() {
             with_state(|s| s.bars.escape());
             sync_bars(&ui);
         } else if ui.window().is_fullscreen() {
