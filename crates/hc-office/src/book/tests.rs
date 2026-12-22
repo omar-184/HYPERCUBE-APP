@@ -97,6 +97,8 @@ const SCRIPTS: &[&str] = &[
 /// Tools the scripts leave to tests of their own, with files, ink or a
 /// clipboard.
 const ELSEWHERE: &[&str] = &[
+    // The app's own switch, tried in hc-app.
+    crate::outside::SWITCH,
     "edit.pasteSpecial",
     "home.insertCopiedCells",
     "insert.picture",

@@ -334,9 +334,10 @@ fn unpack(data: &[u8], to: &Path) -> Result<()> {
         if kind.is_dir() {
             continue;
         }
-        let place = Some(&path)
-            .filter(|_| kind.is_file())
-            .and_then(|p| place(p))
+        let place = kind
+            .is_file()
+            .then(|| place(&path))
+            .flatten()
             .ok_or_else(|| OfficeError(format!("{}: not a dictionary's file", path.display())))?;
         let mut out = std::fs::File::create_new(to.join(place)).map_err(fail)?;
         std::io::copy(&mut entry, &mut out).map_err(fail)?;

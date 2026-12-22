@@ -31,12 +31,16 @@ pub struct Doubt {
     pub grammar: bool,
 }
 
+/// Where a doubt starts and ends in its paragraph, and whether it is one
+/// of grammar.
+type Span = (usize, usize, bool);
+
 /// What was found in the paragraphs seen lately, by their text and
 /// languages.
 #[derive(Default)]
 pub(super) struct Found {
     on: bool,
-    paragraphs: Vec<(u64, Vec<(usize, usize, bool)>)>,
+    paragraphs: Vec<(u64, Vec<Span>)>,
 }
 
 /// The most paragraphs remembered.
@@ -253,7 +257,7 @@ impl Word {
 }
 
 impl Found {
-    fn of(&mut self, s: &Session, p: &Paragraph) -> &[(usize, usize, bool)] {
+    fn of(&mut self, s: &Session, p: &Paragraph) -> &[Span] {
         let mut hash = DefaultHasher::new();
         p.text.hash(&mut hash);
         for r in proof_runs(&s.doc, p, None) {
