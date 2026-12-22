@@ -592,7 +592,10 @@ fn ink_is_drawn_picked_moved_and_taken_out_on_the_page() {
     let before = w.trace().unwrap().lines[0][0];
     drawn(&mut w, &[(125.0, 305.0), (145.0, 345.0)]);
     let after = w.trace().unwrap().lines[0][0];
-    assert!((after.0 - before.0 - 20.0).abs() < 1.0, "{before:?} {after:?}");
+    assert!(
+        (after.0 - before.0 - 20.0).abs() < 1.0,
+        "{before:?} {after:?}"
+    );
     assert!((after.1 - before.1 - 40.0).abs() < 1.0);
     // The eraser takes out what it touches, and the file keeps the rest.
     w.pick_up("draw.erase", &[]).unwrap();
@@ -668,13 +671,22 @@ fn a_tables_lines_and_edges_are_taken_without_a_tool() {
     let tall = place(&mut w);
     assert!((tall.3 - g.3 - 40.0).abs() < 1.5, "{g:?} {tall:?}");
     // The far corner makes all of it wider.
-    assert_eq!(w.over(0, tall.2 + 3.0, tall.3 + 3.0, 5.0), Hold::Corner);
+    assert_eq!(
+        w.over(0, tall.2 + 3.0, tall.3 + 3.0, 5.0),
+        Hold::Corner(false)
+    );
     drawn(
         &mut w,
         &[(tall.2 + 3.0, tall.3 + 3.0), (tall.2 - 57.0, tall.3 + 3.0)],
     );
     let slim = place(&mut w);
     assert!((tall.2 - slim.2 - 60.0).abs() < 2.0, "{tall:?} {slim:?}");
+    // Two presses fit a column to what is in it.
+    let line = slim.0 + (mid - 50.0 - g.0) * (slim.2 - slim.0) / (tall.2 - tall.0);
+    assert!(w.fit_column(0, line, slim.1 + 8.0, 5.0));
+    let fit = place(&mut w);
+    assert!(fit.2 < slim.2 - 30.0, "{slim:?} {fit:?}");
+    w.undo();
     // Above a column it is selected, between two a press adds one.
     let over = w.over(0, slim.0 + 30.0, slim.1 - 3.0, 5.0);
     assert_eq!(over, Hold::Cells);

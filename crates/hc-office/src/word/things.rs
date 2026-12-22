@@ -43,8 +43,9 @@ pub enum Hold {
     Column,
     /// The line under a row of a table.
     Row,
-    /// The far corner of a table: all of it grows.
-    Corner,
+    /// The far corner of a table: all of it grows. `true` in a
+    /// right-to-left table, whose far corner is on the left.
+    Corner(bool),
     /// The first corner of a table: all of it moves.
     Table,
     /// Beside a table: its rows, columns or cells are selected.
@@ -450,7 +451,7 @@ impl Word {
             Hold::Text => return false,
             Hold::Column
             | Hold::Row
-            | Hold::Corner
+            | Hold::Corner(_)
             | Hold::Table
             | Hold::Cells
             | Hold::Add(..)
@@ -745,6 +746,10 @@ impl Word {
                     !writing && a.pos() == b.pos() && a.member == b.member
                 })
             }
+            Hold::Column | Hold::Row | Hold::Corner(_) | Hold::Table => {
+                self.in_table_under(page, x, y, reach)
+            }
+            Hold::Cells | Hold::Add(..) => false,
             _ => true,
         }
     }

@@ -75,7 +75,14 @@ pub struct Tool {
 impl Tool {
     /// Whether every one of these words is in its names or its place.
     pub fn matches(&self, words: &str) -> bool {
-        let all = format!("{} {} {} {}", self.id, self.label, self.tab, self.group).to_lowercase();
+        let mut all = format!("{} {} {} {}", self.id, self.label, self.tab, self.group);
+        // The pens are one tool: "highlighter" finds it too.
+        for ask in self.asks.iter().filter(|a| a.key == "tool") {
+            if let Kind::Choice(words) = &ask.kind {
+                all = format!("{all} {}", words.join(" "));
+            }
+        }
+        let all = all.to_lowercase();
         words
             .to_lowercase()
             .split_whitespace()
@@ -588,6 +595,7 @@ const FIXES: &[(&str, &str, &str)] = &[
         "show",
         "text|page|number|aboveBelow",
     ),
+    ("W:insert.link", "text", "text"),
     ("W:mailings.labels", "single.row", "number"),
     ("W:mailings.labels", "single.col", "number"),
     ("W:mailings.recipients", "rows", "-"),
@@ -1225,7 +1233,11 @@ fn fields(form: &str) -> Vec<(&str, &str, bool)> {
 fn named_kind(field: &str) -> (&str, &str) {
     match split(field, ':').first() {
         Some(name) if name.len() < field.len() => (name.trim(), field[name.len() + 1..].trim()),
-        _ => (field.trim(), ""),
+        // `"bottom"? (a fraction)`: the name, with a note on what it is.
+        _ => match field.split_once(" (") {
+            Some((name, _)) if field.trim_end().ends_with(')') => (name.trim(), ""),
+            _ => (field.trim(), ""),
+        },
     }
 }
 

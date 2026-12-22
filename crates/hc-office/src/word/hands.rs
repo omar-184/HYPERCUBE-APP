@@ -44,6 +44,15 @@ const HANDS: [(&str, Hand); 6] = [
     ("picture.crop", Hand::Crop),
 ];
 
+impl Hand {
+    /// The tool's name in the engine.
+    pub fn id(self) -> &'static str {
+        let mut all = HANDS.iter();
+        all.find(|(_, hand)| *hand == self)
+            .map_or("", |(name, _)| name)
+    }
+}
+
 /// What a drag draws over the page until it is let go.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Trace {
@@ -179,7 +188,7 @@ impl Word {
             let hold = match t.edge {
                 Edge::Column(_) => Hold::Column,
                 Edge::Row(_) => Hold::Row,
-                Edge::Corner => Hold::Corner,
+                Edge::Corner => Hold::Corner(t.rtl),
             };
             return Some((hold, t));
         }
@@ -195,6 +204,24 @@ impl Word {
         Some((hold, t.geom))
     }
 
+    /// Whether the caret is in the table that a press there would change: a
+    /// finger takes only that one, and scrolls over the others.
+    pub(super) fn in_table_under(&mut self, page: usize, x: f32, y: f32, reach: f32) -> bool {
+        let under = self.table_under(page, x, y, reach);
+        under.is_some_and(|(_, t)| self.s.sel.focus.path.0.starts_with(&t.table.0))
+    }
+
+    /// Two presses on the line after a column fit it to what is in it.
+    /// False when there is no such line there.
+    pub fn fit_column(&mut self, page: usize, x: f32, y: f32, reach: f32) -> bool {
+        if self.hand.is_some() || self.over(page, x, y, reach) != Hold::Column {
+            return false;
+        }
+        self.forget();
+        let at = json!({ "page": page, "x": x, "y": y, "reach": table_reach(reach) });
+        self.run("table.fitColumn", at).is_ok()
+    }
+
     /// A press with a tool, or on a table's line or edge. False when it is
     /// for the text.
     pub(super) fn grasp(&mut self, page: usize, x: f32, y: f32, reach: f32, more: bool) -> bool {
@@ -203,9 +230,9 @@ impl Word {
             Some(_) => {
                 self.s.close_typing();
                 self.s.set_page_hint(page);
-                let picked = self.lassoed().filter(|(on, r)| {
-                    *on == page && x >= r.0 && x <= r.2 && y >= r.1 && y <= r.3
-                });
+                let picked = self
+                    .lassoed()
+                    .filter(|(on, r)| *on == page && x >= r.0 && x <= r.2 && y >= r.1 && y <= r.3);
                 if picked.is_some() && self.hand == Some(Hand::Lasso) {
                     let (from, to) = ((x, y), (x, y));
                     self.grasp = Some(Grasp::Ink { page, from, to });
@@ -334,7 +361,7 @@ impl Word {
                 self.run("draw.lassoMove", by).map(|_| ())
             }
             Grasp::Table(t) => match t.hold {
-                Hold::Column | Hold::Row | Hold::Corner if !near(t.from, t.to, 0.5) => {
+                Hold::Column | Hold::Row | Hold::Corner(_) if !near(t.from, t.to, 0.5) => {
                     self.run("table.resizeDrag", t.told()).map(|_| ())
                 }
                 Hold::Table if !near(t.from, t.to, 2.0) && table_mouse::movable(&t.table) => {
@@ -398,7 +425,8 @@ impl Word {
                     (Hold::Row, Edge::Row(_)) => {
                         vec![vec![(left, t.to.1), (right, t.to.1)]]
                     }
-                    (Hold::Corner, _) => vec![boxed(left, top, right + dx, bottom + dy)],
+                    (Hold::Corner(true), _) => vec![boxed(left + dx, top, right, bottom + dy)],
+                    (Hold::Corner(false), _) => vec![boxed(left, top, right + dx, bottom + dy)],
                     (Hold::Table, _) if dx != 0.0 || dy != 0.0 => {
                         let layout = self.layout();
                         let (x, y) = table_mouse::moved_to(&layout, t.page, g, dx, dy);
@@ -523,7 +551,11 @@ impl Pulled {
             "reach": self.reach,
         });
         if self.more {
-            let key = if self.hold == Hold::Cells { "extend" } else { "shift" };
+            let key = if self.hold == Hold::Cells {
+                "extend"
+            } else {
+                "shift"
+            };
             told[key] = json!(true);
         }
         told

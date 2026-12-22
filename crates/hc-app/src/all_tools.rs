@@ -110,7 +110,15 @@ fn tabs(tools: &[Tool]) -> Vec<&str> {
 /// Whether a search in either language finds the tool.
 fn found(tool: &Tool, words: &str, lang: Language) -> bool {
     tool.matches(words) || {
-        let own = format!("{} {}", name(tool.label, lang), name(&tool.tab, lang)).to_lowercase();
+        let mut own = format!("{} {}", name(tool.label, lang), name(&tool.tab, lang));
+        for ask in tool.asks.iter().filter(|a| a.key == "tool") {
+            if let Kind::Choice(words) = &ask.kind {
+                for w in words {
+                    own = format!("{own} {}", name(&choice_name(w), lang));
+                }
+            }
+        }
+        let own = own.to_lowercase();
         words
             .to_lowercase()
             .split_whitespace()
@@ -225,6 +233,19 @@ fn toggle(ui: &AppWindow) {
     }
 }
 
+/// Takes away what the last tool answered.
+pub fn hush(ui: &AppWindow) {
+    say(ui, "", false);
+}
+
+/// Opens the panel at a tool.
+pub fn open_at(ui: &AppWindow, id: &str) {
+    if !ui.global::<ToolsBridge>().get_open() {
+        toggle(ui);
+    }
+    press(ui, id);
+}
+
 fn focus(ui: &AppWindow) {
     if word::is_open() {
         word::focus(ui);
@@ -273,6 +294,40 @@ fn shown(ask: &Ask, word: &str, lang: Language) -> SharedString {
     }
 }
 
+/// The name of a Word tool, in the language of the app.
+pub fn label(id: &str) -> String {
+    let tool = Word::tools().iter().find(|t| t.id == id);
+    tool.map_or_else(String::new, |t| name(t.label, language()))
+}
+
+/// Whether a form field is not shown, since the hand on the page answers
+/// it: where a stroke goes.
+fn by_hand(tool: &Tool, ask: &Ask) -> bool {
+    word::is_open()
+        && Word::by_hand(tool.id)
+        && tool.id != "picture.crop"
+        && !matches!(ask.key.as_str(), "tool" | "color" | "width")
+}
+
+/// Puts a tool in the hand, to use on the page.
+fn pick_up(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
+    let done = with_state(|s| s.word.as_mut().map(|st| st.word.pick_up(tool.id, given)));
+    word::show(ui, false);
+    match (done, language()) {
+        (Some(Err(e)), _) => say(ui, &cannot(&e.to_string()), true),
+        (_, Language::English) => say(
+            ui,
+            "Now use it on the page. Esc or Done puts it down.",
+            false,
+        ),
+        (_, Language::Arabic) => say(
+            ui,
+            "استخدمها الآن على الصفحة. اضغط Esc أو «تم» عند الانتهاء.",
+            false,
+        ),
+    }
+}
+
 fn press(ui: &AppWindow, id: &str) {
     let Some(tool) = tools().iter().find(|t| t.id == id) else {
         return;
@@ -283,6 +338,11 @@ fn press(ui: &AppWindow, id: &str) {
     }
     if tool.asks.is_empty() {
         run(ui, tool, &[]);
+        return;
+    }
+    if tool.asks.iter().all(|a| by_hand(tool, a)) {
+        pick_up(ui, tool, &[]);
+        word::focus(ui);
         return;
     }
     let lang = language();
@@ -305,6 +365,7 @@ fn press(ui: &AppWindow, id: &str) {
                 Kind::Number | Kind::Place => "number",
                 _ => "text",
             };
+            let kind = if by_hand(tool, ask) { "" } else { kind };
             let choices: Vec<SharedString> = words.iter().map(|w| shown(ask, w, lang)).collect();
             ToolAsk {
                 label: name(&ask.label, lang).into(),
@@ -324,7 +385,13 @@ fn press(ui: &AppWindow, id: &str) {
         p.form = Some((tool, given));
         p.offered = offered;
     });
-    say(ui, "", false);
+    let crop = tool.id == "picture.crop" && word::is_open();
+    let hint = match lang {
+        _ if !crop => "",
+        Language::English => "Leave all of it empty to crop by the picture's edges.",
+        Language::Arabic => "اتركها فارغة لتقص الصورة من حوافها.",
+    };
+    say(ui, hint, false);
     let bridge = ui.global::<ToolsBridge>();
     bridge.set_asks(ModelRc::new(VecModel::from(asks)));
     bridge.set_tool(name(tool.label, lang).into());
@@ -389,6 +456,12 @@ fn apply(ui: &AppWindow) {
         .filter(|(_, v)| !v.is_empty())
         .map(|(a, v)| (a.key.clone(), v))
         .collect();
+    if word::is_open() && Word::by_hand(tool.id) && (tool.id != "picture.crop" || given.is_empty())
+    {
+        pick_up(ui, tool, &given);
+        word::focus(ui);
+        return;
+    }
     // A form with an empty needed field says which, in the app's language.
     if let Some(ask) = tool
         .asks
@@ -462,7 +535,11 @@ pub fn wire(ui: &AppWindow) {
         list(&ui);
     });
     let w = ui.as_weak();
-    bridge.on_search(move |_| list(&w.unwrap()));
+    bridge.on_search(move |_| {
+        let ui = w.unwrap();
+        hush(&ui);
+        list(&ui);
+    });
     let w = ui.as_weak();
     bridge.on_press(move |id| press(&w.unwrap(), &id));
     let w = ui.as_weak();

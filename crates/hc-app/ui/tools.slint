@@ -59,7 +59,7 @@ component AskField inherits VerticalLayout {
     callback choose(int);
     callback pick-file();
     spacing: 4px;
-    Text {
+    if root.ask.kind != "": Text {
         text: root.ask.needed ? root.ask.label + " *" : root.ask.label;
         color: Theme.label2;
         font-size: Theme.footnote;

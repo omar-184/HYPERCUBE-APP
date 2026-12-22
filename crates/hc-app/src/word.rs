@@ -16,7 +16,7 @@ use hc_ui::pages::Stack;
 use hc_ui::{Language, zoom};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
-use crate::ui::{AppWindow, DeckDot, WordBridge, WordItem, WordMark, WordPage};
+use crate::ui::{AppWindow, DeckDot, WordBridge, WordItem, WordMark, WordPage, WordTrace};
 use crate::{file_name, language, save_settings, sync_bars, with_state};
 
 /// Pages drawn beyond each side of the view, so small scrolls need no work.
@@ -269,7 +269,7 @@ fn label(ui: &AppWindow) {
 /// caret.
 fn draw(ui: &AppWindow) {
     let ratio = ui.window().scale_factor();
-    let Some((pages, marks, caret, ends, over)) = with_state(|s| {
+    let Some((pages, marks, caret, ends, over, hand)) = with_state(|s| {
         let st = s.word.as_mut()?;
         let seen = st
             .stack
@@ -324,7 +324,8 @@ fn draw(ui: &AppWindow) {
             (foot(a), foot(b))
         });
         let over = over(st, &seen);
-        Some((pages, marks, caret, ends, over))
+        let hand = st.word.hand().map(|h| h.id());
+        Some((pages, marks, caret, ends, over, hand))
     }) else {
         return;
     };
@@ -338,6 +339,8 @@ fn draw(ui: &AppWindow) {
     bridge.set_frame(over.frame.into());
     bridge.set_frame_soft(over.soft);
     bridge.set_dots(ModelRc::new(VecModel::from(over.dots)));
+    bridge.set_trace(over.trace);
+    bridge.set_hand(hand.map(crate::all_tools::label).unwrap_or_default().into());
     bridge.set_guides(ModelRc::new(VecModel::from(over.guides)));
     bridge.set_selected(!marks.is_empty());
     bridge.set_marks(ModelRc::new(VecModel::from(marks)));
@@ -370,13 +373,17 @@ struct Over {
     dots: Vec<DeckDot>,
     /// Lines it falls in with, and where in the text it will land.
     guides: Vec<WordMark>,
+    /// What a tool in the hand has drawn since the press.
+    trace: WordTrace,
 }
 
 fn over(st: &mut WordState, seen: &std::ops::Range<usize>) -> Over {
     let picked = st.word.has_thing();
+    let trace = trace(st);
     let Some(f) = st.word.frame().filter(|f| seen.contains(&f.page)) else {
         return Over {
             picked,
+            trace,
             ..Over::default()
         };
     };
@@ -433,6 +440,32 @@ fn over(st: &mut WordState, seen: &std::ops::Range<usize>) -> Over {
         soft: f.writing,
         dots,
         guides,
+        trace,
+    }
+}
+
+/// The stroke being drawn, as a path over the pages.
+fn trace(st: &mut WordState) -> WordTrace {
+    let Some(t) = st.word.trace() else {
+        return WordTrace::default();
+    };
+    let mut path = String::new();
+    for line in &t.lines {
+        for (i, (x, y)) in line.iter().enumerate() {
+            let (x, y, ..) = st.stack.place(t.page, *x, *y, 0.0, 0.0);
+            let to = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(path, "{to}{x:.2} {y:.2} ");
+        }
+    }
+    let [r, g, b] = t.color.unwrap_or_default();
+    WordTrace {
+        path: path.into(),
+        ink: t.color.is_some(),
+        color: slint::Color::from_argb_u8(if t.clear { 110 } else { 255 }, r, g, b),
+        width: match t.color {
+            Some(_) => (t.width * st.stack.scale()).max(1.0),
+            None => 1.5,
+        },
     }
 }
 
@@ -642,6 +675,10 @@ fn act(ui: &AppWindow, id: &str) {
             bridge.set_find_status("".into());
             bridge.set_bar(bar.into());
             bridge.set_focus_bar(bridge.get_focus_bar() + 1);
+            return;
+        }
+        "draw" => {
+            crate::all_tools::open_at(ui, "draw.stroke");
             return;
         }
         "close-bar" => bridge.set_bar("".into()),
@@ -867,6 +904,9 @@ fn press(ui: &AppWindow, x: f32, y: f32, held: (bool, bool), finger: bool) -> i3
         };
         st.press = Some((Instant::now(), x, y, count));
         let w = &mut st.word;
+        if count == 2 && w.fit_column(page, px, py, reach) {
+            return Some(TEXT);
+        }
         if w.take(page, px, py, reach, shift || ctrl) {
             if count == 2 && w.enter_box() {
                 w.forget();
@@ -929,7 +969,15 @@ fn pointer(ui: &AppWindow, x: f32, y: f32) {
         let st = s.word.as_mut()?;
         let reach = st.reach(false);
         let (page, px, py) = st.stack.locate(x, y)?;
-        Some(match st.word.over(page, px, py, reach) {
+        let over = st.word.over(page, px, py, reach);
+        let add = match over {
+            Hold::Add(x, y) => {
+                let (x, y, ..) = st.stack.place(page, x as f32, y as f32, 0.0, 0.0);
+                Some((x, y))
+            }
+            _ => None,
+        };
+        let shape = match over {
             Hold::Text => 2,
             Hold::Move => 1,
             Hold::Turn => 4,
@@ -938,9 +986,24 @@ fn pointer(ui: &AppWindow, x: f32, y: f32) {
             Hold::Size(3 | 7) => 6,
             Hold::Size(0 | 4) => 7,
             Hold::Size(_) => 8,
-        })
+            Hold::Use => 3,
+            Hold::Column => 6,
+            Hold::Row => 5,
+            Hold::Corner(true) => 8,
+            Hold::Corner(false) => 7,
+            Hold::Table => 1,
+            Hold::Cells | Hold::Add(..) => 9,
+        };
+        Some((shape, add))
     });
-    ui.global::<WordBridge>().set_pointer(shape.unwrap_or(2));
+    let (shape, add) = shape.unwrap_or((2, None));
+    let bridge = ui.global::<WordBridge>();
+    bridge.set_pointer(shape);
+    bridge.set_add(add.is_some());
+    if let Some((x, y)) = add {
+        bridge.set_add_x(x);
+        bridge.set_add_y(y);
+    }
 }
 
 /// The pages scroll when the pointer leaves the view.
@@ -1153,8 +1216,17 @@ pub fn print(ui: &AppWindow) {
 }
 
 /// Connects the Word callbacks.
+/// The tool goes back: presses select text again.
+fn put_down(ui: &AppWindow) {
+    with_word(ui, false, Word::put_down);
+    crate::all_tools::hush(ui);
+    focus(ui);
+}
+
 pub fn wire(ui: &AppWindow) {
     let bridge = ui.global::<WordBridge>();
+    let w = ui.as_weak();
+    bridge.on_put_down(move || put_down(&w.unwrap()));
     bridge.set_drag_scrolls(cfg!(target_os = "android"));
 
     let w = ui.as_weak();
