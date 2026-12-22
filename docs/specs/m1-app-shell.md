@@ -24,7 +24,7 @@ Status: building (Omar asked on 2026-12-16 to start the real beta; review in the
   - end edge: tools for this file.
 - Moving the mouse into an 8-pixel strip at an edge shows that bar over the page. It hides again when the mouse leaves it, unless it is pinned. A pinned bar docks: the pages move out from under it, so nothing is covered.
 - **Esc** hides every bar that is not pinned; a second Esc unpins all. **F11** switches the window to the operating system's full screen. Ctrl+Plus and Ctrl+Minus zoom; Page Up and Page Down move a page.
-- On touch screens, a tap in the middle of the page shows or hides all bars (milestone 1 is desktop-first; touch is checked on Android later).
+- On touch screens, each bar has a visible handle at its edge that opens and closes it; a tap on the page opens nothing (milestone 1 is desktop-first; touch is checked on Android later).
 
 ## Look
 
