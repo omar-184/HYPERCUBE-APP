@@ -2,6 +2,10 @@
 
 - Keep the app offline: no network calls except the update check (on by default,
   reads only the latest release number, can be switched off).
+- Three Office features the owner allowed on 2026-12-22 reach outside the app, each behind its own
+  switch that starts off: Zotero (talks to that program on this computer only), dictionary downloads
+  (the user's browser fetches the file; the app checks it against a fixed checksum), and outside
+  control (programs on this computer use the open file, through 127.0.0.1 and a secret).
 - No GPU requirement anywhere in the default app, OCR included.
 - Core crates (`hc-core`, `hc-pdf`, `hc-ocr`, `hc-imaging`, `hc-office`) hold no interface code.
 - `unsafe` is denied workspace-wide; a crate that needs it must say why in its docs.

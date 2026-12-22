@@ -1,34 +1,58 @@
-//! `hc office` for PowerPoint files (.pptx): slides listed, drawn as PDF,
-//! their text changed, and slides added, copied, moved, hidden or deleted.
+//! `hc office` for PowerPoint files (.pptx, and old .ppt): slides listed,
+//! drawn, changed with the same steps as the buttons in the app, and added,
+//! copied, moved, hidden or deleted.
 
 use std::path::Path;
 
-use hc_office::slides::{Kept, Presentation, Role};
+use hc_office::deck::Deck;
+use hc_office::steps::{deck as deck_step, rect, slide, stem, thing};
 
 use crate::edit_tools::guard;
 
 pub const HELP: &str = "\
-Presentations, .pptx (nothing overwrites IN; slides count from 1):
-  hc office info IN.pptx                      Slides, their titles and text boxes
-  hc office text IN.pptx SLIDE BOX 'TEXT' OUT Set a text box (BOX is its id
-                                              from info); one line per paragraph
-  hc office slide IN.pptx add AFTER OUT       New slide with the same layout
-  hc office slide IN.pptx copy|delete|hide|show N OUT
-  hc office slide IN.pptx move FROM TO OUT    Move slide FROM to place TO
-  hc office picture IN.pptx N PICTURE OUT     A picture (PNG, JPEG, GIF) in the
+Presentations, .pptx or old .ppt (nothing overwrites IN; slides count from 1;
+OUT is a .pptx file):
+  hc office info IN                           Slides and what stands on them
+  hc office page IN SLIDE OUT.png             A picture of a slide
+  hc office text IN SLIDE ID 'TEXT' OUT       Set the text of a box (ID is from
+                                              info); one line per paragraph
+  hc office slide IN add AFTER OUT            New slide after slide AFTER
+  hc office slide IN copy|delete|hide|show N OUT
+  hc office slide IN move FROM TO OUT         Move slide FROM to place TO
+  hc office picture IN N PICTURE OUT          A picture (PNG, JPEG, GIF) in the
                                               middle of slide N
-  hc office picture-move IN.pptx N ID X Y W H OUT
-                                              Move and size picture ID (from
-                                              info) on slide N; points from
-                                              the slide's top-left corner
-  hc office notes IN.pptx N                   A slide's speaker notes
-  hc office to-pdf|to-text IN.pptx OUT        All slides as pages or text
-  hc convert IN.pptx OUT.pdf|OUT.txt
+  hc office picture-move IN N ID X Y W H OUT  Move and size anything on slide N;
+                                              points from its top-left corner
+  hc office notes IN N                        A slide's speaker notes
+  hc office to-pdf|to-text IN OUT             All slides as pages or text
+  hc convert IN OUT.pdf|OUT.txt|OUT.pptx
+  hc office deck IN OUT STEP...               Does the steps in order, as the
+                                              buttons above a slide would:
+    where: slide:2, pick:ID, pick:title, pick:text, pick:none, select-all
+    text (of what is picked): type:TEXT, edit (caret at its end), enter, tab,
+      bold, italic, underline, strike, subscript, superscript, font:NAME,
+      size:24, larger, smaller, color:FF0000, color:accent1, highlight:FFFF00,
+      highlight:none, clear-format, left, center, right, justify, rtl, ltr,
+      bullets, numbers, indent, outdent, spacing:1.5, top, middle, bottom,
+      link:ADDRESS
+    things: shape:rect, shape:ellipse, shape:line, ..., text-box, table:3x4,
+      picture:FILE, place:X,Y,W,H, fill:00B050, fill:none, line:FF0000,
+      line:none, line-width:2, front, forward, backward, back, group, ungroup,
+      line-up:left (center, right, top, middle, bottom), spread:across,
+      spread:down, turn-left, turn-right, flip-across, flip-down, duplicate,
+      delete
+    tables: row-above, row-below, column-left, column-right, delete-row,
+      delete-column
+    slides: add, add:\"Two Content\", layout:\"Title Only\", copy-slide,
+      delete-slide, hide, show, reset, notes:TEXT, theme:NAME,
+      background:1F3864, background:none
+    more: replace:OLD=>NEW (everywhere), undo, tool:NAME (any other
+      tool, see `hc office tools powerpoint`)
 ";
 
 /// File types handled here.
 pub fn is_slides(path: &str) -> bool {
-    ext(path) == "pptx"
+    matches!(ext(path).as_str(), "pptx" | "ppt")
 }
 
 fn ext(path: &str) -> String {
@@ -38,32 +62,22 @@ fn ext(path: &str) -> String {
         .unwrap_or_default()
 }
 
-fn open(path: &str) -> Result<Presentation, String> {
+fn open(path: &str) -> Result<Deck, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}\n"))?;
-    Presentation::open(&bytes).map_err(|e| format!("{path}: {e}\n"))
+    Deck::open(path, &bytes).map_err(|e| format!("{path}: {e}\n"))
 }
 
-fn save(p: &Presentation, out: &str, inputs: &[&str]) -> Result<String, String> {
+fn write(out: &str, data: &[u8]) -> Result<(), String> {
+    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))
+}
+
+fn save(d: &Deck, out: &str, inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
     if ext(out) != "pptx" {
         return Err(format!("{out}: write a .pptx file\n"));
     }
-    let bytes = p.to_pptx().map_err(|e| format!("{out}: {e}\n"))?;
-    std::fs::write(out, bytes).map_err(|e| format!("{out}: {e}\n"))?;
-    Ok(format!("wrote {out} ({} slides)\n", p.count()))
-}
-
-/// A slide number from 1 to the count, as an index.
-fn slide(p: &Presentation, text: &str) -> Result<usize, String> {
-    text.parse::<usize>()
-        .ok()
-        .filter(|n| (1..=p.count()).contains(n))
-        .map(|n| n - 1)
-        .ok_or_else(|| format!("{text}: a slide number from 1 to {}\n", p.count()))
-}
-
-fn label(k: Kept) -> String {
-    k.english().to_string()
+    write(out, &d.to_pptx().map_err(|e| format!("{out}: {e}\n"))?)?;
+    Ok(format!("wrote {out} ({} slides)\n", d.count()))
 }
 
 /// Runs a presentation `hc office ...` command; None when the file is not
@@ -76,88 +90,97 @@ pub fn run(all: &[&str]) -> Option<Result<String, String>> {
     Some(run_slides(all))
 }
 
+fn info(input: &str) -> Result<String, String> {
+    let d = open(input)?;
+    let (w, h) = d.size();
+    let mm = |pt: f32| pt / 72.0 * 25.4;
+    let mut out = format!(
+        "{input}: {} slides, {:.0} x {:.0} mm\n",
+        d.count(),
+        mm(w),
+        mm(h)
+    );
+    for i in 0..d.count() {
+        out.push_str(&format!(
+            "  {}: {}{}\n",
+            i + 1,
+            d.title(i),
+            if d.hidden(i) { " (hidden)" } else { "" }
+        ));
+        for t in d.things(i) {
+            let [x, y, w, h] = t.rect;
+            let first = t.text.lines().next().unwrap_or_default();
+            out.push_str(&format!(
+                "     {} {} ({}): {x:.0},{y:.0} {w:.0} x {h:.0} pt{}{first}\n",
+                t.kind,
+                t.id,
+                t.name,
+                if first.is_empty() { "" } else { "  " },
+            ));
+        }
+    }
+    Ok(out)
+}
+
 fn run_slides(all: &[&str]) -> Result<String, String> {
+    let plain = |e: hc_office::OfficeError| format!("{e}\n");
     match all {
-        ["info", input] => {
-            let p = open(input)?;
-            let (w, h) = p.size();
-            let mut out = format!(
-                "{input}: {} slides, {:.0} x {:.0} mm\n",
-                p.count(),
-                w / 72.0 * 25.4,
-                h / 72.0 * 25.4
-            );
-            for i in 0..p.count() {
-                out.push_str(&format!(
-                    "  {}: {}{}\n",
-                    i + 1,
-                    p.title(i),
-                    if p.hidden(i) { " (hidden)" } else { "" }
-                ));
-                for b in p.texts(i) {
-                    let role = match b.role {
-                        Role::Title => "title",
-                        Role::Body => "text",
-                        Role::Other => "box",
-                    };
-                    let first = b.text.lines().next().unwrap_or_default();
-                    out.push_str(&format!("     box {} ({role}): {first}\n", b.id));
-                }
-                for pic in p.pictures(i) {
-                    let [x, y, w, h] = pic.rect;
-                    out.push_str(&format!(
-                        "     picture {} ({}): {x:.0},{y:.0} {w:.0} x {h:.0} pt\n",
-                        pic.id, pic.name
-                    ));
+        ["info", input] => info(input),
+        ["page", input, n, out] => {
+            guard(out, &[input])?;
+            let d = open(input)?;
+            // 150 dots to the inch.
+            let drawn = d
+                .draw(slide(&d, n)?, 150.0 / 72.0)
+                .ok_or(format!("{input}: slide {n} could not be drawn\n"))?;
+            write(out, &drawn.to_png())?;
+            Ok(format!(
+                "wrote {out} ({} x {})\n",
+                drawn.width, drawn.height
+            ))
+        }
+        ["deck", input, out, steps @ ..] if !steps.is_empty() => {
+            guard(out, &[input])?;
+            let mut d = open(input)?;
+            let mut said = String::new();
+            for s in steps {
+                if let Some(line) = deck_step(&mut d, s).map_err(|e| format!("{s}: {e}\n"))? {
+                    said.push_str(&line);
+                    said.push('\n');
                 }
             }
-            Ok(out)
+            save(&d, out, &[input]).map(|s| said + &s)
         }
         ["text", input, n, id, text, out] => {
-            let mut p = open(input)?;
-            let i = slide(&p, n)?;
-            let id = id
-                .parse::<u32>()
-                .map_err(|_| format!("{id}: a box id from `hc office info`\n"))?;
-            p.set_text(i, id, &text.replace("\\n", "\n"))
-                .map_err(|e| format!("{e}\n"))?;
-            save(&p, out, &[input])
+            let mut d = open(input)?;
+            let i = slide(&d, n)?;
+            d.go_to(i);
+            let id = thing(&d, i, id)?;
+            d.set_text(id, &text.replace("\\n", "\n")).map_err(plain)?;
+            save(&d, out, &[input])
         }
         ["picture", input, n, picture, out] => {
-            let mut p = open(input)?;
-            let i = slide(&p, n)?;
+            let mut d = open(input)?;
+            d.go_to(slide(&d, n)?);
             let data = std::fs::read(picture).map_err(|e| format!("{picture}: {e}\n"))?;
-            let name = Path::new(picture)
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let id = p
-                .add_picture(i, &data, &name)
+            let id = d
+                .add_picture(&data, &stem(picture))
                 .map_err(|e| format!("{picture}: {e}\n"))?;
-            save(&p, out, &[input, picture]).map(|s| format!("added picture (box {id}); {s}"))
+            save(&d, out, &[input, picture]).map(|s| format!("added picture {id}; {s}"))
         }
         ["picture-move", input, n, id, x, y, w, h, out] => {
-            let mut p = open(input)?;
-            let i = slide(&p, n)?;
-            let id = id
-                .parse::<u32>()
-                .map_err(|_| format!("{id}: a picture id from `hc office info`\n"))?;
-            let mut rect = [0.0f32; 4];
-            for (slot, v) in rect.iter_mut().zip([x, y, w, h]) {
-                *slot = v
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|v| v.is_finite())
-                    .ok_or_else(|| format!("{v}: a number of points\n"))?;
-            }
-            p.place_picture(i, id, rect).map_err(|e| format!("{e}\n"))?;
-            save(&p, out, &[input])
+            let mut d = open(input)?;
+            let i = slide(&d, n)?;
+            d.go_to(i);
+            let id = thing(&d, i, id)?;
+            d.place(id, rect(&[x, y, w, h])?).map_err(plain)?;
+            save(&d, out, &[input])
         }
         ["slide", input, "add", after, out] => {
-            let mut p = open(input)?;
-            let i = slide(&p, after)?;
-            let new = p.add_slide(i).map_err(|e| format!("{e}\n"))?;
-            save(&p, out, &[input]).map(|s| format!("added slide {}; {s}", new + 1))
+            let mut d = open(input)?;
+            d.go_to(slide(&d, after)?);
+            d.act("add").map_err(plain)?;
+            save(&d, out, &[input]).map(|s| format!("added slide {}; {s}", d.current() + 1))
         }
         [
             "slide",
@@ -166,41 +189,40 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
             n,
             out,
         ] => {
-            let mut p = open(input)?;
-            let i = slide(&p, n)?;
-            match *what {
-                "copy" => p.duplicate(i).map(|_| ()),
-                "delete" => p.delete(i),
-                "hide" => p.set_hidden(i, true),
-                _ => p.set_hidden(i, false),
-            }
-            .map_err(|e| format!("{e}\n"))?;
-            save(&p, out, &[input])
+            let mut d = open(input)?;
+            d.go_to(slide(&d, n)?);
+            d.act(match *what {
+                "copy" => "copy-slide",
+                "delete" => "delete-slide",
+                other => other,
+            })
+            .map_err(plain)?;
+            save(&d, out, &[input])
         }
         ["slide", input, "move", from, to, out] => {
-            let mut p = open(input)?;
-            let (f, t) = (slide(&p, from)?, slide(&p, to)?);
-            p.move_slide(f, t).map_err(|e| format!("{e}\n"))?;
-            save(&p, out, &[input])
+            let mut d = open(input)?;
+            let (f, t) = (slide(&d, from)?, slide(&d, to)?);
+            d.move_slide(f, t).map_err(plain)?;
+            save(&d, out, &[input])
         }
         ["notes", input, n] => {
-            let p = open(input)?;
-            let i = slide(&p, n)?;
-            Ok(format!("{}\n", p.notes(i)))
+            let d = open(input)?;
+            Ok(format!("{}\n", d.notes(slide(&d, n)?)))
         }
         ["to-text", input, out] => {
             guard(out, &[input])?;
-            std::fs::write(out, open(input)?.text()).map_err(|e| format!("{out}: {e}\n"))?;
+            write(out, open(input)?.text().as_bytes())?;
             Ok(format!("wrote {out}\n"))
         }
         ["to-pdf", input, out] => {
             guard(out, &[input])?;
-            let doc = hc_office::convert::slides_to_pdf(&open(input)?, &label)
-                .map_err(|e| format!("{input}: {e}\n"))?;
-            doc.save(Path::new(out))
-                .map_err(|e| format!("{out}: {e}\n"))?;
-            Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+            let d = open(input)?;
+            let pdf = d.to_pdf().map_err(|e| format!("{input}: {e}\n"))?;
+            write(out, &pdf)?;
+            let pages = (0..d.count()).filter(|i| !d.hidden(*i)).count();
+            Ok(format!("wrote {out} ({pages} pages)\n"))
         }
+        ["to-pptx", input, out] => save(&open(input)?, out, &[input]),
         _ => Err(format!("wrong arguments for `hc office`\n\n{HELP}")),
     }
 }
@@ -213,6 +235,7 @@ pub fn convert(input: &str, out: &str) -> Option<Result<String, String>> {
     let cmd = match ext(out).as_str() {
         "pdf" => "to-pdf",
         "txt" => "to-text",
+        "pptx" => "to-pptx",
         _ => return None,
     };
     Some(run_slides(&[cmd, input, out]))
@@ -236,16 +259,15 @@ mod tests {
         let info = r(&["info", &p("a.pptx")]).unwrap();
         assert!(info.contains("4 slides, 254 x 190 mm"), "{info}");
         assert!(
-            info.contains(
-                "  2: Findings\n     box 2 (title): Findings\n     box 3 (text): Haemoglobin"
-            ),
+            info.contains("  2: Findings\n     title 26 (Title 1): "),
             "{info}"
         );
+        assert!(info.contains(" pt  Haemoglobin 12.5 g/dL\n"), "{info}");
         r(&[
             "text",
             &p("a.pptx"),
             "2",
-            "2",
+            "26",
             "Results\\nDecember",
             &p("b.pptx"),
         ])
@@ -265,7 +287,7 @@ mod tests {
             "Speaker note here\n"
         );
         let said = convert(&p("f.pptx"), &p("f.pdf")).unwrap().unwrap();
-        assert!(said.contains("4 pages"), "{said}");
+        assert!(said.contains("3 pages"), "{said}");
         convert(&p("f.pptx"), &p("f.txt")).unwrap().unwrap();
         let text = std::fs::read_to_string(p("f.txt")).unwrap();
         assert!(text.contains("Results\nDecember\n"), "{text}");
@@ -276,13 +298,13 @@ mod tests {
             .save(p("logo.png"))
             .unwrap();
         let said = r(&["picture", &p("f.pptx"), "2", &p("logo.png"), &p("h.pptx")]).unwrap();
-        assert!(said.starts_with("added picture (box "), "{said}");
-        let id: String = said["added picture (box ".len()..]
+        assert!(said.starts_with("added picture "), "{said}");
+        let id: String = said["added picture ".len()..]
             .chars()
             .take_while(char::is_ascii_digit)
             .collect();
         let info = r(&["info", &p("h.pptx")]).unwrap();
-        assert!(info.contains(&format!("picture {id} (logo): ")), "{info}");
+        assert!(info.contains(&format!("picture {id} (")), "{info}");
         r(&[
             "picture-move",
             &p("h.pptx"),
@@ -296,10 +318,7 @@ mod tests {
         ])
         .unwrap();
         let info = r(&["info", &p("j.pptx")]).unwrap();
-        assert!(
-            info.contains(&format!("picture {id} (logo): 36,72 120 x 60 pt")),
-            "{info}"
-        );
+        assert!(info.contains("36,72 120 x 60 pt"), "{info}");
         assert!(
             r(&[
                 "picture-move",
@@ -315,6 +334,72 @@ mod tests {
             .is_err()
         );
         assert!(r(&["picture", &p("f.pptx"), "2", &p("f.txt"), &p("i.pptx")]).is_err());
+        let png = r(&["page", &p("j.pptx"), "2", &p("page.png")]).unwrap();
+        assert!(png.contains("1500 x 1125"), "{png}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn steps_do_what_the_buttons_do() {
+        let dir = std::env::temp_dir().join(format!("hc-deck-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let r = |a: &[&str]| run(a).unwrap();
+        std::fs::write(p("a.pptx"), Deck::blank(false).unwrap().to_pptx().unwrap()).unwrap();
+        let said = r(&[
+            "deck",
+            &p("a.pptx"),
+            &p("b.pptx"),
+            "pick:title",
+            "type:Case report",
+            "bold",
+            "add:Two Content",
+            "pick:text",
+            "type:تقرير",
+            "enter",
+            "type:Haemoglobin 12.5",
+            "shape:ellipse",
+            "place:36,72,120,60",
+            "fill:00B050",
+            "notes:Say hello",
+            "tool:transition.set kind=fade",
+            "tool:draw.pen color=C00000 width=3 points=\"100,300 200,320 300,300\"",
+            "tool:draw.pen tool=highlighter points=\"400,300 500,300\"",
+            "tool:draw.eraser points=450,300",
+            "tool:shape.freeform closed=yes points=\"600,400 700,400 700,500\"",
+            "replace:Case=>Lab",
+        ])
+        .unwrap();
+        assert!(said.contains("replaced Case 1 times\nwrote "), "{said}");
+        let info = r(&["info", &p("b.pptx")]).unwrap();
+        assert!(info.contains("  1: Lab report\n"), "{info}");
+        assert!(info.contains("36,72 120 x 60 pt"), "{info}");
+        assert_eq!(r(&["notes", &p("b.pptx"), "2"]).unwrap(), "Say hello\n");
+        convert(&p("b.pptx"), &p("b.txt")).unwrap().unwrap();
+        let text = std::fs::read_to_string(p("b.txt")).unwrap();
+        assert!(text.contains("تقرير\nHaemoglobin 12.5\n"), "{text}");
+        for bad in [
+            "slide:9",
+            "pick:999",
+            "type:x",
+            "place:1,2",
+            "nothing",
+            "tool:nothing.here",
+            "undo",
+        ] {
+            let e = r(&["deck", &p("a.pptx"), &p("c.pptx"), bad]).unwrap_err();
+            assert!(e.starts_with(bad), "{e}");
+        }
+        assert!(!dir.join("c.pptx").exists());
+        // An old file becomes a new one.
+        let old = format!(
+            "{}/../hc-office/tests/data/old-deck.ppt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        assert!(r(&["info", &old]).unwrap().contains(" slides, "));
+        convert(&old, &p("d.pptx")).unwrap().unwrap();
+        assert!(r(&["info", &p("d.pptx")]).unwrap().contains(" slides, "));
+        assert!(r(&["slide", &old, "add", "1", &p("e.ppt")]).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

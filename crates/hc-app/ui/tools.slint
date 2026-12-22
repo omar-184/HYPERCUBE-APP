@@ -1,0 +1,272 @@
+// The "All tools" panel of the Word, Excel and PowerPoint editors: every tool the
+// engines have, by tab, with a small form for those that ask for something.
+import { LineEdit, ListView, ComboBox, TextEdit, ScrollView } from "std-widgets.slint";
+import { Theme, Icon, IconButton, TextButton } from "theme.slint";
+
+// A line of the list: a group's name, or a tool.
+export struct ToolLine {
+    id: string,
+    label: string,
+    head: bool,
+    // Cannot be used on what is selected now.
+    off: bool,
+    // Opens a form.
+    asks: bool,
+}
+
+// One thing a tool asks for.
+export struct ToolAsk {
+    label: string,
+    // "choice", "color", "lines", "file", "number", "password" or "text".
+    kind: string,
+    // Marked as needed.
+    needed: bool,
+    choices: [string],
+    at: int,
+    value: string,
+    // The unit or range of a number.
+    hint: string,
+}
+
+export global ToolsBridge {
+    in-out property <bool> open;
+    in-out property <[string]> tabs;
+    in-out property <int> tab;
+    in-out property <string> query;
+    in-out property <[ToolLine]> lines;
+    // The tool whose form is open; "" shows the list.
+    in-out property <string> tool;
+    in-out property <[ToolAsk]> asks;
+    // What the last tool answered, or why it could not be used.
+    in-out property <string> answer;
+    in-out property <bool> failed;
+    callback toggle();
+    callback close();
+    callback show-tab(int);
+    callback search(string);
+    callback press(string);
+    // Goes back from a form to the list.
+    callback back();
+    callback set(int, string);
+    callback choose(int, int);
+    callback pick-file(int);
+    callback apply();
+}
+
+component AskField inherits VerticalLayout {
+    in property <ToolAsk> ask;
+    callback set(string);
+    callback choose(int);
+    callback pick-file();
+    spacing: 4px;
+    if root.ask.kind != "": Text {
+        text: root.ask.needed ? root.ask.label + " *" : root.ask.label;
+        color: Theme.label2;
+        font-size: Theme.footnote;
+        horizontal-alignment: Theme.rtl ? right : left;
+        overflow: elide;
+    }
+    if root.ask.kind == "choice": ComboBox {
+        model: root.ask.choices;
+        current-index: root.ask.at;
+        accessible-label: root.ask.label;
+        selected => { root.choose(self.current-index); }
+    }
+    if root.ask.kind == "text" || root.ask.kind == "number" || root.ask.kind == "color" || root.ask.kind == "password": LineEdit {
+        input-type: root.ask.kind == "password" ? InputType.password : InputType.text;
+        text: root.ask.value;
+        accessible-label: root.ask.label;
+        placeholder-text: root.ask.kind == "color" ? "RRGGBB" : root.ask.hint;
+        horizontal-alignment: Theme.rtl ? right : left;
+        edited(t) => { root.set(t); }
+        accepted(t) => { root.set(t); ToolsBridge.apply(); }
+    }
+    if root.ask.kind == "color": HorizontalLayout {
+        height: 28px;
+        spacing: 4px;
+        alignment: Theme.rtl ? end : start;
+        for c in [
+            { value: "000000", color: #000000 },
+            { value: "FFFFFF", color: #ffffff },
+            { value: "C00000", color: #c00000 },
+            { value: "FFC000", color: #ffc000 },
+            { value: "FFFF00", color: #ffff00 },
+            { value: "00B050", color: #00b050 },
+            { value: "0070C0", color: #0070c0 },
+            { value: "7030A0", color: #7030a0 },
+        ]: Rectangle {
+            width: 28px;
+            accessible-role: button;
+            accessible-label: c.value;
+            accessible-action-default => { root.set(c.value); }
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                border-width: root.ask.value == c.value ? 2.5px : 1px;
+                border-color: root.ask.value == c.value ? Theme.accent : Theme.separator;
+                background: c.color;
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { root.set(c.value); } }
+        }
+    }
+    if root.ask.kind == "lines": TextEdit {
+        height: 110px;
+        text: root.ask.value;
+        accessible-label: root.ask.label;
+        edited(t) => { root.set(t); }
+    }
+    if root.ask.kind == "file": TextButton {
+        height: 36px;
+        compact: true;
+        text: root.ask.value == "" ? @tr("Choose a file") : root.ask.value;
+        clicked => { root.pick-file(); }
+    }
+}
+
+export component ToolsPanel inherits Rectangle {
+    background: Theme.surface;
+    // Presses here do not reach the page under it.
+    TouchArea { }
+    Rectangle {
+        x: Theme.rtl ? parent.width - 1px : 0px;
+        width: 1px;
+        background: Theme.separator;
+    }
+    Rectangle { y: 0; height: 1px; background: Theme.separator; }
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Back) {
+                if (ToolsBridge.tool != "") { ToolsBridge.back(); } else { ToolsBridge.close(); }
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            Rectangle {
+                height: 40px;
+                back := IconButton {
+                    visible: ToolsBridge.tool != "";
+                    x: Theme.rtl ? parent.width - self.width : 0px;
+                    icon: "M15 5l-7 7 7 7";
+                    flip: Theme.rtl;
+                    label: @tr("Back to the list");
+                    clicked => { ToolsBridge.back(); }
+                }
+                Text {
+                    x: ToolsBridge.tool != "" ? 42px : Theme.rtl ? 42px : 4px;
+                    width: parent.width - (ToolsBridge.tool != "" ? 84px : 46px);
+                    height: parent.height;
+                    text: ToolsBridge.tool != "" ? ToolsBridge.tool : @tr("All tools");
+                    color: Theme.label;
+                    font-size: Theme.body;
+                    font-weight: 700;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                IconButton {
+                    x: Theme.rtl ? 0px : parent.width - self.width;
+                    icon: "M6 6l12 12 M18 6L6 18";
+                    label: @tr("Close");
+                    clicked => { ToolsBridge.close(); }
+                }
+            }
+            if ToolsBridge.tool == "": LineEdit {
+                height: 34px;
+                placeholder-text: @tr("Search tools");
+                text: ToolsBridge.query;
+                horizontal-alignment: Theme.rtl ? right : left;
+                edited(t) => { ToolsBridge.query = t; ToolsBridge.search(t); }
+            }
+            if ToolsBridge.tool == "" && ToolsBridge.query == "": ComboBox {
+                height: 34px;
+                model: ToolsBridge.tabs;
+                current-index: ToolsBridge.tab;
+                selected => { ToolsBridge.show-tab(self.current-index); }
+            }
+            if ToolsBridge.answer != "": Rectangle {
+                height: min(said.preferred-height + 16px, 160px);
+                border-radius: 8px;
+                background: Theme.fill4;
+                clip: true;
+                ScrollView {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 12px;
+                    height: parent.height - 16px;
+                    content-width: self.width - 8px;
+                    content-height: said.preferred-height;
+                    said := Text {
+                        width: parent.width - 8px;
+                        text: ToolsBridge.answer;
+                        color: ToolsBridge.failed ? Theme.red-text : Theme.label;
+                        font-size: Theme.footnote;
+                        wrap: word-wrap;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                }
+            }
+            if ToolsBridge.tool == "": ListView {
+                vertical-stretch: 1;
+                for l in ToolsBridge.lines: Rectangle {
+                    height: l.head ? 30px : 36px;
+                    border-radius: 7px;
+                    background: !l.head && ta.has-hover ? Theme.fill4 : transparent;
+                    accessible-role: button;
+                    accessible-label: l.label;
+                    accessible-action-default => { ToolsBridge.press(l.id); }
+                    Text {
+                        x: l.head ? 4px : Theme.rtl ? 26px : 10px;
+                        y: l.head ? 6px : 0px;
+                        width: parent.width - (l.head ? 8px : 36px);
+                        height: parent.height - self.y;
+                        text: l.label;
+                        color: l.head ? Theme.label2 : l.off ? Theme.label3 : Theme.label;
+                        font-size: l.head ? Theme.caption : Theme.subhead;
+                        font-weight: l.head ? 600 : 400;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    if l.asks: Icon {
+                        x: Theme.rtl ? 6px : parent.width - self.width - 6px;
+                        width: 14px;
+                        height: 14px;
+                        commands: Theme.rtl ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7";
+                        tint: Theme.label3;
+                    }
+                    ta := TouchArea {
+                        enabled: !l.head;
+                        mouse-cursor: pointer;
+                        clicked => { ToolsBridge.press(l.id); }
+                    }
+                }
+            }
+            if ToolsBridge.tool != "": form := ScrollView {
+                vertical-stretch: 1;
+                content-width: self.width - 14px;
+                content-height: fields.preferred-height;
+                fields := VerticalLayout {
+                    width: form.width - 14px;
+                    alignment: start;
+                    spacing: 12px;
+                    for ask[i] in ToolsBridge.asks: AskField {
+                        ask: ask;
+                        set(t) => { ToolsBridge.set(i, t); }
+                        choose(n) => { ToolsBridge.choose(i, n); }
+                        pick-file => { ToolsBridge.pick-file(i); }
+                    }
+                }
+            }
+            if ToolsBridge.tool != "": TextButton {
+                height: 40px;
+                filled: true;
+                text: @tr("Apply");
+                clicked => { ToolsBridge.apply(); }
+            }
+        }
+    }
+}

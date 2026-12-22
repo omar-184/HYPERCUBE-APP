@@ -1,15 +1,20 @@
 //! Office documents and Markdown: read, edit, and convert to and from PDF.
 //! Markdown, Word, Excel, CSV and PowerPoint are read and edited.
 
+pub mod book;
 pub mod chart;
 pub mod convert;
+pub mod deck;
 pub mod docx;
+pub mod languages;
 pub mod legacy;
 pub mod markdown;
 pub mod new;
+pub mod outside;
 pub mod package;
 pub mod sheet;
-pub mod slides;
+pub mod steps;
+pub mod tools;
 pub mod word;
 
 use std::fmt;
@@ -28,6 +33,19 @@ impl std::error::Error for OfficeError {}
 
 /// Result type of this crate.
 pub type Result<T> = std::result::Result<T, OfficeError>;
+
+const NEEDS_PASSWORD: &str = "This file has a password.";
+const WRONG_PASSWORD: &str = "That is not the file's password.";
+
+/// Whether a file did not open because its password is missing or, with
+/// `Some(true)`, because the one given is wrong. None for other errors.
+pub fn asks_password(error: &OfficeError) -> Option<bool> {
+    match error.0.as_str() {
+        NEEDS_PASSWORD => Some(false),
+        WRONG_PASSWORD => Some(true),
+        _ => None,
+    }
+}
 
 use hc_core::{ComponentInfo, Readiness};
 

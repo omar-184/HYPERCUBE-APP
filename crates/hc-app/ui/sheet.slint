@@ -1,0 +1,436 @@
+// What Rust hands to the Excel editor, and how a part of the sheet is drawn.
+//
+// Positions are in the sheet's own pixels at the zoom in use, from its top
+// left; Rust mirrors them for right-to-left sheets. Frozen rows and columns
+// are parts of their own, drawn over the part that scrolls.
+import { Theme } from "theme.slint";
+
+// A line of a toolbar menu: a name, or a colour.
+export struct WordItem {
+    id: string,
+    label: string,
+    on: bool,
+    color: brush,
+}
+
+// A cell with something in it.
+export struct SheetCell {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    // Where its text goes from side to side: over empty cells beside it too.
+    text-x: length,
+    text-w: length,
+    text: string,
+    // 0 left, 1 centre, 2 right.
+    align: int,
+    // 0 top, 1 middle, 2 bottom.
+    upright: int,
+    font: string,
+    size: length,
+    bold: bool,
+    italic: bool,
+    // Lines under the letters: 0, 1 or 2.
+    under: int,
+    strike: bool,
+    wrap: bool,
+    turn: angle,
+    color: color,
+    // Clear for none.
+    fill: color,
+    // The text lies over other cells and hides the lines between them.
+    over: bool,
+    // A bar for the value: how much of the cell, 0 for none.
+    bar: float,
+    bar-color: color,
+    // A sign for the value: 0 none, 1 a dot, 2 an arrow turned from up.
+    sign: int,
+    sign-color: color,
+    sign-turn: angle,
+    // A box to tick: 0 none, 1 empty, 2 ticked.
+    tick: int,
+    // The button of a filter.
+    filter: bool,
+    // A comment belongs to it.
+    note: bool,
+}
+
+export struct SheetLine {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    color: color,
+}
+
+export struct SheetHead {
+    pos: length,
+    size: length,
+    label: string,
+    on: bool,
+}
+
+export struct SheetTab {
+    name: string,
+    on: bool,
+    // Clear for none.
+    color: color,
+}
+
+// A picture on the sheet: a chart, a shape, a small chart in a cell.
+export struct SheetPicture {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    image: image,
+}
+
+// A part of the sheet. Frozen rows do not go up and down, frozen columns
+// not sideways.
+export struct SheetPart {
+    rows-stay: bool,
+    cols-stay: bool,
+    cells: [SheetCell],
+    // The grid's lines, and the borders of cells over them.
+    lines: [SheetLine],
+    borders: [SheetLine],
+    small: [SheetPicture],
+}
+
+// Ink on its way, in pixels of the view.
+export struct SheetTrace {
+    path: string,
+    color: color,
+    width: length,
+}
+
+export global SheetBridge {
+    in-out property <bool> open;
+    in-out property <[SheetPart]> parts;
+    in-out property <[SheetPicture]> objects;
+    in-out property <[SheetHead]> col-heads;
+    in-out property <[SheetHead]> row-heads;
+    // The heads of frozen columns and rows.
+    in-out property <[SheetHead]> col-heads-stay;
+    in-out property <[SheetHead]> row-heads-stay;
+    in-out property <[SheetTab]> tabs;
+    in-out property <length> content-w;
+    in-out property <length> content-h;
+    // How much of the view the frozen columns and rows take.
+    in-out property <length> stay-w;
+    in-out property <length> stay-h;
+    in-out property <bool> rtl;
+    in-out property <bool> heads: true;
+    in-out property <length> scroll-x;
+    in-out property <length> scroll-y;
+    // The cell that takes what is typed.
+    in-out property <length> sel-x;
+    in-out property <length> sel-y;
+    in-out property <length> sel-w;
+    in-out property <length> sel-h;
+    // The selected blocks; the last can be stretched by its corner.
+    in-out property <[SheetLine]> blocks;
+    in-out property <bool> many;
+    in-out property <length> corner-x;
+    in-out property <length> corner-y;
+    // Where a drag will put cells, or the line of a new width.
+    in-out property <SheetLine> ghost;
+    // The object picked, by its box and dots.
+    in-out property <bool> picked;
+    in-out property <SheetLine> frame;
+    in-out property <[SheetLine]> dots;
+    in-out property <SheetTrace> trace;
+    // The cell in view has a list to take its value from.
+    in-out property <bool> has-list;
+    // The comment of the cell under the pointer or the one selected.
+    in-out property <string> note;
+    in-out property <length> note-x;
+    in-out property <length> note-y;
+    in-out property <string> address;
+    in-out property <string> entry;
+    in-out property <bool> entry-rtl;
+    in-out property <length> entry-size: 14px;
+    in-out property <string> sums;
+    in-out property <string> zoom;
+    // A cell is being typed in; `quick` when typing started it, so arrow
+    // keys finish it (after F2 or a double-click they move in the text).
+    in-out property <bool> editing;
+    in-out property <bool> quick;
+    // Dragging scrolls the sheet (Android); elsewhere a mouse drag selects.
+    in property <bool> drag-scrolls;
+    // The last press was a finger's: the block shows feet to drag.
+    in-out property <bool> finger;
+    // The tool in use on the sheet, by its name.
+    in-out property <string> hand;
+    // The pointer's shape: 0 cell, 1 move, 2 arrow, 3 cross, 4 across,
+    // 5 up and down, 6 and 7 the two slants, 8 a link's hand.
+    in-out property <int> pointer;
+    // The open menu ("" for none) and where it hangs, in the view's pixels.
+    in-out property <string> menu;
+    in-out property <[WordItem]> items;
+    in-out property <[WordItem]> more;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    // Bumped by Rust to move the keyboard focus.
+    in-out property <int> focus-entry;
+    in-out property <int> focus-grid;
+    in-out property <int> focus-bar;
+    // The looks of the active cell.
+    in-out property <bool> can-undo;
+    in-out property <bool> can-redo;
+    in-out property <bool> bold;
+    in-out property <bool> italic;
+    in-out property <bool> underline;
+    in-out property <bool> strike;
+    in-out property <bool> wrap;
+    in-out property <bool> merged;
+    in-out property <bool> filtered;
+    in-out property <bool> frozen;
+    // 0 left, 1 centre, 2 right, -1 by what it holds.
+    in-out property <int> align: -1;
+    in-out property <string> font;
+    in-out property <string> size;
+    in-out property <string> format;
+    // Find and replace.
+    in-out property <string> bar;
+    in-out property <string> find-text;
+    in-out property <string> replace-text;
+    in-out property <string> find-status;
+    callback scrolled(length, length, length, length);
+    // Presses are told by where in the view they are, with Shift, Ctrl and
+    // whether a finger did it. False when it holds nothing: it scrolls.
+    callback pressed(length, length, bool, bool, bool) -> bool;
+    callback tapped(length, length);
+    callback dragged(length, length);
+    callback released(length, length);
+    callback pressed-other(length, length);
+    callback double-pressed(length, length);
+    callback hovered(length, length);
+    // A foot of the block is held: true for the first cell's.
+    callback hold(bool);
+    // The heads: true for the columns', then where, and Shift.
+    callback head-pressed(bool, length, bool);
+    callback head-dragged(length);
+    callback head-released(length);
+    callback head-double(bool, length);
+    callback head-hovered(bool, length) -> bool;
+    callback head-other(bool, length);
+    callback commit(string, int);
+    callback edit;
+    callback go-to(string);
+    callback key(string, bool, bool, bool) -> bool;
+    callback action(string);
+    callback fill-menu(string);
+    callback pick-tab(int);
+    callback tab-menu(int);
+    callback put-down;
+    callback zoomed(float);
+    callback find(bool);
+    callback replace(bool);
+    callback save;
+    callback export;
+}
+
+component CellView inherits Rectangle {
+    in property <SheetCell> cell;
+    x: cell.x;
+    y: cell.y;
+    width: cell.w;
+    height: cell.h;
+    // Room at the reading start for a sign or a box to tick.
+    property <length> mark: min(self.height, 18px);
+    property <length> before: cell.sign != 0 || (cell.tick != 0 && cell.text != "") ? self.mark : 0px;
+    if cell.fill.alpha > 0 || (cell.w > 0px && cell.bar > 0): Rectangle {
+        background: cell.fill;
+        if cell.bar > 0: Rectangle {
+            x: SheetBridge.rtl ? parent.width - self.width - 1px : 1px;
+            y: 1px;
+            width: (parent.width - 2px) * cell.bar;
+            height: parent.height - 3px;
+            background: @linear-gradient(90deg, cell.bar-color 0%, cell.bar-color.brighter(60%) 100%);
+        }
+    }
+    if cell.text != "": Rectangle {
+        x: cell.text-x - cell.x + (SheetBridge.rtl ? 0px : root.before);
+        width: cell.text-w - root.before;
+        clip: true;
+        background: cell.over && cell.fill.alpha == 0 ? Theme.paper : transparent;
+        words := Text {
+            x: 3px;
+            y: cell.upright == 0 ? 1px : cell.upright == 1 ? (parent.height - self.height) / 2 : parent.height - self.height - 1px;
+            width: parent.width - 6px;
+            height: cell.wrap ? max(self.preferred-height, 1px) : self.preferred-height;
+            text: cell.text;
+            color: cell.color;
+            font-family: cell.font;
+            font-size: cell.size;
+            font-weight: cell.bold ? 700 : 400;
+            font-italic: cell.italic;
+            wrap: cell.wrap ? word-wrap : no-wrap;
+            horizontal-alignment: cell.align == 0 ? left : cell.align == 1 ? center : right;
+            transform-rotation: cell.turn;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+        }
+        if cell.under > 0 || cell.strike: Rectangle {
+            property <length> long: min(words.preferred-width, words.width);
+            x: cell.align == 0 ? 3px : cell.align == 1 ? (parent.width - self.long) / 2 : parent.width - 3px - self.long;
+            y: words.y;
+            width: self.long;
+            height: words.height;
+            if cell.under > 0: Rectangle { y: parent.height * 0.86; height: 1px; background: cell.color; }
+            if cell.under > 1: Rectangle { y: parent.height * 0.86 + 2px; height: 1px; background: cell.color; }
+            if cell.strike: Rectangle { y: parent.height * 0.55; height: 1px; background: cell.color; }
+        }
+    }
+    if cell.sign == 1: Rectangle {
+        x: SheetBridge.rtl ? parent.width - self.width - 4px : 4px;
+        width: root.mark * 0.66;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: cell.sign-color;
+    }
+    if cell.sign == 2: Path {
+        x: SheetBridge.rtl ? parent.width - self.width - 3px : 3px;
+        y: (parent.height - self.height) / 2;
+        width: root.mark * 0.78;
+        height: self.width;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        commands: "M6 0L11 6H8V12H4V6H1z";
+        fill: cell.sign-color;
+        transform-rotation: cell.sign-turn;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+    }
+    if cell.tick != 0: Rectangle {
+        x: cell.text == "" ? (parent.width - self.width) / 2 : SheetBridge.rtl ? parent.width - self.width - 3px : 3px;
+        width: root.mark * 0.72;
+        height: self.width;
+        border-radius: 2.5px;
+        border-width: 1.2px;
+        border-color: cell.tick == 2 ? #0071e3 : #6e6e73;
+        background: cell.tick == 2 ? #0071e3 : #ffffff;
+        if cell.tick == 2: Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M5 12l5 5 9-10";
+            stroke: #ffffff;
+            stroke-width: 1.6px;
+        }
+    }
+    if cell.note: Path {
+        x: SheetBridge.rtl ? 0px : parent.width - self.width - 1px;
+        y: 0px;
+        width: 7px;
+        height: 7px;
+        viewbox-width: 7;
+        viewbox-height: 7;
+        commands: SheetBridge.rtl ? "M0 0H7L0 7z" : "M0 0H7V7z";
+        fill: #7030a0;
+    }
+    if cell.filter: Rectangle {
+        x: SheetBridge.rtl ? 1px : parent.width - self.width - 2px;
+        y: parent.height - self.height - 2px;
+        width: min(parent.height - 3px, 17px);
+        height: self.width;
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: #b0b0b5;
+        background: #f5f5f7;
+        Path {
+            width: 8px;
+            height: 5px;
+            viewbox-width: 8;
+            viewbox-height: 5;
+            commands: "M0 0H8L4 5z";
+            fill: #48484a;
+        }
+    }
+}
+
+// One part of the sheet, moved by how far it is scrolled.
+export component PartView inherits Rectangle {
+    in property <SheetPart> part;
+    // The whole view's size, and where the sheet lies in it.
+    in property <length> view-w;
+    in property <length> view-h;
+    in property <length> scroll-x;
+    in property <length> scroll-y;
+    x: part.cols-stay && SheetBridge.rtl ? view-w - self.width : 0px;
+    y: 0px;
+    width: part.cols-stay ? min(SheetBridge.stay-w, view-w) : view-w;
+    height: part.rows-stay ? min(SheetBridge.stay-h, view-h) : view-h;
+    clip: true;
+    background: Theme.paper;
+    // Keeps what is outside the part from its size.
+    sheet := Rectangle {
+        x: (root.part.cols-stay ? (SheetBridge.rtl ? root.view-w - SheetBridge.content-w : 0px) : root.scroll-x) - root.x;
+        y: root.part.rows-stay ? 0px : root.scroll-y;
+        width: SheetBridge.content-w;
+        height: SheetBridge.content-h;
+        for l in root.part.lines: Rectangle { x: l.x; y: l.y; width: l.w; height: l.h; background: l.color; }
+        for c in root.part.cells: CellView { cell: c; }
+        for p in root.part.small: Image { x: p.x; y: p.y; width: p.w; height: p.h; source: p.image; image-fit: fill; }
+        for b in root.part.borders: Rectangle { x: b.x; y: b.y; width: b.w; height: b.h; background: b.color; }
+        for o in SheetBridge.objects: Image { x: o.x; y: o.y; width: o.w; height: o.h; source: o.image; image-fit: fill; }
+        for b in SheetBridge.blocks: Rectangle {
+            x: b.x - 1px;
+            y: b.y - 1px;
+            width: b.w + 1px;
+            height: b.h + 1px;
+            background: SheetBridge.many ? #0071e320 : transparent;
+            border-width: SheetBridge.picked ? 1px : 2px;
+            border-color: #0071e3;
+        }
+        if SheetBridge.many: Rectangle {
+            x: SheetBridge.sel-x - 1px;
+            y: SheetBridge.sel-y - 1px;
+            width: SheetBridge.sel-w + 1px;
+            height: SheetBridge.sel-h + 1px;
+            border-width: 1px;
+            border-color: #0071e3;
+        }
+        if !SheetBridge.picked: Rectangle {
+            x: SheetBridge.corner-x - 3.5px;
+            y: SheetBridge.corner-y - 3.5px;
+            width: 7px;
+            height: 7px;
+            background: #0071e3;
+            border-width: 1px;
+            border-color: #ffffff;
+        }
+        if SheetBridge.ghost.w > 0px: Rectangle {
+            x: SheetBridge.ghost.x;
+            y: SheetBridge.ghost.y;
+            width: SheetBridge.ghost.w;
+            height: SheetBridge.ghost.h;
+            border-width: 2px;
+            border-color: #34a853;
+            background: #34a85318;
+        }
+        if SheetBridge.picked: Rectangle {
+            x: SheetBridge.frame.x;
+            y: SheetBridge.frame.y;
+            width: SheetBridge.frame.w;
+            height: SheetBridge.frame.h;
+            border-width: 1.5px;
+            border-color: #0071e3;
+        }
+        for d in SheetBridge.picked ? SheetBridge.dots : []: Rectangle {
+            x: d.x - 4.5px;
+            y: d.y - 4.5px;
+            width: 9px;
+            height: 9px;
+            border-radius: 2px;
+            border-width: 1.5px;
+            border-color: #0071e3;
+            background: #ffffff;
+        }
+    }
+    // The edge of what is frozen.
+    if root.part.rows-stay: Rectangle { y: parent.height - 1px; height: 1px; background: #8e8e93; }
+    if root.part.cols-stay: Rectangle { x: SheetBridge.rtl ? 0px : parent.width - 1px; width: 1px; background: #8e8e93; }
+}

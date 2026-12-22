@@ -19,7 +19,24 @@ cfb = "0.17"
 # Word files are edited on the page with WordCraft's engine.
 wordcraft-engine.workspace = true
 wordcraft-fonts.workspace = true
+wordcraft-zotero.workspace = true
+# Presentations are edited on the slide with DeckCraft's.
+deckcraft-engine.workspace = true
+deckcraft-fonts.workspace = true
+deckcraft-text.workspace = true
+# Workbooks are edited on the sheet with GridCraft's.
+gridcraft-engine.workspace = true
+gridcraft-model.workspace = true
+gridcraft-core.workspace = true
+craft-offcrypto.workspace = true
+gridcraft-chart.workspace = true
 serde_json = "1"
+# Language packs: their list, checking, unpacking, and the spelling they give.
+craft-proof.workspace = true
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

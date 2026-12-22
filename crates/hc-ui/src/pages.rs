@@ -110,23 +110,26 @@ impl Stack {
     /// The scroll (x, y) that brings a rectangle of the content into the
     /// view (x, y, w, h), moving no more than needed.
     pub fn reveal(&self, at: (f32, f32, f32, f32), view: (f32, f32, f32, f32)) -> (f32, f32) {
-        const EDGE: f32 = 24.0;
-        let slide = |from: f32, size: f32, view: f32, room: f32, all: f32| {
-            let edge = EDGE.min(room / 4.0);
-            let to = if from - edge < view {
-                from - edge
-            } else if from + size + edge > view + room {
-                from + size + edge - room
-            } else {
-                view
-            };
-            to.clamp(0.0, (all - room).max(0.0))
-        };
         (
-            slide(at.0, at.2, view.0, view.2, self.width),
-            slide(at.1, at.3, view.1, view.3, self.height),
+            reveal_along(at.0, at.2, view.0, view.2, self.width),
+            reveal_along(at.1, at.3, view.1, view.3, self.height),
         )
     }
+}
+
+/// Along one side: where a view of `room` pixels at `view` goes to show the
+/// stretch of `size` at `from`, in a content `all` long.
+pub(crate) fn reveal_along(from: f32, size: f32, view: f32, room: f32, all: f32) -> f32 {
+    const EDGE: f32 = 24.0;
+    let edge = EDGE.min(room / 4.0);
+    let to = if from - edge < view {
+        from - edge
+    } else if from + size + edge > view + room {
+        from + size + edge - room
+    } else {
+        view
+    };
+    to.clamp(0.0, (all - room).max(0.0))
 }
 
 #[cfg(test)]

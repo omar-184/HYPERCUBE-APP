@@ -19,19 +19,24 @@ use slint::{
 };
 
 /// Code generated from `ui/app.slint`.
+mod ask;
 mod ui {
     #![allow(missing_docs, clippy::all)]
     slint::include_modules!();
 }
+mod all_tools;
 #[cfg(target_os = "android")]
 pub mod android;
 mod clip;
 mod deck;
 mod dialog;
 mod files;
+mod languages;
 mod markdown;
 mod marking;
 mod ocr;
+mod outside;
+mod password;
 mod run_tool;
 mod scan;
 #[cfg(not(target_os = "android"))]
@@ -40,6 +45,7 @@ mod sheet;
 mod tabs;
 mod updates;
 mod word;
+mod zotero;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
 
 /// Widest a page is drawn at 100 % zoom, in logical pixels, so lines of text
@@ -71,19 +77,6 @@ enum Job {
         /// The same file again after an edit: keep the place.
         refresh: bool,
     },
-    /// Draw a presentation's slides as the pages.
-    Slides {
-        generation: u64,
-        canvases: Vec<hc_pdf::typeset::Canvas>,
-        /// The same file again after an edit: keep the place.
-        refresh: bool,
-    },
-    /// Draw one slide for the slide show, `width` pixels wide.
-    Show {
-        generation: u64,
-        page: usize,
-        width: u32,
-    },
 }
 
 /// What the PDF thread found when it opened a file.
@@ -99,6 +92,10 @@ struct Opened {
 struct State {
     settings: Settings,
     settings_path: Option<PathBuf>,
+    /// Programs outside may come in while this is here.
+    outside: Option<outside::Listening>,
+    /// What one of them copied in a workbook.
+    outside_copy: outside::Copy,
     bars: Bars,
     zoom: f32,
     generation: u64,
@@ -127,7 +124,6 @@ struct State {
     sheet: Option<sheet::SheetState>,
     /// The open presentation, if any.
     deck: Option<deck::DeckState>,
-    old_deck: Option<deck::OldDeck>,
     /// Which pages of the open PDF are pictures with no text.
     picture: Vec<bool>,
     /// The open files, one tab each.
@@ -201,6 +197,9 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         crash_log(dir.join("Hypercube").join("crash.txt"));
     }
     let settings_path = config_dir.map(|d| hc_ui::settings::file_in(&d));
+    if let Some(app) = settings_path.as_deref().and_then(Path::parent) {
+        hc_office::languages::use_folder(&hc_ui::settings::languages_folder(app));
+    }
     let settings = settings_path
         .as_deref()
         .map(Settings::load)
@@ -219,6 +218,8 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         *s.borrow_mut() = Some(State {
             settings,
             settings_path,
+            outside: None,
+            outside_copy: None,
             bars: Bars::default(),
             zoom: 1.0,
             generation: 0,
@@ -239,7 +240,6 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
             word: None,
             sheet: None,
             deck: None,
-            old_deck: None,
             picture: Vec::new(),
             tabs: tabs::AppTabs::default(),
             restore: None,
@@ -271,7 +271,10 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     }
     #[cfg(target_os = "android")]
     android::note("window set up, running");
-    ui.run()
+    let ended = ui.run();
+    // Programs outside find the door closed.
+    with_state(|s| s.outside = None);
+    ended
 }
 
 /// Connects every callback of the window.
@@ -295,6 +298,14 @@ fn wire(ui: &AppWindow) {
             word::print(&ui);
             return;
         }
+        if deck::is_open() {
+            deck::print(&ui);
+            return;
+        }
+        if sheet::is_open() {
+            sheet::print(&ui);
+            return;
+        }
         let file = with_state(|s| s.file.clone());
         files::print(&ui, file);
     });
@@ -303,6 +314,10 @@ fn wire(ui: &AppWindow) {
     word::wire(ui);
     sheet::wire(ui);
     deck::wire(ui);
+    all_tools::wire(ui);
+    ask::wire(ui);
+    outside::wire(ui);
+    password::wire(ui);
     updates::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {
@@ -395,6 +410,10 @@ fn wire(ui: &AppWindow) {
         let ui = w.unwrap();
         if word::is_open() {
             word::fit(&ui);
+        } else if deck::is_open() {
+            deck::fit(&ui);
+        } else if sheet::is_open() {
+            sheet::set_zoom(&ui, |_| 1.0);
         } else {
             set_zoom(&ui, |_| 1.0);
         }
@@ -450,7 +469,7 @@ fn wire(ui: &AppWindow) {
                 .any(|&e| s.bars.visible(e) || s.bars.pinned(e))
         });
         // Esc is pressed a lot while writing: Save stays where it is.
-        if any_bar && !word::is_open() {
+        if any_bar && !word::is_open() && !deck::is_open() {
             with_state(|s| s.bars.escape());
             sync_bars(&ui);
         } else if ui.window().is_fullscreen() {
@@ -1075,9 +1094,6 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                 s.current = s.current.min(s.sizes.len().saturating_sub(1));
             });
             relayout(ui);
-            if deck::is_open() {
-                deck::drawn(ui);
-            }
         }
         Err(e) => {
             let locked = std::fs::read(&path).is_ok_and(|b| hc_pdf::secure::is_protected(&b));
@@ -1177,7 +1193,11 @@ fn page_width(ui: &AppWindow, zoom_level: f32) -> f32 {
 
 /// Sizes every page for the window width and zoom, then draws what shows.
 fn relayout(ui: &AppWindow) {
-    // A Word file lays its own pages out.
+    // A Word file or presentation lays its own pages out.
+    if deck::is_open() {
+        deck::show_again(ui);
+        return;
+    }
     if word::is_open() {
         return;
     }
@@ -1295,17 +1315,12 @@ fn update_page_label(ui: &AppWindow) {
         ui.set_page_label(SharedString::new());
         return;
     }
-    let text = if deck::is_open() {
-        deck::page_label(current, count)
-    } else {
-        match language() {
-            Language::English => format!("Page {} of {}", current + 1, count),
-            Language::Arabic => format!("صفحة {} من {}", current + 1, count),
-        }
+    let text = match language() {
+        Language::English => format!("Page {} of {}", current + 1, count),
+        Language::Arabic => format!("صفحة {} من {}", current + 1, count),
     };
     ui.set_page_label(text.into());
     ui.set_current_page(current as i32);
-    deck::page_changed(ui);
 }
 
 fn go_to(ui: &AppWindow, page: usize) {
@@ -1320,6 +1335,14 @@ fn go_to(ui: &AppWindow, page: usize) {
 fn set_zoom(ui: &AppWindow, step: impl Fn(f32) -> f32) {
     if word::is_open() {
         word::set_zoom(ui, step);
+        return;
+    }
+    if deck::is_open() {
+        deck::set_zoom(ui, step);
+        return;
+    }
+    if sheet::is_open() {
+        sheet::set_zoom(ui, step);
         return;
     }
     // Keep the current page in view across the zoom.
@@ -1405,49 +1428,6 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                         })
                     });
                     let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
-                }
-                Job::Slides {
-                    generation: g,
-                    canvases,
-                    refresh,
-                } => {
-                    generation = g;
-                    queue.clear();
-                    let result = hc_pdf::Document::draw_canvases(&canvases)
-                        .map_err(|e| e.to_string())
-                        .and_then(|d| {
-                            let sizes = (1..=d.page_count())
-                                .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
-                                .collect::<Result<Vec<_>, _>>()
-                                .map_err(|e| e.to_string())?;
-                            doc = Some(d);
-                            Ok(Opened {
-                                sizes,
-                                picture: Vec::new(),
-                                title: None,
-                                refresh,
-                            })
-                        });
-                    let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
-                }
-                Job::Show {
-                    generation: g,
-                    page,
-                    width,
-                } => {
-                    if g == generation
-                        && let Some(d) = doc.as_ref()
-                        && let Ok(bitmap) = d.render(page + 1, width)
-                    {
-                        let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                            &bitmap.rgba,
-                            bitmap.width,
-                            bitmap.height,
-                        );
-                        let _ = ui.upgrade_in_event_loop(move |ui| {
-                            deck::show_drawn(&ui, g, page, Image::from_rgba8(pixels));
-                        });
-                    }
                 }
                 Job::Render {
                     generation: g,

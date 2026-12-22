@@ -32,6 +32,16 @@ pub struct Settings {
     /// Whether the app asks GitHub for a newer version when it opens
     /// (on unless switched off).
     pub check_updates: bool,
+    /// Whether Word files may take citations from the Zotero program on
+    /// this computer (off until switched on).
+    pub zotero: bool,
+    /// Whether dictionaries may be downloaded (off until switched on).
+    pub languages: bool,
+    /// Whether programs outside may use the open Office file (off until
+    /// switched on).
+    pub outside: bool,
+    /// Whether unknown words in Word files are underlined.
+    pub spelling: bool,
     /// Most recent first; at most [`MAX_RECENT`].
     pub recent: Vec<PathBuf>,
 }
@@ -42,6 +52,10 @@ impl Default for Settings {
             theme: Theme::default(),
             language: Language::default(),
             check_updates: true,
+            zotero: false,
+            languages: false,
+            outside: false,
+            spelling: false,
             recent: Vec::new(),
         }
     }
@@ -59,6 +73,10 @@ impl Settings {
                 "theme" => s.theme = Theme::from_code(value.trim()).unwrap_or_default(),
                 "language" => s.language = Language::from_code(value.trim()).unwrap_or_default(),
                 "updates" => s.check_updates = value.trim() != "off",
+                "zotero" => s.zotero = value.trim() == "on",
+                "languages" => s.languages = value.trim() == "on",
+                "outside" => s.outside = value.trim() == "on",
+                "spelling" => s.spelling = value.trim() == "on",
                 "recent" if s.recent.len() < MAX_RECENT && !value.is_empty() => {
                     s.recent.push(PathBuf::from(value))
                 }
@@ -71,10 +89,14 @@ impl Settings {
     /// Writes settings as text.
     pub fn to_text(&self) -> String {
         let mut out = format!(
-            "theme={}\nlanguage={}\nupdates={}\n",
+            "theme={}\nlanguage={}\nupdates={}\nzotero={}\nlanguages={}\noutside={}\nspelling={}\n",
             self.theme.code(),
             self.language.code(),
-            if self.check_updates { "on" } else { "off" }
+            on_off(self.check_updates),
+            on_off(self.zotero),
+            on_off(self.languages),
+            on_off(self.outside),
+            on_off(self.spelling),
         );
         for p in &self.recent {
             out.push_str(&format!("recent={}\n", p.display()));
@@ -131,6 +153,16 @@ impl Settings {
     }
 }
 
+/// Where added dictionaries are kept, in the app's own folder: the app and
+/// `hc` share them.
+pub fn languages_folder(app: &Path) -> PathBuf {
+    app.join("languages")
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +173,10 @@ mod tests {
             theme: Theme::Dark,
             language: Language::Arabic,
             check_updates: false,
+            zotero: true,
+            languages: true,
+            outside: true,
+            spelling: true,
             recent: Vec::new(),
         };
         s.opened(Path::new("/home/omar/تقرير الأشعة.pdf"));
@@ -176,6 +212,8 @@ mod tests {
         assert_eq!(s.theme, Theme::Light);
         assert_eq!(s.language, Language::Arabic);
         assert!(s.recent.is_empty());
+        // what talks to other programs is off unless the file says on
+        assert!(!s.zotero && !s.languages && !s.outside);
         // the update check is on unless the file says off
         assert!(s.check_updates);
         assert!(!Settings::from_text("updates=off\n").check_updates);

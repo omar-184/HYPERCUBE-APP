@@ -1,538 +1,1348 @@
-//! PowerPoint files in the viewer: slides shown as pages, their text
-//! edited box by box beside them, slides added, copied, moved, hidden and
-//! deleted, a slide show, and Save as a copy.
+//! PowerPoint files in the viewer, edited on their slides: a press picks,
+//! moves, sizes or turns what is there or puts the caret in its text.
+//! Saving writes a .pptx copy beside the file, as for Word files.
+//!
+//! `hc_office::deck` knows the presentation; `hc_ui::stage` where the slide
+//! sits in the view. This module draws the slide being edited, the list of
+//! slides and the slide show, and turns presses, keys and toolbar buttons
+//! into changes.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use hc_office::slides::{Kept, Presentation, Role};
-use hc_ui::Language;
+use hc_office::deck::{Deck, Grip, Hand, Held, Looks, Press, SHAPES, Seen, Spot};
+use hc_office::word::{Align, Copied, List, Picture, Trace};
 use hc_ui::bars::Edge;
-use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use hc_ui::stage::Stage;
+use hc_ui::{Language, zoom};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode,
+    VecModel,
+};
 
-use crate::ui::{AppWindow, DeckBox, DeckBridge, DeckPic};
-use crate::{Job, file_name, go_to, language, save_settings, sync_bars, with_state};
+use crate::ui::{AppWindow, DeckBridge, DeckDot, DeckThumb, WordItem, WordTrace};
+use crate::word::{SPACINGS, latin, size_label, swatch};
+use crate::{file_name, language, save_settings, sync_bars, with_state};
 
-/// How many earlier versions Undo keeps.
-const UNDO: usize = 20;
+/// Presses this close in time and place are a double or triple press.
+const AGAIN: Duration = Duration::from_millis(450);
+const NEAR: f32 = 6.0;
+/// How far from a point the mouse, and a finger, still take hold of it.
+const REACH: f32 = 7.0;
+const REACH_FINGER: f32 = 20.0;
+/// Width of the pictures in the list of slides.
+const THUMB: f32 = 128.0;
+/// How long after a change the list of slides follows.
+const CALM: Duration = Duration::from_millis(250);
+
+thread_local! {
+    /// The pictures of the list of slides, and what draws them bit by bit.
+    static THUMBS: (Rc<VecModel<DeckThumb>>, Timer) = (Rc::default(), Timer::default());
+}
+
+/// Whether a path is a presentation this opens.
+pub fn is_slides(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "pptx" | "ppt"))
+}
+
+/// What the slide's picture was drawn from: the slide, its width in device
+/// pixels, and whether its text is being typed (which hides the prompts).
+type Key = (Seen, u32, bool);
 
 /// The open presentation.
 pub struct DeckState {
-    pres: Presentation,
-    undo: Vec<Presentation>,
-    /// The slide whose boxes the panel shows.
-    shown: Option<usize>,
-    /// The box last typed in (one Undo step per box, not per letter).
-    typing: Option<(usize, u32)>,
-    /// The slide to go to once the slides are drawn again.
-    go: Option<usize>,
+    pub(crate) deck: Deck,
+    /// None shows the whole slide.
+    zoom: Option<f32>,
+    /// The view: its top left in the content, and its size.
+    view: (f32, f32, f32, f32),
+    stage: Stage,
+    drawn: Option<Key>,
+    /// What each picture in the list of slides was drawn from.
+    thumbs: Vec<Option<Seen>>,
+    /// The last press: when, where, and which in a row.
+    press: Option<(Instant, f32, f32, u32)>,
+    /// The shape the next drag draws.
+    tool: String,
     /// The slide on screen in the slide show.
     show_at: usize,
 }
 
-/// An old PowerPoint file (.ppt), shown read only: its slides' text,
-/// drawn plainly.
-pub struct OldDeck {
-    canvases: Vec<hc_pdf::typeset::Canvas>,
-    size: (f32, f32),
-    show_at: usize,
-}
-
-pub fn is_slides(path: &Path) -> bool {
-    path.extension().is_some_and(|e| {
-        e.to_string_lossy().eq_ignore_ascii_case("pptx")
-            || e.to_string_lossy().eq_ignore_ascii_case("ppt")
-    })
-}
-
-fn is_old(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case("ppt"))
-}
-
-pub fn is_open() -> bool {
-    with_state(|s| s.deck.is_some() || s.old_deck.is_some())
-}
-
-fn old_open() -> bool {
-    with_state(|s| s.old_deck.is_some())
-}
-
-/// Says that an old file cannot be changed.
-fn read_only(ui: &AppWindow) {
-    say(
-        ui,
-        "Old PowerPoint files (.ppt) are read only. Export saves the slides as a PDF.".into(),
-        "ملفات PowerPoint القديمة (.ppt) للقراءة فقط. التصدير يحفظ الشرائح ملف PDF.".into(),
-    );
-}
-
-/// Opens an old .ppt file read only.
-fn open_old(ui: &AppWindow, path: PathBuf) {
-    let read = std::fs::read(&path)
-        .map_err(|e| e.to_string())
-        .and_then(|b| hc_office::legacy::ppt_slides(&b).map_err(|e| e.to_string()));
-    let (slides, size) = match read {
-        Ok(found) => found,
-        Err(e) => {
-            let text = match language() {
-                Language::English => format!("Could not open {}: {e}", file_name(&path)),
-                Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
-            };
-            ui.set_message(text.into());
-            crate::tabs::failed(ui);
-            ui.set_viewing(false);
-            return;
-        }
-    };
-    let canvases = hc_office::legacy::ppt_canvases(&slides, size);
-    with_state(|s| {
-        s.old_deck = Some(OldDeck {
-            canvases: canvases.clone(),
-            size,
+impl DeckState {
+    fn new(deck: Deck) -> Self {
+        let stage = Stage::new(deck.size(), (0.0, 0.0), None);
+        Self {
+            deck,
+            zoom: None,
+            view: (0.0, 0.0, 0.0, 0.0),
+            stage,
+            drawn: None,
+            thumbs: Vec::new(),
+            press: None,
+            tool: String::new(),
             show_at: 0,
-        });
-        s.generation += 1;
-        s.file = Some(path.clone());
-        let _ = s.jobs.send(Job::Slides {
-            generation: s.generation,
-            canvases,
-            refresh: false,
-        });
-    });
-    let bridge = ui.global::<DeckBridge>();
-    bridge.set_open(true);
-    bridge.set_can_undo(false);
-    bridge.set_pics(ModelRc::default());
-    bridge.set_pic_sel(-1);
-    ui.set_md_open(true);
-    ui.set_md_editing(false);
-    ui.set_md_unsaved(false);
-}
-
-/// Names the things slides keep but do not draw, in `lang`. (Takes the
-/// language up front: the drawing happens while the state is borrowed.)
-pub(crate) fn labels(lang: Language) -> impl Fn(Kept) -> String {
-    move |k| match lang {
-        Language::English => k.english().to_string(),
-        Language::Arabic => match k {
-            Kept::Chart => "مخطط",
-            Kept::Diagram => "رسم تخطيطي",
-            Kept::Picture => "صورة",
-            Kept::Object => "عنصر",
         }
-        .to_string(),
+    }
+
+    /// Puts a tool in the hand, in place of a shape about to be drawn.
+    pub(crate) fn pick_up(
+        &mut self,
+        id: &str,
+        given: &[(String, String)],
+    ) -> hc_office::Result<()> {
+        self.tool.clear();
+        self.deck.pick_up(id, given)
+    }
+
+    fn lay(&mut self) {
+        self.stage = Stage::new(self.deck.size(), (self.view.2, self.view.3), self.zoom);
+    }
+
+    /// How far from a point still takes hold of it, on the slide.
+    fn reach(&self, finger: bool) -> f32 {
+        (if finger { REACH_FINGER } else { REACH }) / self.stage.scale
     }
 }
 
 fn say(ui: &AppWindow, english: String, arabic: String) {
-    ui.set_page_label(
-        match language() {
-            Language::English => english,
-            Language::Arabic => arabic,
-        }
-        .into(),
-    );
+    let text = match language() {
+        Language::English => english,
+        Language::Arabic => arabic,
+    };
+    ui.set_page_label(text.into());
 }
 
-/// Opens a presentation and asks the PDF thread to draw its slides.
+/// Whether a presentation is in view.
+pub fn is_open() -> bool {
+    with_state(|s| s.deck.is_some())
+}
+
+/// Opens a presentation.
 pub fn open(ui: &AppWindow, path: PathBuf) {
-    if is_old(&path) {
-        open_old(ui, path);
-        return;
-    }
+    let name = file_name(&path);
     let read = std::fs::read(&path)
         .map_err(|e| e.to_string())
-        .and_then(|b| Presentation::open(&b).map_err(|e| e.to_string()));
-    let pres = match read {
-        Ok(p) => p,
+        .and_then(|b| Deck::open(&name, &b).map_err(|e| e.0));
+    match read {
+        Ok(deck) => {
+            resume(ui, path, DeckState::new(deck));
+            // An old .ppt file is never written; Save is ready to make
+            // the .pptx copy.
+            ui.set_md_unsaved(name.to_lowercase().ends_with(".ppt"));
+        }
         Err(e) => {
             let text = match language() {
-                Language::English => format!("Could not open {}: {e}", file_name(&path)),
-                Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
+                Language::English => format!("Could not open {name}: {e}"),
+                Language::Arabic => format!("تعذّر فتح {name}: {e}"),
             };
             ui.set_message(text.into());
             crate::tabs::failed(ui);
             ui.set_viewing(false);
-            return;
         }
-    };
-    if pres.count() == 0 {
-        let text = match language() {
-            Language::English => format!("{} has no slides", file_name(&path)),
-            Language::Arabic => format!("لا شرائح في {}", file_name(&path)),
-        };
-        ui.set_message(text.into());
-        crate::tabs::failed(ui);
-        ui.set_viewing(false);
-        return;
     }
-    resume(
-        ui,
-        path,
-        DeckState {
-            pres,
-            undo: Vec::new(),
-            shown: None,
-            typing: None,
-            go: None,
-            show_at: 0,
-        },
-    );
 }
 
-/// Shows slides already read: just opened, or back from their tab with
-/// their edits.
-pub fn resume(ui: &AppWindow, path: PathBuf, deck: DeckState) {
-    let canvases = deck.pres.canvases(&labels(language()));
-    let can_undo = !deck.undo.is_empty();
+/// Shows a presentation already read: just opened, or back from its tab
+/// with its edits and place.
+pub fn resume(ui: &AppWindow, path: PathBuf, mut st: DeckState) {
+    let name = file_name(&path);
+    let (x, y) = (st.view.0, st.view.1);
+    st.drawn = None;
+    st.thumbs.clear();
+    let (w, h) = st.deck.size();
     with_state(|s| {
-        s.deck = Some(deck);
         s.generation += 1;
         s.file = Some(path.clone());
-        let _ = s.jobs.send(Job::Slides {
-            generation: s.generation,
-            canvases,
-            refresh: false,
-        });
+        s.sizes.clear();
+        s.asked.clear();
+        s.pages.set_vec(Vec::new());
+        s.note_opened(&path);
+        s.bars = hc_ui::bars::Bars::default();
+        // Save and Export stay in reach while typing.
+        s.bars.toggle_pin(Edge::Top);
+        s.deck = Some(st);
     });
-    let bridge = ui.global::<DeckBridge>();
-    bridge.set_open(true);
-    bridge.set_can_undo(can_undo);
-    bridge.set_pic_sel(-1);
-    show_pics(ui);
-    ui.set_md_open(true);
-    ui.set_md_editing(false);
+    save_settings();
+    ui.set_file_name(name.into());
     ui.set_md_unsaved(false);
+    let bridge = ui.global::<DeckBridge>();
+    THUMBS.with(|(rows, _)| {
+        rows.set_vec(Vec::new());
+        bridge.set_thumbs(ModelRc::from(rows.clone()));
+    });
+    bridge.set_shape(h / w.max(1.0));
+    bridge.set_bar("".into());
+    bridge.set_find_status("".into());
+    bridge.set_open(true);
+    ui.set_viewing(true);
+    sync_bars(ui);
+    show(ui, false);
+    bridge.set_scroll_x(-x);
+    bridge.set_scroll_y(-y);
+    focus(ui);
 }
 
+/// Leaves the presentation.
 pub fn close(ui: &AppWindow) {
-    with_state(|s| {
-        s.deck = None;
-        s.old_deck = None;
-    });
+    with_state(|s| s.deck = None);
+    crate::all_tools::close(ui);
     let bridge = ui.global::<DeckBridge>();
+    if bridge.get_showing() {
+        bridge.set_showing(false);
+        ui.window().set_fullscreen(false);
+    }
     bridge.set_open(false);
-    bridge.set_showing(false);
-    bridge.set_boxes(ModelRc::default());
-    bridge.set_pics(ModelRc::default());
-    bridge.set_pic_sel(-1);
-}
-
-/// Hands the slides' pictures to the pages, as fractions of each slide.
-fn show_pics(ui: &AppWindow) {
-    let pics = with_state(|s| {
-        let d = s.deck.as_ref()?;
-        let (w, h) = d.pres.size();
-        let mut out = Vec::new();
-        for i in 0..d.pres.count() {
-            for p in d.pres.pictures(i) {
-                out.push(DeckPic {
-                    page: i as i32 + 1,
-                    id: p.id as i32,
-                    x: p.rect[0] / w,
-                    y: p.rect[1] / h,
-                    w: p.rect[2] / w,
-                    h: p.rect[3] / h,
-                });
-            }
-        }
-        Some(out)
-    })
-    .unwrap_or_default();
-    ui.global::<DeckBridge>()
-        .set_pics(ModelRc::new(VecModel::from(pics)));
-}
-
-/// Moves or sizes a picture (fractions of its slide), then draws the slide
-/// again.
-fn place_pic(ui: &AppWindow, page: i32, id: i32, rect: [f32; 4]) {
-    let (Ok(page), Ok(id)) = (usize::try_from(page - 1), u32::try_from(id)) else {
-        return;
-    };
-    let result = with_state(|s| {
-        let d = s.deck.as_mut()?;
-        let (w, h) = d.pres.size();
-        let pts = [rect[0] * w, rect[1] * h, rect[2] * w, rect[3] * h];
-        let mut next = d.pres.clone();
-        d.typing = None;
-        Some(next.place_picture(page, id, pts).map(|()| {
-            remember(d);
-            d.pres = next;
-        }))
+    bridge.set_slide(Image::default());
+    bridge.set_show_image(Image::default());
+    THUMBS.with(|(rows, timer)| {
+        timer.stop();
+        rows.set_vec(Vec::new());
     });
-    match result {
-        Some(Ok(())) => {
-            mark_unsaved(ui);
-            show_pics(ui);
-            redraw(None);
-        }
-        Some(Err(e)) => say(ui, e.0.clone(), e.0),
-        None => {}
-    }
 }
 
-/// Arrow keys move the picked picture by a point (ten with Shift).
-fn nudge(ui: &AppWindow, dx: i32, dy: i32, far: bool) {
+/// Gives the keyboard to the slide.
+pub(crate) fn focus(ui: &AppWindow) {
     let bridge = ui.global::<DeckBridge>();
-    let (page, id) = (bridge.get_pic_page(), bridge.get_pic_sel());
-    let step = if far { 10.0 } else { 1.0 };
-    let found = with_state(|s| {
-        let d = s.deck.as_ref()?;
-        let (w, h) = d.pres.size();
-        let p = d
-            .pres
-            .pictures(usize::try_from(page - 1).ok()?)
-            .into_iter()
-            .find(|p| i32::try_from(p.id).ok() == Some(id))?;
-        let r = p.rect;
-        Some([
-            (r[0] + dx as f32 * step) / w,
-            (r[1] + dy as f32 * step) / h,
-            r[2] / w,
-            r[3] / h,
-        ])
-    });
-    if let Some(rect) = found {
-        place_pic(ui, page, id, rect);
+    bridge.set_focus(bridge.get_focus() + 1);
+}
+
+fn image(p: &Picture) -> Image {
+    Image::from_rgba8_premultiplied(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        &p.rgba, p.width, p.height,
+    ))
+}
+
+/// The words in empty boxes, for the engine's English ones.
+fn prompt(english: &str) -> String {
+    match english {
+        "Click to add title" => "انقر لإضافة عنوان",
+        "Click to add subtitle" => "انقر لإضافة عنوان فرعي",
+        "Click to add text" => "انقر لإضافة نص",
+        "Click icon to add picture" => "صورة",
+        "Click icon to add chart" => "مخطط",
+        "Click icon to add table" => "جدول",
+        "Click icon to add SmartArt graphic" => "رسم تخطيطي",
+        "Click icon to add media" => "وسائط",
+        "Date" => "التاريخ",
+        "Footer" => "التذييل",
+        "Header" => "الرأس",
+        other => return other.to_string(),
     }
+    .to_string()
 }
 
-/// Draws the slides again, keeping the place (or going to `go`).
-fn redraw(go: Option<usize>) {
-    let label = labels(language());
-    with_state(|s| {
-        let Some(d) = s.deck.as_mut() else { return };
-        d.go = go;
-        let canvases = d.pres.canvases(&label);
-        let _ = s.jobs.send(Job::Slides {
-            generation: s.generation,
-            canvases,
-            refresh: true,
-        });
-    });
-}
-
-/// Called once the slides are drawn again.
-pub fn drawn(ui: &AppWindow) {
-    let go = with_state(|s| s.deck.as_mut().and_then(|d| d.go.take()));
-    if let Some(i) = go {
-        // Slides were added, moved or removed: list the boxes afresh. (After
-        // typing they stay, so the box being typed in keeps its place.)
-        with_state(|s| {
-            if let Some(d) = s.deck.as_mut() {
-                d.shown = None;
+/// Shows the presentation after a change to it, the selection, the slide
+/// or the zoom; with `follow` the caret is scrolled into view.
+pub(crate) fn show(ui: &AppWindow, follow: bool) {
+    let bridge = ui.global::<DeckBridge>();
+    let ratio = ui.window().scale_factor();
+    let arabic = language() == Language::Arabic;
+    struct Now {
+        stage: Stage,
+        scroll: Option<(f32, f32)>,
+        looks: Looks,
+        slide: Option<Image>,
+        current: usize,
+        notes: String,
+        can: (bool, bool, bool),
+        selected: bool,
+        tool: String,
+        hand: Option<&'static str>,
+    }
+    let Some(now) = with_state(|s| {
+        let st = s.deck.as_mut()?;
+        st.lay();
+        let caret = st.deck.marks().caret.filter(|_| follow);
+        let to = match caret.filter(|_| st.view.3 > 0.0) {
+            Some((top, foot)) => {
+                let (x, y) = st.stage.on_screen(top.0.min(foot.0), top.1.min(foot.1));
+                let (w, h) = ((top.0 - foot.0).abs(), (top.1 - foot.1).abs());
+                let at = (x, y, w * st.stage.scale, h * st.stage.scale);
+                st.stage.reveal(at, st.view)
             }
-        });
-        go_to(ui, i);
-    }
-    page_changed(ui);
-}
-
-/// The label of the page in view, for a presentation.
-pub fn page_label(current: usize, count: usize) -> String {
-    let hidden = with_state(|s| s.deck.as_ref().is_some_and(|d| d.pres.hidden(current)));
-    match (language(), hidden) {
-        (Language::English, false) => format!("Slide {} of {count}", current + 1),
-        (Language::English, true) => format!("Slide {} of {count} (hidden)", current + 1),
-        (Language::Arabic, false) => format!("شريحة {} من {count}", current + 1),
-        (Language::Arabic, true) => format!("شريحة {} من {count} (مخفية)", current + 1),
-    }
-}
-
-/// Fills the panel with the boxes of the slide in view, when it changed.
-pub fn page_changed(ui: &AppWindow) {
-    let Some((boxes, current, count, hidden, undo)) = with_state(|s| {
-        let current = s.current;
-        let d = s.deck.as_mut()?;
-        if d.shown == Some(current) {
-            return None;
+            None => st.stage.within(st.view),
+        };
+        let scroll = (to != (st.view.0, st.view.1)).then_some(to);
+        (st.view.0, st.view.1) = to;
+        let looks = st.deck.full_looks();
+        let current = st.deck.current();
+        let width = (st.stage.slide.2 * ratio).round() as u32;
+        let key = st
+            .deck
+            .seen(current)
+            .map(|seen| (seen, width, looks.typing));
+        let mut slide = None;
+        if st.view.2 > 0.0 && key != st.drawn {
+            let scale = st.stage.scale * ratio;
+            let same = |words: &str| words.to_string();
+            let drawn = st
+                .deck
+                .draw_editing(current, scale, if arabic { &prompt } else { &same });
+            slide = drawn.as_ref().map(image);
+            st.drawn = key;
         }
-        d.shown = Some(current);
-        d.typing = None;
-        Some((
-            d.pres.texts(current),
+        Some(Now {
+            stage: st.stage,
+            scroll,
+            slide,
             current,
-            d.pres.count(),
-            d.pres.hidden(current),
-            !d.undo.is_empty(),
-        ))
+            notes: st.deck.notes(current),
+            can: (st.deck.can_undo(), st.deck.can_redo(), st.deck.changed()),
+            selected: looks.picked > 0 && !looks.typing || !st.deck.selected_text().is_empty(),
+            tool: st.tool.clone(),
+            hand: st.deck.hand().map(Hand::id),
+            looks,
+        })
     }) else {
         return;
     };
-    let mut n_other = 0;
-    let items: Vec<DeckBox> = boxes
-        .into_iter()
-        .map(|b| {
-            let label = match (b.role, language()) {
-                (Role::Title, Language::English) => "Title".to_string(),
-                (Role::Title, Language::Arabic) => "العنوان".to_string(),
-                (Role::Body, Language::English) => "Text".to_string(),
-                (Role::Body, Language::Arabic) => "النص".to_string(),
-                (Role::Other, lang) => {
-                    n_other += 1;
-                    match lang {
-                        Language::English => format!("Box {n_other}"),
-                        Language::Arabic => format!("مربع {n_other}"),
-                    }
-                }
-            };
-            DeckBox {
-                id: i32::try_from(b.id).unwrap_or(0),
-                rtl: reads_rtl(&b.text),
-                label: label.into(),
-                text: b.text.into(),
-            }
-        })
-        .collect();
+    let (x, y, w, h) = now.stage.slide;
+    bridge.set_slide_x(x);
+    bridge.set_slide_y(y);
+    bridge.set_slide_w(w);
+    bridge.set_slide_h(h);
+    bridge.set_content_w(now.stage.content.0);
+    bridge.set_content_h(now.stage.content.1);
+    if let Some((x, y)) = now.scroll {
+        bridge.set_scroll_x(-x);
+        bridge.set_scroll_y(-y);
+    }
+    if let Some(slide) = now.slide {
+        bridge.set_slide(slide);
+    }
+    bridge.set_current(now.current as i32);
+    if bridge.get_notes() != now.notes.as_str() {
+        bridge.set_notes(now.notes.into());
+    }
+    bridge.set_can_undo(now.can.0);
+    bridge.set_can_redo(now.can.1);
+    bridge.set_selected(now.selected);
+    bridge.set_tool(now.tool.into());
+    let hand = now.hand.map(crate::all_tools::label);
+    bridge.set_hand(hand.unwrap_or_default().into());
+    let looks = now.looks;
+    bridge.set_typing(looks.typing);
+    bridge.set_picked(looks.typing || looks.picked > 0);
+    bridge.set_bold(looks.bold);
+    bridge.set_italic(looks.italic);
+    bridge.set_underline(looks.underline);
+    bridge.set_align(match looks.align {
+        Align::Left => 0,
+        Align::Center => 1,
+        Align::Right => 2,
+        Align::Justify => 3,
+    });
+    bridge.set_text_rtl(looks.rtl);
+    bridge.set_bullets(looks.list == List::Bullets);
+    bridge.set_numbers(looks.list == List::Numbers);
+    bridge.set_in_table(looks.table);
+    bridge.set_font(looks.font.unwrap_or_default().into());
+    bridge.set_size(looks.size.map(size_label).unwrap_or_default().into());
+    ui.set_zoom_label(zoom::label(now.stage.zoom()).into());
+    if now.can.2 {
+        ui.set_md_unsaved(true);
+    }
+    over(ui);
+    label(ui);
+    thumbs_later(ui);
+    crate::all_tools::refresh(ui);
+}
+
+/// Path commands of closed shapes with these corners.
+fn boxes(all: &[[Spot; 4]], scale: f32) -> String {
+    let mut out = String::new();
+    for corners in all {
+        for (i, (x, y)) in corners.iter().enumerate() {
+            let to = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(out, "{to}{:.2} {:.2} ", x * scale, y * scale);
+        }
+        out.push_str("Z ");
+    }
+    out
+}
+
+/// Path commands of lines.
+fn lines(all: &[(Spot, Spot)], scale: f32) -> String {
+    let mut out = String::new();
+    for (a, b) in all {
+        let [ax, ay, bx, by] = [a.0, a.1, b.0, b.1].map(|v| v * scale);
+        let _ = write!(out, "M{ax:.2} {ay:.2} L{bx:.2} {by:.2} ");
+    }
+    out
+}
+
+/// What a tool in the hand has drawn since the press.
+fn traced(t: &Trace, scale: f32) -> WordTrace {
+    let mut path = String::new();
+    for line in &t.lines {
+        for (i, (x, y)) in line.iter().enumerate() {
+            let to = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(path, "{to}{:.2} {:.2} ", x * scale, y * scale);
+        }
+    }
+    let [r, g, b] = t.color.unwrap_or_default();
+    WordTrace {
+        path: path.into(),
+        ink: t.color.is_some(),
+        color: slint::Color::from_argb_u8(if t.clear { 110 } else { 255 }, r, g, b),
+        width: match t.color {
+            Some(_) => (t.width * scale).max(1.0),
+            None => t.width,
+        },
+    }
+}
+
+/// Shows what lies over the slide: frames, points, guides, marked text and
+/// the caret.
+fn over(ui: &AppWindow) {
+    let Some((marks, stage)) =
+        with_state(|s| s.deck.as_ref().map(|st| (st.deck.marks(), st.stage)))
+    else {
+        return;
+    };
     let bridge = ui.global::<DeckBridge>();
-    bridge.set_boxes(ModelRc::new(VecModel::from(items)));
-    bridge.set_heading(page_label(current, count).into());
-    bridge.set_hidden(hidden);
-    bridge.set_can_up(current > 0);
-    bridge.set_can_down(current + 1 < count);
-    bridge.set_can_delete(count > 1);
-    bridge.set_can_undo(undo);
-}
-
-fn reads_rtl(text: &str) -> bool {
-    text.chars()
-        .find(|c| c.is_alphabetic())
-        .is_some_and(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFEFC))
-}
-
-/// Keeps a copy of the presentation for Undo.
-fn remember(d: &mut DeckState) {
-    d.undo.push(d.pres.clone());
-    if d.undo.len() > UNDO {
-        d.undo.remove(0);
+    let scale = stage.scale;
+    bridge.set_frames(boxes(&marks.frames, scale).into());
+    bridge.set_drawing(boxes(marks.drawing.as_slice(), scale).into());
+    bridge.set_guides(lines(&marks.guides, scale).into());
+    bridge.set_marked(boxes(&marks.text, scale).into());
+    bridge.set_rulers(lines(&marks.rulers, scale).into());
+    let form = marks.points.unwrap_or_default();
+    let arms: Vec<Spot> = form.arms.iter().map(|(_, end)| *end).collect();
+    let trace = with_state(|s| s.deck.as_ref().and_then(|st| st.deck.trace()));
+    bridge.set_trace(match trace {
+        Some(t) => traced(&t, scale),
+        // A pressed side of a shape, and the arms of a pressed point.
+        None => WordTrace {
+            path: lines(
+                &[form.arms, form.side.into_iter().collect()].concat(),
+                scale,
+            )
+            .into(),
+            width: 2.0,
+            ..WordTrace::default()
+        },
+    });
+    let dot = |(x, y): Spot, kind: i32| DeckDot {
+        x: x * scale,
+        y: y * scale,
+        kind,
+    };
+    let dots: Vec<DeckDot> = marks
+        .handles
+        .iter()
+        .map(|p| dot(*p, 0))
+        .chain(marks.turn.iter().map(|p| dot(*p, 1)))
+        .chain(marks.forms.iter().map(|p| dot(*p, 2)))
+        .chain(
+            form.all
+                .iter()
+                .map(|(p, on)| dot(*p, if *on { 4 } else { 3 })),
+        )
+        .chain(arms.iter().map(|p| dot(*p, 2)))
+        .collect();
+    bridge.set_dots(ModelRc::new(VecModel::from(dots)));
+    if let Some((top, foot)) = marks.caret {
+        // The caret has a small picture of its own, so that its blinking
+        // draws nothing else again.
+        let corner = (top.0.min(foot.0), top.1.min(foot.1));
+        let inside = |p: Spot| (p.0 - corner.0, p.1 - corner.1);
+        bridge.set_caret(lines(&[(inside(top), inside(foot))], scale).into());
+        let (x, y) = stage.on_screen(corner.0, corner.1);
+        bridge.set_caret_x(x);
+        bridge.set_caret_y(y);
+        bridge.set_caret_w((foot.0 - top.0).abs() * scale);
+        bridge.set_caret_h((foot.1 - top.1).abs() * scale);
+        // The caret shows at once wherever it went, then blinks.
+        bridge.set_blink(bridge.get_blink() + 1);
+    } else {
+        bridge.set_caret("".into());
+        bridge.set_caret_h(1.0);
     }
 }
 
-fn mark_unsaved(ui: &AppWindow) {
-    ui.set_md_unsaved(true);
-    ui.global::<DeckBridge>().set_can_undo(with_state(|s| {
-        s.deck.as_ref().is_some_and(|d| !d.undo.is_empty())
-    }));
+/// "Slide 2 of 5" in the top bar.
+fn label(ui: &AppWindow) {
+    let Some((at, count, hidden)) = with_state(|s| {
+        let d = &s.deck.as_ref()?.deck;
+        Some((d.current() + 1, d.count(), d.hidden(d.current())))
+    }) else {
+        return;
+    };
+    let text = match (language(), hidden) {
+        (Language::English, false) => format!("Slide {at} of {count}"),
+        (Language::English, true) => format!("Slide {at} of {count} (hidden)"),
+        (Language::Arabic, false) => format!("شريحة {at} من {count}"),
+        (Language::Arabic, true) => format!("شريحة {at} من {count} (مخفية)"),
+    };
+    ui.set_page_label(text.into());
 }
 
-/// A slide tool from the panel (or the slide show button).
-fn action(ui: &AppWindow, kind: &str) {
-    match kind {
-        "show" => return start_show(ui),
-        "save" => {
-            save(ui);
-            return;
-        }
-        "edit" => return toggle_edit(ui),
-        _ => {}
-    }
-    // The picture is chosen before the slides are touched.
-    if kind == "picture" {
-        if old_open() {
-            read_only(ui);
-            return;
-        }
-        let w = ui.as_weak();
-        crate::dialog::FileDialog::new()
-            .add_filter("Pictures", &["png", "jpg", "jpeg", "gif"])
-            .pick_file(move |file| {
-                let Some(ui) = w.upgrade() else { return };
-                match std::fs::read(&file) {
-                    Ok(data) => {
-                        let name = file
-                            .file_stem()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        change(&ui, "picture", Some((data, name)));
-                    }
-                    Err(e) => say(&ui, e.to_string(), e.to_string()),
+/// Sees to it that the list of slides follows, once typing pauses; new,
+/// moved and deleted slides show at once.
+fn thumbs_later(ui: &AppWindow) {
+    let ratio = ui.window().scale_factor();
+    let stale = with_state(|s| {
+        let Some(st) = s.deck.as_mut() else {
+            return false;
+        };
+        let now: Vec<Option<Seen>> = (0..st.deck.count()).map(|i| st.deck.seen(i)).collect();
+        THUMBS.with(|(rows, _)| {
+            // Slides keep their pictures when others come, go or move.
+            if rows.row_count() != now.len() {
+                let old: Vec<DeckThumb> = rows.iter().collect();
+                let same = |n: &Option<Seen>, o: &Option<Seen>| match (n, o) {
+                    (Some(n), Some(o)) => n.same_slide(o),
+                    _ => false,
+                };
+                let from: Vec<Option<usize>> = now
+                    .iter()
+                    .map(|n| st.thumbs.iter().position(|o| same(n, o)))
+                    .collect();
+                rows.set_vec(
+                    from.iter()
+                        .map(|f| f.and_then(|f| old.get(f).cloned()).unwrap_or_default())
+                        .collect::<Vec<_>>(),
+                );
+                st.thumbs = from
+                    .iter()
+                    .map(|f| f.and_then(|f| st.thumbs[f].clone()))
+                    .collect();
+            }
+            for i in 0..now.len() {
+                let Some(mut row) = rows.row_data(i) else {
+                    continue;
+                };
+                let hidden = st.deck.hidden(i);
+                if row.hidden != hidden {
+                    row.hidden = hidden;
+                    rows.set_row_data(i, row);
                 }
+            }
+        });
+        now != st.thumbs
+    });
+    THUMBS.with(|(_, timer)| {
+        if stale {
+            timer.start(TimerMode::SingleShot, CALM, move || draw_thumb(ratio));
+        } else {
+            timer.stop();
+        }
+    });
+}
+
+/// Draws one picture of the list that is out of date, then comes back for
+/// the next, so that typing never waits for the list.
+fn draw_thumb(ratio: f32) {
+    let more = with_state(|s| {
+        let st = s.deck.as_mut()?;
+        let count = st.deck.count();
+        // The slide in view first, then the ones after it.
+        let at = (0..count)
+            .map(|i| (st.deck.current() + i) % count)
+            .find(|i| st.thumbs.get(*i).is_some_and(|t| *t != st.deck.seen(*i)))?;
+        let scale = THUMB * ratio / st.deck.size().0.max(1.0);
+        let row = DeckThumb {
+            image: st
+                .deck
+                .draw(at, scale)
+                .as_ref()
+                .map(image)
+                .unwrap_or_default(),
+            title: st.deck.title(at).into(),
+            hidden: st.deck.hidden(at),
+        };
+        st.thumbs[at] = st.deck.seen(at);
+        Some((at, row))
+    });
+    if let Some((at, row)) = more {
+        THUMBS.with(|(rows, timer)| {
+            if at < rows.row_count() {
+                rows.set_row_data(at, row);
+            }
+            timer.start(TimerMode::SingleShot, Duration::from_millis(1), move || {
+                draw_thumb(ratio);
             });
+        });
+    }
+}
+
+/// Runs `f` on the presentation and shows the result.
+fn with_deck<T>(ui: &AppWindow, follow: bool, f: impl FnOnce(&mut Deck) -> T) -> Option<T> {
+    let done = with_state(|s| s.deck.as_mut().map(|st| f(&mut st.deck)));
+    show(ui, follow);
+    done
+}
+
+/// Makes a change and shows it, or says why it could not be made.
+fn change(ui: &AppWindow, f: impl FnOnce(&mut Deck) -> hc_office::Result<()>) {
+    if let Some(Err(e)) = with_deck(ui, true, f) {
+        say(
+            ui,
+            format!("That could not be done: {e}"),
+            format!("تعذّر ذلك: {e}"),
+        );
+    }
+}
+
+// ----------------------------------------------------------------------
+// Menus
+
+/// Plain strong colours offered beside the theme's own.
+const COLORS: [&str; 10] = [
+    "C00000", "FF0000", "FFC000", "FFFF00", "92D050", "00B050", "00B0F0", "0070C0", "002060",
+    "7030A0",
+];
+
+/// The theme colours offered, in the order `Deck::theme_colors` gives them.
+const THEME: [&str; 10] = [
+    "tx1", "bg1", "tx2", "bg2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+];
+
+const SIZES: [f32; 17] = [
+    10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0, 40.0, 44.0, 54.0, 60.0, 66.0, 80.0,
+    96.0,
+];
+
+const WIDTHS: [f32; 6] = [0.5, 1.0, 1.5, 2.25, 3.0, 6.0];
+
+const ARRANGE: &[(&str, &str, &str)] = &[
+    ("front", "Bring to front", "إحضار إلى المقدمة"),
+    ("forward", "Bring forward", "إحضار إلى الأمام"),
+    ("backward", "Send backward", "إرسال إلى الخلف"),
+    ("back", "Send to back", "إرسال إلى الخلفية"),
+    ("group", "Group", "تجميع"),
+    ("ungroup", "Ungroup", "فك التجميع"),
+    (
+        "line-up:left",
+        "Line up left sides",
+        "محاذاة الجوانب اليسرى",
+    ),
+    ("line-up:center", "Line up centres", "محاذاة المراكز"),
+    (
+        "line-up:right",
+        "Line up right sides",
+        "محاذاة الجوانب اليمنى",
+    ),
+    ("line-up:top", "Line up tops", "محاذاة الأعلى"),
+    ("line-up:middle", "Line up middles", "محاذاة المنتصف"),
+    ("line-up:bottom", "Line up bottoms", "محاذاة الأسفل"),
+    ("spread:across", "Spread evenly across", "توزيع أفقي متساوٍ"),
+    ("spread:down", "Spread evenly down", "توزيع عمودي متساوٍ"),
+    ("turn-left", "Turn left", "تدوير إلى اليسار"),
+    ("turn-right", "Turn right", "تدوير إلى اليمين"),
+    ("flip-across", "Flip across", "قلب أفقي"),
+    ("flip-down", "Flip down", "قلب عمودي"),
+    ("duplicate", "Duplicate", "تكرار"),
+    ("delete", "Delete", "حذف"),
+];
+
+const PARAGRAPH: &[(&str, &str, &str)] = &[
+    ("justify", "Align both sides", "محاذاة الجانبين"),
+    ("rtl", "Right to left", "من اليمين إلى اليسار"),
+    ("ltr", "Left to right", "من اليسار إلى اليمين"),
+    ("indent", "More indent", "زيادة المسافة البادئة"),
+    ("outdent", "Less indent", "تقليل المسافة البادئة"),
+    ("top", "Text at the top", "النص في الأعلى"),
+    ("middle", "Text in the middle", "النص في الوسط"),
+    ("bottom", "Text at the bottom", "النص في الأسفل"),
+    ("strike", "Strikethrough", "يتوسطه خط"),
+    ("superscript", "Superscript", "مرتفع"),
+    ("subscript", "Subscript", "منخفض"),
+    ("clear-format", "Clear formatting", "مسح التنسيق"),
+];
+
+const TABLE: &[(&str, &str, &str)] = &[
+    ("row-above", "Row above", "صف في الأعلى"),
+    ("row-below", "Row below", "صف في الأسفل"),
+    ("column-left", "Column to the left", "عمود إلى اليسار"),
+    ("column-right", "Column to the right", "عمود إلى اليمين"),
+    ("delete-row", "Delete row", "حذف الصف"),
+    ("delete-column", "Delete column", "حذف العمود"),
+];
+
+/// Right clicks: with something picked, and on the bare slide.
+const HERE: &[(&str, &str, &str)] = &[
+    ("cut", "Cut", "قص"),
+    ("copy", "Copy", "نسخ"),
+    ("paste", "Paste", "لصق"),
+    ("duplicate", "Duplicate", "تكرار"),
+    ("delete", "Delete", "حذف"),
+    ("front", "Bring to front", "إحضار إلى المقدمة"),
+    ("back", "Send to back", "إرسال إلى الخلفية"),
+];
+const NOWHERE: &[(&str, &str, &str)] = &[
+    ("paste", "Paste", "لصق"),
+    ("select-all", "Select all", "تحديد الكل"),
+    ("add", "New slide", "شريحة جديدة"),
+    (
+        "reset",
+        "Put boxes back in place",
+        "إعادة المربعات إلى أماكنها",
+    ),
+];
+
+const SLIDE: &[(&str, &str, &str)] = &[
+    ("add", "New slide", "شريحة جديدة"),
+    ("copy-slide", "Duplicate slide", "تكرار الشريحة"),
+    ("up", "Move earlier", "نقل إلى موضع سابق"),
+    ("down", "Move later", "نقل إلى موضع لاحق"),
+    (
+        "reset",
+        "Put boxes back in place",
+        "إعادة المربعات إلى أماكنها",
+    ),
+    ("delete-slide", "Delete slide", "حذف الشريحة"),
+];
+
+/// Arabic names of the shapes, in the order of [`SHAPES`].
+const SHAPES_ARABIC: [&str; SHAPES.len()] = [
+    "مستطيل",
+    "مستطيل بزوايا دائرية",
+    "شكل بيضاوي",
+    "مثلث",
+    "معيّن",
+    "سداسي",
+    "خط",
+    "سهم",
+    "سهم إلى اليمين",
+    "سهم إلى اليسار",
+    "سهم إلى الأعلى",
+    "سهم إلى الأسفل",
+    "نجمة",
+    "قلب",
+    "فقاعة كلام",
+    "علامة زائد",
+];
+
+/// The name a layout goes by in the menu.
+fn layout_label(name: &str, lang: Language) -> String {
+    let arabic = match name {
+        "Title Slide" => "شريحة عنوان",
+        "Title and Content" => "عنوان ومحتوى",
+        "Section Header" => "عنوان قسم",
+        "Two Content" => "محتويان",
+        "Comparison" => "مقارنة",
+        "Title Only" => "عنوان فقط",
+        "Blank" => "فارغة",
+        "Content with Caption" => "محتوى مع تسمية",
+        "Picture with Caption" => "صورة مع تسمية",
+        "Title and Vertical Text" => "عنوان ونص عمودي",
+        "Vertical Title and Text" => "عنوان عمودي ونص",
+        other => other,
+    };
+    match lang {
+        Language::English => format!("Layout: {name}"),
+        Language::Arabic => format!("التخطيط: {arabic}"),
+    }
+}
+
+/// What a menu offers: its items, and names under a grid of colours.
+fn menu_items(kind: &str) -> (Vec<WordItem>, Vec<WordItem>) {
+    let lang = language();
+    let item = |id: String, label: String, on: bool| WordItem {
+        id: id.into(),
+        label: label.into(),
+        on,
+        color: slint::Brush::default(),
+    };
+    let named = |all: &[(&str, &str, &str)]| -> Vec<WordItem> {
+        all.iter()
+            .map(|(id, english, arabic)| {
+                let label = match lang {
+                    Language::English => english,
+                    Language::Arabic => arabic,
+                };
+                item(id.to_string(), label.to_string(), false)
+            })
+            .collect()
+    };
+    let ask = |f: &dyn Fn(&mut Deck) -> Vec<String>| {
+        with_state(|s| s.deck.as_mut().map(|st| f(&mut st.deck))).unwrap_or_default()
+    };
+    let looks = with_state(|s| s.deck.as_mut().map(|st| st.deck.full_looks())).unwrap_or_default();
+    let colors = |what: &str| -> Vec<WordItem> {
+        let rgb = |hex: &str| swatch(u32::from_str_radix(hex, 16).unwrap_or(0));
+        ask(&|d| d.theme_colors())
+            .iter()
+            .zip(THEME)
+            .map(|(hex, name)| WordItem {
+                color: rgb(hex),
+                ..item(format!("{what}:{name}"), name.to_string(), false)
+            })
+            .chain(COLORS.iter().map(|hex| WordItem {
+                color: rgb(hex),
+                ..item(format!("{what}:{hex}"), hex.to_string(), false)
+            }))
+            .collect()
+    };
+    let none = |what: &str, english: &str, arabic: &str| {
+        let label = match lang {
+            Language::English => english,
+            Language::Arabic => arabic,
+        };
+        vec![item(format!("{what}:none"), label.to_string(), false)]
+    };
+    let mut more = Vec::new();
+    let items = match kind {
+        "slide" => {
+            let (hidden, now) = with_state(|s| {
+                let d = &s.deck.as_ref()?.deck;
+                Some((d.hidden(d.current()), d.layout()))
+            })
+            .unwrap_or_default();
+            let mut all = named(SLIDE);
+            let hide = match (lang, hidden) {
+                (Language::English, false) => ("hide", "Leave out of the show"),
+                (Language::English, true) => ("unhide", "Show in the show again"),
+                (Language::Arabic, false) => ("hide", "إخفاء من العرض"),
+                (Language::Arabic, true) => ("unhide", "إظهار في العرض"),
+            };
+            all.insert(2, item(hide.0.into(), hide.1.into(), false));
+            all.extend(ask(&|d| d.layouts()).into_iter().map(|name| {
+                let on = name == now;
+                item(format!("layout:{name}"), layout_label(&name, lang), on)
+            }));
+            all
+        }
+        "shape" => SHAPES
+            .iter()
+            .zip(SHAPES_ARABIC)
+            .map(|((id, english), arabic)| {
+                let label = match lang {
+                    Language::English => english,
+                    Language::Arabic => arabic,
+                };
+                item(format!("draw:{id}"), label.to_string(), false)
+            })
+            .collect(),
+        "font" => hc_office::deck::font_names()
+            .into_iter()
+            .map(|name| {
+                let on = looks.font.as_ref() == Some(&name);
+                item(format!("font:{name}"), name, on)
+            })
+            .collect(),
+        "size" => SIZES
+            .iter()
+            .map(|n| item(format!("size:{n}"), size_label(*n), looks.size == Some(*n)))
+            .collect(),
+        "theme" => ask(&|d| d.themes())
+            .into_iter()
+            .map(|name| item(format!("theme:{name}"), name, false))
+            .collect(),
+        "paragraph" => {
+            let mut all = named(PARAGRAPH);
+            for one in &mut all {
+                one.on = match one.id.as_str() {
+                    "justify" => looks.align == Align::Justify,
+                    "rtl" => looks.rtl,
+                    "ltr" => !looks.rtl,
+                    "strike" => looks.strike,
+                    _ => false,
+                };
+            }
+            all.extend(SPACINGS.iter().map(|n| {
+                let label = match lang {
+                    Language::English => format!("Line spacing {n}"),
+                    Language::Arabic => format!("تباعد الأسطر {n}"),
+                };
+                item(format!("spacing:{n}"), label, false)
+            }));
+            all
+        }
+        "arrange" => named(ARRANGE),
+        "table" if looks.table => named(TABLE),
+        "here" if looks.typing || looks.picked > 0 => named(HERE),
+        "here" => named(NOWHERE),
+        "color" => colors("color"),
+        "fill" => {
+            more = none("fill", "No fill", "بلا تعبئة");
+            colors("fill")
+        }
+        "background" => {
+            more = none("background", "As in the theme", "كما في النسق");
+            colors("background")
+        }
+        "line" => {
+            more = none("line", "No outline", "بلا مخطط");
+            more.extend(WIDTHS.iter().map(|n| {
+                let label = match lang {
+                    Language::English => format!("{n} pt thick"),
+                    Language::Arabic => format!("السماكة {n} نقطة"),
+                };
+                item(format!("line-width:{n}"), label, false)
+            }));
+            colors("line")
+        }
+        _ => Vec::new(),
+    };
+    (items, more)
+}
+
+// ----------------------------------------------------------------------
+// Buttons and keys
+
+/// The next drag draws a shape or a text box; the same again stops it.
+fn draw_next(ui: &AppWindow, name: &str) {
+    with_state(|s| {
+        if let Some(st) = s.deck.as_mut() {
+            st.tool = if st.tool == name {
+                String::new()
+            } else {
+                name.to_string()
+            };
+            let next = Some(st.tool.as_str()).filter(|t| !t.is_empty());
+            st.deck.draw_next(next);
+        }
+    });
+    show(ui, false);
+}
+
+/// A toolbar button, menu item or shortcut.
+fn act(ui: &AppWindow, id: &str) {
+    let bridge = ui.global::<DeckBridge>();
+    match id {
+        "undo" => {
+            with_deck(ui, true, Deck::undo);
+        }
+        "redo" => {
+            with_deck(ui, true, Deck::redo);
+        }
+        "copy" => copy(ui, false),
+        "cut" => copy(ui, true),
+        "paste" => paste(ui),
+        "text-box" => draw_next(ui, id),
+        "draw" => {
+            crate::all_tools::open_at(ui, "draw.pen");
+            return;
+        }
+        "picture" => pick_picture(ui),
+        "up" | "down" => change(ui, |d| {
+            let at = d.current();
+            let to = if id == "up" {
+                at.saturating_sub(1)
+            } else {
+                (at + 1).min(d.count() - 1)
+            };
+            d.move_slide(at, to)
+        }),
+        // To the presentation "show" is this; here it is the slide show.
+        "unhide" => change(ui, |d| d.act("show")),
+        "notes" => {
+            bridge.set_notes_open(!bridge.get_notes_open());
+        }
+        "focus" => {}
+        "show" => {
+            start_show(ui);
+            return;
+        }
+        "find" | "link-bar" => {
+            let bar = if id == "find" { "find" } else { "link" };
+            // Finding starts with the selected word.
+            let picked = with_state(|s| {
+                s.deck
+                    .as_ref()
+                    .map(|st| st.deck.selected_text())
+                    .unwrap_or_default()
+            });
+            let picked = picked.trim();
+            if bar == "find" && !picked.is_empty() && !picked.contains('\n') {
+                bridge.set_find_text(picked.into());
+            }
+            bridge.set_find_status("".into());
+            bridge.set_bar(bar.into());
+            bridge.set_focus_bar(bridge.get_focus_bar() + 1);
+            return;
+        }
+        "close-bar" => bridge.set_bar("".into()),
+        "print" => {
+            print(ui);
+            return;
+        }
+        _ => match id.strip_prefix("draw:") {
+            Some(shape) => draw_next(ui, shape),
+            None => change(ui, |d| d.act(id)),
+        },
+    }
+    focus(ui);
+}
+
+fn pick_picture(ui: &AppWindow) {
+    let w = ui.as_weak();
+    crate::dialog::FileDialog::new()
+        .add_filter("Pictures", &["png", "jpg", "jpeg", "gif"])
+        .pick_file(move |file| {
+            let Some(ui) = w.upgrade() else { return };
+            let name = file
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            match std::fs::read(&file) {
+                Ok(data) => change(&ui, |d| d.add_picture(&data, &name).map(|_| ())),
+                Err(e) => say(
+                    &ui,
+                    format!("Could not read the picture: {e}"),
+                    format!("تعذّرت قراءة الصورة: {e}"),
+                ),
+            }
+            focus(&ui);
+        });
+}
+
+fn copy(ui: &AppWindow, cut: bool) {
+    let copied = with_state(|s| s.deck.as_mut().and_then(|st| st.deck.copy(cut)));
+    if let Some(c) = copied {
+        if cut {
+            show(ui, true);
+        }
+        if !crate::clip::copy_rich(&c.text, &c.html) {
+            say(
+                ui,
+                "Copied inside Hypercube only: the clipboard could not be reached.".into(),
+                "نُسخ داخل Hypercube فقط: تعذّر الوصول إلى الحافظة.".into(),
+            );
+        }
+    }
+}
+
+fn paste(ui: &AppWindow) {
+    let from = Copied {
+        text: crate::clip::text().unwrap_or_default(),
+        html: crate::clip::html().unwrap_or_default(),
+    };
+    if from.text.is_empty()
+        && let Some(picture) = crate::clip::picture()
+    {
+        change(ui, |d| d.add_picture(&picture, "Picture").map(|_| ()));
         return;
     }
-    change(ui, kind, None);
-}
-
-/// Changes the slides (`picture` is the bytes and name of a picture to add).
-fn change(ui: &AppWindow, kind: &str, picture: Option<(Vec<u8>, String)>) {
-    let result = with_state(|s| {
-        let current = s.current;
-        let d = s.deck.as_mut()?;
-        d.typing = None;
-        if kind == "undo" {
-            let before = d.undo.pop()?;
-            d.pres = before;
-            return Some(Ok(current.min(d.pres.count() - 1)));
-        }
-        let mut next = d.pres.clone();
-        let done = match kind {
-            "add" => next.add_slide(current),
-            "copy" => next.duplicate(current),
-            "picture" => {
-                let (data, name) = picture.as_ref()?;
-                next.add_picture(current, data, name).map(|_| current)
-            }
-            "up" if current > 0 => next.move_slide(current, current - 1).map(|()| current - 1),
-            "down" if current + 1 < next.count() => {
-                next.move_slide(current, current + 1).map(|()| current + 1)
-            }
-            "hide" => {
-                let hidden = next.hidden(current);
-                next.set_hidden(current, !hidden).map(|()| current)
-            }
-            "delete" => next.delete(current).map(|()| current.min(next.count() - 1)),
-            _ => return None,
-        };
-        Some(done.inspect(|_| {
-            remember(d);
-            d.pres = next;
-        }))
-    });
-    match result {
-        Some(Ok(at)) => {
-            mark_unsaved(ui);
-            show_pics(ui);
-            redraw(Some(at));
-        }
-        Some(Err(e)) => say(ui, e.0.clone(), e.0),
-        None => {}
+    if let Some(Err(_)) = with_deck(ui, true, |d| d.paste(&from)) {
+        say(
+            ui,
+            "There is nothing to paste.".into(),
+            "لا شيء للصق.".into(),
+        );
     }
 }
 
-/// A text box was typed in.
-fn edited(ui: &AppWindow, id: i32, text: &str, timer: &Timer) {
-    let Ok(id) = u32::try_from(id) else { return };
-    let changed = with_state(|s| {
-        let d = s.deck.as_mut()?;
-        let slide = d.shown?;
-        if d.typing != Some((slide, id)) {
-            remember(d);
-            d.typing = Some((slide, id));
-        }
-        Some(d.pres.set_text(slide, id, text))
-    });
-    match changed {
-        Some(Ok(())) => {
-            mark_unsaved(ui);
-            // The slides follow shortly after typing stops.
-            timer.start(TimerMode::SingleShot, Duration::from_millis(600), || {
-                redraw(None);
+/// What Ctrl and a key do. None when the window should see the key.
+fn shortcut(key: &str, shift: bool) -> Option<&'static str> {
+    Some(match (latin(key).as_str(), shift) {
+        ("z", false) => "undo",
+        ("z", true) | ("y", _) => "redo",
+        ("c", _) => "copy",
+        ("x", _) => "cut",
+        ("v", _) => "paste",
+        ("a", _) => "select-all",
+        ("b", _) => "bold",
+        ("i", _) => "italic",
+        ("u", _) => "underline",
+        ("e", _) => "center",
+        ("l", true) => "bullets",
+        ("l", false) => "left",
+        ("r", _) => "right",
+        ("j", _) => "justify",
+        ("m", _) => "add",
+        ("d", _) => "duplicate",
+        ("g", false) => "group",
+        ("g", true) => "ungroup",
+        ("f" | "h", _) => "find",
+        ("k", _) => "link-bar",
+        ("p", _) => "print",
+        (">" | ".", _) => "larger",
+        ("<" | ",", _) => "smaller",
+        ("]", false) => "forward",
+        ("]", true) => "front",
+        ("[", false) => "backward",
+        ("[", true) => "back",
+        (" ", _) => "clear-format",
+        _ => return None,
+    })
+}
+
+/// The engine's name of a key that does not write.
+pub(crate) fn key_name(text: &str) -> Option<&'static str> {
+    use slint::platform::Key;
+    [
+        (Key::LeftArrow, "ArrowLeft"),
+        (Key::RightArrow, "ArrowRight"),
+        (Key::UpArrow, "ArrowUp"),
+        (Key::DownArrow, "ArrowDown"),
+        (Key::Home, "Home"),
+        (Key::End, "End"),
+        (Key::PageUp, "PageUp"),
+        (Key::PageDown, "PageDown"),
+        (Key::Backspace, "Backspace"),
+        (Key::Delete, "Delete"),
+        (Key::Return, "Enter"),
+        (Key::Tab, "Tab"),
+        (Key::Backtab, "Tab"),
+        (Key::Escape, "Escape"),
+        (Key::Back, "Escape"),
+    ]
+    .into_iter()
+    .find(|(k, _)| text == slint::SharedString::from(*k).as_str())
+    .map(|(_, name)| name)
+}
+
+/// The slide a key goes to when nothing on the slide is picked.
+fn turn(key: &str, at: usize, count: usize) -> Option<usize> {
+    let last = count.saturating_sub(1);
+    match key {
+        "ArrowUp" | "PageUp" => Some(at.saturating_sub(1)),
+        "ArrowDown" | "PageDown" => Some((at + 1).min(last)),
+        "Home" => Some(0),
+        "End" => Some(last),
+        _ => None,
+    }
+}
+
+/// A key pressed over the slide. False when it is not for the slide
+/// (letters come through `typed`).
+fn key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+    use slint::platform::Key;
+    if text == slint::SharedString::from(Key::F5).as_str() {
+        start_show(ui);
+        return true;
+    }
+    if let Some(name) = key_name(text) {
+        let Some((busy, at, count)) = with_state(|s| {
+            let st = s.deck.as_ref()?;
+            let looks = st.deck.looks();
+            let busy = looks.typing || looks.picked > 0 || st.deck.drawing();
+            Some((busy, st.deck.current(), st.deck.count()))
+        }) else {
+            return false;
+        };
+        if name == "Escape" {
+            let bridge = ui.global::<DeckBridge>();
+            if bridge.get_bar() != "" {
+                act(ui, "close-bar");
+                return true;
+            }
+            if !busy {
+                return false;
+            }
+            with_state(|s| {
+                if let Some(st) = s.deck.as_mut() {
+                    st.tool.clear();
+                }
             });
         }
-        Some(Err(e)) => say(ui, e.0.clone(), e.0),
-        None => {}
+        if !busy && let Some(to) = turn(name, at, count) {
+            go(ui, to);
+            return true;
+        }
+        let shift = shift || text == slint::SharedString::from(Key::Backtab).as_str();
+        let held = Held { shift, ctrl, alt };
+        with_deck(ui, true, |d| d.key(name, held));
+        return true;
+    }
+    if !ctrl {
+        return false;
+    }
+    if latin(text) == "s" {
+        crate::tabs::save_in_view(ui);
+        return true;
+    }
+    let Some(id) = shortcut(text, shift) else {
+        return false;
+    };
+    act(ui, id);
+    true
+}
+
+fn go(ui: &AppWindow, to: usize) {
+    with_state(|s| {
+        if let Some(st) = s.deck.as_mut()
+            && to != st.deck.current()
+        {
+            st.deck.go_to(to);
+            // A new slide is seen from its top.
+            st.view.1 = 0.0;
+        }
+    });
+    show(ui, false);
+}
+
+// ----------------------------------------------------------------------
+// The pointer
+
+/// The pointer's shape for what a press would do.
+fn pointer_shape(grip: Grip) -> i32 {
+    match grip {
+        Grip::Nothing => 0,
+        Grip::Move => 1,
+        Grip::Text => 2,
+        Grip::Draw => 3,
+        Grip::Turn | Grip::Form => 4,
+        // Corners and sides, clockwise from the top left corner.
+        Grip::Size(1 | 5) => 5,
+        Grip::Size(3 | 7) => 6,
+        Grip::Size(0 | 4) => 7,
+        Grip::Size(_) => 8,
     }
 }
 
-/// Saves a copy beside the file (later saves go to the same copy).
-/// Saves the slides (a copy the first time). False when not saved.
-pub fn save(ui: &AppWindow) -> bool {
-    if old_open() {
-        read_only(ui);
-        return false;
+/// A press at a place in the content. False when a finger finds nothing
+/// that is ready to be dragged; it scrolls, or picks when it is lifted.
+fn press(ui: &AppWindow, x: f32, y: f32, held: Held, finger: bool) -> bool {
+    let taken = with_state(|s| {
+        let st = s.deck.as_mut()?;
+        let at = st.stage.on_slide(x, y);
+        let near = st.reach(finger);
+        if finger {
+            let looks = st.deck.looks();
+            let ready = match st.deck.grip(at, near) {
+                Grip::Nothing => false,
+                Grip::Move | Grip::Text => looks.typing || looks.picked > 0,
+                Grip::Size(_) | Grip::Turn | Grip::Form | Grip::Draw => true,
+            };
+            if !ready {
+                return Some(false);
+            }
+        }
+        let count = match st.press {
+            Some((when, px, py, n))
+                if when.elapsed() < AGAIN && (px - x).abs() < NEAR && (py - y).abs() < NEAR =>
+            {
+                n % 3 + 1
+            }
+            _ => 1,
+        };
+        st.press = Some((Instant::now(), x, y, count));
+        let what = match count {
+            2 => Press::Double,
+            3 => Press::Triple,
+            _ => Press::Down,
+        };
+        st.deck.pointer(what, at, near, held);
+        Some(true)
+    });
+    if taken == Some(true) {
+        show(ui, false);
     }
+    focus(ui);
+    taken.unwrap_or(false)
+}
+
+/// The pointer goes to a place while down, or is lifted there.
+fn drag(ui: &AppWindow, what: Press, x: f32, y: f32) {
+    with_state(|s| {
+        let Some(st) = s.deck.as_mut() else { return };
+        let at = st.stage.on_slide(x, y);
+        let near = st.reach(false);
+        st.deck.pointer(what, at, near, Held::default());
+        if what == Press::Up && !st.deck.drawing() {
+            st.tool.clear();
+        }
+        if what == Press::Drag && st.view.2 > 0.0 {
+            // The view goes along when it shows only part of the slide.
+            let to = st.stage.reveal((x, y, 1.0, 1.0), st.view);
+            (st.view.0, st.view.1) = to;
+        }
+    });
+    show(ui, false);
+    let place = with_state(|s| s.deck.as_ref().map(|st| (st.view.0, st.view.1)));
+    if let Some((x, y)) = place {
+        let bridge = ui.global::<DeckBridge>();
+        bridge.set_scroll_x(-x);
+        bridge.set_scroll_y(-y);
+    }
+}
+
+/// A finger's tap: picks what is there, or puts the caret in its text.
+fn tap(ui: &AppWindow, x: f32, y: f32) {
+    with_state(|s| {
+        let Some(st) = s.deck.as_mut() else { return };
+        let at = st.stage.on_slide(x, y);
+        let near = st.reach(true);
+        st.press = Some((Instant::now(), x, y, 1));
+        st.deck.pointer(Press::Down, at, near, Held::default());
+        st.deck.pointer(Press::Up, at, near, Held::default());
+    });
+    show(ui, false);
+    focus(ui);
+}
+
+/// Changes the zoom, keeping the middle of the view in place.
+pub fn set_zoom(ui: &AppWindow, step: impl Fn(f32) -> f32) {
+    with_state(|s| {
+        let Some(st) = s.deck.as_mut() else { return };
+        let (x, y, w, h) = st.view;
+        let middle = st.stage.on_slide(x + w / 2.0, y + h / 2.0);
+        st.zoom = Some(zoom::clamp(step(st.stage.zoom())));
+        st.lay();
+        let (x, y) = st.stage.on_screen(middle.0, middle.1);
+        (st.view.0, st.view.1) = st.stage.within((x - w / 2.0, y - h / 2.0, w, h));
+    });
+    place_view(ui);
+}
+
+/// The whole slide in view.
+pub fn fit(ui: &AppWindow) {
+    with_state(|s| {
+        if let Some(st) = s.deck.as_mut() {
+            st.zoom = None;
+        }
+    });
+    place_view(ui);
+}
+
+/// Shows the slide after the view was moved from here.
+fn place_view(ui: &AppWindow) {
+    show(ui, false);
+    if let Some((x, y)) = with_state(|s| s.deck.as_ref().map(|st| (st.view.0, st.view.1))) {
+        let bridge = ui.global::<DeckBridge>();
+        bridge.set_scroll_x(-x);
+        bridge.set_scroll_y(-y);
+    }
+}
+
+// ----------------------------------------------------------------------
+// Find, save, export, print
+
+/// Finds the next (or previous) place and says which of how many it is.
+fn find(ui: &AppWindow, back: bool) {
+    let bridge = ui.global::<DeckBridge>();
+    let text = bridge.get_find_text().to_string();
+    let found = with_deck(ui, true, |d| d.find(&text, back)).flatten();
+    let status = match (found, language()) {
+        _ if text.is_empty() => String::new(),
+        (Some((n, of)), Language::English) => format!("{n} of {of}"),
+        (Some((n, of)), Language::Arabic) => format!("{n} من {of}"),
+        (None, Language::English) => "Not found".into(),
+        (None, Language::Arabic) => "غير موجود".into(),
+    };
+    bridge.set_find_status(status.into());
+}
+
+fn replace(ui: &AppWindow, all: bool) {
+    let bridge = ui.global::<DeckBridge>();
+    let text = bridge.get_find_text().to_string();
+    let with = bridge.get_replace_text().to_string();
+    if text.is_empty() {
+        return;
+    }
+    if !all {
+        with_deck(ui, true, |d| d.replace(&text, &with).ok());
+        return;
+    }
+    let done = with_deck(ui, true, |d| d.replace_all(&text, &with).unwrap_or(0)).unwrap_or(0);
+    let status = match language() {
+        Language::English => format!("{done} replaced"),
+        Language::Arabic => format!("استُبدل {done}"),
+    };
+    bridge.set_find_status(status.into());
+}
+
+/// Saves a copy beside the file (later saves go to the same copy; a new
+/// file where the person picks). False when not saved.
+pub fn save(ui: &AppWindow) -> bool {
     let Some(file) = with_state(|s| s.deck.as_ref().and(s.file.clone())) else {
         return false;
     };
@@ -544,22 +1354,24 @@ pub fn save(ui: &AppWindow) -> bool {
     let Some(out) = crate::tabs::save_target(&file, usual) else {
         return false;
     };
-    let bytes = with_state(|s| s.deck.as_ref().map(|d| d.pres.to_pptx()));
-    let Some(bytes) = bytes else { return false };
-    let written = bytes
+    let written = with_state(|s| s.deck.as_ref().map(|st| st.deck.to_pptx()))
+        .unwrap_or_else(|| Ok(Vec::new()))
         .map_err(|e| e.0)
         .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
     match written {
         Ok(()) => {
             with_state(|s| {
+                if let Some(st) = s.deck.as_mut() {
+                    st.deck.mark_saved();
+                }
                 s.file = Some(out.clone());
                 s.settings.opened(&out);
             });
             save_settings();
             crate::tabs::saved_as(ui, &file, &out);
-            ui.set_file_name(file_name(&out).into());
-            ui.set_md_unsaved(false);
             let name = file_name(&out);
+            ui.set_file_name(name.clone().into());
+            ui.set_md_unsaved(false);
             say(ui, format!("Saved {name}"), format!("حُفظ {name}"));
             true
         }
@@ -574,42 +1386,29 @@ pub fn save(ui: &AppWindow) -> bool {
     }
 }
 
-/// Exports the slides as a PDF.
+/// Writes the slides as a PDF where the person picks.
 pub fn export(ui: &AppWindow) {
-    let Some(path) = with_state(|s| {
-        (s.deck.is_some() || s.old_deck.is_some())
-            .then(|| s.file.clone())
-            .flatten()
-    }) else {
+    let Some(path) = with_state(|s| s.file.clone()) else {
         return;
     };
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "slides".into());
-    let mut dialog = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]);
+    let mut dialog = crate::dialog::FileDialog::new()
+        .add_filter("PDF", &["pdf"])
+        .set_file_name(format!("{stem}.pdf"));
     if let Some(dir) = path.parent() {
         dialog = dialog.set_directory(dir);
     }
-    let Some(out) = dialog.set_file_name(format!("{stem}.pdf")).save_file() else {
+    let Some(out) = dialog.save_file() else {
         return;
     };
-    let label = labels(language());
-    let canvases = with_state(|s| match (&s.deck, &s.old_deck) {
-        (Some(d), _) => Some(d.pres.canvases(&label)),
-        (None, Some(o)) => Some(o.canvases.clone()),
-        (None, None) => None,
-    });
-    let Some(canvases) = canvases else { return };
-    let done = hc_pdf::Document::draw_canvases(&canvases)
-        .and_then(|d| d.save(&out))
-        .map_err(|e| e.to_string());
-    match done {
-        Ok(()) => say(
-            ui,
-            format!("Exported {}", file_name(&out)),
-            format!("صُدّر {}", file_name(&out)),
-        ),
+    match write_pdf(&out) {
+        Ok(()) => {
+            let name = file_name(&out);
+            say(ui, format!("Exported {name}"), format!("صُدّر {name}"));
+        }
         Err(e) => say(
             ui,
             format!("Could not export: {e}"),
@@ -618,26 +1417,29 @@ pub fn export(ui: &AppWindow) {
     }
 }
 
-/// Starts editing: pins the toolbar and fills the panel.
-pub fn toggle_edit(ui: &AppWindow) {
-    if old_open() {
-        read_only(ui);
-        return;
+fn write_pdf(out: &Path) -> Result<(), String> {
+    let pdf = with_state(|s| s.deck.as_ref().map(|st| st.deck.to_pdf()))
+        .ok_or("no file is open")?
+        .map_err(|e| e.0)?;
+    std::fs::write(out, pdf).map_err(|e| e.to_string())
+}
+
+/// Prints the slides, through a PDF in the temporary folder.
+pub fn print(ui: &AppWindow) {
+    let name = ui.get_file_name().to_string();
+    let dir = std::env::temp_dir().join(format!("Hypercube new {}", std::process::id()));
+    let out = dir.join(format!("{name}.pdf"));
+    let made = std::fs::create_dir_all(&dir)
+        .map_err(|e| e.to_string())
+        .and_then(|()| write_pdf(&out));
+    match made {
+        Ok(()) => crate::files::print(ui, Some(out)),
+        Err(e) => say(
+            ui,
+            format!("Could not print: {e}"),
+            format!("تعذّرت الطباعة: {e}"),
+        ),
     }
-    let editing = !ui.get_md_editing();
-    if editing {
-        with_state(|s| {
-            if !s.bars.pinned(Edge::Top) {
-                s.bars.toggle_pin(Edge::Top);
-            }
-            if let Some(d) = s.deck.as_mut() {
-                d.shown = None;
-            }
-        });
-        sync_bars(ui);
-    }
-    ui.set_md_editing(editing);
-    page_changed(ui);
 }
 
 // ----------------------------------------------------------------------
@@ -646,124 +1448,213 @@ pub fn toggle_edit(ui: &AppWindow) {
 /// The slides the show goes through: all but the hidden ones.
 fn shown_slides() -> Vec<usize> {
     with_state(|s| {
-        if let Some(o) = &s.old_deck {
-            return (0..o.canvases.len()).collect();
-        }
-        s.deck
-            .as_ref()
-            .map(|d| (0..d.pres.count()).filter(|&i| !d.pres.hidden(i)).collect())
-            .unwrap_or_default()
+        let d = &s.deck.as_ref()?.deck;
+        Some((0..d.count()).filter(|i| !d.hidden(*i)).collect())
     })
+    .unwrap_or_default()
 }
 
 fn start_show(ui: &AppWindow) {
     let list = shown_slides();
-    let current = with_state(|s| s.current);
-    let Some(&first) = list.iter().find(|&&i| i >= current).or(list.first()) else {
+    let current = with_state(|s| s.deck.as_ref().map_or(0, |st| st.deck.current()));
+    let Some(&first) = list.iter().find(|i| **i >= current).or(list.first()) else {
         return;
     };
     ui.window().set_fullscreen(true);
-    let bridge = ui.global::<DeckBridge>();
-    bridge.set_show_image(Image::default());
-    bridge.set_showing(true);
+    ui.global::<DeckBridge>().set_showing(true);
     show_slide(ui, first);
 }
 
 fn show_slide(ui: &AppWindow, i: usize) {
-    with_state(|s| {
-        if let Some(d) = s.deck.as_mut() {
-            d.show_at = i;
-        }
-        if let Some(o) = s.old_deck.as_mut() {
-            o.show_at = i;
-        }
-    });
     let size = ui.window().size();
-    let (w, h) = with_state(|s| match (&s.deck, &s.old_deck) {
-        (Some(d), _) => d.pres.size(),
-        (None, Some(o)) => o.size,
-        (None, None) => (16.0, 9.0),
+    let drawn = with_state(|s| {
+        let st = s.deck.as_mut()?;
+        st.show_at = i;
+        let (w, h) = st.deck.size();
+        // As large as the screen allows.
+        let scale = (size.width as f32 / w).min(size.height as f32 / h);
+        st.deck.draw(i, scale.max(0.1)).as_ref().map(image)
     });
-    // As wide as the screen allows without the slide running off it.
-    let width = (size.width as f32).min(size.height as f32 * w / h.max(1.0));
-    with_state(|s| {
-        let _ = s.jobs.send(Job::Show {
-            generation: s.generation,
-            page: i,
-            width: width.max(64.0) as u32,
-        });
-    });
+    ui.global::<DeckBridge>()
+        .set_show_image(drawn.unwrap_or_default());
 }
 
-/// The PDF thread drew a slide for the show.
-pub fn show_drawn(ui: &AppWindow, generation: u64, page: usize, image: Image) {
-    let fresh = with_state(|s| {
-        s.generation == generation
-            && (s.deck.as_ref().is_some_and(|d| d.show_at == page)
-                || s.old_deck.as_ref().is_some_and(|o| o.show_at == page))
-    });
-    if fresh {
-        ui.global::<DeckBridge>().set_show_image(image);
+/// The window changed its size: the slide on screen is drawn to fit it.
+pub fn show_again(ui: &AppWindow) {
+    if ui.global::<DeckBridge>().get_showing()
+        && let Some(at) = with_state(|s| s.deck.as_ref().map(|st| st.show_at))
+    {
+        show_slide(ui, at);
     }
 }
 
 fn end_show(ui: &AppWindow) {
-    let at = with_state(|s| {
-        s.deck
-            .as_ref()
-            .map(|d| d.show_at)
-            .or(s.old_deck.as_ref().map(|o| o.show_at))
-    });
     let bridge = ui.global::<DeckBridge>();
     bridge.set_showing(false);
     bridge.set_show_image(Image::default());
     ui.window().set_fullscreen(false);
-    if let Some(at) = at {
-        go_to(ui, at);
+    if let Some(at) = with_state(|s| s.deck.as_ref().map(|st| st.show_at)) {
+        go(ui, at);
     }
-    ui.invoke_focus_keys();
+    focus(ui);
 }
 
-fn show_key(ui: &AppWindow, key: &str) {
-    let list = shown_slides();
-    let at = with_state(|s| {
-        s.deck
-            .as_ref()
-            .map(|d| d.show_at)
-            .or(s.old_deck.as_ref().map(|o| o.show_at))
-            .unwrap_or(0)
-    });
-    let pos = list.iter().position(|&i| i == at).unwrap_or(0);
-    let next = match key {
-        "next" if pos + 1 < list.len() => Some(list[pos + 1]),
+/// Where a key takes the show from the slide `at`; None ends it.
+fn show_step(key: &str, at: usize, list: &[usize]) -> Option<usize> {
+    let pos = list.iter().position(|i| *i == at).unwrap_or(0);
+    match key {
         // Past the last slide the show ends.
-        "next" => None,
-        "prev" => Some(list[pos.saturating_sub(1)]),
+        "next" => list.get(pos + 1).copied(),
+        "prev" => list.get(pos.saturating_sub(1)).copied(),
         "first" => list.first().copied(),
         "last" => list.last().copied(),
         _ => None,
-    };
-    match next {
+    }
+}
+
+fn show_key(ui: &AppWindow, key: &str) {
+    let at = with_state(|s| s.deck.as_ref().map_or(0, |st| st.show_at));
+    match show_step(key, at, &shown_slides()) {
         Some(i) => show_slide(ui, i),
         None => end_show(ui),
     }
 }
 
+/// Connects the presentation callbacks.
 pub fn wire(ui: &AppWindow) {
     let bridge = ui.global::<DeckBridge>();
+    bridge.set_drag_scrolls(cfg!(target_os = "android"));
+
     let w = ui.as_weak();
-    bridge.on_action(move |kind| action(&w.unwrap(), &kind));
-    let w = ui.as_weak();
-    let timer = Rc::new(Timer::default());
-    bridge.on_edited(move |id, text: SharedString| edited(&w.unwrap(), id, &text, &timer));
-    let w = ui.as_weak();
-    bridge.on_show_key(move |key| show_key(&w.unwrap(), &key));
-    let w = ui.as_weak();
-    bridge.on_place_pic(move |page, id, x, y, pw, ph| {
-        place_pic(&w.unwrap(), page, id, [x, y, pw, ph])
+    bridge.on_scrolled(move |x, y, width, height| {
+        let resized = with_state(|s| {
+            let st = s.deck.as_mut()?;
+            let resized = (st.view.2, st.view.3) != (width, height);
+            st.view = (x, y, width, height);
+            Some(resized)
+        });
+        if resized == Some(true) {
+            show(&w.unwrap(), false);
+        }
     });
     let w = ui.as_weak();
-    bridge.on_nudge(move |dx, dy, far| nudge(&w.unwrap(), dx, dy, far));
+    bridge.on_pressed(move |x, y, shift, ctrl, finger| {
+        let held = Held {
+            shift,
+            ctrl,
+            alt: false,
+        };
+        press(&w.unwrap(), x, y, held, finger)
+    });
+    let w = ui.as_weak();
+    bridge.on_tapped(move |x, y| tap(&w.unwrap(), x, y));
+    let w = ui.as_weak();
+    bridge.on_dragged(move |x, y| drag(&w.unwrap(), Press::Drag, x, y));
+    let w = ui.as_weak();
+    bridge.on_released(move |x, y| drag(&w.unwrap(), Press::Up, x, y));
+    let w = ui.as_weak();
+    bridge.on_pressed_other(move |x, y| drag(&w.unwrap(), Press::Other, x, y));
+    let w = ui.as_weak();
+    bridge.on_put_down(move || {
+        let ui = w.unwrap();
+        with_deck(&ui, false, Deck::put_down);
+        crate::all_tools::hush(&ui);
+        focus(&ui);
+    });
+    let w = ui.as_weak();
+    bridge.on_hovered(move |x, y| {
+        let shape = with_state(|s| {
+            let st = s.deck.as_mut()?;
+            let (at, near) = (st.stage.on_slide(x, y), st.reach(false));
+            let drawn = st.deck.trace().is_some();
+            st.deck.hover(at, near);
+            Some((pointer_shape(st.deck.grip(at, near)), drawn))
+        });
+        let ui = w.unwrap();
+        // A shape drawn point by point follows the pointer.
+        if shape.is_some_and(|(_, drawn)| drawn) {
+            over(&ui);
+        }
+        let shape = shape.map(|(shape, _)| shape);
+        ui.global::<DeckBridge>().set_pointer(shape.unwrap_or(0));
+    });
+    let w = ui.as_weak();
+    bridge.on_typed(move |text| {
+        let ui = w.unwrap();
+        // The field keeps an unseen mark in front, so that a soft
+        // keyboard's Backspace has something to take.
+        if text.is_empty() {
+            with_deck(&ui, true, |d| d.key("Backspace", Held::default()));
+            return;
+        }
+        let text: String = text.chars().filter(|c| *c != '\u{200b}').collect();
+        if !text.is_empty() {
+            with_deck(&ui, true, |d| d.type_text(&text));
+        }
+    });
+    let w = ui.as_weak();
+    bridge.on_key(move |text, ctrl, shift, alt| key(&w.unwrap(), text.as_str(), ctrl, shift, alt));
+    let w = ui.as_weak();
+    bridge.on_action(move |id| act(&w.unwrap(), id.as_str()));
+    let w = ui.as_weak();
+    bridge.on_menu(move |kind| {
+        let ui = w.unwrap();
+        let (items, more) = menu_items(kind.as_str());
+        let bridge = ui.global::<DeckBridge>();
+        bridge.set_items(ModelRc::new(VecModel::from(items)));
+        bridge.set_more(ModelRc::new(VecModel::from(more)));
+    });
+    let w = ui.as_weak();
+    bridge.on_go(move |to| {
+        let ui = w.unwrap();
+        let last = with_state(|s| s.deck.as_ref().map_or(1, |st| st.deck.count())) - 1;
+        go(&ui, usize::try_from(to).unwrap_or(0).min(last));
+        focus(&ui);
+    });
+    let w = ui.as_weak();
+    bridge.on_move_slide(move |from, to| {
+        if let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to))
+            && from != to
+        {
+            change(&w.unwrap(), |d| d.move_slide(from, to));
+        }
+    });
+    let w = ui.as_weak();
+    bridge.on_noted(move |text| change(&w.unwrap(), |d| d.set_notes(d.current(), &text)));
+    let w = ui.as_weak();
+    bridge.on_find(move |back| find(&w.unwrap(), back));
+    let w = ui.as_weak();
+    bridge.on_replace(move |all| replace(&w.unwrap(), all));
+    let w = ui.as_weak();
+    bridge.on_link(move |url| {
+        let ui = w.unwrap();
+        ui.global::<DeckBridge>().set_bar("".into());
+        let url = url.trim();
+        if !url.is_empty() {
+            // An address typed without its kind is a web page.
+            let full = if url.contains(':') {
+                url.to_string()
+            } else {
+                format!("https://{url}")
+            };
+            change(&ui, |d| d.act(&format!("link:{full}")));
+        }
+        focus(&ui);
+    });
+    let w = ui.as_weak();
+    bridge.on_zoomed(move |by| {
+        if by.is_finite() && (by - 1.0).abs() > 0.02 {
+            set_zoom(&w.unwrap(), |z| z * by);
+        }
+    });
+    let w = ui.as_weak();
+    bridge.on_save(move || {
+        crate::tabs::save_in_view(&w.unwrap());
+    });
+    let w = ui.as_weak();
+    bridge.on_export(move || export(&w.unwrap()));
+    let w = ui.as_weak();
+    bridge.on_show_key(move |key| show_key(&w.unwrap(), &key));
 }
 
 #[cfg(test)]
@@ -771,13 +1662,91 @@ mod tests {
     use super::*;
 
     #[test]
-    fn presentations_are_recognised() {
+    fn presentations_are_known_by_their_ending() {
         assert!(is_slides(Path::new("/a/Talk.PPTX")));
         assert!(is_slides(Path::new("/a/talk.ppt")));
-        assert!(is_old(Path::new("/a/talk.PPT")));
-        assert!(!is_old(Path::new("/a/talk.pptx")));
         assert!(!is_slides(Path::new("/a/notes.md")));
-        assert!(reads_rtl("  النتيجة"));
-        assert!(!reads_rtl("1. Result"));
+    }
+
+    /// Everything in the menus is something the presentation can do.
+    #[test]
+    fn menus_offer_only_what_works() {
+        let mut d = Deck::blank(false).unwrap();
+        let ids: Vec<String> = COLORS
+            .iter()
+            .chain(&THEME)
+            .flat_map(|c| ["color", "fill", "line", "background"].map(|k| format!("{k}:{c}")))
+            .chain(["fill:none", "line:none", "background:none"].map(String::from))
+            .chain(SIZES.iter().map(|n| format!("size:{n}")))
+            .chain(SPACINGS.iter().map(|n| format!("spacing:{n}")))
+            .chain(WIDTHS.iter().map(|n| format!("line-width:{n}")))
+            .chain(PARAGRAPH.iter().map(|(id, ..)| id.to_string()))
+            .collect();
+        for id in ids {
+            d.act("shape:rect").unwrap();
+            d.type_text("text");
+            assert!(d.act(&id).is_ok(), "{id}");
+        }
+        let known = |id: &str| {
+            hc_office::deck::ACTIONS
+                .iter()
+                .any(|a| *a == id || a.ends_with(':') && id.starts_with(a))
+        };
+        for (id, ..) in ARRANGE
+            .iter()
+            .chain(TABLE)
+            .chain(SLIDE)
+            .chain(HERE)
+            .chain(NOWHERE)
+        {
+            let here = ["cut", "copy", "paste", "up", "down"].contains(id);
+            assert!(here || known(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn shortcuts_work_on_an_arabic_keyboard() {
+        assert_eq!(shortcut("b", false), Some("bold"));
+        assert_eq!(shortcut("لا", false), Some("bold"));
+        assert_eq!(shortcut("G", true), Some("ungroup"));
+        // The window's own shortcuts are left to it.
+        for key in ["w", "t", "o"] {
+            assert_eq!(shortcut(key, false), None);
+        }
+    }
+
+    #[test]
+    fn keys_go_through_the_slides_and_the_show() {
+        assert_eq!(turn("ArrowDown", 0, 3), Some(1));
+        assert_eq!(turn("PageDown", 2, 3), Some(2));
+        assert_eq!(turn("End", 0, 3), Some(2));
+        assert_eq!(turn("Tab", 0, 3), None);
+        // Slide 1 is hidden.
+        let list = [0, 2, 3];
+        assert_eq!(show_step("next", 0, &list), Some(2));
+        assert_eq!(show_step("prev", 0, &list), Some(0));
+        assert_eq!(show_step("next", 3, &list), None);
+        assert_eq!(show_step("end", 2, &list), None);
+    }
+
+    #[test]
+    fn frames_become_paths() {
+        let square = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        assert_eq!(
+            boxes(&[square], 2.0),
+            "M0.00 0.00 L2.00 0.00 L2.00 2.00 L0.00 2.00 Z "
+        );
+        assert_eq!(
+            lines(&[((1.0, 2.0), (3.0, 4.0))], 1.0),
+            "M1.00 2.00 L3.00 4.00 "
+        );
+        assert_eq!(boxes(&[], 1.0), "");
+    }
+
+    #[test]
+    fn prompts_are_said_in_arabic() {
+        assert_eq!(prompt("Click to add title"), "انقر لإضافة عنوان");
+        assert_eq!(prompt("Own words"), "Own words");
+        assert_eq!(layout_label("Blank", Language::Arabic), "التخطيط: فارغة");
     }
 }
