@@ -49,3 +49,47 @@ pub fn copy(text: &str) -> bool {
 pub fn text() -> Option<String> {
     LAST.with(|l| l.borrow().clone())
 }
+
+/// Puts text on the clipboard with its looks as HTML, for the programs
+/// that take it. False when it could not be reached.
+#[cfg(not(target_os = "android"))]
+pub fn copy_rich(text: &str, html: &str) -> bool {
+    with(|c| c.set_html(html, Some(text)).ok()).is_some()
+}
+
+/// Puts text on the clipboard (Android: without its looks).
+#[cfg(target_os = "android")]
+pub fn copy_rich(text: &str, _html: &str) -> bool {
+    copy(text)
+}
+
+/// The HTML on the clipboard, when the program copied from gave some.
+#[cfg(not(target_os = "android"))]
+pub fn html() -> Option<String> {
+    with(|c| c.get().html().ok())
+}
+
+/// Never there on Android.
+#[cfg(target_os = "android")]
+pub fn html() -> Option<String> {
+    None
+}
+
+/// The picture on the clipboard, as a PNG file.
+#[cfg(not(target_os = "android"))]
+pub fn picture() -> Option<Vec<u8>> {
+    let img = with(|c| c.get_image().ok())?;
+    let rgba =
+        image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(rgba)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .ok()?;
+    Some(png.into_inner())
+}
+
+/// Never there on Android.
+#[cfg(target_os = "android")]
+pub fn picture() -> Option<Vec<u8>> {
+    None
+}

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["spikes"]
+exclude = ["spikes", "vendor"]
 
 [workspace.package]
 version = "0.3.0"
@@ -19,6 +19,20 @@ hc-imaging = { path = "crates/hc-imaging" }
 hc-office = { path = "crates/hc-office" }
 hc-ui = { path = "crates/hc-ui" }
 hc-platform = { path = "crates/hc-platform" }
+
+# The Word editor's engine (WordCraft, MIT or Apache-2.0). One pinned
+# version, updated on purpose; see docs/specs/v0.4.md.
+wordcraft-engine = { git = "https://github.com/storytold/wordcraft", rev = "485b2c255c14b9c9b96f7e93fe6e1ee1d2d1fede" }
+wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", rev = "485b2c255c14b9c9b96f7e93fe6e1ee1d2d1fede" }
+
+# The app is offline: the engine's download code is replaced by a stand-in
+# that has none.
+[patch."https://github.com/storytold/craft-libs"]
+craft-font-store = { path = "vendor/craft-font-store" }
+
+# The patched libraries the engine is written against.
+[patch.crates-io]
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

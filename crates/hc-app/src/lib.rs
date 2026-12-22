@@ -39,6 +39,7 @@ mod scan_devices;
 mod sheet;
 mod tabs;
 mod updates;
+mod word;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
 
 /// Widest a page is drawn at 100 % zoom, in logical pixels, so lines of text
@@ -69,8 +70,6 @@ enum Job {
         base: Option<PathBuf>,
         /// The same file again after an edit: keep the place.
         refresh: bool,
-        /// For a Word file: the file the text was read from.
-        word: Option<std::sync::Arc<hc_office::docx::Docx>>,
     },
     /// Draw a presentation's slides as the pages.
     Slides {
@@ -122,6 +121,8 @@ struct State {
     form_rows: Vec<(String, hc_pdf::forms::FieldKind, String, String)>,
     /// The open Markdown file, if any.
     md: markdown::MdState,
+    /// The open Word file, if any.
+    word: Option<word::WordState>,
     /// The open spreadsheet, if any.
     sheet: Option<sheet::SheetState>,
     /// The open presentation, if any.
@@ -235,6 +236,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
             form_other: None,
             form_rows: Vec::new(),
             md: markdown::MdState::default(),
+            word: None,
             sheet: None,
             deck: None,
             old_deck: None,
@@ -288,11 +290,16 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_print_doc(move || {
         let ui = w.unwrap();
+        if word::is_open() {
+            word::print(&ui);
+            return;
+        }
         let file = with_state(|s| s.file.clone());
         files::print(&ui, file);
     });
     markdown::wire(ui);
     tabs::wire(ui);
+    word::wire(ui);
     sheet::wire(ui);
     deck::wire(ui);
     updates::wire(ui);
@@ -383,7 +390,14 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_zoom_out(move || set_zoom(&w.unwrap(), zoom::zoom_out));
     let w = ui.as_weak();
-    ui.on_zoom_fit(move || set_zoom(&w.unwrap(), |_| 1.0));
+    ui.on_zoom_fit(move || {
+        let ui = w.unwrap();
+        if word::is_open() {
+            word::fit(&ui);
+        } else {
+            set_zoom(&ui, |_| 1.0);
+        }
+    });
     ui.set_touch(cfg!(target_os = "android"));
     let w = ui.as_weak();
     ui.on_pinched(move |scale| {
@@ -960,6 +974,7 @@ pub(crate) fn show_home(ui: &AppWindow) {
         s.deck = None;
     });
     markdown::close(ui);
+    word::close(ui);
     sheet::close(ui);
     deck::close(ui);
     ui.set_viewing(false);
@@ -987,6 +1002,12 @@ pub(crate) fn open_in_view(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
     sheet::close(ui);
     deck::close(ui);
+    word::close(ui);
+    if word::is_word(&path) {
+        markdown::close(ui);
+        word::open(ui, path);
+        return;
+    }
     if deck::is_slides(&path) {
         markdown::close(ui);
         deck::open(ui, path);
@@ -1277,6 +1298,10 @@ fn go_to(ui: &AppWindow, page: usize) {
 }
 
 fn set_zoom(ui: &AppWindow, step: impl Fn(f32) -> f32) {
+    if word::is_open() {
+        word::set_zoom(ui, step);
+        return;
+    }
     // Keep the current page in view across the zoom.
     let current = with_state(|s| {
         s.zoom = step(s.zoom);
@@ -1341,29 +1366,11 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                     text,
                     base,
                     refresh,
-                    word,
                 } => {
                     generation = g;
                     queue.clear();
-                    let laid = match &word {
-                        // A Word file shows as it would be saved, so kept
-                        // pictures and tables show too.
-                        Some(original) => {
-                            let edited = if text == original.markdown() {
-                                Ok(original.as_ref().clone())
-                            } else {
-                                original
-                                    .with_markdown(&text, base.as_deref())
-                                    .and_then(|b| hc_office::docx::Docx::open(&b))
-                            };
-                            edited.map_err(|e| e.to_string()).and_then(|d| {
-                                hc_office::convert::docx_to_pdf(&d, base.as_deref())
-                                    .map_err(|e| e.to_string())
-                            })
-                        }
-                        None => hc_office::convert::markdown_to_pdf(&text, base.as_deref())
-                            .map_err(|e| e.to_string()),
-                    };
+                    let laid = hc_office::convert::markdown_to_pdf(&text, base.as_deref())
+                        .map_err(|e| e.to_string());
                     let result = laid.and_then(|d| {
                         let sizes = (1..=d.page_count())
                             .map(|p| d.page_size(p).map(|s| (s.width, s.height)))

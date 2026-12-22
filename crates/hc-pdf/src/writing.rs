@@ -19,6 +19,11 @@ use crate::{Document, PdfError, Result};
 /// Noto Sans Arabic, SIL Open Font License 1.1 (see `fonts/OFL.txt`).
 static ARABIC: &[u8] = include_bytes!("../fonts/NotoSansArabic-Regular.ttf");
 
+/// The Arabic font the app carries, as a TrueType file.
+pub fn arabic_font() -> &'static [u8] {
+    ARABIC
+}
+
 fn engine(e: PdfiumError) -> PdfError {
     PdfError::Render(e.to_string())
 }

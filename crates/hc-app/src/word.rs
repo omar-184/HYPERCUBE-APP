@@ -1,0 +1,1176 @@
+//! Word files in the viewer, edited on their pages: typing, selecting and
+//! formatting happen where the text stands. Saving writes a copy beside
+//! the file, as for spreadsheets.
+//!
+//! `hc_office::word` knows the document; `hc_ui::pages` where its pages
+//! sit in the view. This module draws the pages in view and turns presses,
+//! keys and toolbar buttons into changes.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use hc_office::word::{Align, Copied, Edit, List, Move, Word};
+use hc_ui::bars::Edge;
+use hc_ui::pages::Stack;
+use hc_ui::{Language, zoom};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+
+use crate::ui::{AppWindow, WordBridge, WordItem, WordMark, WordPage};
+use crate::{file_name, language, save_settings, sync_bars, with_state};
+
+/// Pages drawn beyond each side of the view, so small scrolls need no work.
+const MARGIN: f32 = 200.0;
+/// Presses this close in time and place are a double or triple press.
+const AGAIN: Duration = Duration::from_millis(450);
+const NEAR: f32 = 6.0;
+
+/// Whether a path is a Word file this opens.
+pub fn is_word(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "docx" | "doc"))
+}
+
+/// A page as last drawn.
+struct Drawn {
+    page: usize,
+    /// The document's revision and the page's width in device pixels it
+    /// was drawn for.
+    key: (u64, u32),
+    image: Image,
+}
+
+/// The open Word file.
+pub struct WordState {
+    word: Word,
+    stack: Stack,
+    zoom: f32,
+    /// The view: its top left in the pages, and its size.
+    view: (f32, f32, f32, f32),
+    drawn: Vec<Drawn>,
+    /// The last press: when, where, and which in a row.
+    press: Option<(Instant, f32, f32, u32)>,
+    /// Whether the zoom was set to suit the view's width.
+    fitted: bool,
+}
+
+impl WordState {
+    fn new(word: Word) -> Self {
+        Self {
+            word,
+            stack: Stack::default(),
+            zoom: 1.0,
+            view: (0.0, 0.0, 0.0, 0.0),
+            drawn: Vec::new(),
+            press: None,
+            fitted: false,
+        }
+    }
+
+    /// Lays the pages out for the zoom and the view's width.
+    fn lay(&mut self) {
+        let sizes = self.word.pages();
+        // A narrow screen starts with the page's whole width in view.
+        if !self.fitted && self.view.2 > 0.0 {
+            self.fitted = true;
+            self.zoom = Stack::fit(&sizes, self.view.2).min(1.0);
+        }
+        self.stack = Stack::new(&sizes, self.zoom, self.view.2);
+    }
+
+    /// Runs `f` with the page and the place on it that a point of the
+    /// view's content falls on.
+    fn at(&mut self, x: f32, y: f32, f: impl FnOnce(&mut Word, usize, f32, f32)) {
+        if let Some((page, px, py)) = self.stack.locate(x, y) {
+            f(&mut self.word, page, px, py);
+        }
+    }
+}
+
+fn say(ui: &AppWindow, english: String, arabic: String) {
+    let text = match language() {
+        Language::English => english,
+        Language::Arabic => arabic,
+    };
+    ui.set_page_label(text.into());
+}
+
+/// Whether a Word file is in view.
+pub fn is_open() -> bool {
+    with_state(|s| s.word.is_some())
+}
+
+/// Opens a Word file.
+pub fn open(ui: &AppWindow, path: PathBuf) {
+    let name = file_name(&path);
+    let read = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| Word::open(&name, &b).map_err(|e| e.0));
+    match read {
+        Ok(word) => {
+            resume(ui, path, WordState::new(word));
+            // An old .doc file is never written; Save is ready to make
+            // the .docx copy.
+            ui.set_md_unsaved(name.to_lowercase().ends_with(".doc"));
+        }
+        Err(e) => {
+            let text = match language() {
+                Language::English => format!("Could not open {name}: {e}"),
+                Language::Arabic => format!("تعذّر فتح {name}: {e}"),
+            };
+            ui.set_message(text.into());
+            crate::tabs::failed(ui);
+            ui.set_viewing(false);
+        }
+    }
+}
+
+/// Shows a Word file already read: just opened, or back from its tab with
+/// its edits and place.
+pub fn resume(ui: &AppWindow, path: PathBuf, st: WordState) {
+    let name = file_name(&path);
+    let (x, y) = (st.view.0, st.view.1);
+    with_state(|s| {
+        s.generation += 1;
+        s.file = Some(path.clone());
+        s.sizes.clear();
+        s.asked.clear();
+        s.pages.set_vec(Vec::new());
+        s.note_opened(&path);
+        s.bars = hc_ui::bars::Bars::default();
+        // Save and Export stay in reach while typing.
+        s.bars.toggle_pin(Edge::Top);
+        s.word = Some(st);
+    });
+    save_settings();
+    ui.set_file_name(name.into());
+    ui.set_md_unsaved(false);
+    let bridge = ui.global::<WordBridge>();
+    bridge.set_bar("".into());
+    bridge.set_find_status("".into());
+    bridge.set_open(true);
+    ui.set_viewing(true);
+    sync_bars(ui);
+    show(ui, false);
+    bridge.set_scroll_x(-x);
+    bridge.set_scroll_y(-y);
+    focus(ui);
+}
+
+/// Leaves the Word file.
+pub fn close(ui: &AppWindow) {
+    with_state(|s| s.word = None);
+    let bridge = ui.global::<WordBridge>();
+    bridge.set_open(false);
+    bridge.set_pages(ModelRc::default());
+    bridge.set_marks(ModelRc::default());
+}
+
+/// Gives the keyboard to the page.
+fn focus(ui: &AppWindow) {
+    let bridge = ui.global::<WordBridge>();
+    bridge.set_focus(bridge.get_focus() + 1);
+}
+
+/// Shows the document after a change to it, the selection or the zoom;
+/// with `follow` the caret is scrolled into view.
+fn show(ui: &AppWindow, follow: bool) {
+    let bridge = ui.global::<WordBridge>();
+    let Some((size, scroll, looks, undo, redo, changed, zoom_now)) = with_state(|s| {
+        let st = s.word.as_mut()?;
+        st.lay();
+        let caret = st.word.caret();
+        let scroll = caret.filter(|_| follow && st.view.3 > 0.0).map(|c| {
+            let at = st.stack.place(c.page, c.x, c.y, c.w, c.h);
+            st.stack.reveal(at, st.view)
+        });
+        if let Some((x, y)) = scroll {
+            st.view.0 = x;
+            st.view.1 = y;
+        }
+        Some((
+            (st.stack.width(), st.stack.height()),
+            scroll,
+            st.word.looks(),
+            st.word.can_undo(),
+            st.word.can_redo(),
+            st.word.changed(),
+            st.zoom,
+        ))
+    }) else {
+        return;
+    };
+    bridge.set_content_w(size.0);
+    bridge.set_content_h(size.1);
+    if let Some((x, y)) = scroll {
+        bridge.set_scroll_x(-x);
+        bridge.set_scroll_y(-y);
+    }
+    bridge.set_can_undo(undo);
+    bridge.set_can_redo(redo);
+    bridge.set_bold(looks.bold);
+    bridge.set_italic(looks.italic);
+    bridge.set_underline(looks.underline);
+    bridge.set_strike(looks.strike);
+    bridge.set_align(match looks.align {
+        Align::Left => 0,
+        Align::Center => 1,
+        Align::Right => 2,
+        Align::Justify => 3,
+    });
+    bridge.set_text_rtl(looks.rtl);
+    bridge.set_bullets(looks.list == List::Bullets);
+    bridge.set_numbers(looks.list == List::Numbers);
+    bridge.set_in_table(looks.table);
+    bridge.set_style(style_label(&looks.style, language()).into());
+    bridge.set_font(looks.font.unwrap_or_default().into());
+    bridge.set_size(looks.size.map(size_label).unwrap_or_default().into());
+    ui.set_zoom_label(zoom::label(zoom_now).into());
+    if changed {
+        ui.set_md_unsaved(true);
+    }
+    draw(ui);
+    label(ui);
+}
+
+/// "Page 2 of 5", for the page the caret is on or the one in view.
+fn label(ui: &AppWindow) {
+    let text = with_state(|s| {
+        let lang = s.settings.language;
+        let st = s.word.as_mut()?;
+        let middle = st.view.1 + st.view.3 / 2.0;
+        let page = st.stack.locate(0.0, middle).map_or(0, |(p, ..)| p) + 1;
+        let count = st.word.pages().len();
+        Some(match lang {
+            Language::English => format!("Page {page} of {count}"),
+            Language::Arabic => format!("صفحة {page} من {count}"),
+        })
+    });
+    if let Some(text) = text {
+        ui.set_page_label(text.into());
+    }
+}
+
+/// Draws the pages in view (those not drawn yet), the marked text and the
+/// caret.
+fn draw(ui: &AppWindow) {
+    let ratio = ui.window().scale_factor();
+    let Some((pages, marks, caret, ends)) = with_state(|s| {
+        let st = s.word.as_mut()?;
+        let seen = st
+            .stack
+            .visible(st.view.1 - MARGIN, st.view.3 + 2.0 * MARGIN);
+        let revision = st.word.revision();
+        let mut kept = std::mem::take(&mut st.drawn);
+        let mut pages = Vec::new();
+        for page in seen.clone() {
+            let Some((x, y, w, h)) = st.stack.page(page) else {
+                continue;
+            };
+            let key = (revision, (w * ratio).round() as u32);
+            let image = match kept.iter().position(|d| d.page == page && d.key == key) {
+                Some(i) => kept.swap_remove(i).image,
+                None => {
+                    let Some(p) = st.word.draw(page, st.stack.scale() * ratio) else {
+                        continue;
+                    };
+                    let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                        &p.rgba, p.width, p.height,
+                    );
+                    Image::from_rgba8_premultiplied(pixels)
+                }
+            };
+            st.drawn.push(Drawn {
+                page,
+                key,
+                image: image.clone(),
+            });
+            pages.push(WordPage { x, y, w, h, image });
+        }
+        let marks: Vec<WordMark> = st
+            .word
+            .selection()
+            .into_iter()
+            .filter(|r| seen.contains(&r.page))
+            .map(|r| {
+                let (x, y, w, h) = st.stack.place(r.page, r.x, r.y, r.w, r.h);
+                WordMark { x, y, w, h }
+            })
+            .collect();
+        let caret = st
+            .word
+            .caret()
+            .map(|c| st.stack.place(c.page, c.x, c.y, c.w, c.h));
+        // Where a finger takes the selection's ends: at their feet.
+        let ends = st.word.ends().map(|(a, b)| {
+            let foot = |r: hc_office::word::Rect| {
+                let (x, y, _, h) = st.stack.place(r.page, r.x, r.y, r.w, r.h);
+                (x, y + h)
+            };
+            (foot(a), foot(b))
+        });
+        Some((pages, marks, caret, ends))
+    }) else {
+        return;
+    };
+    let bridge = ui.global::<WordBridge>();
+    bridge.set_pages(ModelRc::new(VecModel::from(pages)));
+    bridge.set_selected(!marks.is_empty());
+    bridge.set_marks(ModelRc::new(VecModel::from(marks)));
+    if let Some((start, end)) = ends {
+        bridge.set_start_x(start.0);
+        bridge.set_start_y(start.1);
+        bridge.set_end_x(end.0);
+        bridge.set_end_y(end.1);
+    }
+    if let Some((x, y, _, h)) = caret {
+        bridge.set_caret_x(x);
+        bridge.set_caret_y(y);
+        bridge.set_caret_h(h);
+        // The caret shows at once wherever it went, then blinks.
+        bridge.set_blink(bridge.get_blink() + 1);
+    }
+}
+
+/// Makes a change and shows it, or says why it could not be made.
+fn change(ui: &AppWindow, edit: &Edit) -> bool {
+    let done = with_state(|s| s.word.as_mut().map(|st| st.word.edit(edit)));
+    show(ui, true);
+    match done {
+        Some(Ok(())) => true,
+        Some(Err(e)) => {
+            say(
+                ui,
+                format!("That could not be done: {e}"),
+                format!("تعذّر ذلك: {e}"),
+            );
+            false
+        }
+        None => false,
+    }
+}
+
+/// Runs `f` on the document and shows the result.
+fn with_word(ui: &AppWindow, follow: bool, f: impl FnOnce(&mut Word)) {
+    with_state(|s| {
+        if let Some(st) = s.word.as_mut() {
+            f(&mut st.word);
+        }
+    });
+    show(ui, follow);
+}
+
+/// The name a style goes by in the menu.
+fn style_label(name: &str, lang: Language) -> String {
+    let arabic = match name.to_lowercase().as_str() {
+        "normal" => "عادي",
+        "title" => "العنوان",
+        "subtitle" => "العنوان الفرعي",
+        "heading 1" => "عنوان 1",
+        "heading 2" => "عنوان 2",
+        "heading 3" => "عنوان 3",
+        "quote" => "اقتباس",
+        _ => "",
+    };
+    match lang {
+        Language::Arabic if !arabic.is_empty() => arabic.into(),
+        // Files name Word's own styles in small letters.
+        _ => {
+            let mut letters = name.chars();
+            letters
+                .next()
+                .map(|c| c.to_uppercase().chain(letters).collect())
+                .unwrap_or_default()
+        }
+    }
+}
+
+fn size_label(size: f32) -> String {
+    format!("{}", (size * 10.0).round() / 10.0)
+}
+
+/// Text colours offered: Word's own first, then plain strong ones.
+const COLORS: [&str; 12] = [
+    "auto", "44546A", "7F7F7F", "C00000", "FF0000", "ED7D31", "FFC000", "00B050", "70AD47",
+    "00B0F0", "0070C0", "7030A0",
+];
+
+/// Highlights offered: Word's names, with how they look.
+const HIGHLIGHTS: [(&str, u32); 10] = [
+    ("none", 0xFFFFFF),
+    ("yellow", 0xFFFF00),
+    ("green", 0x00FF00),
+    ("cyan", 0x00FFFF),
+    ("magenta", 0xFF00FF),
+    ("red", 0xFF0000),
+    ("blue", 0x0000FF),
+    ("darkYellow", 0x808000),
+    ("lightGray", 0xC0C0C0),
+    ("darkGray", 0x808080),
+];
+
+const SIZES: [f32; 16] = [
+    8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 28.0, 36.0, 48.0, 60.0, 72.0,
+];
+
+const SPACINGS: [f32; 6] = [1.0, 1.15, 1.5, 2.0, 2.5, 3.0];
+
+fn swatch(rgb: u32) -> slint::Brush {
+    slint::Color::from_argb_encoded(0xFF00_0000 | rgb).into()
+}
+
+/// What a toolbar menu offers.
+fn menu_items(kind: &str) -> Vec<WordItem> {
+    let lang = language();
+    let item = |id: String, label: String, on: bool| WordItem {
+        id: id.into(),
+        label: label.into(),
+        on,
+        color: slint::Brush::default(),
+    };
+    let looks = with_state(|s| s.word.as_mut().map(|st| st.word.looks())).unwrap_or_default();
+    match kind {
+        "style" => with_state(|s| s.word.as_mut().map(|st| st.word.styles()))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| {
+                let on = name.eq_ignore_ascii_case(&looks.style);
+                item(format!("style:{name}"), style_label(&name, lang), on)
+            })
+            .collect(),
+        "font" => hc_office::word::font_names()
+            .into_iter()
+            .map(|name| {
+                let on = looks.font.as_ref() == Some(&name);
+                item(format!("font:{name}"), name, on)
+            })
+            .collect(),
+        "size" => SIZES
+            .iter()
+            .map(|n| item(format!("size:{n}"), size_label(*n), looks.size == Some(*n)))
+            .collect(),
+        "spacing" => SPACINGS
+            .iter()
+            .map(|n| item(format!("spacing:{n}"), format!("{n}"), false))
+            .collect(),
+        "color" => COLORS
+            .iter()
+            .map(|c| WordItem {
+                color: swatch(u32::from_str_radix(c, 16).unwrap_or(0)),
+                ..item(format!("color:{c}"), c.to_string(), false)
+            })
+            .collect(),
+        "highlight" => HIGHLIGHTS
+            .iter()
+            .map(|(name, rgb)| WordItem {
+                color: swatch(*rgb),
+                ..item(format!("highlight:{name}"), name.to_string(), false)
+            })
+            .collect(),
+        "table" if looks.table => [
+            ("row-above", "Row above", "صف في الأعلى"),
+            ("row-below", "Row below", "صف في الأسفل"),
+            ("column-left", "Column to the left", "عمود إلى اليسار"),
+            ("column-right", "Column to the right", "عمود إلى اليمين"),
+            ("delete-row", "Delete row", "حذف الصف"),
+            ("delete-column", "Delete column", "حذف العمود"),
+            ("delete-table", "Delete table", "حذف الجدول"),
+        ]
+        .iter()
+        .map(|(id, english, arabic)| {
+            let label = match lang {
+                Language::English => english,
+                Language::Arabic => arabic,
+            };
+            item(id.to_string(), label.to_string(), false)
+        })
+        .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The change a toolbar button or menu item stands for.
+fn edit_for(id: &str) -> Option<Edit> {
+    if let Some((kind, value)) = id.split_once(':') {
+        return Some(match kind {
+            "style" => Edit::Style(value.into()),
+            "font" => Edit::Font(value.into()),
+            "size" => Edit::Size(value.parse().ok()?),
+            "spacing" => Edit::LineSpacing(value.parse().ok()?),
+            "color" => Edit::Color(value.into()),
+            "highlight" => Edit::Highlight(value.into()),
+            "table" => {
+                let (rows, cols) = value.split_once('x')?;
+                Edit::Table(rows.parse().ok()?, cols.parse().ok()?)
+            }
+            "link" => Edit::Link(value.into()),
+            _ => return None,
+        });
+    }
+    Some(match id {
+        "bold" => Edit::Bold,
+        "italic" => Edit::Italic,
+        "underline" => Edit::Underline,
+        "strike" => Edit::Strike,
+        "subscript" => Edit::Subscript,
+        "superscript" => Edit::Superscript,
+        "larger" => Edit::Larger,
+        "smaller" => Edit::Smaller,
+        "clear-format" => Edit::ClearFormat,
+        "left" => Edit::Align(Align::Left),
+        "center" => Edit::Align(Align::Center),
+        "right" => Edit::Align(Align::Right),
+        "justify" => Edit::Align(Align::Justify),
+        "rtl" => Edit::RightToLeft(true),
+        "ltr" => Edit::RightToLeft(false),
+        "bullets" => Edit::Bullets,
+        "numbers" => Edit::Numbers,
+        "indent" => Edit::Indent,
+        "outdent" => Edit::Outdent,
+        "page-break" => Edit::PageBreak,
+        "row-above" => Edit::RowAbove,
+        "row-below" => Edit::RowBelow,
+        "column-left" => Edit::ColumnLeft,
+        "column-right" => Edit::ColumnRight,
+        "delete-row" => Edit::DeleteRow,
+        "delete-column" => Edit::DeleteColumn,
+        "delete-table" => Edit::DeleteTable,
+        _ => return None,
+    })
+}
+
+/// A toolbar button, menu item or shortcut.
+fn act(ui: &AppWindow, id: &str) {
+    let bridge = ui.global::<WordBridge>();
+    match id {
+        "undo" => with_word(ui, true, |w| {
+            w.undo();
+        }),
+        "redo" => with_word(ui, true, |w| {
+            w.redo();
+        }),
+        "copy" => copy(ui, false),
+        "cut" => copy(ui, true),
+        "paste" => paste(ui),
+        "select-all" => with_word(ui, false, Word::select_all),
+        "picture" => {
+            let w = ui.as_weak();
+            crate::dialog::FileDialog::new()
+                .add_filter("Pictures", &["png", "jpg", "jpeg", "gif"])
+                .pick_file(move |file| {
+                    let Some(ui) = w.upgrade() else { return };
+                    match std::fs::read(&file) {
+                        Ok(data) => {
+                            change(&ui, &Edit::Picture(data));
+                        }
+                        Err(e) => say(
+                            &ui,
+                            format!("Could not read the picture: {e}"),
+                            format!("تعذّرت قراءة الصورة: {e}"),
+                        ),
+                    }
+                    focus(&ui);
+                });
+        }
+        "find" | "link-bar" => {
+            let bar = if id == "find" { "find" } else { "link" };
+            // Finding starts with the selected word.
+            let picked = with_state(|s| {
+                s.word
+                    .as_ref()
+                    .map(|st| st.word.selected_text())
+                    .unwrap_or_default()
+            });
+            if bar == "find" && !picked.is_empty() && !picked.contains('\n') {
+                bridge.set_find_text(picked.into());
+            }
+            bridge.set_find_status("".into());
+            bridge.set_bar(bar.into());
+            bridge.set_focus_bar(bridge.get_focus_bar() + 1);
+            return;
+        }
+        "close-bar" => bridge.set_bar("".into()),
+        "print" => {
+            print(ui);
+            return;
+        }
+        _ => {
+            if let Some(edit) = edit_for(id) {
+                change(ui, &edit);
+            }
+        }
+    }
+    focus(ui);
+}
+
+fn copy(ui: &AppWindow, cut: bool) {
+    let copied = with_state(|s| s.word.as_mut().and_then(|st| st.word.copy(cut)));
+    if let Some(c) = copied {
+        if cut {
+            show(ui, true);
+        }
+        if !crate::clip::copy_rich(&c.text, &c.html) {
+            say(
+                ui,
+                "Copied inside Hypercube only: the clipboard could not be reached.".into(),
+                "نُسخ داخل Hypercube فقط: تعذّر الوصول إلى الحافظة.".into(),
+            );
+        }
+    }
+}
+
+fn paste(ui: &AppWindow) {
+    let from = Copied {
+        text: crate::clip::text().unwrap_or_default(),
+        html: crate::clip::html().unwrap_or_default(),
+    };
+    if from.text.is_empty()
+        && let Some(picture) = crate::clip::picture()
+    {
+        change(ui, &Edit::Picture(picture));
+        return;
+    }
+    let done = with_state(|s| s.word.as_mut().map(|st| st.word.paste(&from)));
+    show(ui, true);
+    if let Some(Err(_)) = done {
+        say(
+            ui,
+            "There is nothing to paste.".into(),
+            "لا شيء للصق.".into(),
+        );
+    }
+}
+
+/// The Latin letter on the same key as an Arabic one, so shortcuts work
+/// with the Arabic keyboard on.
+fn latin(key: &str) -> String {
+    let on = match key {
+        "ض" => "q",
+        "ص" => "w",
+        "ث" => "e",
+        "ق" => "r",
+        "ف" => "t",
+        "غ" => "y",
+        "ع" => "u",
+        "ه" => "i",
+        "خ" => "o",
+        "ح" => "p",
+        "ش" => "a",
+        "س" => "s",
+        "ي" => "d",
+        "ب" => "f",
+        "ل" => "g",
+        "ا" => "h",
+        "ت" => "j",
+        "ن" => "k",
+        "م" => "l",
+        "ئ" => "z",
+        "ء" => "x",
+        "ؤ" => "c",
+        "ر" => "v",
+        "لا" | "ﻻ" => "b",
+        "ى" => "n",
+        "ة" => "m",
+        other => return other.to_lowercase(),
+    };
+    on.into()
+}
+
+/// What Ctrl and a key do. None when the window should see the key.
+fn shortcut(key: &str, shift: bool) -> Option<&'static str> {
+    Some(match (latin(key).as_str(), shift) {
+        ("z", false) => "undo",
+        ("z", true) | ("y", _) => "redo",
+        ("c", _) => "copy",
+        ("x", false) => "cut",
+        ("x", true) => "strike",
+        ("v", _) => "paste",
+        ("a", _) => "select-all",
+        ("b", _) => "bold",
+        ("i", _) => "italic",
+        ("u", _) => "underline",
+        ("e", _) => "center",
+        ("l", true) => "bullets",
+        ("l", false) => "left",
+        ("r", _) => "right",
+        ("j", _) => "justify",
+        ("m", false) => "indent",
+        ("m", true) => "outdent",
+        ("f" | "h", _) => "find",
+        ("k", _) => "link-bar",
+        ("p", _) => "print",
+        (">" | "." | "]", _) => "larger",
+        ("<" | "," | "[", _) => "smaller",
+        ("1", false) => "spacing:1",
+        ("2", false) => "spacing:2",
+        ("5", false) => "spacing:1.5",
+        (" ", _) => "clear-format",
+        _ => return None,
+    })
+}
+
+/// A key pressed on the page. False when it is not for the page (letters
+/// come through `typed`).
+fn key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool) -> bool {
+    use slint::platform::Key;
+    let is = |k: Key| text == slint::SharedString::from(k).as_str();
+    let moves = [
+        (Key::LeftArrow, Move::Left, Some(Move::WordLeft)),
+        (Key::RightArrow, Move::Right, Some(Move::WordRight)),
+        (Key::UpArrow, Move::Up, None),
+        (Key::DownArrow, Move::Down, None),
+        (Key::Home, Move::LineStart, Some(Move::Start)),
+        (Key::End, Move::LineEnd, Some(Move::End)),
+        (Key::PageUp, Move::PageUp, None),
+        (Key::PageDown, Move::PageDown, None),
+    ];
+    if let Some((_, plain, with_ctrl)) = moves.into_iter().find(|(k, ..)| is(*k)) {
+        let to = if ctrl {
+            with_ctrl.unwrap_or(plain)
+        } else {
+            plain
+        };
+        with_word(ui, true, |w| w.go(to, shift));
+        return true;
+    }
+    let edit = if is(Key::Backspace) {
+        if ctrl {
+            Edit::BackspaceWord
+        } else {
+            Edit::Backspace
+        }
+    } else if is(Key::Delete) {
+        if ctrl { Edit::DeleteWord } else { Edit::Delete }
+    } else if is(Key::Return) {
+        match (ctrl, shift) {
+            (true, _) => Edit::PageBreak,
+            (_, true) => Edit::Line,
+            _ => Edit::Paragraph,
+        }
+    } else if !ctrl && is(Key::Backtab) {
+        Edit::BackTab
+    } else if !ctrl && is(Key::Tab) {
+        if shift { Edit::BackTab } else { Edit::Tab }
+    } else if ctrl {
+        if latin(text) == "s" {
+            crate::tabs::save_in_view(ui);
+            return true;
+        }
+        let Some(id) = shortcut(text, shift) else {
+            return false;
+        };
+        act(ui, id);
+        return true;
+    } else {
+        return false;
+    };
+    change(ui, &edit);
+    true
+}
+
+/// A press at a point of the pages: once puts the caret there, twice
+/// selects the word, three times the paragraph.
+fn press(ui: &AppWindow, x: f32, y: f32, extend: bool) {
+    with_state(|s| {
+        let Some(st) = s.word.as_mut() else { return };
+        let count = match st.press {
+            Some((when, px, py, n))
+                if when.elapsed() < AGAIN && (px - x).abs() < NEAR && (py - y).abs() < NEAR =>
+            {
+                n % 3 + 1
+            }
+            _ => 1,
+        };
+        st.press = Some((Instant::now(), x, y, count));
+        st.at(x, y, |w, page, px, py| match count {
+            2 => w.press_word(page, px, py),
+            3 => w.press_paragraph(page, px, py),
+            _ => w.press(page, px, py, extend),
+        });
+    });
+    show(ui, false);
+    focus(ui);
+}
+
+/// The pointer moved while pressed: the selection follows, and the pages
+/// scroll when it leaves the view.
+fn drag(ui: &AppWindow, x: f32, y: f32) {
+    let scroll = with_state(|s| {
+        let st = s.word.as_mut()?;
+        st.at(x, y, |w, page, px, py| w.drag(page, px, py));
+        let to = st.stack.reveal((x, y, 1.0, 1.0), st.view);
+        if to == (st.view.0, st.view.1) {
+            return None;
+        }
+        (st.view.0, st.view.1) = to;
+        Some(to)
+    });
+    show(ui, false);
+    if let Some((x, y)) = scroll {
+        let bridge = ui.global::<WordBridge>();
+        bridge.set_scroll_x(-x);
+        bridge.set_scroll_y(-y);
+    }
+}
+
+/// Changes the zoom, keeping the middle of the view in place.
+pub fn set_zoom(ui: &AppWindow, step: impl Fn(f32) -> f32) {
+    let to = with_state(|s| {
+        let st = s.word.as_mut()?;
+        let middle = st.view.1 + st.view.3 / 2.0;
+        let (page, _, py) = st.stack.locate(0.0, middle)?;
+        st.zoom = zoom::clamp(step(st.zoom));
+        st.fitted = true;
+        st.lay();
+        let y = st.stack.place(page, 0.0, py, 0.0, 0.0).1 - st.view.3 / 2.0;
+        let x = (st.stack.width() - st.view.2) / 2.0;
+        st.view.0 = x.max(0.0);
+        st.view.1 = y.clamp(0.0, (st.stack.height() - st.view.3).max(0.0));
+        Some((st.view.0, st.view.1))
+    });
+    show(ui, false);
+    if let Some((x, y)) = to {
+        let bridge = ui.global::<WordBridge>();
+        bridge.set_scroll_x(-x);
+        bridge.set_scroll_y(-y);
+    }
+}
+
+/// The page's whole width in view.
+pub fn fit(ui: &AppWindow) {
+    let zoom = with_state(|s| {
+        let st = s.word.as_mut()?;
+        Some(Stack::fit(&st.word.pages(), st.view.2))
+    });
+    if let Some(z) = zoom {
+        set_zoom(ui, |_| z);
+    }
+}
+
+/// Finds the next (or previous) place and says which of how many it is.
+fn find(ui: &AppWindow, back: bool) {
+    let bridge = ui.global::<WordBridge>();
+    let text = bridge.get_find_text().to_string();
+    let found = with_state(|s| s.word.as_mut().and_then(|st| st.word.find(&text, back)));
+    show(ui, true);
+    let status = match (found, language()) {
+        _ if text.is_empty() => String::new(),
+        (Some((n, of)), Language::English) => format!("{n} of {of}"),
+        (Some((n, of)), Language::Arabic) => format!("{n} من {of}"),
+        (None, Language::English) => "Not found".into(),
+        (None, Language::Arabic) => "غير موجود".into(),
+    };
+    bridge.set_find_status(status.into());
+}
+
+fn replace(ui: &AppWindow, all: bool) {
+    let bridge = ui.global::<WordBridge>();
+    let text = bridge.get_find_text().to_string();
+    let with = bridge.get_replace_text().to_string();
+    if text.is_empty() {
+        return;
+    }
+    if !all {
+        with_word(ui, true, |w| {
+            w.replace(&text, &with).ok();
+        });
+        return;
+    }
+    let done = with_state(|s| {
+        s.word
+            .as_mut()
+            .and_then(|st| st.word.replace_all(&text, &with).ok())
+    })
+    .unwrap_or(0);
+    show(ui, true);
+    let status = match language() {
+        Language::English => format!("{done} replaced"),
+        Language::Arabic => format!("استُبدل {done}"),
+    };
+    bridge.set_find_status(status.into());
+}
+
+/// Saves a copy beside the file (later saves go to the same copy; a new
+/// file where the person picks). False when not saved.
+pub fn save(ui: &AppWindow) -> bool {
+    let Some(file) = with_state(|s| s.word.as_ref().and(s.file.clone())) else {
+        return false;
+    };
+    let usual = if file == crate::markdown::copy_path_of(&file) {
+        file.clone()
+    } else {
+        crate::markdown::copy_path(&file)
+    };
+    let Some(out) = crate::tabs::save_target(&file, usual) else {
+        return false;
+    };
+    let written = with_state(|s| s.word.as_ref().map(|st| st.word.to_docx()))
+        .unwrap_or_else(|| Ok(Vec::new()))
+        .map_err(|e| e.0)
+        .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
+    match written {
+        Ok(()) => {
+            with_state(|s| {
+                if let Some(st) = s.word.as_mut() {
+                    st.word.mark_saved();
+                }
+                s.file = Some(out.clone());
+                s.settings.opened(&out);
+            });
+            save_settings();
+            crate::tabs::saved_as(ui, &file, &out);
+            let name = file_name(&out);
+            ui.set_file_name(name.clone().into());
+            ui.set_md_unsaved(false);
+            say(ui, format!("Saved {name}"), format!("حُفظ {name}"));
+            true
+        }
+        Err(e) => {
+            say(
+                ui,
+                format!("Could not save: {e}"),
+                format!("تعذّر الحفظ: {e}"),
+            );
+            false
+        }
+    }
+}
+
+/// Writes the pages as a PDF where the person picks.
+pub fn export(ui: &AppWindow) {
+    let Some(path) = with_state(|s| s.file.clone()) else {
+        return;
+    };
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "document".into());
+    let mut dialog = crate::dialog::FileDialog::new()
+        .add_filter("PDF", &["pdf"])
+        .set_file_name(format!("{stem}.pdf"));
+    if let Some(dir) = path.parent() {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(out) = dialog.save_file() else {
+        return;
+    };
+    match write_pdf(&out) {
+        Ok(()) => {
+            let name = file_name(&out);
+            say(ui, format!("Exported {name}"), format!("صُدّر {name}"));
+        }
+        Err(e) => say(
+            ui,
+            format!("Could not export: {e}"),
+            format!("تعذّر التصدير: {e}"),
+        ),
+    }
+}
+
+fn write_pdf(out: &Path) -> Result<(), String> {
+    let pdf = with_state(|s| s.word.as_ref().map(|st| st.word.to_pdf()))
+        .ok_or("no file is open")?
+        .map_err(|e| e.0)?;
+    std::fs::write(out, pdf).map_err(|e| e.to_string())
+}
+
+/// Prints the pages, through a PDF in the temporary folder.
+pub fn print(ui: &AppWindow) {
+    let name = ui.get_file_name().to_string();
+    let dir = std::env::temp_dir().join(format!("Hypercube new {}", std::process::id()));
+    let out = dir.join(format!("{name}.pdf"));
+    let made = std::fs::create_dir_all(&dir)
+        .map_err(|e| e.to_string())
+        .and_then(|()| write_pdf(&out));
+    match made {
+        Ok(()) => crate::files::print(ui, Some(out)),
+        Err(e) => say(
+            ui,
+            format!("Could not print: {e}"),
+            format!("تعذّرت الطباعة: {e}"),
+        ),
+    }
+}
+
+/// Connects the Word callbacks.
+pub fn wire(ui: &AppWindow) {
+    let bridge = ui.global::<WordBridge>();
+    bridge.set_drag_scrolls(cfg!(target_os = "android"));
+
+    let w = ui.as_weak();
+    bridge.on_scrolled(move |x, y, width, height| {
+        let ui = w.unwrap();
+        let resized = with_state(|s| {
+            let st = s.word.as_mut()?;
+            let resized = (st.view.2, st.view.3) != (width, height);
+            st.view = (x, y, width, height);
+            Some(resized)
+        });
+        match resized {
+            Some(true) => show(&ui, false),
+            Some(false) => {
+                draw(&ui);
+                label(&ui);
+            }
+            None => {}
+        }
+    });
+    let w = ui.as_weak();
+    bridge.on_pressed(move |x, y, extend| press(&w.unwrap(), x, y, extend));
+    let w = ui.as_weak();
+    bridge.on_dragged(move |x, y| drag(&w.unwrap(), x, y));
+    bridge.on_hold(move |start| {
+        with_state(|s| {
+            if let Some(st) = s.word.as_mut() {
+                st.word.hold(start);
+            }
+        });
+    });
+    let w = ui.as_weak();
+    bridge.on_typed(move |text| {
+        let ui = w.unwrap();
+        // The field keeps an unseen mark in front, so that a soft
+        // keyboard's Backspace has something to take.
+        let edit = if text.is_empty() {
+            Edit::Backspace
+        } else {
+            let text: String = text.chars().filter(|c| *c != '\u{200b}').collect();
+            if text.is_empty() {
+                return;
+            }
+            Edit::Type(text)
+        };
+        change(&ui, &edit);
+    });
+    let w = ui.as_weak();
+    bridge.on_key(move |text, ctrl, shift| key(&w.unwrap(), text.as_str(), ctrl, shift));
+    let w = ui.as_weak();
+    bridge.on_action(move |id| act(&w.unwrap(), id.as_str()));
+    let w = ui.as_weak();
+    bridge.on_menu(move |kind| {
+        let ui = w.unwrap();
+        ui.global::<WordBridge>()
+            .set_items(ModelRc::new(VecModel::from(menu_items(kind.as_str()))));
+    });
+    let w = ui.as_weak();
+    bridge.on_find(move |back| find(&w.unwrap(), back));
+    let w = ui.as_weak();
+    bridge.on_replace(move |all| replace(&w.unwrap(), all));
+    let w = ui.as_weak();
+    bridge.on_link(move |url| {
+        let ui = w.unwrap();
+        ui.global::<WordBridge>().set_bar("".into());
+        let url = url.trim();
+        if !url.is_empty() {
+            // An address typed without its kind is a web page.
+            let full = if url.contains(':') {
+                url.to_string()
+            } else {
+                format!("https://{url}")
+            };
+            change(&ui, &Edit::Link(full));
+        }
+        focus(&ui);
+    });
+    let w = ui.as_weak();
+    bridge.on_zoomed(move |by| {
+        if by.is_finite() && (by - 1.0).abs() > 0.02 {
+            set_zoom(&w.unwrap(), |z| z * by);
+        }
+    });
+    let w = ui.as_weak();
+    bridge.on_save(move || {
+        crate::tabs::save_in_view(&w.unwrap());
+    });
+    let w = ui.as_weak();
+    bridge.on_export(move || export(&w.unwrap()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_button_and_menu_item_means_something() {
+        for id in [
+            "bold",
+            "italic",
+            "underline",
+            "strike",
+            "larger",
+            "smaller",
+            "left",
+            "center",
+            "right",
+            "justify",
+            "rtl",
+            "ltr",
+            "bullets",
+            "numbers",
+            "indent",
+            "outdent",
+            "page-break",
+            "clear-format",
+            "row-above",
+            "delete-table",
+            "table:3x4",
+            "size:12",
+            "spacing:1.5",
+            "style:Heading 1",
+            "font:Arial",
+            "color:auto",
+            "highlight:none",
+        ] {
+            assert!(edit_for(id).is_some(), "{id}");
+        }
+        assert_eq!(edit_for("table:3x4"), Some(Edit::Table(3, 4)));
+        assert_eq!(edit_for("nothing"), None);
+        assert_eq!(edit_for("size:big"), None);
+    }
+
+    /// Every colour, size and highlight in the menus is one the document
+    /// takes.
+    #[test]
+    fn menus_offer_only_what_works() {
+        let bytes = hc_office::new::blank(hc_office::new::Kind::Word, false).unwrap();
+        let mut w = Word::open("a.docx", &bytes).unwrap();
+        w.edit(&Edit::Type("text".into())).unwrap();
+        w.select_all();
+        let ids = COLORS
+            .iter()
+            .map(|c| format!("color:{c}"))
+            .chain(HIGHLIGHTS.iter().map(|(h, _)| format!("highlight:{h}")))
+            .chain(SIZES.iter().map(|n| format!("size:{n}")))
+            .chain(SPACINGS.iter().map(|n| format!("spacing:{n}")));
+        for id in ids {
+            let edit = edit_for(&id).unwrap();
+            assert!(w.edit(&edit).is_ok(), "{id}");
+        }
+    }
+
+    #[test]
+    fn shortcuts_work_on_an_arabic_keyboard() {
+        assert_eq!(shortcut("b", false), Some("bold"));
+        assert_eq!(shortcut("لا", false), Some("bold"));
+        assert_eq!(shortcut("ؤ", false), Some("copy"));
+        assert_eq!(shortcut("Z", true), Some("redo"));
+        // The window's own shortcuts are left to it.
+        for key in ["w", "t", "o"] {
+            assert_eq!(shortcut(key, false), None);
+        }
+    }
+
+    #[test]
+    fn styles_go_by_readable_names() {
+        assert_eq!(style_label("heading 1", Language::English), "Heading 1");
+        assert_eq!(style_label("heading 1", Language::Arabic), "عنوان 1");
+        assert_eq!(style_label("Letterhead", Language::Arabic), "Letterhead");
+        assert_eq!(size_label(10.5), "10.5");
+        assert_eq!(size_label(12.0), "12");
+    }
+
+    #[test]
+    fn word_files_are_known_by_their_ending() {
+        assert!(is_word(Path::new("a.DOCX")) && is_word(Path::new("a.doc")));
+        assert!(!is_word(Path::new("a.md")) && !is_word(Path::new("a.pdf")));
+    }
+}

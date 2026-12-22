@@ -42,6 +42,12 @@ jni = "0.22"
 android_logger = { version = "0.15", default-features = false }
 log = "0.4"
 
+# Linux: not used here by name. The Word engine's font reader loads the
+# system's fontconfig library while running; Slint's must do the same, or
+# the two do not build together.
+[target.'cfg(target_os = "linux")'.dependencies]
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
+
 [build-dependencies]
 slint-build = "1.19"
 # The program icon and version inside hypercube.exe (used on Windows only).

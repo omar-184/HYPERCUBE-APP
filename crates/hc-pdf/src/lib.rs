@@ -28,7 +28,7 @@ pub mod structure;
 pub mod textedit;
 pub mod typeset;
 mod writing;
-pub use writing::can_write;
+pub use writing::{arabic_font, can_write};
 
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {

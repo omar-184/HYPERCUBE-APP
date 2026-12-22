@@ -1,12 +1,8 @@
-//! Markdown and Word files in the viewer: the text is laid out as pages on
-//! the PDF thread (the preview), and the editor changes the text (a Word
-//! file is edited as Markdown; what the editor does not understand stays as
-//! `[[keep ...]]` lines). Save writes a Markdown file itself; a Word file is
-//! saved as a copy beside it, since its unedited parts are only kept, not
-//! understood. Export writes a PDF (or a web page or Word file) beside it.
+//! Markdown files in the viewer: the text is laid out as pages on the PDF
+//! thread (the preview), and the editor changes the text. Save writes the
+//! file itself; Export writes a PDF, a web page or a Word file beside it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use hc_office::docx::Docx;
 
@@ -24,13 +20,9 @@ fn ext(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Whether a path is a file shown through the text editor: Markdown or Word.
+/// Whether a path is a file shown through the text editor.
 pub fn is_markdown(path: &Path) -> bool {
-    matches!(ext(path).as_str(), "md" | "markdown" | "docx" | "doc")
-}
-
-fn is_word(path: &Path) -> bool {
-    matches!(ext(path).as_str(), "docx" | "doc")
+    matches!(ext(path).as_str(), "md" | "markdown")
 }
 
 /// The extension a changed copy is saved with: old Office files are saved
@@ -78,8 +70,6 @@ fn reads_rtl(text: &str) -> bool {
 #[derive(Default)]
 pub struct MdState {
     pub saved: String,
-    /// The open Word file, as last opened or saved.
-    pub word: Option<Arc<Docx>>,
     /// Edits not saved yet, kept per file for this session so leaving a
     /// file never loses them.
     pub drafts: Vec<(PathBuf, String)>,
@@ -88,36 +78,7 @@ pub struct MdState {
 /// Opens a Markdown file: shows its text (or the unsaved draft) and asks
 /// the PDF thread to lay it out.
 pub fn open(ui: &AppWindow, path: PathBuf) {
-    let read = if ext(&path) == "doc" {
-        // An old Word file: its text becomes a new Word file in memory,
-        // which is what Save writes (as a .docx copy).
-        std::fs::read(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|b| hc_office::legacy::doc_markdown(&b).map_err(|e| e.to_string()))
-            .and_then(|md| {
-                Docx::blank()
-                    .with_markdown(&md, None)
-                    .and_then(|b| Docx::open(&b))
-                    .map_err(|e| e.to_string())
-            })
-            .map(|d| {
-                let text = d.markdown();
-                (text, Some(Arc::new(d)))
-            })
-    } else if is_word(&path) {
-        std::fs::read(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|b| Docx::open(&b).map_err(|e| e.to_string()))
-            .map(|d| {
-                let text = d.markdown();
-                (text, Some(Arc::new(d)))
-            })
-    } else {
-        std::fs::read_to_string(&path)
-            .map(|t| (t, None))
-            .map_err(|e| e.to_string())
-    };
-    let (saved, word) = match read {
+    let saved = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => {
             let text = match language() {
@@ -132,7 +93,6 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
     };
     let draft = with_state(|s| {
         s.md.saved = saved.clone();
-        s.md.word = word.clone();
         s.md.drafts
             .iter()
             .find(|(p, _)| *p == path)
@@ -152,15 +112,9 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
             text,
             base: path.parent().map(Path::to_path_buf),
             refresh: false,
-            word,
         });
     });
     mark_unsaved(ui);
-    if ext(&path) == "doc" {
-        // An old .doc file is never written; Save is ready to make the
-        // .docx copy.
-        ui.set_md_unsaved(true);
-    }
 }
 
 /// Lays the editor's text out again, keeping the place in the pages.
@@ -177,7 +131,6 @@ fn refresh(ui: &AppWindow) {
             text,
             base,
             refresh: true,
-            word: s.md.word.clone(),
         });
     });
 }
@@ -313,20 +266,17 @@ pub fn wire(ui: &AppWindow) {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "document".into());
-        let word = with_state(|s| s.md.word.clone());
-        let mut dialog = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]);
-        if word.is_none() {
-            dialog = dialog
-                .add_filter(
-                    match language() {
-                        Language::English => "Web page",
-                        Language::Arabic => "صفحة ويب",
-                    },
-                    &["html"],
-                )
-                .add_filter("Word", &["docx"]);
-        }
-        dialog = dialog.set_file_name(format!("{stem}.pdf"));
+        let mut dialog = crate::dialog::FileDialog::new()
+            .add_filter("PDF", &["pdf"])
+            .add_filter(
+                match language() {
+                    Language::English => "Web page",
+                    Language::Arabic => "صفحة ويب",
+                },
+                &["html"],
+            )
+            .add_filter("Word", &["docx"])
+            .set_file_name(format!("{stem}.pdf"));
         if let Some(dir) = path.parent() {
             dialog = dialog.set_directory(dir);
         }
@@ -334,18 +284,7 @@ pub fn wire(ui: &AppWindow) {
             return;
         };
         let text = ui.get_md_text().to_string();
-        let done = match &word {
-            Some(doc) => doc
-                .with_markdown(&text, path.parent())
-                .map_err(|e| e.to_string())
-                .and_then(|b| Docx::open(&b).map_err(|e| e.to_string()))
-                .and_then(|d| {
-                    hc_office::convert::docx_to_pdf(&d, path.parent())
-                        .and_then(|pdf| pdf.save(&out))
-                        .map_err(|e| e.to_string())
-                }),
-            None => export(&text, &path, &out),
-        };
+        let done = export(&text, &path, &out);
         match done {
             Ok(()) => say(
                 &ui,
@@ -361,67 +300,23 @@ pub fn wire(ui: &AppWindow) {
     });
 }
 
-/// Saves the Markdown or Word file in view (a Word file as a copy the
-/// first time; a new file where the person picks). False when not saved.
+/// Saves the Markdown file in view (a new file where the person picks).
+/// False when not saved.
 pub fn save(ui: &AppWindow) -> bool {
     let Some(path) = with_state(|s| s.file.clone()) else {
         return false;
     };
     let text = ui.get_md_text().to_string();
-    let word = with_state(|s| s.md.word.clone());
-    let written = match &word {
-        Some(doc) => {
-            // Saved as a copy; later saves go to the same copy.
-            let usual = if path == copy_path_of(&path) {
-                path.clone()
-            } else {
-                copy_path(&path)
-            };
-            let Some(out) = crate::tabs::save_target(&path, usual) else {
-                return false;
-            };
-            doc.with_markdown(&text, path.parent())
-                .map_err(|e| e.to_string())
-                .and_then(|bytes| {
-                    std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
-                    Docx::open(&bytes).map_err(|e| e.to_string())
-                })
-                .map(|d| {
-                    let text = d.markdown();
-                    with_state(|s| {
-                        s.md.drafts.retain(|(p, _)| *p != path);
-                        s.md.word = Some(Arc::new(d));
-                        s.file = Some(out.clone());
-                        s.settings.opened(&out);
-                    });
-                    (out, text)
-                })
-        }
-        None => {
-            let Some(out) = crate::tabs::save_target(&path, path.clone()) else {
-                return false;
-            };
-            std::fs::write(&out, &text)
-                .map(|()| {
-                    if out != path {
-                        with_state(|s| {
-                            s.md.drafts.retain(|(p, _)| *p != path);
-                            s.file = Some(out.clone());
-                        });
-                    }
-                    (out, text.clone())
-                })
-                .map_err(|e| e.to_string())
-        }
+    let Some(out) = crate::tabs::save_target(&path, path.clone()) else {
+        return false;
     };
-    match written {
-        Ok((out, text)) => {
+    match std::fs::write(&out, &text) {
+        Ok(()) => {
             crate::tabs::saved_as(ui, &path, &out);
-            if word.is_some() || out != path {
+            if out != path {
+                with_state(|s| s.file = Some(out.clone()));
                 crate::save_settings();
                 ui.set_file_name(file_name(&out).into());
-                // The text as the saved file reads it back.
-                ui.set_md_text(text.clone().into());
             }
             with_state(|s| s.md.saved = text);
             mark_unsaved(ui);
