@@ -103,7 +103,6 @@ pub fn show(ui: &AppWindow, i: usize) {
         markdown::close(ui);
         word::close(ui);
         sheet::close(ui);
-        with_state(|s| s.restore = parked.place);
         deck::resume(ui, path, d);
         ui.set_md_unsaved(unsaved);
     } else {

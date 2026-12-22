@@ -1,4 +1,4 @@
-//! Old binary Office files (.doc, .xls, .ppt, from Office 97 to 2003),
+//! Old binary Office files (.doc, .xls, from Office 97 to 2003),
 //! read only. They are compound files: a little file system of streams.
 //!
 //! - Word: the document's text, paragraph by paragraph (tables as rows of
@@ -6,7 +6,8 @@
 //! - Excel: every sheet's values (numbers, text, true/false, errors and the
 //!   last results of formulas) with their number formats. Formulas
 //!   themselves are not read.
-//! - PowerPoint: each slide's text, title first.
+//!
+//! Old PowerPoint files are read by [`crate::deck`].
 //!
 //! Nothing is ever written in these formats; the app saves a new
 //! .docx or .xlsx copy instead (an .xlsx copy keeps the number formats
@@ -604,196 +605,6 @@ fn error_name(code: u8) -> &'static str {
     }
 }
 
-// ----------------------------------------------------------------------
-// PowerPoint
-
-/// One slide's text of an old PowerPoint file.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OldSlide {
-    /// The title.
-    pub title: String,
-    /// Other text, paragraph by paragraph.
-    pub body: Vec<String>,
-}
-
-/// An old PowerPoint file's slides (their text) and slide size in points.
-pub fn ppt_slides(bytes: &[u8]) -> Result<(Vec<OldSlide>, (f32, f32))> {
-    let doc = stream(bytes, &["PowerPoint Document"])?;
-    let mut size = (720.0, 540.0);
-    let mut slides: Vec<OldSlide> = Vec::new();
-    let mut listed: Vec<OldSlide> = Vec::new();
-    walk(
-        &doc,
-        0,
-        doc.len(),
-        &mut Walk {
-            size: &mut size,
-            slides: &mut slides,
-            listed: &mut listed,
-            in_slide: false,
-            in_list: false,
-            kind: 0,
-        },
-    );
-    // Newer files keep the text in the slides' shapes; older ones in a
-    // list beside them.
-    let found = if slides
-        .iter()
-        .any(|s| !s.title.is_empty() || !s.body.is_empty())
-    {
-        slides
-    } else {
-        listed
-    };
-    if found.is_empty() {
-        return Err(damaged("no slides"));
-    }
-    Ok((found, size))
-}
-
-struct Walk<'a> {
-    size: &'a mut (f32, f32),
-    slides: &'a mut Vec<OldSlide>,
-    listed: &'a mut Vec<OldSlide>,
-    in_slide: bool,
-    in_list: bool,
-    /// The kind of the text that follows (title, body...).
-    kind: u32,
-}
-
-fn walk(doc: &[u8], from: usize, to: usize, w: &mut Walk) {
-    let mut at = from;
-    while at + 8 <= to {
-        let ver = u16_at(doc, at).unwrap_or(0);
-        let kind = u16_at(doc, at + 2).unwrap_or(0);
-        let len = u32_at(doc, at + 4).unwrap_or(0) as usize;
-        let body = at + 8;
-        let end = (body + len).min(to);
-        match kind {
-            // Document atom: slide size in master units (576 a inch).
-            0x03E9 => {
-                let x = u32_at(doc, body).unwrap_or(5760) as f32;
-                let y = u32_at(doc, body + 4).unwrap_or(4320) as f32;
-                *w.size = (x / 8.0, y / 8.0);
-            }
-            // A slide.
-            0x03EE => {
-                w.slides.push(OldSlide::default());
-                let (was, k) = (w.in_slide, w.kind);
-                w.in_slide = true;
-                walk(doc, body, end, w);
-                w.in_slide = was;
-                w.kind = k;
-            }
-            // Notes, masters and handouts: their text is not the slides'.
-            0x03F0 | 0x03F8 | 0x0FC9 => {}
-            // The slide text list (instance 0: slides).
-            0x0FF0 if (ver >> 4) == 0 => {
-                let was = w.in_list;
-                w.in_list = true;
-                walk(doc, body, end, w);
-                w.in_list = was;
-            }
-            0x0FF0 => {}
-            // Each slide in the list starts with its persist atom.
-            0x03F3 if w.in_list => w.listed.push(OldSlide::default()),
-            0x0F9F => w.kind = u32_at(doc, body).unwrap_or(4),
-            0x0FA0 | 0x0FA8 => {
-                let raw = doc.get(body..end).unwrap_or(&[]);
-                let text = if kind == 0x0FA0 {
-                    utf16(raw)
-                } else {
-                    raw.iter().map(|&b| cp1252(b)).collect()
-                };
-                let target = if w.in_slide {
-                    w.slides.last_mut()
-                } else if w.in_list {
-                    w.listed.last_mut()
-                } else {
-                    None
-                };
-                if let Some(s) = target {
-                    let text = text.replace('\u{0b}', "\n");
-                    // Title kinds: title (0) and centred title (6).
-                    if matches!(w.kind, 0 | 6) && s.title.is_empty() {
-                        s.title = text.replace('\r', " ").trim().to_string();
-                    } else {
-                        s.body.extend(
-                            text.split('\r')
-                                .map(|p| p.trim().to_string())
-                                .filter(|p| !p.is_empty()),
-                        );
-                    }
-                }
-            }
-            _ if ver & 0x000F == 0x000F => walk(doc, body, end, w),
-            _ => {}
-        }
-        at = body + len;
-    }
-}
-
-/// Draws old slides: the title at the top, the rest below as a list.
-pub fn ppt_canvases(slides: &[OldSlide], size: (f32, f32)) -> Vec<hc_pdf::typeset::Canvas> {
-    use hc_pdf::typeset::{Anchor, Canvas, Item, Para, Run, TextAlign};
-    let (w, h) = size;
-    let para = |text: &str, size: f32, bullet: bool, align: TextAlign| Para {
-        runs: vec![Run {
-            span: Span::plain(text),
-            size,
-            color: [0, 0, 0],
-        }],
-        align,
-        indent: if bullet { size * 1.2 } else { 0.0 },
-        bullet: bullet.then(|| "•".to_string()),
-        size,
-        spacing: 1.2,
-        before: if bullet { size * 0.4 } else { 0.0 },
-    };
-    slides
-        .iter()
-        .map(|s| {
-            let items = vec![
-                Item::Text {
-                    rect: [w * 0.06, h * 0.05, w * 0.88, h * 0.18],
-                    inset: [7.2, 3.6, 7.2, 3.6],
-                    paras: vec![para(
-                        &s.title,
-                        (h * 0.07).clamp(18.0, 44.0),
-                        false,
-                        TextAlign::Center,
-                    )],
-                    anchor: Anchor::Middle,
-                    fill: None,
-                    line: None,
-                    round: false,
-                    scale: 1.0,
-                },
-                Item::Text {
-                    rect: [w * 0.06, h * 0.26, w * 0.88, h * 0.68],
-                    inset: [7.2, 3.6, 7.2, 3.6],
-                    paras: s
-                        .body
-                        .iter()
-                        .map(|t| para(t, (h * 0.045).clamp(12.0, 28.0), true, TextAlign::Start))
-                        .collect(),
-                    anchor: Anchor::Top,
-                    fill: None,
-                    line: None,
-                    round: false,
-                    scale: 1.0,
-                },
-            ];
-            Canvas {
-                width: w,
-                height: h,
-                background: Some([255, 255, 255]),
-                items,
-            }
-        })
-        .collect()
-}
-
 /// Which old format a file is, by its extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Old {
@@ -801,8 +612,6 @@ pub enum Old {
     Doc,
     /// Excel 97-2003.
     Xls,
-    /// PowerPoint 97-2003.
-    Ppt,
 }
 
 impl Old {
@@ -813,8 +622,6 @@ impl Old {
             Some(Old::Doc)
         } else if lower.ends_with(".xls") {
             Some(Old::Xls)
-        } else if lower.ends_with(".ppt") {
-            Some(Old::Ppt)
         } else {
             None
         }

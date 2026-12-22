@@ -148,7 +148,7 @@ fn convert_picked(ui: &AppWindow, input: PathBuf, lang: Language) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let out = pdf_name(&input);
-        let done = to_pdf(&input, &out, lang).map(|()| out);
+        let done = to_pdf(&input, &out).map(|()| out);
         let _ = weak.upgrade_in_event_loop(move |ui| match done {
             Ok(out) => open(&ui, out),
             Err(e) => ui.set_message(e.into()),
@@ -157,12 +157,11 @@ fn convert_picked(ui: &AppWindow, input: PathBuf, lang: Language) {
 }
 
 /// Writes `input` (office, Markdown or picture) as a PDF to `out`.
-pub(crate) fn to_pdf(input: &Path, out: &Path, lang: Language) -> Result<(), String> {
+pub(crate) fn to_pdf(input: &Path, out: &Path) -> Result<(), String> {
     let doc = if is_picture(input) {
         hc_pdf::Document::from_images(&[input], None, 0.0).map_err(|e| e.to_string())?
     } else {
-        hc_office::convert::file_to_pdf(input, &crate::deck::labels(lang))
-            .map_err(|e| e.to_string())?
+        hc_office::convert::file_to_pdf(input).map_err(|e| e.to_string())?
     };
     doc.save(out).map_err(|e| e.to_string())
 }
@@ -256,12 +255,12 @@ mod tests {
         std::fs::write(&md, "# Hi\n\nنص عربي.\n").unwrap();
         let out = pdf_name(&md);
         assert_eq!(out, dir.join("notes.pdf"));
-        to_pdf(&md, &out, Language::English).unwrap();
+        to_pdf(&md, &out).unwrap();
         assert_eq!(pdf_name(&md), dir.join("notes (2).pdf"));
         let pic =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../hc-imaging/tests/data/tilted-photo.jpg");
         let out2 = dir.join("photo.pdf");
-        to_pdf(&pic, &out2, Language::English).unwrap();
+        to_pdf(&pic, &out2).unwrap();
         assert_eq!(hc_pdf::Document::open(&out2).unwrap().page_count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
