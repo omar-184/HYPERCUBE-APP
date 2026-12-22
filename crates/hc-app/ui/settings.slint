@@ -1,0 +1,276 @@
+// The Settings menu, opened by the gear on Home. A setting that is on or off
+// is a `SettingSwitch`, one with a few named values a `SettingChoice`; both
+// go in a `Group` under a `SectionHeader`.
+
+import { Theme, IconButton, Group, SectionHeader } from "theme.slint";
+
+// The words of a row: a title and, below it, a line that explains it.
+component SettingText inherits VerticalLayout {
+    in property <string> title;
+    in property <string> detail;
+    alignment: center;
+    spacing: 2px;
+    horizontal-stretch: 1;
+    Text {
+        text: root.title;
+        font-size: 16px;
+        color: Theme.label;
+        wrap: word-wrap;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+    if root.detail != "": Text {
+        text: root.detail;
+        font-size: Theme.footnote;
+        color: Theme.label2;
+        wrap: word-wrap;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+}
+
+// The hairline above every row of a group but its first.
+component RowLine inherits Rectangle {
+    height: 0.5px;
+    Rectangle {
+        x: Theme.rtl ? 0 : 16px;
+        width: parent.width - 16px;
+        background: Theme.separator;
+    }
+}
+
+// The switch itself. It slides towards the reading direction's end when on.
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    width: 50px;
+    height: 30px;
+    border-radius: 15px;
+    background: root.on ? Theme.accent : Theme.label3;
+    Rectangle {
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        x: root.on != Theme.rtl ? 22px : 2px;
+        background: white;
+        animate x { duration: 140ms; easing: ease-out; }
+    }
+}
+
+// A setting that is on or off: a title, a line of explanation and a switch.
+// The whole row is the button. `toggled` asks for the new value; whoever
+// uses the row changes `on`.
+export component SettingSwitch inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> on;
+    in property <bool> first;
+    callback toggled(bool);
+    min-height: 56px;
+    background: ta.pressed ? Theme.fill3 : ta.has-hover ? Theme.fill4 : transparent;
+    accessible-role: checkbox;
+    accessible-label: root.title;
+    accessible-description: root.detail;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.toggled(!root.on); }
+    if !root.first: RowLine { y: 0; }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 12px;
+        if Theme.rtl: VerticalLayout { alignment: center; Toggle { on: root.on; } }
+        SettingText { title: root.title; detail: root.detail; }
+        if !Theme.rtl: VerticalLayout { alignment: center; Toggle { on: root.on; } }
+    }
+    ta := TouchArea {
+        clicked => { root.toggled(!root.on); }
+        mouse-cursor: pointer;
+    }
+}
+
+component Segment inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    width: 76px;
+    height: 36px;
+    border-radius: 8px;
+    background: root.on ? Theme.accent : ta.has-hover ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.text;
+        font-size: Theme.subhead;
+        font-weight: root.on ? 600 : 400;
+        color: root.on ? white : Theme.label;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+// A setting with two named values, side by side. `picked` asks for the
+// second value (true) or the first.
+export component SettingChoice inherits Rectangle {
+    in property <string> title;
+    in property <string> one;
+    in property <string> two;
+    in property <bool> second;
+    in property <bool> first;
+    callback picked(bool);
+    min-height: 56px;
+    if !root.first: RowLine { y: 0; }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 12px;
+        if !Theme.rtl: SettingText { title: root.title; }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 156px;
+                height: 40px;
+                border-radius: 10px;
+                background: Theme.fill3;
+                Segment {
+                    x: Theme.rtl ? 78px : 2px;
+                    text: root.one;
+                    on: !root.second;
+                    clicked => { root.picked(false); }
+                }
+                Segment {
+                    x: Theme.rtl ? 2px : 78px;
+                    text: root.two;
+                    on: root.second;
+                    clicked => { root.picked(true); }
+                }
+            }
+        }
+        if Theme.rtl: SettingText { title: root.title; }
+    }
+}
+
+export component SettingsSheet inherits Rectangle {
+    // Whether this system can make the update check at all.
+    in property <bool> can-check-updates;
+    in property <bool> check-updates;
+    in property <string> version;
+    callback toggle-theme;
+    callback toggle-language;
+    callback set-check-updates(bool);
+    callback close;
+    background: Theme.scrim;
+    TouchArea {
+        clicked => { root.close(); }
+    }
+    Rectangle {
+        width: min(parent.width - 32px, 480px);
+        // As tall as its rows; short windows scroll them.
+        height: min(parent.height - 32px, 64px + rows.preferred-height);
+        border-radius: 18px;
+        background: Theme.bg;
+        // In the dark the sheet is as black as what is behind it.
+        border-width: Theme.dark ? 1px : 0px;
+        border-color: Theme.separator;
+        clip: true;
+        TouchArea { }
+        Text {
+            x: 20px;
+            y: 12px;
+            width: parent.width - 40px;
+            height: 40px;
+            text: @tr("Settings");
+            font-size: 22px;
+            font-weight: 700;
+            color: Theme.label;
+            vertical-alignment: center;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        IconButton {
+            x: Theme.rtl ? 12px : parent.width - self.width - 12px;
+            y: 12px;
+            icon: "M6 6l12 12 M18 6L6 18";
+            label: @tr("Close");
+            clicked => { root.close(); }
+        }
+        Flickable {
+            y: 60px;
+            height: parent.height - 60px;
+            content-width: self.width;
+            content-height: rows.preferred-height;
+            rows := VerticalLayout {
+                width: parent.width;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 4px;
+                padding-bottom: 20px;
+                spacing: 6px;
+                alignment: start;
+                SectionHeader { text: @tr("LOOK AND LANGUAGE"); }
+                Group {
+                    VerticalLayout {
+                        SettingChoice {
+                            title: @tr("Appearance");
+                            first: true;
+                            one: @tr("Light");
+                            two: @tr("Dark");
+                            second: Theme.dark;
+                            picked(dark) => { if (dark != Theme.dark) { root.toggle-theme(); } }
+                        }
+                        // Each language is named in itself, to be found from
+                        // the other one.
+                        SettingChoice {
+                            title: @tr("Language");
+                            one: "English";
+                            two: "العربية";
+                            second: Theme.rtl;
+                            picked(arabic) => { if (arabic != Theme.rtl) { root.toggle-language(); } }
+                        }
+                    }
+                }
+                if root.can-check-updates: Rectangle { height: 8px; }
+                if root.can-check-updates: SectionHeader { text: @tr("UPDATES"); }
+                if root.can-check-updates: Group {
+                    VerticalLayout {
+                        SettingSwitch {
+                            title: @tr("Look for new versions");
+                            detail: @tr("Each time the app opens. It only reads the latest version number.");
+                            first: true;
+                            on: root.check-updates;
+                            toggled(on) => { root.set-check-updates(on); }
+                        }
+                    }
+                }
+                Rectangle { height: 8px; }
+                SectionHeader { text: @tr("ABOUT"); }
+                Group {
+                    height: 48px;
+                    Text {
+                        x: 16px;
+                        width: parent.width - 32px;
+                        text: @tr("Version");
+                        font-size: 16px;
+                        color: Theme.label;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    Text {
+                        x: 16px;
+                        width: parent.width - 32px;
+                        text: root.version;
+                        font-size: 16px;
+                        color: Theme.label2;
+                        horizontal-alignment: Theme.rtl ? left : right;
+                    }
+                }
+            }
+        }
+    }
+}

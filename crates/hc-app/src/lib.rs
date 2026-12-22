@@ -200,7 +200,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     if let Some(dir) = &config_dir {
         crash_log(dir.join("Hypercube").join("crash.txt"));
     }
-    let settings_path = config_dir.map(|d| d.join("Hypercube").join("settings.txt"));
+    let settings_path = config_dir.map(|d| hc_ui::settings::file_in(&d));
     let settings = settings_path
         .as_deref()
         .map(Settings::load)
@@ -256,6 +256,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     show_tools(&ui, "");
     sync_bars(&ui);
     ui.set_zoom_label(zoom::label(1.0).into());
+    ui.set_app_version(hc_core::VERSION.into());
     wire(&ui);
 
     match args.split_first() {

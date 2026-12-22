@@ -1,0 +1,114 @@
+// The look shared by every screen: colours, text sizes, icons and buttons.
+// Slint does not mirror layouts by itself, so components place their
+// children from the reading-direction start (`Theme.rtl`).
+
+export global Theme {
+    in-out property <bool> dark;
+    in-out property <bool> rtl;
+    out property <color> bg: dark ? #000000 : #f2f2f7;
+    out property <color> surface: dark ? #1c1c1e : #ffffff;
+    out property <color> sheet: dark ? #2c2c2e : #ffffff;
+    out property <color> label: dark ? #ffffff : #000000;
+    out property <color> label2: dark ? #98989f : #6e6e73;
+    out property <color> label3: dark ? #5a5a5f : #aeaeb2;
+    out property <color> separator: dark ? #54545899 : #3c3c4338;
+    out property <color> fill3: dark ? #7676803d : #7676801f;
+    out property <color> fill4: dark ? #7676802e : #74748014;
+    out property <color> accent: #0071e3;
+    out property <color> link: dark ? #2997ff : #0066cc;
+    out property <color> accent-tint: dark ? #2997ff29 : #0071e31a;
+    out property <color> bar: dark ? #161618e6 : #f2f2f7eb;
+    out property <color> canvas: dark ? #1c1c1e : #e5e5ea;
+    out property <color> paper: #ffffff;
+    out property <color> orange: dark ? #ff9f0a : #ff9500;
+    out property <color> red-text: dark ? #ff6961 : #d70015;
+    out property <color> scrim: #00000059;
+    // Text styles from the design system's scale.
+    out property <length> large-title: 34px;
+    out property <length> body: 17px;
+    out property <length> subhead: 15px;
+    out property <length> footnote: 13px;
+    out property <length> caption: 12px;
+}
+
+// Line icons on a 24-unit grid, stroke 1.8, drawn in the current colour.
+export component Icon inherits Path {
+    in property <color> tint: Theme.link;
+    in property <bool> flip;
+    width: 20px;
+    height: 20px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: tint;
+    stroke-width: 1.8px;
+    fill: transparent;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> on;
+    in property <bool> flip;
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.pressed ? Theme.fill3 : on ? Theme.accent-tint : ta.has-hover ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        commands: root.icon;
+        tint: Theme.link;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-scale-x: root.flip ? -1 : 1;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+export component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> filled;
+    in property <bool> enabled: true;
+    // Smaller text and padding, for narrow phone screens.
+    in property <bool> compact;
+    callback clicked;
+    height: 44px;
+    min-width: txt.preferred-width + (compact ? 12px : 32px);
+    border-radius: filled ? 14px : 10px;
+    background: !enabled ? Theme.fill3 : filled ? (ta.pressed ? Theme.accent.darker(15%) : Theme.accent) : ta.has-hover ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { root.clicked(); }
+    txt := Text {
+        text: root.text;
+        color: !root.enabled ? Theme.label2 : root.filled ? white : Theme.link;
+        font-size: root.compact ? Theme.subhead : Theme.body;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+// A white group of rows, as in the design system.
+export component Group inherits Rectangle {
+    background: Theme.surface;
+    border-radius: 14px;
+    clip: true;
+}
+
+export component SectionHeader inherits Text {
+    color: Theme.label2;
+    font-size: Theme.footnote;
+    horizontal-alignment: Theme.rtl ? right : left;
+}

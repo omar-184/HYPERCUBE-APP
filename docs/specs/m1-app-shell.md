@@ -12,7 +12,7 @@ Status: building (Omar asked on 2026-12-16 to start the real beta; review in the
 ## Home
 
 - Centre: the app mark, one large **Open File** area (click or Ctrl+O), the five most recent files, and an **All Tools** button.
-- Top corner: theme (light/dark) and language (English/العربية). Nothing else.
+- Top corner: theme (light/dark), language (English/العربية) and, since 0.4, a gear that opens **Settings** (also Ctrl+,): the same two choices, the update check switch and the version. Nothing else.
 - **All Tools** opens a sheet with every tool in a grid and a search field (Ctrl+K). Tools not built yet are shown greyed with the milestone that brings them.
 
 ## Viewer

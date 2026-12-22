@@ -171,7 +171,7 @@ pub fn set_web_client(client: WebClient) {
     let _ = CLIENT.set(client);
 }
 
-/// Whether this build can make the check at all (the Home screen hides the
+/// Whether this build can make the check at all (the Settings menu hides the
 /// switch where it cannot, instead of promising a check that never runs).
 pub fn available() -> bool {
     cfg!(windows) || CLIENT.get().is_some()
