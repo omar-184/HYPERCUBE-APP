@@ -10,11 +10,12 @@ use wordcraft_engine::doc::{PartKind, Pos, StoryRef};
 use wordcraft_engine::layout::Placed;
 use wordcraft_engine::layout::hit::ObjectHit;
 
+use super::hands::Hand;
 use super::{Rect, Word};
 use crate::Result;
 
 /// A point of a page, in points.
-type Spot = (f32, f32);
+pub(super) type Spot = (f32, f32);
 
 /// How far above a thing its turning point stands, in points.
 const TURN: f32 = 20.0;
@@ -38,6 +39,21 @@ pub enum Hold {
     Turn,
     /// An end of a line: the first, or with `true` the last.
     End(bool),
+    /// The line between two columns of a table, or its side.
+    Column,
+    /// The line under a row of a table.
+    Row,
+    /// The far corner of a table: all of it grows.
+    Corner,
+    /// The first corner of a table: all of it moves.
+    Table,
+    /// Beside a table: its rows, columns or cells are selected.
+    Cells,
+    /// Between two rows or columns, where a press adds one; the button's
+    /// middle, in points.
+    Add(i32, i32),
+    /// A tool is in the hand: it is used.
+    Use,
 }
 
 /// The frame of the picked thing.
@@ -142,7 +158,7 @@ fn sized(r: &Rect, deg: f32, i: u8, to: Spot, min: f32, keep: bool) -> Rect {
     }
 }
 
-fn near(a: Spot, b: Spot, reach: f32) -> bool {
+pub(super) fn near(a: Spot, b: Spot, reach: f32) -> bool {
     (a.0 - b.0).hypot(a.1 - b.1) <= reach
 }
 
@@ -320,6 +336,9 @@ impl Word {
             if !writing && !matches!(o, InlineObject::Graphic { .. }) {
                 frame.turn = Some(turning_point(&rect, deg));
             }
+            if self.hand == Some(Hand::Crop) {
+                frame.turn = None;
+            }
         }
         if let Some(d) = drag {
             frame.guides = d.guides;
@@ -384,6 +403,9 @@ impl Word {
     /// What a press there would take hold of. `reach` is how near, in
     /// points, counts as on a point or an edge.
     pub fn over(&mut self, page: usize, x: f32, y: f32, reach: f32) -> Hold {
+        if !matches!(self.hand, None | Some(Hand::Crop)) {
+            return Hold::Use;
+        }
         if let Some((hit, false)) = self.picked()
             && hit.page == page
         {
@@ -410,7 +432,7 @@ impl Word {
         if self.thing_at(page, x, y, reach / 2.0).is_some() {
             Hold::Move
         } else {
-            Hold::Text
+            self.over_table(page, x, y, reach)
         }
     }
 
@@ -419,9 +441,20 @@ impl Word {
     /// for grouping them.
     pub fn take(&mut self, page: usize, x: f32, y: f32, reach: f32, more: bool) -> bool {
         self.drag = None;
+        self.grasp = None;
         let mut how = self.over(page, x, y, reach);
+        if self.hand == Some(Hand::Crop) && !matches!(how, Hold::Size(_) | Hold::Move) {
+            self.put_down();
+        }
         match how {
             Hold::Text => return false,
+            Hold::Column
+            | Hold::Row
+            | Hold::Corner
+            | Hold::Table
+            | Hold::Cells
+            | Hold::Add(..)
+            | Hold::Use => return self.grasp(page, x, y, reach, more),
             Hold::Move => {
                 let Some(hit) = self.thing_at(page, x, y, reach / 2.0) else {
                     return false;
@@ -466,17 +499,21 @@ impl Word {
 
     /// Whether a thing is held since the last press.
     pub fn holds(&self) -> bool {
-        self.drag.is_some()
+        self.drag.is_some() || self.grasp.is_some()
     }
 
     /// Lets go without a change.
     pub fn forget(&mut self) {
         self.drag = None;
+        self.grasp = None;
     }
 
     /// The held thing follows the pointer. `shift` keeps its shape or turns
     /// it in steps, or for a picture's corner lets go of its shape.
     pub fn pull(&mut self, page: usize, x: f32, y: f32, reach: f32, shift: bool) {
+        if self.follow(page, x, y, shift) {
+            return;
+        }
         let Some(mut d) = self.drag.take() else {
             return;
         };
@@ -487,7 +524,6 @@ impl Word {
         let start = frame_of(&d.thing);
         let same_page = page == d.thing.page;
         match d.how {
-            Hold::Text => {}
             Hold::Size(i) if same_page => {
                 let o = self.what(&d.thing);
                 let min = match o {
@@ -497,8 +533,16 @@ impl Word {
                 };
                 let picture = matches!(o, Some(InlineObject::Image { .. }));
                 let corner = i % 2 == 0;
-                let keep = corner && (picture != shift);
+                let crop = self.hand == Some(Hand::Crop);
+                let keep = corner && (picture != shift) && !crop;
                 d.rect = sized(&start, d.deg, i, (x, y), min, keep);
+                if crop && let Some(all) = self.uncropped(&start) {
+                    // Only what the picture has can be seen.
+                    let (x, y) = (d.rect.x.max(all.x), d.rect.y.max(all.y));
+                    d.rect.w = (d.rect.x + d.rect.w).min(all.x + all.w) - x;
+                    d.rect.h = (d.rect.y + d.rect.h).min(all.y + all.h) - y;
+                    (d.rect.x, d.rect.y) = (x, y);
+                }
                 d.moved = true;
             }
             Hold::Turn if same_page => {
@@ -620,12 +664,14 @@ impl Word {
     /// With `copy` a moved thing stays and its copy lands. False when
     /// nothing changed.
     pub fn let_go(&mut self, copy: bool) -> Result<bool> {
+        if let Some(done) = self.release() {
+            return done;
+        }
         let Some(d) = self.drag.take().filter(|d| d.moved) else {
             return Ok(false);
         };
         let r = d.rect;
         match d.how {
-            Hold::Text => return Ok(false),
             Hold::Turn => {
                 if (d.deg - d.thing.spin.deg).abs() < 0.05 {
                     return Ok(false);
@@ -642,6 +688,9 @@ impl Word {
                     "shape.connect",
                     json!({ key: { "x": x, "y": y, "page": d.page } }),
                 )?;
+            }
+            Hold::Size(_) if self.hand == Some(Hand::Crop) => {
+                self.crop_to(&frame_of(&d.thing), &r)?;
             }
             Hold::Size(_) => {
                 let to = if self.what(&d.thing).is_some_and(chart) {
@@ -678,6 +727,7 @@ impl Word {
                     self.run(id, json!({ "to": to }))?;
                 }
             }
+            _ => return Ok(false),
         }
         self.s.set_page_hint(d.page);
         Ok(true)

@@ -28,6 +28,7 @@ fn told(kind: &Kind) -> String {
         Kind::Text => "text".into(),
         Kind::Lines => "lines of text".into(),
         Kind::Places => "which ones, such as 1, 3-5".into(),
+        Kind::Points => "points on the page, such as 72,90 100,120".into(),
         Kind::Rows => "rows, with tabs or commas between the cells".into(),
         Kind::File | Kind::Picture => "a file".into(),
         Kind::Files => "files, a line each".into(),

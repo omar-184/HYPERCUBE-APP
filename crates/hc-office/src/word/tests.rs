@@ -549,3 +549,165 @@ fn answers_become_the_shapes_the_engine_reads() {
     using(&mut w, "insert.wordArt", &[("text", "Hi")]);
     using(&mut w, "wordArt.transform", &[("preset", "textWave1")]);
 }
+
+/// Presses, goes through the points and lets go.
+fn drawn(w: &mut Word, points: &[(f32, f32)]) {
+    let (first, rest) = points.split_first().unwrap();
+    assert!(w.take(0, first.0, first.1, 4.0, false));
+    for p in rest {
+        w.pull(0, p.0, p.1, 4.0, false);
+    }
+    w.let_go(false).unwrap();
+}
+
+fn ink(w: &mut Word) -> usize {
+    let layout = w.layout();
+    wordcraft_engine::cmd::draw::ink_on(&w.s, &layout, 0).len()
+}
+
+#[test]
+fn ink_is_drawn_picked_moved_and_taken_out_on_the_page() {
+    let mut w = from("One\n");
+    let looks = [
+        ("tool".to_string(), "highlighter".to_string()),
+        ("color".into(), "00FF00".into()),
+        ("width".into(), "9".into()),
+    ];
+    w.pick_up("draw.stroke", &looks).unwrap();
+    assert_eq!(w.over(0, 100.0, 300.0, 4.0), Hold::Use);
+    w.take(0, 100.0, 300.0, 4.0, false);
+    w.pull(0, 150.0, 310.0, 4.0, false);
+    let t = w.trace().unwrap();
+    assert_eq!((t.color, t.width, t.clear), (Some([0, 255, 0]), 9.0, true));
+    assert_eq!(t.lines, [vec![(100.0, 300.0), (150.0, 310.0)]]);
+    assert!(w.let_go(false).unwrap());
+    drawn(&mut w, &[(100.0, 500.0), (160.0, 520.0), (200.0, 500.0)]);
+    assert_eq!(ink(&mut w), 2);
+    // A loop around one picks it; inside the loop's frame it is moved.
+    w.pick_up("draw.lasso", &[]).unwrap();
+    drawn(
+        &mut w,
+        &[(80.0, 270.0), (180.0, 270.0), (180.0, 340.0), (80.0, 340.0)],
+    );
+    let before = w.trace().unwrap().lines[0][0];
+    drawn(&mut w, &[(125.0, 305.0), (145.0, 345.0)]);
+    let after = w.trace().unwrap().lines[0][0];
+    assert!((after.0 - before.0 - 20.0).abs() < 1.0, "{before:?} {after:?}");
+    assert!((after.1 - before.1 - 40.0).abs() < 1.0);
+    // The eraser takes out what it touches, and the file keeps the rest.
+    w.pick_up("draw.erase", &[]).unwrap();
+    drawn(&mut w, &[(145.0, 400.0), (145.0, 350.0), (145.0, 330.0)]);
+    assert_eq!(ink(&mut w), 1);
+    w.put_down();
+    assert_eq!(w.over(0, 300.0, 700.0, 4.0), Hold::Text);
+    assert_eq!(ink(&mut again(&w)), 1);
+}
+
+fn grid(w: &Word) -> (usize, usize) {
+    let doc = &w.s.doc;
+    let blocks = doc.body.iter();
+    let t = blocks
+        .filter_map(|b| match &**b {
+            wordcraft_engine::doc::Block::Table(t) => Some(t),
+            _ => None,
+        })
+        .next()
+        .unwrap();
+    (t.rows.len(), t.rows[0].cells.len())
+}
+
+#[test]
+fn a_table_is_drawn_split_and_joined_by_hand() {
+    let mut w = from("One\n");
+    w.pick_up("table.draw", &[]).unwrap();
+    drawn(&mut w, &[(80.0, 100.0), (200.0, 150.0), (280.0, 180.0)]);
+    assert_eq!(grid(&w), (1, 1));
+    let g = place(&mut w);
+    let mid = (g.0 + g.2) / 2.0;
+    drawn(&mut w, &[(mid, g.1 + 3.0), (mid, g.3 - 3.0)]);
+    assert_eq!(grid(&w), (1, 2));
+    w.pick_up("table.eraser", &[]).unwrap();
+    drawn(&mut w, &[(mid, (g.1 + g.3) / 2.0)]);
+    assert_eq!(grid(&w), (1, 1));
+}
+
+/// The left, top, right and bottom of the first table.
+fn place(w: &mut Word) -> (f32, f32, f32, f32) {
+    let layout = w.layout();
+    let mut all: Option<(f32, f32, f32, f32)> = None;
+    for it in &layout.pages[0].items {
+        if let wordcraft_engine::layout::Placed::Cell { rect: r, .. } = it {
+            let (a, b, c, d) = (r.x, r.y, r.x + r.w, r.y + r.h);
+            all = Some(all.map_or((a, b, c, d), |o| {
+                (o.0.min(a), o.1.min(b), o.2.max(c), o.3.max(d))
+            }));
+        }
+    }
+    all.unwrap()
+}
+
+#[test]
+fn a_tables_lines_and_edges_are_taken_without_a_tool() {
+    let mut w = from("One\n\n| a | b |\n|---|---|\n| c | d |\n\nTwo\n");
+    w.go(Move::Start, false);
+    let g = place(&mut w);
+    let (mid, down) = ((g.0 + g.2) / 2.0, (g.1 + g.3) / 2.0);
+    // The line between the columns.
+    assert_eq!(w.over(0, mid, down + 4.0, 5.0), Hold::Column);
+    let rev = w.revision();
+    w.take(0, mid, down + 4.0, 5.0, false);
+    w.pull(0, mid - 50.0, down + 4.0, 5.0, false);
+    assert_eq!(w.revision(), rev);
+    let shown = w.trace().unwrap().lines[0][0].0;
+    assert!((shown - mid + 50.0).abs() < 1.0, "{shown} {mid}");
+    assert!(w.let_go(false).unwrap());
+    assert_eq!(w.over(0, mid - 50.0, down + 4.0, 5.0), Hold::Column);
+    // The table's lower side makes the last row taller.
+    assert_eq!(w.over(0, mid + 20.0, g.3, 5.0), Hold::Row);
+    drawn(&mut w, &[(mid + 20.0, g.3), (mid + 20.0, g.3 + 40.0)]);
+    let tall = place(&mut w);
+    assert!((tall.3 - g.3 - 40.0).abs() < 1.5, "{g:?} {tall:?}");
+    // The far corner makes all of it wider.
+    assert_eq!(w.over(0, tall.2 + 3.0, tall.3 + 3.0, 5.0), Hold::Corner);
+    drawn(
+        &mut w,
+        &[(tall.2 + 3.0, tall.3 + 3.0), (tall.2 - 57.0, tall.3 + 3.0)],
+    );
+    let slim = place(&mut w);
+    assert!((tall.2 - slim.2 - 60.0).abs() < 2.0, "{tall:?} {slim:?}");
+    // Above a column it is selected, between two a press adds one.
+    let over = w.over(0, slim.0 + 30.0, slim.1 - 3.0, 5.0);
+    assert_eq!(over, Hold::Cells);
+    drawn(&mut w, &[(slim.0 + 30.0, slim.1 - 3.0)]);
+    assert_eq!(w.selected_text().trim(), "a\nc", "{:?}", w.selected_text());
+}
+
+#[test]
+fn a_picture_is_cropped_by_its_edges() {
+    let mut w = from("Line\n");
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(100, 80, image::Rgb([200, 30, 30]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    w.edit(&Edit::Picture(png)).unwrap();
+    w.go(Move::Start, false);
+    assert!(w.pick_up("picture.crop", &[]).is_err());
+    w.run("select.objects", json!({})).unwrap();
+    w.pick_up("picture.crop", &[]).unwrap();
+    let f = w.frame().unwrap();
+    assert!(f.turn.is_none());
+    let wide = f.corners[1].0 - f.corners[0].0;
+    let right = f.dots[3];
+    drawn(&mut w, &[right, (right.0 - wide / 4.0, right.1)]);
+    let g = w.frame().unwrap();
+    assert!((g.corners[1].0 - g.corners[0].0 - wide * 0.75).abs() < 0.6);
+    let crop = hands::objects_picture(&w).unwrap();
+    assert!((crop[2] - 0.25).abs() < 0.01, "{crop:?}");
+    // Pulled out again, it stops at the picture's own edge.
+    let right = g.dots[3];
+    drawn(&mut w, &[right, (right.0 + wide, right.1)]);
+    let crop = hands::objects_picture(&w).unwrap();
+    assert!(crop[2].abs() < 0.01, "{crop:?}");
+    let g = w.frame().unwrap();
+    assert!((g.corners[1].0 - g.corners[0].0 - wide).abs() < 0.6);
+}

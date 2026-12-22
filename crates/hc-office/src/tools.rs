@@ -30,6 +30,8 @@ pub enum Kind {
     Lines,
     /// Several in a row, counted from 1: `1, 3-5`.
     Places,
+    /// Points on a page, in points from its corner: `72,90 100,120`.
+    Points,
     /// Rows of a table: a line each, tabs or commas between the cells.
     Rows,
     /// Files to read, a line each.
@@ -648,6 +650,14 @@ const FIXES: &[(&str, &str, &str)] = &[
     ("D:design.colors", "colors.folHlink", "color"),
     ("D:format.tabs", "move.from", "number"),
     ("D:format.tabs", "move.to", "number"),
+    ("W:draw.stroke", "points", "!points"),
+    ("W:draw.stroke", "page", "!place"),
+    ("W:draw.lasso", "points", "points"),
+    ("W:draw.lasso", "page", "place"),
+    ("W:draw.erase", "page", "!place"),
+    ("W:table.draw", "page", "!place"),
+    ("W:table.eraser", "page", "!place"),
+    ("W:table.draw", "story", "-"),
 ];
 
 /// Why a command is not among the tools a person is offered.
@@ -776,15 +786,20 @@ pub(crate) const WORD_LEFT_OUT: LeftOut = &[
     ("select.objects", Why::Pointer),
     ("select.member", Why::Pointer),
     ("select.extend", Why::Pointer),
-    ("table.draw", Why::Pointer),
-    ("table.eraser", Why::Pointer),
     ("table.resizeDrag", Why::Pointer),
     ("table.selectAt", Why::Pointer),
     ("table.insertAt", Why::Pointer),
     ("table.moveDrag", Why::Pointer),
     ("table.fitColumn", Why::Pointer),
-    ("table.borderPainter", Why::Pointer),
-    ("draw.*", Why::Pointer),
+    ("table.borderPainter", Why::OwnWay),
+    ("draw.select", Why::Pointer),
+    ("draw.eraser", Why::Pointer),
+    ("draw.pen", Why::Pointer),
+    ("draw.pencil", Why::Pointer),
+    ("draw.highlighter", Why::Pointer),
+    ("draw.addPen", Why::Program),
+    ("draw.removePen", Why::Program),
+    ("draw.replay", Why::Later),
     ("shape.connect", Why::Pointer),
     ("shape.link", Why::Pointer),
     ("arrange.copyTo", Why::Pointer),
@@ -1234,6 +1249,7 @@ fn kind_of(key: &str, text: &str) -> Option<Kind> {
         "lines" => return Some(Kind::Lines),
         "rows" => return Some(Kind::Rows),
         "places" => return Some(Kind::Places),
+        "points" => return Some(Kind::Points),
         "place" => return Some(Kind::Place),
         "picture" => return Some(Kind::Picture),
         "color" => return Some(Kind::Color),
@@ -1700,6 +1716,9 @@ pub(crate) fn params(tool: &Tool, given: &[(String, String)]) -> Result<Value> {
             Kind::Color | Kind::Text => json!(value),
             Kind::Lines => json!(value.lines().collect::<Vec<_>>()),
             Kind::Places => json!(places(value).ok_or_else(|| bad("numbers, such as 1, 3-5"))?),
+            Kind::Points => {
+                json!(points(value).ok_or_else(|| bad("points, such as 72,90 100,120"))?)
+            }
             Kind::Rows => table(value).ok_or_else(|| {
                 bad("rows with a name and numbers, under a first row of column names")
             })?,
@@ -1804,6 +1823,18 @@ fn assemble(id: &str, map: &mut Map<String, Value>) {
         };
         gradient.insert("stops".into(), stops);
     }
+}
+
+/// Points on a page: `72,90 100,120`.
+fn points(value: &str) -> Option<Vec<[f32; 2]>> {
+    value
+        .split_whitespace()
+        .map(|p| {
+            let (x, y) = p.split_once(',')?;
+            let (x, y): (f32, f32) = (x.parse().ok()?, y.parse().ok()?);
+            (x.is_finite() && y.is_finite()).then_some([x, y])
+        })
+        .collect()
 }
 
 /// `1, 3-5` as places counted from 0.

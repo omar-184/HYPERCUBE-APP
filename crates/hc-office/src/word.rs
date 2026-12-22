@@ -20,8 +20,10 @@ use wordcraft_engine::render::{RenderOptions, render_page};
 use wordcraft_engine::{Selection, Session, io};
 use wordcraft_fonts::FontDb;
 
+mod hands;
 mod things;
 
+pub use hands::{Hand, Trace};
 pub use things::{Frame, Hold};
 
 use crate::tools::{self, Raw, Tool};
@@ -312,6 +314,9 @@ pub struct Word {
     grip: Option<(Pos, Pos)>,
     /// The picture or shape held by a press.
     drag: Option<things::Drag>,
+    /// The tool used on the page, and what it or the pointer holds.
+    hand: Option<Hand>,
+    grasp: Option<hands::Grasp>,
 }
 
 /// The styles every file can use, whether it lists them or not.
@@ -430,6 +435,8 @@ impl Word {
             s,
             grip: None,
             drag: None,
+            hand: None,
+            grasp: None,
         }
     }
 
