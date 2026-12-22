@@ -23,6 +23,7 @@ mod ocr_tools;
 mod office_tools;
 mod page_tools;
 mod scan_tools;
+mod settings_tools;
 mod sheet_tools;
 mod slide_tools;
 mod structure_tools;
@@ -41,12 +42,16 @@ Usage:
                  Print through the system's print dialog (Windows for now)
   hc update      Ask GitHub for the latest release and say if it is newer
                  (the app does this each time it opens, unless switched off
-                 on its Home screen)
+                 in its Settings menu)
   hc update download [FOLDER]
                  Download the latest release's file for this system and check it
   hc update install [FILE.msi]
                  Download a newer version, or take one already downloaded, and
                  install it (Windows, where the installer put Hypercube)
+  hc settings    Show the app's settings: look, language, update check
+  hc settings NAME [VALUE]
+                 Show or change one: theme light|dark, language en|ar,
+                 updates on|off (close the app first)
   hc --version   Print the version
   hc --help      Print this help
 ";
@@ -289,6 +294,7 @@ fn run(args: &[String]) -> Result<String, String> {
             [what, file] if what == "install" => update_install(Some(Path::new(file))),
             _ => Err("usage: hc update [download [FOLDER] | install [FILE.msi]]\n".into()),
         },
+        Some("settings") => settings_tools::run(&args[1..]),
         Some("pdf") => pdf(&args[1..]),
         Some("md") => md_tools::run(&args[1..]),
         Some("new") => new_tools::run(&args[1..]),

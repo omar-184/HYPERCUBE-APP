@@ -1,6 +1,6 @@
 //! Updates on the Home screen: the check for a newer version (on unless
-//! switched off, run once each time the app opens, in the background, and
-//! quiet when it fails), and updating from inside the app.
+//! switched off in Settings, run once each time the app opens, in the
+//! background, and quiet when it fails), and updating from inside the app.
 //!
 //! Nothing is downloaded until the user presses Update. Then the note on
 //! Home shows the download, and one more press installs it: on Windows the

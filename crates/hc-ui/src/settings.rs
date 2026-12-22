@@ -9,6 +9,19 @@ use crate::{Language, Theme};
 /// How many recent files are kept.
 pub const MAX_RECENT: usize = 10;
 
+/// The choices of the Settings menu, by their names in the settings file,
+/// each with the values it takes.
+pub const CHOICES: [(&str, &[&str]); 3] = [
+    ("theme", &["light", "dark"]),
+    ("language", &["en", "ar"]),
+    ("updates", &["on", "off"]),
+];
+
+/// Where the settings file is, given the system's settings folder.
+pub fn file_in(config_dir: &Path) -> PathBuf {
+    config_dir.join("Hypercube").join("settings.txt")
+}
+
 /// Saved settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -89,6 +102,32 @@ impl Settings {
             out.push_str(&format!("recent={}\n", p.display()));
         }
         out
+    }
+
+    /// The value of one of [`CHOICES`], as the settings file writes it.
+    pub fn get(&self, name: &str) -> Option<&'static str> {
+        match name {
+            "theme" => Some(self.theme.code()),
+            "language" => Some(self.language.code()),
+            "updates" => Some(if self.check_updates { "on" } else { "off" }),
+            _ => None,
+        }
+    }
+
+    /// Changes one of [`CHOICES`]; false, and no change, when there is no
+    /// such name or it does not take the value.
+    pub fn set(&mut self, name: &str, value: &str) -> bool {
+        match (name, value) {
+            ("theme", _) => Theme::from_code(value).map(|t| self.theme = t).is_some(),
+            ("language", _) => Language::from_code(value)
+                .map(|l| self.language = l)
+                .is_some(),
+            ("updates", "on" | "off") => {
+                self.check_updates = value == "on";
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Reads the settings file; a missing or unreadable file gives defaults.
@@ -178,6 +217,23 @@ mod tests {
         // the update check is on unless the file says off
         assert!(s.check_updates);
         assert!(!Settings::from_text("updates=off\n").check_updates);
+    }
+
+    #[test]
+    fn every_choice_can_be_set_read_back_and_saved() {
+        for (name, values) in CHOICES {
+            for value in values {
+                let mut s = Settings::default();
+                assert!(s.set(name, value), "{name}={value}");
+                assert_eq!(s.get(name), Some(*value));
+                assert_eq!(Settings::from_text(&s.to_text()).get(name), Some(*value));
+            }
+            let mut s = Settings::default();
+            assert!(!s.set(name, "purple"));
+            assert_eq!(s, Settings::default());
+        }
+        assert!(!Settings::default().set("recent", "x.pdf"));
+        assert_eq!(Settings::default().get("recent"), None);
     }
 
     #[test]
