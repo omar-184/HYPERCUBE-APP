@@ -91,8 +91,11 @@ fn list(tools: &[Tool], words: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// What is told a tool: names and values.
+type Given = Vec<(String, String)>;
+
 /// Reads `NAME key=value key="two words"`, the part of a step after `tool:`.
-pub fn parse(step: &str) -> Result<(&str, Vec<(String, String)>), String> {
+pub fn parse(step: &str) -> Result<(&str, Given), String> {
     let step = step.trim();
     let (name, mut rest) = step.split_once(char::is_whitespace).unwrap_or((step, ""));
     let mut given = Vec::new();

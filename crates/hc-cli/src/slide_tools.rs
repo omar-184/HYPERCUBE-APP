@@ -476,6 +476,10 @@ mod tests {
             "fill:00B050",
             "notes:Say hello",
             "tool:transition.set kind=fade",
+            "tool:draw.pen color=C00000 width=3 points=\"100,300 200,320 300,300\"",
+            "tool:draw.pen tool=highlighter points=\"400,300 500,300\"",
+            "tool:draw.eraser points=450,300",
+            "tool:shape.freeform closed=yes points=\"600,400 700,400 700,500\"",
             "replace:Case=>Lab",
         ])
         .unwrap();

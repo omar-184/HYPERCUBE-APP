@@ -8,6 +8,9 @@
 //! of the slide. Left and right always mean the sides of the slide,
 //! whichever way its text reads.
 
+mod hands;
+mod ink;
+
 use std::sync::{Arc, Once, OnceLock};
 
 use deckcraft_engine::cmd::{self, file};
@@ -24,6 +27,8 @@ use serde_json::{Value, json};
 use crate::tools::{self, Raw, Tool};
 use crate::word::{Align, Copied, List, Picture, base64};
 use crate::{OfficeError, Result};
+
+pub use hands::{Hand, Paint, Points};
 
 /// A place on the slide, in points: across, down.
 pub type Spot = (f32, f32);
@@ -104,6 +109,10 @@ pub struct Marks {
     pub text: Vec<[Spot; 4]>,
     /// The caret, from its top to its foot.
     pub caret: Option<(Spot, Spot)>,
+    /// The points of the shape whose form is being changed.
+    pub points: Option<Points>,
+    /// The person's own lines to put things along.
+    pub rulers: Vec<(Spot, Spot)>,
 }
 
 /// The looks of what is selected, for the toolbar.
@@ -282,6 +291,14 @@ pub struct Deck {
     saved: u64,
     /// What the last copy put on the system clipboard.
     copied: Option<String>,
+    /// What the next press takes a colour for.
+    dropper: Option<Paint>,
+    /// Whether the eraser took something since it went down.
+    rubbed: bool,
+    /// Where the eraser was last.
+    wiped: Spot,
+    /// The line the table pen draws in a table.
+    ruled: Option<(Spot, Spot)>,
 }
 
 fn fail(e: impl std::fmt::Display) -> OfficeError {
@@ -308,7 +325,7 @@ impl Deck {
     /// is only ever saved as a .pptx).
     pub fn open(name: &str, bytes: &[u8]) -> Result<Self> {
         fonts();
-        let (doc, _) = file::open_checked(name, bytes).map_err(|e| {
+        let (mut doc, _) = file::open_checked(name, bytes).map_err(|e| {
             let text = e.to_string();
             if text.contains("password") {
                 OfficeError("This file has a password. Take it off in PowerPoint first.".into())
@@ -319,6 +336,7 @@ impl Deck {
         if doc.slides.is_empty() {
             return Err(OfficeError("There are no slides in this file.".into()));
         }
+        ink::wet(&mut doc);
         Self::of(name, doc)
     }
 
@@ -334,6 +352,10 @@ impl Deck {
             s,
             saved: 0,
             copied: None,
+            dropper: None,
+            rubbed: false,
+            wiped: (0.0, 0.0),
+            ruled: None,
         };
         deck.mark_saved();
         Ok(deck)
@@ -608,6 +630,9 @@ impl Deck {
     /// A press, drag or click at a place on the slide being edited. `near`
     /// is how close to an edge or handle still takes hold of it.
     pub fn pointer(&mut self, what: Press, at: Spot, near: f32, held: Held) {
+        if self.handled(what, at, near) {
+            return;
+        }
         let kind = match what {
             Press::Down => PointerKind::Down,
             Press::Drag => PointerKind::Drag,
@@ -616,6 +641,10 @@ impl Deck {
             Press::Triple => PointerKind::TripleClick,
             Press::Other => PointerKind::ContextClick,
         };
+        self.send(kind, at, near, held);
+    }
+
+    fn send(&mut self, kind: PointerKind, at: Spot, near: f32, held: Held) {
         self.s
             .pointer(PointerEvent {
                 kind,
@@ -637,7 +666,7 @@ impl Deck {
 
     /// What a press at a place would take hold of.
     pub fn grip(&self, at: Spot, near: f32) -> Grip {
-        if self.s.tool.kind != ToolKind::Select {
+        if self.drawing() {
             return Grip::Draw;
         }
         let p = Point::new(f64::from(at.0), f64::from(at.1));
@@ -666,6 +695,7 @@ impl Deck {
     /// The next drag draws this shape (a name from [`SHAPES`]); a click
     /// draws it at its usual size. None goes back to picking.
     pub fn draw_next(&mut self, shape: Option<&str>) {
+        self.put_down();
         self.s.set_tool(match shape {
             None => ToolKind::Select,
             Some("text-box") => ToolKind::TextBox,
@@ -677,14 +707,14 @@ impl Deck {
 
     /// Whether the next drag draws a shape.
     pub fn drawing(&self) -> bool {
-        self.s.tool.kind != ToolKind::Select
+        self.dropper.is_some() || self.s.tool.kind != ToolKind::Select
     }
 
     /// A key by its name (`Enter`, `Escape`, `Backspace`, `Delete`, `Tab`,
     /// `ArrowLeft`, `Home`, `PageUp`, ...) or letter. False when it means
     /// nothing here. Letters are typed with [`Deck::type_text`].
     pub fn key(&mut self, key: &str, held: Held) -> bool {
-        if key == "Escape" && self.drawing() {
+        if key == "Escape" && self.drawing() && !self.s.tool.drawing_freeform() {
             self.draw_next(None);
             return true;
         }
@@ -810,13 +840,15 @@ impl Deck {
         static ALL: OnceLock<Vec<Tool>> = OnceLock::new();
         ALL.get_or_init(|| {
             tools::offered(
-                Session::new().commands().into_iter().map(|c| Raw {
-                    engine: 'D',
-                    id: c.id,
-                    label: c.label,
-                    place: c.menu.join(" › "),
-                    params: c.params,
-                }),
+                hands::OWN
+                    .into_iter()
+                    .chain(Session::new().commands().into_iter().map(|c| Raw {
+                        engine: 'D',
+                        id: c.id,
+                        label: c.label,
+                        place: c.menu.join(" › "),
+                        params: c.params,
+                    })),
                 tools::DECK_LEFT_OUT,
             )
         })
@@ -829,6 +861,7 @@ impl Deck {
             .into_iter()
             .find(|c| c.id == id)
             .and_then(|c| c.disabled_reason)
+            .or_else(|| self.point_off(id))
     }
 
     /// What can be given for one of a tool's asks, where the engine or the
@@ -850,6 +883,10 @@ impl Deck {
             ("font.replace", "from") => ("font.used", ""),
             ("design.colors", "name") => return self.schemes("colorSchemes"),
             ("design.fonts", "name") => return self.schemes("fontSchemes"),
+            ("selection.select" | "arrange.reorder", "id") | ("shape.connect", "from" | "to") => {
+                return self.listed();
+            }
+            ("design.applyIdea", "id") => ("design.ideas", "id"),
             ("design.effects", "name") => return self.schemes("effectSchemes"),
             _ => return Vec::new(),
         };
@@ -887,7 +924,11 @@ impl Deck {
     /// people to read; empty when there is nothing to say.
     pub fn use_tool(&mut self, id: &str, given: &[(String, String)]) -> Result<String> {
         let tool = tools::find(Self::tools(), id)?;
-        let params = tools::params(tool, given)?;
+        if let Some(done) = self.use_by_hand(id, given) {
+            return done;
+        }
+        let mut params = tools::params(tool, given)?;
+        self.complete(id, &mut params)?;
         let before = self.revision();
         let answer = self.run(id, params).map_err(tools::plainly)?;
         Ok(tools::tell(&answer, self.revision() != before))
@@ -1259,6 +1300,17 @@ impl Deck {
         let sel = &st.selection;
         let mut marks = Marks::default();
         let one = sel.shapes.len() == 1;
+        marks.points = self.points();
+        let (wide, high) = (st.doc.slide_size.width, st.doc.slide_size.height);
+        let shown = self.s.tool.guides_visible;
+        for g in st.doc.guides.iter().filter(|_| shown) {
+            let pos = g.pos as f32;
+            marks.rulers.push(if g.vertical {
+                ((pos, 0.0), (pos, high as f32))
+            } else {
+                ((0.0, pos), (wide as f32, pos))
+            });
+        }
         for id in &sel.shapes {
             let Some(shape) = st.shape(*id) else { continue };
             let x = cmd::xfrm_of(&st.doc, sel, shape);
@@ -1270,7 +1322,7 @@ impl Deck {
                 corner(x.w, x.h),
                 corner(0.0, x.h),
             ]);
-            if shape.locked {
+            if shape.locked || marks.points.is_some() {
                 continue;
             }
             if shape.is_line() {

@@ -553,3 +553,235 @@ fn patterns_theme_colors_and_corrections_take_their_answers() {
     using("smartArt.setNodes", &[("index", "2"), ("text", "Changed")]);
     using("smartArt.removeNode", &[("index", "1")]);
 }
+
+fn given(all: &[(&str, &str)]) -> Vec<(String, String)> {
+    all.iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn blank() -> Deck {
+    let mut d = open(DECK);
+    d.use_tool("slide.new", &given(&[("layout", "Blank")]))
+        .unwrap();
+    d
+}
+
+fn strokes(d: &Deck) -> usize {
+    let all = d.state().shapes().iter();
+    all.map(|s| match &s.kind {
+        ShapeKind::Ink { strokes } => strokes.len(),
+        _ => 0,
+    })
+    .sum()
+}
+
+#[test]
+fn ink_is_drawn_rubbed_out_and_undone() {
+    let mut d = blank();
+    d.pick_up("draw.pen", &given(&[("color", "C00000"), ("width", "3")]))
+        .unwrap();
+    assert_eq!(d.hand(), Some(Hand::Pen));
+    d.pointer(Press::Down, (100.0, 100.0), 4.0, PLAIN);
+    d.pointer(Press::Drag, (200.0, 100.0), 4.0, PLAIN);
+    let t = d.trace().unwrap();
+    assert_eq!((t.color, t.width, t.clear), (Some([192, 0, 0]), 3.0, false));
+    d.pointer(Press::Up, (200.0, 100.0), 4.0, PLAIN);
+    drag(&mut d, (100.0, 200.0), (200.0, 200.0));
+    drag(&mut d, (100.0, 300.0), (200.0, 300.0));
+    assert_eq!(strokes(&d), 3);
+    assert!(d.trace().is_none());
+
+    // One wipe through two of them is one step, also between their points.
+    d.pick_up("draw.eraser", &[]).unwrap();
+    d.pointer(Press::Down, (150.0, 60.0), 4.0, PLAIN);
+    for y in [99.0, 150.0, 199.0, 230.0] {
+        d.pointer(Press::Drag, (160.0, y), 4.0, PLAIN);
+    }
+    d.pointer(Press::Up, (160.0, 230.0), 4.0, PLAIN);
+    assert_eq!(strokes(&d), 1);
+    // Saved and opened it is still ink, in the same place and colour.
+    let kept = again(&d);
+    let ink = kept.state().doc.slides.iter().flat_map(|s| &s.shapes);
+    let left: Vec<_> = ink
+        .filter_map(|s| match &s.kind {
+            ShapeKind::Ink { strokes } => Some(strokes.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(left.len(), 1);
+    assert_eq!((left[0].color.r, left[0].highlighter), (192, false));
+    let (x, y, _) = left[0].points[0];
+    assert!(
+        (x - 100.0).abs() < 0.1 && (y - 300.0).abs() < 0.1,
+        "{x} {y}"
+    );
+    d.undo();
+    assert_eq!(strokes(&d), 3);
+    // A wipe over nothing is no step.
+    let before = d.revision();
+    click(&mut d, (400.0, 400.0));
+    assert_eq!(d.revision(), before);
+    assert!(d.key("Escape", PLAIN));
+    assert_eq!(d.hand(), None);
+    d.use_tool("draw.eraser", &given(&[("points", "150,60 150,320")]))
+        .unwrap();
+    assert!(!d.state().shapes().iter().any(|s| s.kind_name() == "ink"));
+}
+
+#[test]
+fn rough_ink_becomes_shapes() {
+    let mut d = blank();
+    d.use_tool(
+        "draw.pen",
+        &given(&[("points", "100,100 200,100 300,101 400,100")]),
+    )
+    .unwrap();
+    assert!(
+        d.use_tool("draw.pen", &given(&[("points", "1,1")]))
+            .is_err()
+    );
+    d.use_tool("draw.inkToShape", &[]).unwrap();
+    assert_eq!(strokes(&d), 0);
+    assert_eq!(d.state().shapes().len(), 1);
+}
+
+#[test]
+fn a_shape_is_drawn_point_by_point_and_changed_by_its_points() {
+    let mut d = blank();
+    d.pick_up("shape.freeform", &given(&[("mode", "freeform")]))
+        .unwrap();
+    for at in [(100.0, 100.0), (300.0, 100.0), (300.0, 250.0)] {
+        click(&mut d, at);
+    }
+    d.hover((200.0, 200.0), 4.0);
+    assert!(d.trace().unwrap().lines[0].len() >= 3);
+    click(&mut d, (100.0, 100.0));
+    assert_eq!(d.hand(), None);
+    assert_eq!(d.state().shapes().len(), 1);
+
+    assert!(d.tool_off("shape.deletePoint").is_some());
+    d.pick_up("shape.editPoints", &[]).unwrap();
+    assert_eq!(d.hand(), Some(Hand::Points));
+    assert_eq!(d.marks().points.unwrap().all.len(), 3);
+    assert!(d.marks().handles.is_empty());
+    drag(&mut d, (300.0, 250.0), (320.0, 280.0));
+    let all = d.marks().points.unwrap().all;
+    assert!(
+        all.iter()
+            .any(|(p, on)| *on && (p.0 - 320.0).abs() < 1.0 && (p.1 - 280.0).abs() < 1.0),
+        "{all:?}"
+    );
+    // A side takes a new point where it was pressed.
+    assert!(d.tool_off("shape.addPoint").is_some());
+    click(&mut d, (200.0, 100.0));
+    assert!(d.marks().points.unwrap().side.is_some());
+    assert_eq!(d.tool_off("shape.addPoint"), None);
+    d.use_tool("shape.addPoint", &[]).unwrap();
+    let all = d.marks().points.unwrap().all;
+    assert_eq!(all.len(), 4);
+    assert!(all.iter().any(|(p, _)| (p.0 - 200.0).abs() < 1.0));
+    click(&mut d, (200.0, 100.0));
+    d.use_tool("shape.pointType", &given(&[("type", "smooth")]))
+        .unwrap();
+    assert_eq!(d.marks().points.unwrap().arms.len(), 2);
+    d.use_tool("shape.deletePoint", &[]).unwrap();
+    assert_eq!(d.marks().points.unwrap().all.len(), 3);
+    assert!(d.key("Escape", PLAIN));
+    assert_eq!(d.hand(), None);
+}
+
+#[test]
+fn a_table_is_drawn_ruled_rubbed_and_its_cells_joined() {
+    let cells = |d: &Deck| {
+        let shapes = d.state().shapes();
+        let t = shapes.iter().find_map(|s| match &s.kind {
+            ShapeKind::Table(t) => Some(t),
+            _ => None,
+        });
+        let t = t.unwrap();
+        let cells = t.rows.iter().flat_map(|r| &r.cells);
+        cells.filter(|c| !c.h_merge && !c.v_merge).count()
+    };
+    let mut d = blank();
+    d.pick_up("table.drawLine", &[]).unwrap();
+    drag(&mut d, (100.0, 100.0), (500.0, 300.0));
+    assert_eq!(cells(&d), 1);
+    assert_eq!(d.hand(), Some(Hand::TablePen));
+    d.pointer(Press::Down, (300.0, 101.0), 4.0, PLAIN);
+    d.pointer(Press::Drag, (300.0, 200.0), 4.0, PLAIN);
+    assert_eq!(d.trace().unwrap().lines[0].len(), 2);
+    d.pointer(Press::Up, (300.0, 299.0), 4.0, PLAIN);
+    assert!(d.trace().is_none());
+    assert_eq!(cells(&d), 2);
+    d.pick_up("table.eraseLine", &[]).unwrap();
+    click(&mut d, (300.0, 200.0));
+    assert_eq!(cells(&d), 1);
+    d.undo();
+    d.put_down();
+
+    assert!(d.use_tool("table.merge", &[]).is_err());
+    click(&mut d, (200.0, 200.0));
+    click(&mut d, (200.0, 200.0));
+    drag(&mut d, (200.0, 200.0), (400.0, 200.0));
+    assert_eq!(d.marks().text.len(), 2);
+    d.use_tool("table.merge", &[]).unwrap();
+    assert_eq!(cells(&d), 1);
+}
+
+#[test]
+fn a_colour_is_taken_from_the_slide() {
+    let mut d = blank();
+    d.use_tool("draw.pen", &given(&[("points", "10,10 20,20")]))
+        .unwrap();
+    d.draw_next(Some("rect"));
+    drag(&mut d, (100.0, 100.0), (200.0, 200.0));
+    d.act("fill:FF0000").unwrap();
+    d.draw_next(Some("ellipse"));
+    drag(&mut d, (300.0, 100.0), (400.0, 200.0));
+    d.pick_up("draw.eyedropper", &given(&[("use", "fill")]))
+        .unwrap();
+    assert!(d.drawing());
+    click(&mut d, (150.0, 150.0));
+    assert_eq!(d.hand(), None);
+    let seen = d
+        .run("slide.colorAt", json!({ "x": 350, "y": 150 }))
+        .unwrap();
+    assert_eq!(seen["color"], "FF0000");
+}
+
+#[test]
+fn things_are_picked_by_name_and_put_in_order() {
+    let mut d = blank();
+    for x in [100.0, 300.0] {
+        d.draw_next(Some("rect"));
+        drag(&mut d, (x, 100.0), (x + 100.0, 200.0));
+    }
+    let names = d.choices("selection.select", "id");
+    assert_eq!(names.len(), 2, "{names:?}");
+    d.use_tool("selection.select", &given(&[("id", &names[0])]))
+        .unwrap();
+    assert!((d.marks().frames[0][0].0 - 100.0).abs() < 1.0);
+    d.use_tool(
+        "arrange.reorder",
+        &given(&[("id", &names[0]), ("index", "2")]),
+    )
+    .unwrap();
+    assert_eq!(d.choices("selection.select", "id")[1], names[0]);
+    d.use_tool(
+        "shape.connect",
+        &given(&[("from", &names[0]), ("to", &names[1])]),
+    )
+    .unwrap();
+    assert_eq!(d.state().shapes().len(), 3);
+    d.use_tool("guide.add", &given(&[("vertical", "yes"), ("pos", "72")]))
+        .unwrap();
+    // The file has two of its own, shown with the new one.
+    assert_eq!(d.marks().rulers.len(), 3);
+    d.use_tool("guide.delete", &given(&[("index", "1")]))
+        .unwrap();
+    assert_eq!(d.marks().rulers.len(), 2);
+    d.use_tool("view.guides", &[]).unwrap();
+    assert!(d.marks().rulers.is_empty());
+}

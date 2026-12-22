@@ -759,10 +759,10 @@ impl Word {
                 // Goes into the text box, or beside the picture: writing
                 // never takes a picked thing's place.
                 Edit::Paragraph if self.enter_box() => return Ok(()),
-                Edit::Type(_) | Edit::Paragraph | Edit::Line | Edit::Tab | Edit::PageBreak => {
-                    if !self.enter_box() {
-                        self.leave_thing();
-                    }
+                Edit::Type(_) | Edit::Paragraph | Edit::Line | Edit::Tab | Edit::PageBreak
+                    if !self.enter_box() =>
+                {
+                    self.leave_thing();
                 }
                 _ => {}
             }

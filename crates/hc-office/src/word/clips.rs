@@ -92,10 +92,10 @@ impl Word {
         let Value::Object(map) = params else {
             return Ok(());
         };
-        if PASTES.contains(&id) {
-            if let Value::Object(more) = self.pasted(&self.outside)? {
-                map.extend(more);
-            }
+        if PASTES.contains(&id)
+            && let Value::Object(more) = self.pasted(&self.outside)?
+        {
+            map.extend(more);
         }
         let wrong = || OfficeError("pick one from the list, by its number".into());
         match id {

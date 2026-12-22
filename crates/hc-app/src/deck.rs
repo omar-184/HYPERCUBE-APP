@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use hc_office::deck::{Deck, Grip, Held, Looks, Press, SHAPES, Seen, Spot};
-use hc_office::word::{Align, Copied, List, Picture};
+use hc_office::deck::{Deck, Grip, Hand, Held, Looks, Press, SHAPES, Seen, Spot};
+use hc_office::word::{Align, Copied, List, Picture, Trace};
 use hc_ui::bars::Edge;
 use hc_ui::stage::Stage;
 use hc_ui::{Language, zoom};
@@ -22,7 +22,7 @@ use slint::{
     VecModel,
 };
 
-use crate::ui::{AppWindow, DeckBridge, DeckDot, DeckThumb, WordItem};
+use crate::ui::{AppWindow, DeckBridge, DeckDot, DeckThumb, WordItem, WordTrace};
 use crate::word::{SPACINGS, latin, size_label, swatch};
 use crate::{file_name, language, save_settings, sync_bars, with_state};
 
@@ -85,6 +85,16 @@ impl DeckState {
             tool: String::new(),
             show_at: 0,
         }
+    }
+
+    /// Puts a tool in the hand, in place of a shape about to be drawn.
+    pub(crate) fn pick_up(
+        &mut self,
+        id: &str,
+        given: &[(String, String)],
+    ) -> hc_office::Result<()> {
+        self.tool.clear();
+        self.deck.pick_up(id, given)
     }
 
     fn lay(&mut self) {
@@ -240,6 +250,7 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
         can: (bool, bool, bool),
         selected: bool,
         tool: String,
+        hand: Option<&'static str>,
     }
     let Some(now) = with_state(|s| {
         let st = s.deck.as_mut()?;
@@ -282,6 +293,7 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
             can: (st.deck.can_undo(), st.deck.can_redo(), st.deck.changed()),
             selected: looks.picked > 0 && !looks.typing || !st.deck.selected_text().is_empty(),
             tool: st.tool.clone(),
+            hand: st.deck.hand().map(Hand::id),
             looks,
         })
     }) else {
@@ -309,6 +321,8 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
     bridge.set_can_redo(now.can.1);
     bridge.set_selected(now.selected);
     bridge.set_tool(now.tool.into());
+    let hand = now.hand.map(crate::all_tools::label);
+    bridge.set_hand(hand.unwrap_or_default().into());
     let looks = now.looks;
     bridge.set_typing(looks.typing);
     bridge.set_picked(looks.typing || looks.picked > 0);
@@ -360,6 +374,27 @@ fn lines(all: &[(Spot, Spot)], scale: f32) -> String {
     out
 }
 
+/// What a tool in the hand has drawn since the press.
+fn traced(t: &Trace, scale: f32) -> WordTrace {
+    let mut path = String::new();
+    for line in &t.lines {
+        for (i, (x, y)) in line.iter().enumerate() {
+            let to = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(path, "{to}{:.2} {:.2} ", x * scale, y * scale);
+        }
+    }
+    let [r, g, b] = t.color.unwrap_or_default();
+    WordTrace {
+        path: path.into(),
+        ink: t.color.is_some(),
+        color: slint::Color::from_argb_u8(if t.clear { 110 } else { 255 }, r, g, b),
+        width: match t.color {
+            Some(_) => (t.width * scale).max(1.0),
+            None => t.width,
+        },
+    }
+}
+
 /// Shows what lies over the slide: frames, points, guides, marked text and
 /// the caret.
 fn over(ui: &AppWindow) {
@@ -374,6 +409,23 @@ fn over(ui: &AppWindow) {
     bridge.set_drawing(boxes(marks.drawing.as_slice(), scale).into());
     bridge.set_guides(lines(&marks.guides, scale).into());
     bridge.set_marked(boxes(&marks.text, scale).into());
+    bridge.set_rulers(lines(&marks.rulers, scale).into());
+    let form = marks.points.unwrap_or_default();
+    let arms: Vec<Spot> = form.arms.iter().map(|(_, end)| *end).collect();
+    let trace = with_state(|s| s.deck.as_ref().and_then(|st| st.deck.trace()));
+    bridge.set_trace(match trace {
+        Some(t) => traced(&t, scale),
+        // A pressed side of a shape, and the arms of a pressed point.
+        None => WordTrace {
+            path: lines(
+                &[form.arms, form.side.into_iter().collect()].concat(),
+                scale,
+            )
+            .into(),
+            width: 2.0,
+            ..WordTrace::default()
+        },
+    });
     let dot = |(x, y): Spot, kind: i32| DeckDot {
         x: x * scale,
         y: y * scale,
@@ -385,6 +437,12 @@ fn over(ui: &AppWindow) {
         .map(|p| dot(*p, 0))
         .chain(marks.turn.iter().map(|p| dot(*p, 1)))
         .chain(marks.forms.iter().map(|p| dot(*p, 2)))
+        .chain(
+            form.all
+                .iter()
+                .map(|(p, on)| dot(*p, if *on { 4 } else { 3 })),
+        )
+        .chain(arms.iter().map(|p| dot(*p, 2)))
         .collect();
     bridge.set_dots(ModelRc::new(VecModel::from(dots)));
     if let Some((top, foot)) = marks.caret {
@@ -858,6 +916,10 @@ fn act(ui: &AppWindow, id: &str) {
         "cut" => copy(ui, true),
         "paste" => paste(ui),
         "text-box" => draw_next(ui, id),
+        "draw" => {
+            crate::all_tools::open_at(ui, "draw.pen");
+            return;
+        }
         "picture" => pick_picture(ui),
         "up" | "down" => change(ui, |d| {
             let at = d.current();
@@ -1493,13 +1555,27 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     bridge.on_pressed_other(move |x, y| drag(&w.unwrap(), Press::Other, x, y));
     let w = ui.as_weak();
+    bridge.on_put_down(move || {
+        let ui = w.unwrap();
+        with_deck(&ui, false, Deck::put_down);
+        crate::all_tools::hush(&ui);
+        focus(&ui);
+    });
+    let w = ui.as_weak();
     bridge.on_hovered(move |x, y| {
         let shape = with_state(|s| {
-            let st = s.deck.as_ref()?;
-            let grip = st.deck.grip(st.stage.on_slide(x, y), st.reach(false));
-            Some(pointer_shape(grip))
+            let st = s.deck.as_mut()?;
+            let (at, near) = (st.stage.on_slide(x, y), st.reach(false));
+            let drawn = st.deck.trace().is_some();
+            st.deck.hover(at, near);
+            Some((pointer_shape(st.deck.grip(at, near)), drawn))
         });
         let ui = w.unwrap();
+        // A shape drawn point by point follows the pointer.
+        if shape.is_some_and(|(_, drawn)| drawn) {
+            over(&ui);
+        }
+        let shape = shape.map(|(shape, _)| shape);
         ui.global::<DeckBridge>().set_pointer(shape.unwrap_or(0));
     });
     let w = ui.as_weak();

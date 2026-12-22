@@ -294,17 +294,28 @@ fn shown(ask: &Ask, word: &str, lang: Language) -> SharedString {
     }
 }
 
-/// The name of a Word tool, in the language of the app.
+/// The name of a tool of the open file, in the language of the app.
 pub fn label(id: &str) -> String {
-    let tool = Word::tools().iter().find(|t| t.id == id);
+    let tool = tools().iter().find(|t| t.id == id);
     tool.map_or_else(String::new, |t| name(t.label, language()))
+}
+
+/// Whether a tool is used on the page itself.
+fn on_page(id: &str) -> bool {
+    if word::is_open() {
+        Word::by_hand(id)
+    } else {
+        Deck::by_hand(id)
+    }
 }
 
 /// Whether a form field is not shown, since the hand on the page answers
 /// it: where a stroke goes.
 fn by_hand(tool: &Tool, ask: &Ask) -> bool {
-    word::is_open()
-        && Word::by_hand(tool.id)
+    if !word::is_open() {
+        return Deck::told_by_hand(tool.id, &ask.key);
+    }
+    Word::by_hand(tool.id)
         && tool.id != "picture.crop"
         && !matches!(ask.key.as_str(), "tool" | "color" | "width")
 }
@@ -315,6 +326,14 @@ fn hint(id: &str, lang: Language) -> &'static str {
         "picture.crop" => (
             "Leave all of it empty to crop by the picture's edges.",
             "اتركها فارغة لتقص الصورة من حوافها.",
+        ),
+        "shape.freeform" => (
+            "Freeform and Curve: click for each point, then double-click, press Enter, or click the first point. Scribble: draw in one go.",
+            "الشكل الحر والمنحنى: انقر لكل نقطة ثم انقر نقرًا مزدوجًا أو اضغط Enter أو انقر النقطة الأولى. الخربشة: ارسم دفعة واحدة.",
+        ),
+        "draw.eyedropper" => (
+            "It takes a colour from the slide for the shape or words you picked.",
+            "تأخذ لونًا من الشريحة للشكل أو الكلمات التي حددتها.",
         ),
         "file.encrypt" => (
             "The file is locked when you save it. A lost password cannot be found again. Leave it empty to take the password off.",
@@ -334,8 +353,16 @@ fn hint(id: &str, lang: Language) -> &'static str {
 
 /// Puts a tool in the hand, to use on the page.
 fn pick_up(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
-    let done = with_state(|s| s.word.as_mut().map(|st| st.word.pick_up(tool.id, given)));
-    word::show(ui, false);
+    let done = with_state(|s| match (&mut s.word, &mut s.deck) {
+        (Some(st), _) => Some(st.word.pick_up(tool.id, given)),
+        (_, Some(st)) => Some(st.pick_up(tool.id, given)),
+        _ => None,
+    });
+    if word::is_open() {
+        word::show(ui, false);
+    } else {
+        deck::show(ui, false);
+    }
     match (done, language()) {
         (Some(Err(e)), _) => say(ui, &cannot(&e.to_string()), true),
         (_, Language::English) => say(
@@ -364,8 +391,12 @@ fn press(ui: &AppWindow, id: &str) {
         return;
     }
     if tool.asks.iter().all(|a| by_hand(tool, a)) {
-        pick_up(ui, tool, &[]);
-        word::focus(ui);
+        if on_page(tool.id) {
+            pick_up(ui, tool, &[]);
+            focus(ui);
+        } else {
+            run(ui, tool, &[]);
+        }
         return;
     }
     let lang = language();
@@ -409,12 +440,7 @@ fn press(ui: &AppWindow, id: &str) {
         p.form = Some((tool, given));
         p.offered = offered;
     });
-    let hint = if word::is_open() {
-        hint(tool.id, lang)
-    } else {
-        ""
-    };
-    say(ui, hint, false);
+    say(ui, hint(tool.id, lang), false);
     let bridge = ui.global::<ToolsBridge>();
     bridge.set_asks(ModelRc::new(VecModel::from(asks)));
     bridge.set_tool(name(tool.label, lang).into());
@@ -479,10 +505,9 @@ fn apply(ui: &AppWindow) {
         .filter(|(_, v)| !v.is_empty())
         .map(|(a, v)| (a.key.clone(), v))
         .collect();
-    if word::is_open() && Word::by_hand(tool.id) && (tool.id != "picture.crop" || given.is_empty())
-    {
+    if on_page(tool.id) && (tool.id != "picture.crop" || given.is_empty()) {
         pick_up(ui, tool, &given);
-        word::focus(ui);
+        focus(ui);
         return;
     }
     // A form with an empty needed field says which, in the app's language.

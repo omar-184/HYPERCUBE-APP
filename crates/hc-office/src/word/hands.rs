@@ -140,10 +140,8 @@ impl Word {
                 };
                 self.run(pen, looks).map_err(tools::plainly)?;
             }
-            Hand::Crop => {
-                if !self.crops() {
-                    return Err(OfficeError("pick a picture first".into()));
-                }
+            Hand::Crop if !self.crops() => {
+                return Err(OfficeError("pick a picture first".into()));
             }
             _ => {}
         }
