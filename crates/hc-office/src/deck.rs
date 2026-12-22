@@ -11,12 +11,14 @@
 mod hands;
 mod ink;
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Once, OnceLock};
 
 use deckcraft_engine::cmd::{self, file};
 use deckcraft_engine::geom::{Point, Rect};
 use deckcraft_engine::model::{
-    Presentation, ShapeId, ShapeKind, Theme, defaults, resolve, text::Align as EngineAlign,
+    Presentation, ShapeId, ShapeKind, TextBody, Theme, defaults, resolve,
+    text::Align as EngineAlign,
 };
 use deckcraft_engine::render::{RenderOpts, render_slide};
 use deckcraft_engine::tools::{Hit, box_handles};
@@ -839,7 +841,7 @@ impl Deck {
     pub fn tools() -> &'static [Tool] {
         static ALL: OnceLock<Vec<Tool>> = OnceLock::new();
         ALL.get_or_init(|| {
-            tools::offered(
+            let mut all = tools::offered(
                 hands::OWN
                     .into_iter()
                     .chain(Session::new().commands().into_iter().map(|c| Raw {
@@ -850,12 +852,17 @@ impl Deck {
                         params: c.params,
                     })),
                 tools::DECK_LEFT_OUT,
-            )
+            );
+            all.extend(crate::languages::tools());
+            all
         })
     }
 
     /// Why a tool cannot be used right now, if it cannot.
     pub fn tool_off(&self, id: &str) -> Option<String> {
+        if crate::languages::is_tool(id) {
+            return crate::languages::tool_off(id);
+        }
         self.s
             .commands()
             .into_iter()
@@ -869,6 +876,7 @@ impl Deck {
     /// Empty for any text.
     pub fn choices(&mut self, id: &str, key: &str) -> Vec<String> {
         let (list, name) = match (id, key) {
+            ("languages.remove", _) => return crate::languages::choices(id),
             ("transition.set", "kind") => ("transition.list", "id"),
             ("animation.set" | "animation.add", "effect") => ("animation.list", "id"),
             ("picture.style", "style") => ("picture.styles", "id"),
@@ -920,12 +928,44 @@ impl Deck {
             .unwrap_or_default()
     }
 
+    /// The languages its text is marked with.
+    fn languages(&self) -> BTreeSet<String> {
+        let mut found = BTreeSet::from(["en-US".to_string()]);
+        let mut add = |t: &TextBody| {
+            let runs = t.paragraphs.iter().flat_map(|p| &p.runs);
+            found.extend(runs.filter_map(|r| r.props.lang.clone()));
+        };
+        let slides = &self.state().doc.slides;
+        for slide in slides {
+            add(&slide.notes);
+            deckcraft_engine::model::walk(&slide.shapes, &mut |shape, _| {
+                if let Some(t) = &shape.text {
+                    add(t);
+                }
+                if let ShapeKind::Table(table) = &shape.kind {
+                    table
+                        .rows
+                        .iter()
+                        .flat_map(|r| &r.cells)
+                        .for_each(|c| add(&c.text));
+                }
+            });
+        }
+        found
+    }
+
     /// Uses a tool, told what `given` says. Returns what it answered, for
     /// people to read; empty when there is nothing to say.
     pub fn use_tool(&mut self, id: &str, given: &[(String, String)]) -> Result<String> {
         let tool = tools::find(Self::tools(), id)?;
         if let Some(done) = self.use_by_hand(id, given) {
             return done;
+        }
+        if crate::languages::is_tool(id) {
+            return crate::languages::use_tool(id, given);
+        }
+        if id == "review.spelling" {
+            crate::languages::for_slides(self.languages());
         }
         let mut params = tools::params(tool, given)?;
         self.complete(id, &mut params)?;

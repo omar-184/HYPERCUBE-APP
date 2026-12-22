@@ -23,10 +23,12 @@ use wordcraft_fonts::FontDb;
 mod clips;
 mod equations;
 mod hands;
+mod spelling;
 mod things;
 pub mod zotero;
 
 pub use hands::{Hand, Trace};
+pub use spelling::Doubt;
 pub use things::{Frame, Hold};
 
 use crate::tools::{self, Raw, Tool};
@@ -322,6 +324,8 @@ pub struct Word {
     grasp: Option<hands::Grasp>,
     /// What the system clipboard holds, for the paste tools.
     outside: Copied,
+    /// What the spelling check found.
+    found: spelling::Found,
 }
 
 /// The styles every file can use, whether it lists them or not.
@@ -448,8 +452,8 @@ impl Word {
     fn from_doc(doc: Document) -> Self {
         let mut s = Session::new(doc);
         s.author = "Hypercube".into();
-        // Its spelling check has no Arabic or medical words, and would
-        // underline much that is right.
+        // The spelling check is this module's own, off until switched on:
+        // without added dictionaries there is only English.
         s.view.proofing = false;
         s.prefs.check_spelling = false;
         Self {
@@ -459,6 +463,7 @@ impl Word {
             hand: None,
             grasp: None,
             outside: Copied::default(),
+            found: spelling::Found::default(),
         }
     }
 
@@ -847,13 +852,21 @@ impl Word {
                 }),
                 tools::WORD_LEFT_OUT,
             );
+            if let Some(t) = all.iter_mut().find(|t| t.id == "review.proofing") {
+                t.tab = "Review".into();
+                t.group = "Proofing".into();
+            }
             all.extend(zotero::tools());
+            all.extend(crate::languages::tools());
             all
         })
     }
 
     /// Why a tool cannot be used right now, if it cannot.
     pub fn tool_off(&self, id: &str) -> Option<String> {
+        if crate::languages::is_tool(id) {
+            return crate::languages::tool_off(id);
+        }
         let all = wordcraft_engine::cmd::registry();
         all.get(id)
             .and_then(|c| (c.enabled)(&self.s))
@@ -872,6 +885,7 @@ impl Word {
             })
         };
         match (id, key) {
+            ("languages.remove", _) => crate::languages::choices(id),
             ("design.theme" | "design.themeColors", "name") => self
                 .run("design.themes", json!({}))
                 .map(|v| part(v, "name"))
@@ -969,7 +983,27 @@ impl Word {
         if zotero::is_tool(id) {
             return self.use_zotero(id);
         }
+        if crate::languages::is_tool(id) {
+            let told = crate::languages::use_tool(id, given)?;
+            self.check_again();
+            return Ok(told);
+        }
+        match id {
+            spelling::AS_TYPED => {
+                self.check_spelling(!self.checks_spelling());
+                let on = if self.checks_spelling() { "On" } else { "Off" };
+                return Ok(on.into());
+            }
+            spelling::NEXT => return self.next_doubt(),
+            _ => {}
+        }
         let mut params = tools::params(tool, given)?;
+        if matches!(id, "review.addToDictionary" | "review.ignoreAll") {
+            if params["word"].as_str().is_none_or(str::is_empty) {
+                params["word"] = json!(self.picked_word()?);
+            }
+            self.check_again();
+        }
         self.complete(id, &mut params)?;
         // Styles the file does not list yet are written in on first use.
         match id {

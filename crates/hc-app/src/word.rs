@@ -111,6 +111,17 @@ pub fn is_open() -> bool {
     with_state(|s| s.word.is_some())
 }
 
+/// Remembers for the next files whether unknown words are underlined.
+pub fn keep_spelling() {
+    let changed = with_state(|s| {
+        let now = s.word.as_ref().is_some_and(|st| st.word.checks_spelling());
+        std::mem::replace(&mut s.settings.spelling, now) != now
+    });
+    if changed {
+        save_settings();
+    }
+}
+
 /// Opens a Word file.
 pub fn open(ui: &AppWindow, path: PathBuf) {
     let name = file_name(&path);
@@ -119,7 +130,8 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
         .map_err(|e| OfficeError(e.to_string()))
         .and_then(|b| Word::open_with(&name, &b, password.as_deref()));
     match read {
-        Ok(word) => {
+        Ok(mut word) => {
+            word.check_spelling(with_state(|s| s.settings.spelling));
             resume(ui, path, WordState::new(word));
             // An old .doc file is never written; Save is ready to make
             // the .docx copy.
@@ -282,7 +294,7 @@ fn label(ui: &AppWindow) {
 /// caret.
 fn draw(ui: &AppWindow) {
     let ratio = ui.window().scale_factor();
-    let Some((pages, marks, caret, ends, over, hand)) = with_state(|s| {
+    let Some((pages, marks, doubts, caret, ends, over, hand)) = with_state(|s| {
         let st = s.word.as_mut()?;
         let seen = st
             .stack
@@ -324,6 +336,19 @@ fn draw(ui: &AppWindow) {
                 WordMark { x, y, w, h }
             })
             .collect();
+        let mut doubts = (Vec::new(), Vec::new());
+        for page in seen.clone() {
+            for d in st.word.doubts(page) {
+                let r = d.area;
+                let (x, y, w, h) = st.stack.place(r.page, r.x, r.y, r.w, r.h);
+                let list = if d.grammar {
+                    &mut doubts.1
+                } else {
+                    &mut doubts.0
+                };
+                list.push(WordMark { x, y, w, h });
+            }
+        }
         let caret = st
             .word
             .caret()
@@ -338,7 +363,7 @@ fn draw(ui: &AppWindow) {
         });
         let over = over(st, &seen);
         let hand = st.word.hand().map(|h| h.id());
-        Some((pages, marks, caret, ends, over, hand))
+        Some((pages, marks, doubts, caret, ends, over, hand))
     }) else {
         return;
     };
@@ -355,6 +380,8 @@ fn draw(ui: &AppWindow) {
     bridge.set_trace(over.trace);
     bridge.set_hand(hand.map(crate::all_tools::label).unwrap_or_default().into());
     bridge.set_guides(ModelRc::new(VecModel::from(over.guides)));
+    bridge.set_doubts(ModelRc::new(VecModel::from(doubts.0)));
+    bridge.set_slips(ModelRc::new(VecModel::from(doubts.1)));
     bridge.set_selected(!marks.is_empty());
     bridge.set_marks(ModelRc::new(VecModel::from(marks)));
     if let Some((start, end)) = ends {

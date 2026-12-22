@@ -1797,10 +1797,20 @@ export struct WordMark {
     h: length,
 }
 
+// The wavy line under a word.
+component Wave inherits Image {
+    height: 4px;
+    source: @image-url("../icons/wave.svg");
+    horizontal-tiling: repeat;
+}
+
 export global WordBridge {
     in-out property <bool> open;
     in-out property <[WordPage]> pages;
     in-out property <[WordMark]> marks;
+    // Words that may be misspelt, and those that may not belong.
+    in-out property <[WordMark]> doubts;
+    in-out property <[WordMark]> slips;
     in-out property <bool> selected;
     in-out property <length> content-w;
     in-out property <length> content-h;
@@ -2397,6 +2407,18 @@ component WordView inherits Rectangle {
                     width: max(m.w, 3px);
                     height: m.h;
                     background: Theme.accent.with-alpha(28%);
+                }
+                for m in WordBridge.doubts: Wave {
+                    x: m.x;
+                    y: m.y + m.h - self.height;
+                    width: m.w;
+                    colorize: #d1242f;
+                }
+                for m in WordBridge.slips: Wave {
+                    x: m.x;
+                    y: m.y + m.h - self.height;
+                    width: m.w;
+                    colorize: #0969da;
                 }
                 // Keys come here. The text field shows only what an input
                 // method is composing; typed text goes to the page.

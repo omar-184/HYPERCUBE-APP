@@ -36,6 +36,7 @@ deckcraft-text = { git = "https://github.com/storytold/deckcraft", rev = "1263ed
 gridcraft-engine = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
 gridcraft-model = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
 gridcraft-core = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+craft-proof = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 craft-offcrypto = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 gridcraft-chart = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
 

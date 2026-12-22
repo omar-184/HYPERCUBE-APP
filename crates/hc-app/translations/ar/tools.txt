@@ -2352,3 +2352,11 @@ Note from Zotero = ملاحظة من Zotero
 Refresh Citations = تحديث الاستشهادات
 Citation Style and Language = نمط الاستشهاد ولغته
 Unlink Citations = فصل الاستشهادات عن Zotero
+
+# Dictionaries
+Dictionaries = القواميس
+Check Spelling as You Type = التدقيق الإملائي أثناء الكتابة
+Dictionary Downloads On or Off = تشغيل تنزيل القواميس أو إيقافه
+Download a Dictionary = تنزيل قاموس
+Dictionary from a File = قاموس من ملف
+Remove a Dictionary = إزالة قاموس

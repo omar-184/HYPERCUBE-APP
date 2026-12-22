@@ -3612,6 +3612,7 @@ dependencies = [
 name = "hc-cli"
 version = "0.3.0"
 dependencies = [
+ "dirs",
  "hc-core",
  "hc-imaging",
  "hc-ocr",
@@ -3655,6 +3656,7 @@ version = "0.3.0"
 dependencies = [
  "cfb",
  "craft-offcrypto",
+ "craft-proof",
  "deckcraft-engine",
  "deckcraft-fonts",
  "deckcraft-text",
@@ -3667,7 +3669,11 @@ dependencies = [
  "image",
  "pulldown-cmark",
  "roxmltree",
+ "ruzstd",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tar",
  "wordcraft-engine",
  "wordcraft-fonts",
  "wordcraft-zotero",
@@ -7052,6 +7058,12 @@ dependencies = [
  "unicode-properties",
  "unicode-script",
 ]
+
+[[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
 
 [[package]]
 name = "ryu"

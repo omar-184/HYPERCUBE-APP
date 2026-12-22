@@ -92,6 +92,9 @@ fn off(id: &str) -> Option<String> {
     if is_zotero(id) {
         return crate::zotero::off(id);
     }
+    if crate::languages::is_own(id) {
+        return crate::languages::off(id);
+    }
     with_state(|s| match (&s.word, &s.deck, &s.sheet) {
         (Some(st), ..) => st.word.tool_off(id),
         (_, Some(st), _) => st.deck.tool_off(id),
@@ -564,6 +567,10 @@ fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
         crate::zotero::run(ui, tool.id);
         return;
     }
+    if crate::languages::is_own(tool.id) {
+        crate::languages::run(ui, tool.id, given);
+        return;
+    }
     // What is being typed in a cell goes there first.
     if sheet::is_open() && !sheet::flush(ui) {
         return;
@@ -580,6 +587,7 @@ fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
         _ => Err(OfficeError(String::new())),
     });
     if word::is_open() {
+        word::keep_spelling();
         word::show(ui, true);
     } else if deck::is_open() {
         deck::show(ui, true);
@@ -681,7 +689,10 @@ mod tests {
             let mut names = vec![tool.label.to_string(), tool.tab.clone(), tool.group.clone()];
             for ask in &tool.asks {
                 names.push(ask.label.clone());
-                if let Kind::Choice(words) = &ask.kind {
+                // Languages are listed in their own names.
+                if let Kind::Choice(words) = &ask.kind
+                    && !crate::languages::is_own(tool.id)
+                {
                     names.extend(words.iter().map(|w| choice_name(w)));
                 }
             }

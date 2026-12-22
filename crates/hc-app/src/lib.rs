@@ -31,6 +31,7 @@ mod clip;
 mod deck;
 mod dialog;
 mod files;
+mod languages;
 mod markdown;
 mod marking;
 mod ocr;
@@ -191,6 +192,9 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         crash_log(dir.join("Hypercube").join("crash.txt"));
     }
     let settings_path = config_dir.map(|d| d.join("Hypercube").join("settings.txt"));
+    if let Some(app) = settings_path.as_deref().and_then(Path::parent) {
+        hc_office::languages::use_folder(&hc_ui::settings::languages_folder(app));
+    }
     let settings = settings_path
         .as_deref()
         .map(Settings::load)

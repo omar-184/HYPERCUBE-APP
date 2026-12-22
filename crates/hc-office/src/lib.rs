@@ -6,6 +6,7 @@ pub mod chart;
 pub mod convert;
 pub mod deck;
 pub mod docx;
+pub mod languages;
 pub mod legacy;
 pub mod markdown;
 pub mod new;

@@ -766,8 +766,6 @@ pub enum Why {
     Pointer,
     /// For programs that drive the engine, or for its own window.
     Program,
-    /// Uses a connection, which the app does not.
-    Online,
     /// Needs a screen of its own that is not built yet.
     Later,
 }
@@ -950,7 +948,6 @@ pub(crate) const WORD_LEFT_OUT: LeftOut = &[
     ("view.stylesPane", Why::Program),
     ("view.stylesPaneDock", Why::Program),
     ("styles.inspector", Why::Program),
-    ("review.proofing", Why::Program),
     ("mailings.editRecipients", Why::Program),
     ("mailings.matchFields", Why::Program),
     ("smartArt.textPane", Why::Program),
@@ -967,7 +964,7 @@ pub(crate) const WORD_LEFT_OUT: LeftOut = &[
     ("insert.createFooter", Why::Program),
     ("review.issues", Why::Program),
     ("review.suggestions", Why::Program),
-    ("proof.*", Why::Online),
+    ("proof.*", Why::OwnWay),
     ("equation.edit", Why::OwnWay),
     ("equation.exit", Why::OwnWay),
     ("equation.type", Why::OwnWay),

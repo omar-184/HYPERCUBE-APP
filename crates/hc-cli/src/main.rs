@@ -13,6 +13,7 @@ mod all_tools;
 mod edit_tools;
 mod excel_tools;
 mod form_tools;
+mod language_tools;
 mod legacy_tools;
 mod markup_tools;
 mod md_tools;
@@ -185,7 +186,7 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             new_tools::HELP,
             page_tools::HELP,
             edit_tools::HELP,
@@ -201,7 +202,8 @@ fn run(args: &[String]) -> Result<String, String> {
             all_tools::HELP,
             legacy_tools::HELP,
             ocr_tools::HELP,
-            scan_tools::HELP
+            scan_tools::HELP,
+            language_tools::HELP
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
@@ -210,6 +212,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some("md") => md_tools::run(&args[1..]),
         Some("new") => new_tools::run(&args[1..]),
         Some("ocr") => ocr_tools::run(&args[1..]),
+        Some("languages") => language_tools::run(&args[1..]),
         Some("scan") => scan_tools::run(&args[1..]),
         Some("office") => office_tools::run(&args[1..]),
         Some("convert") => office_tools::convert(&args[1..])
@@ -234,6 +237,9 @@ fn run(args: &[String]) -> Result<String, String> {
 fn main() -> ExitCode {
     // before any thread starts: keeps ONNX Runtime from reporting usage
     hc_ocr::offline();
+    if let Some(dir) = language_tools::folder() {
+        hc_office::languages::use_folder(&dir);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
         Ok(text) => {
