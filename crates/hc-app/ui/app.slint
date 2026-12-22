@@ -247,8 +247,90 @@ export global UpdateBridge {
     // false where this system cannot make the check: the switch is hidden
     in-out property <bool> available: true;
     in-out property <string> newer;
+    // whether the app can put that version in place itself
+    in-out property <bool> can-update;
+    // "" (offered), "downloading", "ready" or "installing"
+    in-out property <string> stage;
+    in-out property <int> percent;
+    // what went wrong last: "", "download", "install" or "cancelled"
+    in-out property <string> problem;
     callback set-check(bool);
     callback open-page;
+    callback download;
+    callback stop;
+    callback install;
+}
+
+// "A newer version is out", with its buttons: the download, how far it is,
+// and installing it. The buttons go under the words on narrow screens.
+component UpdateNote inherits Rectangle {
+    property <bool> narrow: root.width < 480px;
+    property <string> words: UpdateBridge.stage == "downloading" ? @tr("Downloading version {}: {}%", UpdateBridge.newer, UpdateBridge.percent)
+        : UpdateBridge.stage == "installing" ? @tr("Installing version {}...", UpdateBridge.newer)
+        : UpdateBridge.problem == "download" ? @tr("The download did not finish. Check the connection and try again.")
+        : UpdateBridge.problem == "install" ? @tr("The update could not be installed.")
+        : UpdateBridge.problem == "cancelled" ? @tr("The update was not installed.")
+        : UpdateBridge.stage == "ready" ? @tr("Version {} is ready to install.", UpdateBridge.newer)
+        : @tr("Version {} is out.", UpdateBridge.newer);
+    property <string> action: !UpdateBridge.can-update || UpdateBridge.stage == "installing" ? ""
+        : UpdateBridge.stage == "downloading" ? @tr("Cancel")
+        : UpdateBridge.stage == "ready" ? @tr("Install now")
+        : UpdateBridge.problem != "" ? @tr("Try again")
+        : @tr("Update");
+    function act() {
+        if UpdateBridge.stage == "downloading" {
+            UpdateBridge.stop();
+        } else if UpdateBridge.stage == "ready" {
+            UpdateBridge.install();
+        } else {
+            UpdateBridge.download();
+        }
+    }
+    height: narrow ? line.preferred-height + 72px : max(52px, line.preferred-height + 16px);
+    border-radius: 12px;
+    background: Theme.accent-tint;
+    clip: true;
+    // (laid out by hand: Slint does not mirror layouts for Arabic)
+    line := Text {
+        x: root.narrow || !Theme.rtl ? 16px : root.width - self.width - 16px;
+        y: root.narrow ? 12px : (root.height - self.height) / 2;
+        width: root.width - 32px - (root.narrow ? 0px : buttons.width + 8px);
+        height: self.preferred-height;
+        text: root.words;
+        color: Theme.label;
+        font-size: Theme.subhead;
+        wrap: word-wrap;
+        horizontal-alignment: Theme.rtl ? right : left;
+        accessible-role: text;
+    }
+    buttons := HorizontalLayout {
+        width: self.preferred-width;
+        height: 44px;
+        x: Theme.rtl ? 8px : root.width - self.width - 8px;
+        y: root.narrow ? root.height - 48px : (root.height - self.height) / 2;
+        spacing: 4px;
+        if Theme.rtl && root.action != "": TextButton {
+            text: root.action;
+            filled: UpdateBridge.stage != "downloading";
+            clicked => { root.act(); }
+        }
+        if UpdateBridge.stage != "installing": TextButton {
+            text: @tr("See what's new");
+            clicked => { UpdateBridge.open-page(); }
+        }
+        if !Theme.rtl && root.action != "": TextButton {
+            text: root.action;
+            filled: UpdateBridge.stage != "downloading";
+            clicked => { root.act(); }
+        }
+    }
+    if UpdateBridge.stage == "downloading": Rectangle {
+        height: 3px;
+        y: root.height - self.height;
+        width: root.width * UpdateBridge.percent / 100;
+        x: Theme.rtl ? root.width - self.width : 0px;
+        background: Theme.accent;
+    }
 }
 
 // A kind of new file: a coloured mark and its name.
@@ -636,35 +718,7 @@ component Home inherits Rectangle {
             }
         }
         Rectangle { height: 28px; }
-        if UpdateBridge.newer != "": Rectangle {
-            height: 52px;
-            border-radius: 12px;
-            background: Theme.accent-tint;
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 8px;
-                padding-top: 4px;
-                padding-bottom: 4px;
-                spacing: 8px;
-                alignment: space-between;
-                if !Theme.rtl: Text {
-                    text: @tr("Version {} is out.", UpdateBridge.newer);
-                    color: Theme.label;
-                    font-size: Theme.subhead;
-                    vertical-alignment: center;
-                }
-                TextButton {
-                    text: @tr("See what's new");
-                    clicked => { UpdateBridge.open-page(); }
-                }
-                if Theme.rtl: Text {
-                    text: @tr("Version {} is out.", UpdateBridge.newer);
-                    color: Theme.label;
-                    font-size: Theme.subhead;
-                    vertical-alignment: center;
-                }
-            }
-        }
+        if UpdateBridge.newer != "": UpdateNote { }
         if UpdateBridge.newer != "": Rectangle { height: 16px; }
         open := Rectangle {
             height: max(root.short ? 120px : 170px, open-col.preferred-height + 20px);

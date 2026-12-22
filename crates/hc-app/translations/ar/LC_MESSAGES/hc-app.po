@@ -585,6 +585,33 @@ msgstr "إضافة صورة"
 msgid "Version {} is out."
 msgstr "الإصدار {} متاح الآن"
 
+msgid "Downloading version {}: {}%"
+msgstr "جارٍ تنزيل الإصدار {}: ‏{}%"
+
+msgid "Installing version {}..."
+msgstr "جارٍ تثبيت الإصدار {}..."
+
+msgid "Version {} is ready to install."
+msgstr "الإصدار {} جاهز للتثبيت."
+
+msgid "The download did not finish. Check the connection and try again."
+msgstr "لم يكتمل التنزيل. تحقق من الاتصال وحاول مرة أخرى."
+
+msgid "The update could not be installed."
+msgstr "تعذر تثبيت التحديث."
+
+msgid "The update was not installed."
+msgstr "لم يُثبَّت التحديث."
+
+msgid "Install now"
+msgstr "تثبيت الآن"
+
+msgid "Update"
+msgstr "تحديث"
+
+msgid "Try again"
+msgstr "حاول مرة أخرى"
+
 msgid "See what's new"
 msgstr "ما الجديد"
 

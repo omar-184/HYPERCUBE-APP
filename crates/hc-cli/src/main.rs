@@ -36,8 +36,13 @@ Usage:
   hc pdf print FILE
                  Print through the system's print dialog (Windows for now)
   hc update      Ask GitHub for the latest release and say if it is newer
-                 (the only network call; the app does it each time it opens,
-                 unless switched off on its Home screen)
+                 (the app does this each time it opens, unless switched off
+                 on its Home screen)
+  hc update download [FOLDER]
+                 Download the latest release's file for this system and check it
+  hc update install [FILE.msi]
+                 Download a newer version, or take one already downloaded, and
+                 install it (Windows, where the installer put Hypercube)
   hc --version   Print the version
   hc --help      Print this help
 ";
@@ -80,6 +85,73 @@ fn update() -> Result<String, String> {
         )),
         Err(e) => Err(format!("{e}\n")),
     }
+}
+
+/// Downloads a release's file for this system, saying how far it is.
+fn fetch_update(
+    release: &hc_platform::update::Release,
+    folder: &Path,
+) -> Result<std::path::PathBuf, String> {
+    let file = release.file_for_this_system().ok_or_else(|| {
+        format!(
+            "version {} has no file for this system yet: {}\n",
+            release.version, release.page
+        )
+    })?;
+    let mut tenth = 0;
+    hc_platform::update::download(file, folder, &mut |done| {
+        let now = done * 10 / file.size.max(1);
+        if now > tenth {
+            tenth = now;
+            eprintln!("{}: {}%", file.name, now * 10);
+        }
+        true
+    })
+    .map_err(|e| format!("{e}\n"))
+}
+
+/// `hc update download`: the latest release's file, newer or not.
+fn update_download(folder: &Path) -> Result<String, String> {
+    let release = hc_platform::update::latest()
+        .map_err(|e| format!("{e}\n"))?
+        .ok_or("there is no release yet\n")?;
+    let path = fetch_update(&release, folder)?;
+    Ok(format!("downloaded and checked: {}\n", path.display()))
+}
+
+/// `hc update install`: what the app's Update button does.
+fn update_install(file: Option<&Path>) -> Result<String, String> {
+    use hc_platform::update;
+    let folder = std::env::temp_dir().join("Hypercube").join("updates");
+    if let Some(file) = file {
+        if !file
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("msi"))
+            || !file.is_file()
+        {
+            return Err(format!("{} is not an .msi file\n", file.display()));
+        }
+        if !update::can_install() {
+            return Err("this copy was not put here by the installer\n".into());
+        }
+        update::start_install(file, &folder, None).map_err(|e| format!("{e}\n"))?;
+        return Ok("installing: Windows asks you to allow it\n".into());
+    }
+    let Some(release) = update::newer().map_err(|e| format!("{e}\n"))? else {
+        return Ok(format!("this is {}: up to date\n", update::current()));
+    };
+    if !update::can_install() {
+        return Err(format!(
+            "this copy was not put here by the installer; version {} is at {}\n",
+            release.version, release.page
+        ));
+    }
+    let path = fetch_update(&release, &folder)?;
+    update::start_install(&path, &folder, None).map_err(|e| format!("{e}\n"))?;
+    Ok(format!(
+        "installing version {}: Windows asks you to allow it\n",
+        release.version
+    ))
 }
 
 fn components() -> Vec<ComponentInfo> {
@@ -201,7 +273,14 @@ fn run(args: &[String]) -> Result<String, String> {
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
-        Some("update") if args.len() == 1 => update(),
+        Some("update") => match &args[1..] {
+            [] => update(),
+            [what] if what == "download" => update_download(Path::new(".")),
+            [what, folder] if what == "download" => update_download(Path::new(folder)),
+            [what] if what == "install" => update_install(None),
+            [what, file] if what == "install" => update_install(Some(Path::new(file))),
+            _ => Err("usage: hc update [download [FOLDER] | install [FILE.msi]]\n".into()),
+        },
         Some("pdf") => pdf(&args[1..]),
         Some("md") => md_tools::run(&args[1..]),
         Some("new") => new_tools::run(&args[1..]),
@@ -227,6 +306,10 @@ fn run(args: &[String]) -> Result<String, String> {
 }
 
 fn main() -> ExitCode {
+    // started only to put a downloaded update in place
+    if let Some(code) = hc_platform::update::finish_if_asked() {
+        return code;
+    }
     // before any thread starts: keeps ONNX Runtime from reporting usage
     hc_ocr::offline();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -332,9 +415,17 @@ mod tests {
         if cfg!(windows) {
             assert!(run(&args(&["--help"])).unwrap().contains("hc update"));
         } else {
-            let e = run(&args(&["update"])).unwrap_err();
-            assert!(e.contains("not available on this system"), "{e}");
+            for command in [
+                &["update"][..],
+                &["update", "download"],
+                &["update", "install"],
+            ] {
+                let e = run(&args(command)).unwrap_err();
+                assert!(e.contains("not available on this system"), "{e}");
+            }
         }
         assert!(run(&args(&["update", "now"])).is_err());
+        let e = run(&args(&["update", "install", "missing.msi"])).unwrap_err();
+        assert!(e.contains("not an .msi file"), "{e}");
     }
 }

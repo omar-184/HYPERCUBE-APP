@@ -2,15 +2,22 @@ package app.hypercube;
 
 import android.Manifest;
 import android.app.NativeActivity;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.IntentSender;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
@@ -42,7 +49,6 @@ import androidx.lifecycle.LifecycleRegistry;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -50,15 +56,18 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Hypercube on Android. The whole app is Rust (libhypercube.so, from
@@ -81,8 +90,10 @@ import java.util.concurrent.Executors;
  * window's thread. Chosen and received files are copied into the app's
  * own folders first, so Rust only ever sees plain file paths.
  *
- * The only network use is {@link #webGet}: the update check reads the
- * latest release number from api.github.com, and nothing else is asked.
+ * The only network use is {@link #webOpen}: the update check reads the
+ * latest release from api.github.com, and an update the person asked for
+ * is downloaded from this app's releases ({@link #installUpdate} then
+ * installs it).
  */
 public class HypercubeActivity extends NativeActivity implements LifecycleOwner {
     private static final String TAG = "Hypercube";
@@ -102,6 +113,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     private native void onFrame(byte[] rgba, int width, int height);
     private native void onPhoto(String path);
     private native void onTest(String action);
+    private native void onInstall(String answer);
 
     private final LifecycleRegistry lifecycle = new LifecycleRegistry(this);
     private final ExecutorService work = Executors.newSingleThreadExecutor();
@@ -131,8 +143,9 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
 
     /**
      * The emulator check (scripts/android-smoke.sh) presses buttons by
-     * sending {@code --es hypercube.test open|scan|camera}: the same as
-     * pressing Open, Scan photos or Camera. Nothing else reads it.
+     * sending {@code --es hypercube.test open|scan|camera|update}: the
+     * same as pressing Open, Scan photos, Camera or, with an update of this
+     * app put in its Documents folder as update.apk, Install now. Nothing else reads it.
      */
     private void testAction(Intent intent) {
         String action = intent != null ? intent.getStringExtra("hypercube.test") : null;
@@ -171,6 +184,9 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     @Override
     protected void onDestroy() {
         lifecycle.setCurrentState(Lifecycle.State.DESTROYED);
+        if (installStatus != null) {
+            unregisterReceiver(installStatus);
+        }
         work.shutdown();
         cameraWork.shutdown();
         super.onDestroy();
@@ -535,46 +551,175 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
         });
     }
 
-    // ----- update check -----------------------------------------------
+    // ----- updates ----------------------------------------------------
+
+    /** Where the app may ask: release lookups, and this app's release files. */
+    private static final String LOOKUPS = "https://api.github.com/repos/";
+    private static final String RELEASES =
+            "https://github.com/omar-184/HYPERCUBE-APP/releases/download/";
+    private static final String INSTALL_STATUS = "app.hypercube.INSTALL_STATUS";
+
+    private final Map<Integer, HttpURLConnection> webCalls = new ConcurrentHashMap<>();
+    private final AtomicInteger nextWebCall = new AtomicInteger(1);
+    private BroadcastReceiver installStatus;
 
     /**
-     * The update check's one request: {@code GET https://api.github.com}
-     * followed by {@code path}. Called from Rust's own thread, never the
-     * window's. Gives the status, a new line and the reply's text, or "!"
-     * and why it failed. Nothing about the person or their files is sent.
+     * Starts a {@code GET} for the update check or an update's download;
+     * nothing else is asked. Called from Rust's own threads, never the
+     * window's. Gives the status, a space and the call's number (for
+     * {@link #webRead} and {@link #webClose}), or "!" and why it failed.
+     * Nothing about the person or their files is sent.
      */
-    public String webGet(String path) {
-        if (!path.startsWith("/repos/")) {
-            return "!only release lookups are asked";
+    public String webOpen(String url) {
+        if (!url.startsWith(LOOKUPS) && !url.startsWith(RELEASES)) {
+            return "!only this app's releases are asked for";
         }
         HttpURLConnection c = null;
         try {
             String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            c = (HttpURLConnection) new URL("https://api.github.com" + path).openConnection();
+            c = (HttpURLConnection) new URL(url).openConnection();
             c.setConnectTimeout(10000);
-            c.setReadTimeout(10000);
+            c.setReadTimeout(15000);
+            // (never from https to http)
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("User-Agent", "Hypercube/" + version);
-            c.setRequestProperty("Accept", "application/vnd.github+json");
-            int status = c.getResponseCode();
-            InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
-            ByteArrayOutputStream body = new ByteArrayOutputStream();
-            if (in != null) {
-                try (InputStream r = in) {
-                    byte[] buf = new byte[1 << 14];
-                    int n;
-                    while ((n = r.read(buf)) > 0 && body.size() < (1 << 20)) {
-                        body.write(buf, 0, n);
-                    }
-                }
+            if (url.startsWith(LOOKUPS)) {
+                c.setRequestProperty("Accept", "application/vnd.github+json");
             }
-            return status + "\n" + new String(body.toByteArray(), StandardCharsets.UTF_8);
+            int status = c.getResponseCode();
+            int call = nextWebCall.getAndIncrement();
+            webCalls.put(call, c);
+            return status + " " + call;
         } catch (Exception e) {
-            return "!" + e;
-        } finally {
             if (c != null) {
                 c.disconnect();
             }
+            return "!" + e;
+        }
+    }
+
+    /**
+     * The next piece of a reply: null at its end, and an empty array when
+     * the connection failed.
+     */
+    public byte[] webRead(int call) {
+        HttpURLConnection c = webCalls.get(call);
+        if (c == null) {
+            return new byte[0];
+        }
+        try {
+            InputStream in = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
+            if (in == null) {
+                return null;
+            }
+            byte[] buf = new byte[1 << 17];
+            int n = in.read(buf);
+            return n < 0 ? null : Arrays.copyOf(buf, n);
+        } catch (Exception e) {
+            Log.w(TAG, "the connection was cut", e);
+            return new byte[0];
+        }
+    }
+
+    /** Ends a call started with {@link #webOpen}. */
+    public void webClose(int call) {
+        HttpURLConnection c = webCalls.remove(call);
+        if (c != null) {
+            c.disconnect();
+        }
+    }
+
+    /**
+     * Installs a downloaded update of this app over it. Android asks the
+     * person first (from Android 12 it may skip that when the app has
+     * updated itself before), checks that the update is signed like the
+     * app, and closes the app when it replaces it. If it does not, the
+     * reason goes to Rust ({@link #onInstall}).
+     */
+    public void installUpdate(String path) {
+        work.execute(() -> {
+            PackageInstaller installer = getPackageManager().getPackageInstaller();
+            int id = -1;
+            try {
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                // nothing but this app can be installed this way
+                params.setAppPackageName(getPackageName());
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    params.setRequireUserAction(
+                            PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                }
+                File file = new File(path);
+                params.setSize(file.length());
+                id = installer.createSession(params);
+                try (PackageInstaller.Session session = installer.openSession(id)) {
+                    try (InputStream in = new FileInputStream(file);
+                         OutputStream out = session.openWrite("update", 0, file.length())) {
+                        byte[] buf = new byte[1 << 17];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                        }
+                        session.fsync(out);
+                    }
+                    session.commit(installStatusSender(id));
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "the update could not be installed", e);
+                if (id != -1) {
+                    try {
+                        installer.abandonSession(id);
+                    } catch (Exception gone) {
+                        Log.i(TAG, "session " + id + " is gone already");
+                    }
+                }
+                onInstall("failed");
+            }
+        });
+    }
+
+    /** Where Android says how the installation goes: only it can send there. */
+    private synchronized IntentSender installStatusSender(int session) {
+        if (installStatus == null) {
+            installStatus = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    installAnswer(intent);
+                }
+            };
+            ContextCompat.registerReceiver(this, installStatus, new IntentFilter(INSTALL_STATUS),
+                    ContextCompat.RECEIVER_NOT_EXPORTED);
+        }
+        Intent intent = new Intent(INSTALL_STATUS).setPackage(getPackageName());
+        // Android adds its answer to the intent, so it must be changeable
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_MUTABLE : 0);
+        return PendingIntent.getBroadcast(this, session, intent, flags).getIntentSender();
+    }
+
+    @SuppressWarnings("deprecation") // the typed getter needs Android 13
+    private void installAnswer(Intent intent) {
+        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS,
+                PackageInstaller.STATUS_FAILURE);
+        Log.i(TAG, "update: status " + status + " "
+                + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+        String answer = null;
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent ask = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            try {
+                startActivity(ask);
+            } catch (Exception e) {
+                Log.w(TAG, "Android's question could not be shown", e);
+                answer = "failed";
+            }
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            answer = "cancelled";
+        } else if (status != PackageInstaller.STATUS_SUCCESS) {
+            answer = "failed";
+        }
+        if (answer != null) {
+            String a = answer;
+            work.execute(() -> onInstall(a));
         }
     }
 

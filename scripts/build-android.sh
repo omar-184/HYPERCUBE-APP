@@ -86,7 +86,7 @@ fi
 
 # the Java side's native methods must be exported, or its answers (files
 # picked, camera frames) never reach the app
-for f in onPicked onFrame onPhoto onTest; do
+for f in onPicked onFrame onPhoto onTest onInstall; do
   if ! "$bin/llvm-nm" -D --defined-only "$libs/libhypercube.so" | grep -q "Java_app_hypercube_HypercubeActivity_$f\$"; then
     echo "libhypercube.so does not export HypercubeActivity.$f" >&2
     exit 1

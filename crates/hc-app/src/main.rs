@@ -4,10 +4,21 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
-fn main() -> Result<(), slint::PlatformError> {
+fn main() -> ExitCode {
+    // started only to put a downloaded update in place
+    if let Some(code) = hc_platform::update::finish_if_asked() {
+        return code;
+    }
     // before any thread starts: keeps ONNX Runtime from reporting usage
     hc_ocr::offline();
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    hc_app::run(args, dirs::config_dir())
+    match hc_app::run(args, dirs::config_dir()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
