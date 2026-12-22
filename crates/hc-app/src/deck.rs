@@ -54,7 +54,7 @@ type Key = (Seen, u32, bool);
 
 /// The open presentation.
 pub struct DeckState {
-    deck: Deck,
+    pub(crate) deck: Deck,
     /// None shows the whole slide.
     zoom: Option<f32>,
     /// The view: its top left in the content, and its size.
@@ -178,6 +178,7 @@ pub fn resume(ui: &AppWindow, path: PathBuf, mut st: DeckState) {
 /// Leaves the presentation.
 pub fn close(ui: &AppWindow) {
     with_state(|s| s.deck = None);
+    crate::all_tools::close(ui);
     let bridge = ui.global::<DeckBridge>();
     if bridge.get_showing() {
         bridge.set_showing(false);
@@ -193,7 +194,7 @@ pub fn close(ui: &AppWindow) {
 }
 
 /// Gives the keyboard to the slide.
-fn focus(ui: &AppWindow) {
+pub(crate) fn focus(ui: &AppWindow) {
     let bridge = ui.global::<DeckBridge>();
     bridge.set_focus(bridge.get_focus() + 1);
 }
@@ -225,7 +226,7 @@ fn prompt(english: &str) -> String {
 
 /// Shows the presentation after a change to it, the selection, the slide
 /// or the zoom; with `follow` the caret is scrolled into view.
-fn show(ui: &AppWindow, follow: bool) {
+pub(crate) fn show(ui: &AppWindow, follow: bool) {
     let bridge = ui.global::<DeckBridge>();
     let ratio = ui.window().scale_factor();
     let arabic = language() == Language::Arabic;
@@ -333,6 +334,7 @@ fn show(ui: &AppWindow, follow: bool) {
     over(ui);
     label(ui);
     thumbs_later(ui);
+    crate::all_tools::refresh(ui);
 }
 
 /// Path commands of closed shapes with these corners.

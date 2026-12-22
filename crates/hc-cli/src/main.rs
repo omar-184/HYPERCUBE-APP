@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use hc_core::ComponentInfo;
 
+mod all_tools;
 mod edit_tools;
 mod form_tools;
 mod legacy_tools;
@@ -183,7 +184,7 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             new_tools::HELP,
             page_tools::HELP,
             edit_tools::HELP,
@@ -195,6 +196,7 @@ fn run(args: &[String]) -> Result<String, String> {
             word_tools::HELP,
             sheet_tools::HELP,
             slide_tools::HELP,
+            all_tools::HELP,
             legacy_tools::HELP,
             ocr_tools::HELP,
             scan_tools::HELP

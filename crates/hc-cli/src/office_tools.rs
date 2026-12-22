@@ -47,6 +47,9 @@ fn write(out: &str, data: &[u8], inputs: &[&str]) -> Result<String, String> {
 /// Runs `hc office ...`.
 pub fn run(args: &[String]) -> Result<String, String> {
     let all: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(done) = crate::all_tools::run(&all) {
+        return done;
+    }
     if let Some(done) = crate::legacy_tools::run(&all) {
         return done;
     }
@@ -130,10 +133,11 @@ pub fn run(args: &[String]) -> Result<String, String> {
             write(out, &bytes, &[input, picture])
         }
         _ => Err(format!(
-            "wrong arguments for `hc office`\n\n{HELP}\n{}\n{}\n{}\n{}",
+            "wrong arguments for `hc office`\n\n{HELP}\n{}\n{}\n{}\n{}\n{}",
             crate::word_tools::HELP,
             crate::sheet_tools::HELP,
             crate::slide_tools::HELP,
+            crate::all_tools::HELP,
             crate::legacy_tools::HELP
         )),
     }

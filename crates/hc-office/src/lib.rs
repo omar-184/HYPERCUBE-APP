@@ -10,6 +10,7 @@ pub mod markdown;
 pub mod new;
 pub mod package;
 pub mod sheet;
+pub mod tools;
 pub mod word;
 
 use std::fmt;

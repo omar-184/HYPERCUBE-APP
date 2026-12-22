@@ -45,7 +45,8 @@ OUT is a .pptx file):
     slides: add, add:\"Two Content\", layout:\"Title Only\", copy-slide,
       delete-slide, hide, show, reset, notes:TEXT, theme:NAME,
       background:1F3864, background:none
-    more: replace:OLD=>NEW (everywhere), undo
+    more: replace:OLD=>NEW (everywhere), undo, tool:NAME (any other
+      tool, see `hc office tools powerpoint`)
 ";
 
 /// File types handled here.
@@ -190,6 +191,11 @@ fn step(d: &mut Deck, step: &str) -> Result<Option<String>, String> {
             let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
             let id = d.add_picture(&data, &stem(file)).map_err(|e| e.0)?;
             return Ok(Some(format!("added picture {id}")));
+        }
+        Some(("tool", tool)) => {
+            let (name, given) = crate::all_tools::parse(tool)?;
+            let answer = d.use_tool(name, &given).map_err(|e| e.0)?;
+            return Ok(crate::all_tools::said(name, answer));
         }
         Some(("notes", text)) => d.set_notes(i, text).map_err(|e| e.0)?,
         Some(("replace", both)) => {
@@ -469,10 +475,11 @@ mod tests {
             "place:36,72,120,60",
             "fill:00B050",
             "notes:Say hello",
+            "tool:transition.set kind=fade",
             "replace:Case=>Lab",
         ])
         .unwrap();
-        assert!(said.starts_with("replaced Case 1 times\nwrote "), "{said}");
+        assert!(said.contains("replaced Case 1 times\nwrote "), "{said}");
         let info = r(&["info", &p("b.pptx")]).unwrap();
         assert!(info.contains("  1: Lab report\n"), "{info}");
         assert!(info.contains("36,72 120 x 60 pt"), "{info}");
@@ -486,6 +493,7 @@ mod tests {
             "type:x",
             "place:1,2",
             "nothing",
+            "tool:nothing.here",
             "undo",
         ] {
             let e = r(&["deck", &p("a.pptx"), &p("c.pptx"), bad]).unwrap_err();

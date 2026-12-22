@@ -8,17 +8,19 @@
 //! Which side text starts from is the text's own affair: left and right
 //! here always mean the sides of the page.
 
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Once, OnceLock};
 
 use serde_json::{Value, json};
 use wordcraft_engine::doc::props::Align as EngineAlign;
 use wordcraft_engine::doc::styles::StyleSheet;
 use wordcraft_engine::doc::{Document, Pos, StoryRef};
 use wordcraft_engine::layout::DocLayout;
+use wordcraft_engine::layout::display::DisplayOptions;
 use wordcraft_engine::render::{RenderOptions, render_page};
 use wordcraft_engine::{Selection, Session, io};
 use wordcraft_fonts::FontDb;
 
+use crate::tools::{self, Raw, Tool};
 use crate::{OfficeError, Result};
 
 /// Where text stands between the margins, as seen on the page.
@@ -317,6 +319,18 @@ const BASIC_STYLES: [&str; 7] = [
     "Quote",
 ];
 
+/// Word's own table styles that suit most tables.
+const TABLE_STYLES: [&str; 8] = [
+    "Table Grid",
+    "Plain Table 1",
+    "Grid Table 1 Light",
+    "Grid Table 4 Accent 1",
+    "Grid Table 5 Dark Accent 1",
+    "List Table 3 Accent 1",
+    "List Table 4 Accent 1",
+    "List Table 6 Colorful",
+];
+
 fn fail(e: impl std::fmt::Display) -> OfficeError {
     OfficeError(e.to_string())
 }
@@ -454,6 +468,14 @@ impl Word {
         let layout = self.layout();
         let options = RenderOptions {
             baseline_snap: true,
+            display: DisplayOptions {
+                marks: self.s.view.marks,
+                markup: self.s.view.show_markup,
+                hide_ink: self.s.view.hide_ink,
+                placeholders: true,
+                revisions: self.s.prefs.markup.clone(),
+                ..DisplayOptions::default()
+            },
             ..RenderOptions::default()
         };
         let r = render_page(&self.s.doc, layout.pages.get(page)?, scale, &options);
@@ -703,6 +725,94 @@ impl Word {
             Edit::Link(url) => ("insert.link", json!({ "url": url })),
         };
         self.run(id, params).map(|_| ())
+    }
+
+    /// Every tool the engine has for Word files, in its order.
+    pub fn tools() -> &'static [Tool] {
+        static ALL: OnceLock<Vec<Tool>> = OnceLock::new();
+        ALL.get_or_init(|| {
+            tools::offered(
+                wordcraft_engine::cmd::registry().all().iter().map(|c| Raw {
+                    engine: 'W',
+                    id: c.id,
+                    label: c.label,
+                    place: c.location.to_string(),
+                    params: c.params,
+                }),
+                tools::WORD_LEFT_OUT,
+            )
+        })
+    }
+
+    /// Why a tool cannot be used right now, if it cannot.
+    pub fn tool_off(&self, id: &str) -> Option<String> {
+        let all = wordcraft_engine::cmd::registry();
+        all.get(id)
+            .and_then(|c| (c.enabled)(&self.s))
+            .map(str::to_string)
+    }
+
+    /// What can be given for one of a tool's asks, where the document
+    /// decides it: its styles, themes, bookmarks. Empty for any text.
+    pub fn choices(&mut self, id: &str, key: &str) -> Vec<String> {
+        let part = |v: Value, name: &str| -> Vec<String> {
+            v.as_array().map_or_else(Vec::new, |all| {
+                all.iter()
+                    .filter_map(|i| i[name].as_str().or(i.as_str()))
+                    .map(str::to_string)
+                    .collect()
+            })
+        };
+        match (id, key) {
+            ("design.theme" | "design.themeColors", "name") => self
+                .run("design.themes", json!({}))
+                .map(|v| part(v, "name"))
+                .unwrap_or_default(),
+            (_, "font" | "eastAsia" | "heading" | "body") | ("format.font", "name") => font_names(),
+            ("styles.delete" | "styles.rename", "style") => self
+                .run("styles.manage", json!({}))
+                .map(|v| {
+                    v.as_array().map_or_else(Vec::new, |all| {
+                        all.iter()
+                            .filter(|s| s["builtIn"] == false)
+                            .filter_map(|s| s["name"].as_str().map(str::to_string))
+                            .collect()
+                    })
+                })
+                .unwrap_or_default(),
+            (id, "style" | "basedOn" | "next")
+                if id.starts_with("styles.") || matches!(id, "para.style" | "format.charStyle") =>
+            {
+                self.styles()
+            }
+            ("table.style" | "insert.table", "style") => TABLE_STYLES.map(str::to_string).into(),
+            ("mailings.insertField", "field") => self
+                .run("mailings.editRecipients", json!({}))
+                .map(|v| part(v["headers"].clone(), "name"))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Uses a tool, told what `given` says. Returns what it answered, for
+    /// people to read; empty when there is nothing to say.
+    pub fn use_tool(&mut self, id: &str, given: &[(String, String)]) -> Result<String> {
+        let tool = tools::find(Self::tools(), id)?;
+        let params = tools::params(tool, given)?;
+        // Styles the file does not list yet are written in on first use.
+        match id {
+            "para.heading1" => self.define_style("Heading 1"),
+            "para.heading2" => self.define_style("Heading 2"),
+            "para.heading3" => self.define_style("Heading 3"),
+            "insert.table" | "table.quick" | "table.fromText" => self.define_style("Table Grid"),
+            _ => {}
+        }
+        if let Some(name) = params["style"].as_str() {
+            self.define_style(name);
+        }
+        let before = self.revision();
+        let answer = self.run(id, params)?;
+        Ok(tools::tell(&answer, self.revision() != before))
     }
 
     /// Word lists its own styles only in the files that use them: the

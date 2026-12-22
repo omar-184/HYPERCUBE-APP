@@ -8,7 +8,7 @@
 //! of the slide. Left and right always mean the sides of the slide,
 //! whichever way its text reads.
 
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Once, OnceLock};
 
 use deckcraft_engine::cmd::{self, file};
 use deckcraft_engine::geom::{Point, Rect};
@@ -21,6 +21,7 @@ use deckcraft_engine::{Mods, PointerEvent, PointerKind, Session, TextSel, ToolKi
 use deckcraft_fonts::FontDb;
 use serde_json::{Value, json};
 
+use crate::tools::{self, Raw, Tool};
 use crate::word::{Align, Copied, List, Picture, base64};
 use crate::{OfficeError, Result};
 
@@ -802,6 +803,94 @@ impl Deck {
     pub fn set_text(&mut self, id: u32, text: &str) -> Result<()> {
         self.run("text.set", json!({ "id": id, "text": text }))
             .map(|_| ())
+    }
+
+    /// Every tool the engine has for presentations, in its order.
+    pub fn tools() -> &'static [Tool] {
+        static ALL: OnceLock<Vec<Tool>> = OnceLock::new();
+        ALL.get_or_init(|| {
+            tools::offered(
+                Session::new().commands().into_iter().map(|c| Raw {
+                    engine: 'D',
+                    id: c.id,
+                    label: c.label,
+                    place: c.menu.join(" › "),
+                    params: c.params,
+                }),
+                tools::DECK_LEFT_OUT,
+            )
+        })
+    }
+
+    /// Why a tool cannot be used right now, if it cannot.
+    pub fn tool_off(&self, id: &str) -> Option<String> {
+        self.s
+            .commands()
+            .into_iter()
+            .find(|c| c.id == id)
+            .and_then(|c| c.disabled_reason)
+    }
+
+    /// What can be given for one of a tool's asks, where the engine or the
+    /// presentation has a list of it: effects, themes, shapes, layouts.
+    /// Empty for any text.
+    pub fn choices(&mut self, id: &str, key: &str) -> Vec<String> {
+        let (list, name) = match (id, key) {
+            ("transition.set", "kind") => ("transition.list", "id"),
+            ("animation.set" | "animation.add", "effect") => ("animation.list", "id"),
+            ("picture.style", "style") => ("picture.styles", "id"),
+            ("picture.recolor", "preset") => ("picture.recolors", "id"),
+            ("shape.insert" | "shape.change", "preset") => ("shape.presets", "name"),
+            ("insert.icon", "name") => ("insert.icons", "name"),
+            ("slide.new" | "slide.layout", "layout") => return self.layouts(),
+            ("design.theme", "name") => return self.themes(),
+            ("format.font" | "format.fontDialog", "family" | "eastAsia" | "complexScript")
+            | ("font.replace", "to")
+            | ("design.fonts", "major" | "minor") => return font_names(),
+            ("font.replace", "from") => ("font.used", ""),
+            ("design.colors", "name") => return self.schemes("colorSchemes"),
+            ("design.fonts", "name") => return self.schemes("fontSchemes"),
+            ("design.effects", "name") => return self.schemes("effectSchemes"),
+            _ => return Vec::new(),
+        };
+        self.run(list, json!({}))
+            .ok()
+            .and_then(|v| {
+                Some(
+                    v.as_array()?
+                        .iter()
+                        .filter_map(|i| i[name].as_str().or(i.as_str()))
+                        .map(str::to_string)
+                        .collect(),
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    fn schemes(&mut self, which: &str) -> Vec<String> {
+        self.run("design.themes", json!({}))
+            .ok()
+            .and_then(|v| {
+                Some(
+                    v[which]
+                        .as_array()?
+                        .iter()
+                        .filter_map(|i| i.as_str().or(i["name"].as_str()))
+                        .map(str::to_string)
+                        .collect(),
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    /// Uses a tool, told what `given` says. Returns what it answered, for
+    /// people to read; empty when there is nothing to say.
+    pub fn use_tool(&mut self, id: &str, given: &[(String, String)]) -> Result<String> {
+        let tool = tools::find(Self::tools(), id)?;
+        let params = tools::params(tool, given)?;
+        let before = self.revision();
+        let answer = self.run(id, params)?;
+        Ok(tools::tell(&answer, self.revision() != before))
     }
 
     /// Does what a toolbar button or an `hc office deck` step names: one

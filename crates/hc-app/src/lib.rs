@@ -23,6 +23,7 @@ mod ui {
     #![allow(missing_docs, clippy::all)]
     slint::include_modules!();
 }
+mod all_tools;
 #[cfg(target_os = "android")]
 pub mod android;
 mod clip;
@@ -289,6 +290,7 @@ fn wire(ui: &AppWindow) {
     word::wire(ui);
     sheet::wire(ui);
     deck::wire(ui);
+    all_tools::wire(ui);
     updates::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {

@@ -22,7 +22,8 @@ Word files on their pages (IN is .docx or .doc; nothing overwrites IN):
       bullets, numbers, indent, outdent, spacing:1.5
     tables: table:3x4 (rows x columns), row-above, row-below, column-left,
       column-right, delete-row, delete-column, delete-table
-    more: picture:FILE, link:ADDRESS, replace:OLD=>NEW (everywhere), undo
+    more: picture:FILE, link:ADDRESS, replace:OLD=>NEW (everywhere), undo,
+      tool:NAME (any other tool, see `hc office tools word`)
 ";
 
 fn open(path: &str) -> Result<Word, String> {
@@ -68,6 +69,11 @@ fn step(w: &mut Word, step: &str) -> Result<Option<String>, String> {
                 let (old, new) = both.split_once("=>").ok_or("give replace:OLD=>NEW")?;
                 let n = w.replace_all(old, new).map_err(|e| e.0)?;
                 return Ok(Some(format!("replaced {old} {n} times")));
+            }
+            if let Some(tool) = step.strip_prefix("tool:") {
+                let (name, given) = crate::all_tools::parse(tool)?;
+                let answer = w.use_tool(name, &given).map_err(|e| e.0)?;
+                return Ok(crate::all_tools::said(name, answer));
             }
             let edit = match step.strip_prefix("picture:") {
                 Some(file) => {
@@ -190,6 +196,18 @@ mod tests {
         ] {
             assert!(md.contains(part), "{part} in {md}");
         }
+        let c = p("c.docx");
+        let said = run(&[
+            "word",
+            &b,
+            &c,
+            "end",
+            "tool:insert.table rows=2 cols=2 style=\"Table Grid\"",
+            "tool:review.wordCount",
+        ])
+        .unwrap()
+        .unwrap();
+        assert!(said.starts_with("review.wordCount: "), "{said}");
         let said = run(&["pages", &b]).unwrap().unwrap();
         assert!(said.contains("1 pages"), "{said}");
         run(&["page", &b, "1", &p("b.png")]).unwrap().unwrap();
@@ -200,6 +218,8 @@ mod tests {
             &["word", &a, &a, "bold"][..],
             &["word", &a, &b, "dance"],
             &["word", &a, &b, "find:nothing"],
+            &["word", &a, &b, "tool:nothing.here"],
+            &["word", &a, &b, "tool:insert.table rows=x cols=2"],
             &["word", &a, &p("b.pdf"), "bold"],
             &["page", &b, "2", &p("c.png")],
         ] {

@@ -785,3 +785,18 @@ msgstr "مربع نص"
 
 msgid "Theme"
 msgstr "النسق"
+
+msgid "All tools"
+msgstr "كل الأدوات"
+
+msgid "Back to the list"
+msgstr "العودة إلى القائمة"
+
+msgid "Search tools"
+msgstr "البحث عن أداة"
+
+msgid "Choose a file"
+msgstr "اختيار ملف"
+
+msgid "Apply"
+msgstr "تطبيق"

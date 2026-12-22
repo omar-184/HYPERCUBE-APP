@@ -1,0 +1,567 @@
+//! The "All tools" panel beside a Word file or a presentation: every tool
+//! its engine has, by tab or by search, with a form for what it asks.
+//!
+//! `hc_office::tools` describes the tools; the panel shows them the same way
+//! for both editors. Names are English in the engines; the Arabic ones stand
+//! in `translations/ar/tools.txt`.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use hc_office::OfficeError;
+use hc_office::deck::Deck;
+use hc_office::tools::{Ask, Kind, Tool, choice_name};
+use hc_office::word::Word;
+use hc_ui::Language;
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use crate::ui::{AppWindow, ToolAsk, ToolLine, ToolsBridge};
+use crate::{deck, language, with_state, word};
+
+/// The tabs people use most, first; the others follow as the engine lists
+/// them.
+const FIRST: [&str; 10] = [
+    "Home",
+    "Insert",
+    "Design",
+    "Layout",
+    "Transitions",
+    "Animations",
+    "References",
+    "Mailings",
+    "Review",
+    "View",
+];
+
+/// What the panel holds between presses.
+#[derive(Default)]
+struct Panel {
+    /// The open form: the tool, and what is given for each ask.
+    form: Option<(&'static Tool, Vec<String>)>,
+    /// The words an ask of the form offers, in the engine's own names.
+    offered: Vec<Vec<String>>,
+}
+
+thread_local! {
+    static PANEL: RefCell<Panel> = RefCell::default();
+}
+
+/// The Arabic names, by the English ones in small letters.
+fn arabic() -> &'static HashMap<String, &'static str> {
+    static NAMES: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        include_str!("../translations/ar/tools.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_once(" = "))
+            .map(|(en, ar)| (en.to_lowercase(), ar))
+            .collect()
+    })
+}
+
+/// A name of the engine in the language of the app. The dots after names
+/// that open a dialog there go: here the arrow shows it.
+fn name(english: &str, lang: Language) -> String {
+    let plain = english.trim_end_matches('…');
+    match lang {
+        Language::Arabic => arabic()
+            .get(&plain.to_lowercase())
+            .map_or_else(|| plain.to_string(), |ar| ar.to_string()),
+        Language::English => plain.to_string(),
+    }
+}
+
+/// The tools of the open file; none when it is of another kind.
+fn tools() -> &'static [Tool] {
+    if word::is_open() {
+        Word::tools()
+    } else if deck::is_open() {
+        Deck::tools()
+    } else {
+        &[]
+    }
+}
+
+/// Why the open file's engine will not use a tool now.
+fn off(id: &str) -> Option<String> {
+    with_state(|s| match (&s.word, &s.deck) {
+        (Some(st), _) => st.word.tool_off(id),
+        (_, Some(st)) => st.deck.tool_off(id),
+        _ => None,
+    })
+}
+
+fn tabs(tools: &[Tool]) -> Vec<&str> {
+    let mut tabs: Vec<&str> = Vec::new();
+    for tab in FIRST {
+        if tools.iter().any(|t| t.tab == tab) {
+            tabs.push(tab);
+        }
+    }
+    for t in tools {
+        if !tabs.contains(&t.tab.as_str()) {
+            tabs.push(&t.tab);
+        }
+    }
+    tabs
+}
+
+/// Whether a search in either language finds the tool.
+fn found(tool: &Tool, words: &str, lang: Language) -> bool {
+    tool.matches(words) || {
+        let own = format!("{} {}", name(tool.label, lang), name(&tool.tab, lang)).to_lowercase();
+        words
+            .to_lowercase()
+            .split_whitespace()
+            .all(|w| own.contains(w))
+    }
+}
+
+/// The lines to show: a tab's tools under their groups, or what a search
+/// finds, under tabs.
+fn lines(
+    tools: &[Tool],
+    tab: &str,
+    query: &str,
+    lang: Language,
+    off: impl Fn(&str) -> bool,
+) -> Vec<ToolLine> {
+    let query = query.trim();
+    let mut groups: Vec<(&str, Vec<&Tool>)> = Vec::new();
+    for t in tools {
+        let head = if query.is_empty() { &t.group } else { &t.tab };
+        let shown = if query.is_empty() {
+            t.tab == tab
+        } else {
+            found(t, query, lang)
+        };
+        if !shown {
+            continue;
+        }
+        match groups.iter_mut().find(|(g, _)| g == head) {
+            Some((_, list)) => list.push(t),
+            None => groups.push((head, vec![t])),
+        }
+    }
+    let mut out = Vec::new();
+    for (head, list) in groups {
+        out.push(ToolLine {
+            label: name(head, lang).into(),
+            head: true,
+            ..ToolLine::default()
+        });
+        out.extend(list.into_iter().map(|t| ToolLine {
+            id: t.id.into(),
+            label: name(t.label, lang).into(),
+            head: false,
+            off: off(t.id),
+            asks: !t.asks.is_empty(),
+        }));
+    }
+    out
+}
+
+/// Fills the list for the tab or the search.
+fn list(ui: &AppWindow) {
+    let bridge = ui.global::<ToolsBridge>();
+    let (tools, lang) = (tools(), language());
+    let tabs = tabs(tools);
+    let at = (bridge.get_tab().max(0) as usize).min(tabs.len().saturating_sub(1));
+    let tab = tabs.get(at).copied().unwrap_or_default();
+    let names: Vec<SharedString> = tabs.iter().map(|t| name(t, lang).into()).collect();
+    bridge.set_tabs(ModelRc::new(VecModel::from(names)));
+    bridge.set_tab(at as i32);
+    let lines = lines(tools, tab, &bridge.get_query(), lang, |id| {
+        off(id).is_some()
+    });
+    bridge.set_lines(ModelRc::new(VecModel::from(lines)));
+}
+
+/// After a change to the document or what is selected: which tools can be
+/// used now.
+pub fn refresh(ui: &AppWindow) {
+    let bridge = ui.global::<ToolsBridge>();
+    if !bridge.get_open() || !bridge.get_tool().is_empty() {
+        return;
+    }
+    let lines = bridge.get_lines();
+    for (i, mut line) in lines.iter().enumerate() {
+        let now = !line.head && off(&line.id).is_some();
+        if line.off != now {
+            line.off = now;
+            lines.set_row_data(i, line);
+        }
+    }
+}
+
+/// Closes the panel; the page takes the keyboard again.
+pub fn close(ui: &AppWindow) {
+    let bridge = ui.global::<ToolsBridge>();
+    bridge.set_open(false);
+    back(ui);
+}
+
+/// From a form to the list.
+fn back(ui: &AppWindow) {
+    PANEL.with_borrow_mut(|p| *p = Panel::default());
+    let bridge = ui.global::<ToolsBridge>();
+    bridge.set_tool("".into());
+    bridge.set_asks(ModelRc::default());
+    say(ui, "", false);
+}
+
+fn toggle(ui: &AppWindow) {
+    let bridge = ui.global::<ToolsBridge>();
+    if bridge.get_open() {
+        close(ui);
+        focus(ui);
+    } else {
+        back(ui);
+        bridge.set_tab(0);
+        bridge.set_query("".into());
+        list(ui);
+        bridge.set_open(true);
+    }
+}
+
+fn focus(ui: &AppWindow) {
+    if word::is_open() {
+        word::focus(ui);
+    } else if deck::is_open() {
+        deck::focus(ui);
+    }
+}
+
+fn say(ui: &AppWindow, text: &str, failed: bool) {
+    let bridge = ui.global::<ToolsBridge>();
+    bridge.set_answer(text.into());
+    bridge.set_failed(failed);
+}
+
+/// The words offered for an ask, in the engine's names; the first, empty
+/// one leaves it to the engine.
+fn words(tool: &Tool, ask: &Ask) -> Vec<String> {
+    let mut words = match &ask.kind {
+        Kind::Switch => vec!["yes".into(), "no".into()],
+        Kind::Choice(words) => words.clone(),
+        Kind::Text => with_state(|s| match (&mut s.word, &mut s.deck) {
+            (Some(st), _) => st.word.choices(tool.id, &ask.key),
+            (_, Some(st)) => st.deck.choices(tool.id, &ask.key),
+            _ => Vec::new(),
+        }),
+        _ => Vec::new(),
+    };
+    if !words.is_empty() && !ask.needed {
+        words.insert(0, String::new());
+    }
+    words
+}
+
+/// How a word is shown in the list of an ask.
+fn shown(ask: &Ask, word: &str, lang: Language) -> SharedString {
+    match (&ask.kind, word) {
+        (_, "") => "—".into(),
+        (Kind::Switch, "yes") => name("Yes", lang).into(),
+        (Kind::Switch, _) => name("No", lang).into(),
+        (Kind::Choice(_), _) => name(&choice_name(word), lang).into(),
+        // An engine's own lists: `fallOver`. Names from the document stay.
+        _ if !word.contains(' ') && word.starts_with(char::is_lowercase) => {
+            name(&choice_name(word), lang).into()
+        }
+        _ => word.into(),
+    }
+}
+
+fn press(ui: &AppWindow, id: &str) {
+    let Some(tool) = tools().iter().find(|t| t.id == id) else {
+        return;
+    };
+    if let Some(why) = off(id) {
+        say(ui, &cannot(&why), true);
+        return;
+    }
+    if tool.asks.is_empty() {
+        run(ui, tool, &[]);
+        return;
+    }
+    let lang = language();
+    let offered: Vec<Vec<String>> = tool.asks.iter().map(|a| words(tool, a)).collect();
+    // What must be given starts with the first word there is.
+    let given: Vec<String> = offered
+        .iter()
+        .map(|w| w.first().cloned().unwrap_or_default())
+        .collect();
+    let asks: Vec<ToolAsk> = tool
+        .asks
+        .iter()
+        .zip(&offered)
+        .map(|(ask, words)| {
+            let kind = match ask.kind {
+                _ if !words.is_empty() => "choice",
+                Kind::Color => "color",
+                Kind::Lines | Kind::Rows => "lines",
+                Kind::File | Kind::Picture | Kind::Files => "file",
+                Kind::Number | Kind::Place => "number",
+                _ => "text",
+            };
+            let choices: Vec<SharedString> = words.iter().map(|w| shown(ask, w, lang)).collect();
+            ToolAsk {
+                label: name(&ask.label, lang).into(),
+                kind: kind.into(),
+                needed: ask.needed,
+                choices: ModelRc::new(VecModel::from(choices)),
+                at: 0,
+                value: "".into(),
+                hint: match lang {
+                    Language::Arabic => ask.hint.replace(" to ", " إلى ").into(),
+                    Language::English => ask.hint.as_str().into(),
+                },
+            }
+        })
+        .collect();
+    PANEL.with_borrow_mut(|p| {
+        p.form = Some((tool, given));
+        p.offered = offered;
+    });
+    say(ui, "", false);
+    let bridge = ui.global::<ToolsBridge>();
+    bridge.set_asks(ModelRc::new(VecModel::from(asks)));
+    bridge.set_tool(name(tool.label, lang).into());
+}
+
+/// Keeps what is given for ask `i`.
+fn give(i: usize, value: String) {
+    PANEL.with_borrow_mut(|p| {
+        if let Some((_, given)) = &mut p.form
+            && let Some(slot) = given.get_mut(i)
+        {
+            *slot = value;
+        }
+    });
+}
+
+/// Shows a value given with a press rather than typed.
+fn show_value(ui: &AppWindow, i: usize, text: &str) {
+    let asks = ui.global::<ToolsBridge>().get_asks();
+    if let Some(mut ask) = asks.row_data(i) {
+        ask.value = text.into();
+        asks.set_row_data(i, ask);
+    }
+}
+
+fn pick_file(ui: &AppWindow, i: usize) {
+    let picture = PANEL.with_borrow(|p| {
+        p.form
+            .as_ref()
+            .and_then(|(t, _)| t.asks.get(i))
+            .is_some_and(|a| a.kind == Kind::Picture)
+    });
+    let mut dialog = crate::dialog::FileDialog::new();
+    if picture && tools().iter().any(|t| t.id == "insert.picture") {
+        dialog = dialog.add_filter("Pictures", &["png", "jpg", "jpeg", "gif"]);
+    }
+    let w = ui.as_weak();
+    dialog.pick_file(move |file| {
+        let Some(ui) = w.upgrade() else { return };
+        give(i, file.to_string_lossy().into_owned());
+        show_value(&ui, i, &crate::file_name(&file));
+    });
+}
+
+fn apply(ui: &AppWindow) {
+    let Some((tool, given)) = PANEL.with_borrow(|p| p.form.clone()) else {
+        return;
+    };
+    let given: Vec<(String, String)> = tool
+        .asks
+        .iter()
+        .zip(given)
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(a, v)| (a.key.clone(), v))
+        .collect();
+    // A form with an empty needed field says which, in the app's language.
+    if let Some(ask) = tool
+        .asks
+        .iter()
+        .find(|a| a.needed && !given.iter().any(|(k, _)| *k == a.key))
+    {
+        let lang = language();
+        let label = name(&ask.label, lang);
+        let text = match lang {
+            Language::English => format!("Fill in: {label}"),
+            Language::Arabic => format!("املأ: {label}"),
+        };
+        say(ui, &text, true);
+        return;
+    }
+    run(ui, tool, &given);
+}
+
+fn cannot(why: &str) -> String {
+    match language() {
+        Language::English => format!("Not now: {why}"),
+        Language::Arabic => format!("غير متاح الآن: {why}"),
+    }
+}
+
+/// Uses a tool and says what came of it.
+fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
+    let done = with_state(|s| match (&mut s.word, &mut s.deck) {
+        (Some(st), _) => st.word.use_tool(tool.id, given),
+        (_, Some(st)) => st.deck.use_tool(tool.id, given),
+        _ => Err(OfficeError(String::new())),
+    });
+    if word::is_open() {
+        word::show(ui, true);
+    } else if deck::is_open() {
+        deck::show(ui, true);
+    }
+    match done {
+        Ok(answer) => {
+            let text = match (answer.is_empty(), language()) {
+                (false, _) => answer,
+                (true, Language::English) => format!("Done: {}", name(tool.label, language())),
+                (true, Language::Arabic) => format!("تم: {}", name(tool.label, language())),
+            };
+            say(ui, &text, false);
+        }
+        Err(e) => {
+            let text = match language() {
+                Language::English => format!("That could not be done: {e}"),
+                Language::Arabic => format!("تعذّر ذلك: {e}"),
+            };
+            say(ui, &text, true);
+        }
+    }
+}
+
+pub fn wire(ui: &AppWindow) {
+    let bridge = ui.global::<ToolsBridge>();
+    let w = ui.as_weak();
+    bridge.on_toggle(move || toggle(&w.unwrap()));
+    let w = ui.as_weak();
+    bridge.on_close(move || {
+        let ui = w.unwrap();
+        close(&ui);
+        focus(&ui);
+    });
+    let w = ui.as_weak();
+    bridge.on_show_tab(move |i| {
+        let ui = w.unwrap();
+        ui.global::<ToolsBridge>().set_tab(i);
+        list(&ui);
+    });
+    let w = ui.as_weak();
+    bridge.on_search(move |_| list(&w.unwrap()));
+    let w = ui.as_weak();
+    bridge.on_press(move |id| press(&w.unwrap(), &id));
+    let w = ui.as_weak();
+    bridge.on_back(move || {
+        let ui = w.unwrap();
+        back(&ui);
+        refresh(&ui);
+    });
+    let w = ui.as_weak();
+    bridge.on_set(move |i, text| {
+        let i = i.max(0) as usize;
+        give(i, text.to_string());
+        // A swatch also fills the field, and shows as picked.
+        show_value(&w.unwrap(), i, &text);
+    });
+    bridge.on_choose(|i, n| {
+        let word = PANEL.with_borrow(|p| {
+            p.offered
+                .get(i.max(0) as usize)
+                .and_then(|w| w.get(n.max(0) as usize))
+                .cloned()
+        });
+        give(i.max(0) as usize, word.unwrap_or_default());
+    });
+    let w = ui.as_weak();
+    bridge.on_pick_file(move |i| pick_file(&w.unwrap(), i.max(0) as usize));
+    let w = ui.as_weak();
+    bridge.on_apply(move || apply(&w.unwrap()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Codes and paper names read the same in both languages.
+    fn code(name: &str) -> bool {
+        name.contains(|c: char| c.is_ascii_digit() || ('٠'..='٩').contains(&c))
+            || !name.contains(char::is_lowercase)
+            || name.trim_end_matches(['.', ')']).chars().count() == 1
+    }
+
+    #[test]
+    fn every_name_has_its_arabic() {
+        let mut missing: Vec<String> = Vec::new();
+        for tool in Word::tools().iter().chain(Deck::tools()) {
+            let mut names = vec![tool.label.to_string(), tool.tab.clone(), tool.group.clone()];
+            for ask in &tool.asks {
+                names.push(ask.label.clone());
+                if let Kind::Choice(words) = &ask.kind {
+                    names.extend(words.iter().map(|w| choice_name(w)));
+                }
+            }
+            for n in names {
+                let plain = n.trim_end_matches('…').to_lowercase();
+                if !code(&n) && !arabic().contains_key(&plain) && !missing.contains(&n) {
+                    missing.push(n);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(
+            name("Reuse Slides…", Language::Arabic),
+            "إعادة استخدام الشرائح"
+        );
+        assert_eq!(name("Reuse Slides…", Language::English), "Reuse Slides");
+    }
+
+    #[test]
+    fn the_list_goes_by_tab_or_by_search() {
+        let all = Word::tools();
+        assert_eq!(tabs(all)[..2], ["Home", "Insert"]);
+        let shown = lines(all, "References", "", Language::English, |id| {
+            id == "references.updateToc"
+        });
+        assert!(shown[0].head);
+        let toc = shown.iter().find(|l| l.id == "references.toc").unwrap();
+        assert!(toc.asks && !toc.off);
+        assert!(
+            shown
+                .iter()
+                .any(|l| l.id == "references.updateToc" && l.off)
+        );
+        assert!(!shown.iter().any(|l| l.id == "format.bold"));
+
+        for (lang, query) in [
+            (Language::English, "contents table"),
+            (Language::Arabic, "جدول المحتويات"),
+        ] {
+            let shown = lines(all, "Home", query, lang, |_| false);
+            assert!(shown.iter().any(|l| l.id == "references.toc"), "{query}");
+            assert!(shown.len() < 12, "{query}: {}", shown.len());
+        }
+        assert!(lines(all, "Home", "qqqq", Language::English, |_| false).is_empty());
+    }
+
+    #[test]
+    fn every_tool_is_in_a_tab() {
+        for all in [Word::tools(), Deck::tools()] {
+            let listed: usize = tabs(all)
+                .iter()
+                .map(|t| {
+                    lines(all, t, "", Language::English, |_| false)
+                        .iter()
+                        .filter(|l| !l.head)
+                        .count()
+                })
+                .sum();
+            assert_eq!(listed, all.len());
+        }
+    }
+}

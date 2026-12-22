@@ -41,7 +41,7 @@ struct Drawn {
 
 /// The open Word file.
 pub struct WordState {
-    word: Word,
+    pub(crate) word: Word,
     stack: Stack,
     zoom: f32,
     /// The view: its top left in the pages, and its size.
@@ -158,6 +158,7 @@ pub fn resume(ui: &AppWindow, path: PathBuf, st: WordState) {
 /// Leaves the Word file.
 pub fn close(ui: &AppWindow) {
     with_state(|s| s.word = None);
+    crate::all_tools::close(ui);
     let bridge = ui.global::<WordBridge>();
     bridge.set_open(false);
     bridge.set_pages(ModelRc::default());
@@ -165,14 +166,14 @@ pub fn close(ui: &AppWindow) {
 }
 
 /// Gives the keyboard to the page.
-fn focus(ui: &AppWindow) {
+pub(crate) fn focus(ui: &AppWindow) {
     let bridge = ui.global::<WordBridge>();
     bridge.set_focus(bridge.get_focus() + 1);
 }
 
 /// Shows the document after a change to it, the selection or the zoom;
 /// with `follow` the caret is scrolled into view.
-fn show(ui: &AppWindow, follow: bool) {
+pub(crate) fn show(ui: &AppWindow, follow: bool) {
     let bridge = ui.global::<WordBridge>();
     let Some((size, scroll, looks, undo, redo, changed, zoom_now)) = with_state(|s| {
         let st = s.word.as_mut()?;
@@ -234,6 +235,7 @@ fn show(ui: &AppWindow, follow: bool) {
     }
     draw(ui);
     label(ui);
+    crate::all_tools::refresh(ui);
 }
 
 /// "Page 2 of 5", for the page the caret is on or the one in view.
