@@ -515,3 +515,41 @@ fn new_presentations_use_fonts_powerpoint_has() {
         assert_eq!(d.full_looks().font.as_deref(), Some("Calibri"));
     }
 }
+
+#[test]
+fn patterns_theme_colors_and_corrections_take_their_answers() {
+    let bytes = crate::new::blank(crate::new::Kind::PowerPoint, false).unwrap();
+    let mut d = Deck::open("a.pptx", &bytes).unwrap();
+    let mut using = |id: &str, given: &[(&str, &str)]| {
+        let given: Vec<(String, String)> = given
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        d.use_tool(id, &given)
+            .unwrap_or_else(|e| panic!("{id} {given:?}: {}", e.0))
+    };
+    using("shape.insert", &[("preset", "ellipse")]);
+    let pattern = [
+        ("pattern.preset", "wave"),
+        ("pattern.fg", "C00000"),
+        ("pattern.bg", "FFFFFF"),
+    ];
+    using("shape.fill", &pattern);
+    using("shape.fill", &[("transparency", "0.5")]);
+    using("shape.fill", &[("none", "yes")]);
+    using("design.background", &pattern);
+    using("design.background", &[("reset", "yes")]);
+    using(
+        "design.colors",
+        &[("colors.accent1", "00695C"), ("colors.dk1", "111111")],
+    );
+    using(
+        "text.autocorrect",
+        &[("add.from", "pt"), ("add.to", "patient")],
+    );
+    using("transition.sound", &[("builtin", "chime")]);
+    using("insert.smartArt", &[("kind", "process"), ("items", "A\nB")]);
+    using("smartArt.addNode", &[("index", "1"), ("text", "Between")]);
+    using("smartArt.setNodes", &[("index", "2"), ("text", "Changed")]);
+    using("smartArt.removeNode", &[("index", "1")]);
+}

@@ -6,16 +6,17 @@
 //! sit in the view. This module draws the pages in view and turns presses,
 //! keys and toolbar buttons into changes.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use hc_office::word::{Align, Copied, Edit, List, Move, Word};
+use hc_office::word::{Align, Copied, Edit, Hold, List, Move, Word};
 use hc_ui::bars::Edge;
 use hc_ui::pages::Stack;
 use hc_ui::{Language, zoom};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
-use crate::ui::{AppWindow, WordBridge, WordItem, WordMark, WordPage};
+use crate::ui::{AppWindow, DeckDot, WordBridge, WordItem, WordMark, WordPage};
 use crate::{file_name, language, save_settings, sync_bars, with_state};
 
 /// Pages drawn beyond each side of the view, so small scrolls need no work.
@@ -23,6 +24,9 @@ const MARGIN: f32 = 200.0;
 /// Presses this close in time and place are a double or triple press.
 const AGAIN: Duration = Duration::from_millis(450);
 const NEAR: f32 = 6.0;
+/// How far from a point the mouse, and a finger, still take hold of it.
+const REACH: f32 = 7.0;
+const REACH_FINGER: f32 = 20.0;
 
 /// Whether a path is a Word file this opens.
 pub fn is_word(path: &Path) -> bool {
@@ -74,6 +78,11 @@ impl WordState {
             self.zoom = Stack::fit(&sizes, self.view.2).min(1.0);
         }
         self.stack = Stack::new(&sizes, self.zoom, self.view.2);
+    }
+
+    /// How near counts as on a point or an edge, in points of the page.
+    fn reach(&self, finger: bool) -> f32 {
+        (if finger { REACH_FINGER } else { REACH }) / self.stack.scale()
     }
 
     /// Runs `f` with the page and the place on it that a point of the
@@ -260,7 +269,7 @@ fn label(ui: &AppWindow) {
 /// caret.
 fn draw(ui: &AppWindow) {
     let ratio = ui.window().scale_factor();
-    let Some((pages, marks, caret, ends)) = with_state(|s| {
+    let Some((pages, marks, caret, ends, over)) = with_state(|s| {
         let st = s.word.as_mut()?;
         let seen = st
             .stack
@@ -314,12 +323,22 @@ fn draw(ui: &AppWindow) {
             };
             (foot(a), foot(b))
         });
-        Some((pages, marks, caret, ends))
+        let over = over(st, &seen);
+        Some((pages, marks, caret, ends, over))
     }) else {
         return;
     };
     let bridge = ui.global::<WordBridge>();
     bridge.set_pages(ModelRc::new(VecModel::from(pages)));
+    let thing = over.picked;
+    // A picked thing has its frame; the marks are for text.
+    let marks = if thing { Vec::new() } else { marks };
+    bridge.set_thing(thing);
+    bridge.set_over(over.area);
+    bridge.set_frame(over.frame.into());
+    bridge.set_frame_soft(over.soft);
+    bridge.set_dots(ModelRc::new(VecModel::from(over.dots)));
+    bridge.set_guides(ModelRc::new(VecModel::from(over.guides)));
     bridge.set_selected(!marks.is_empty());
     bridge.set_marks(ModelRc::new(VecModel::from(marks)));
     if let Some((start, end)) = ends {
@@ -334,6 +353,86 @@ fn draw(ui: &AppWindow) {
         bridge.set_caret_h(h);
         // The caret shows at once wherever it went, then blinks.
         bridge.set_blink(bridge.get_blink() + 1);
+    }
+}
+
+/// What lies over the pages for a picked picture, shape or text box.
+#[derive(Default)]
+struct Over {
+    /// A thing is picked, not text.
+    picked: bool,
+    /// The part of the pages that `frame` is drawn in.
+    area: WordMark,
+    /// The frame, as path commands.
+    frame: String,
+    /// The frame is only a hint: the text in the box is being written.
+    soft: bool,
+    dots: Vec<DeckDot>,
+    /// Lines it falls in with, and where in the text it will land.
+    guides: Vec<WordMark>,
+}
+
+fn over(st: &mut WordState, seen: &std::ops::Range<usize>) -> Over {
+    let picked = st.word.has_thing();
+    let Some(f) = st.word.frame().filter(|f| seen.contains(&f.page)) else {
+        return Over {
+            picked,
+            ..Over::default()
+        };
+    };
+    let stack = &st.stack;
+    let spot = |(x, y): (f32, f32)| {
+        let (x, y, ..) = stack.place(f.page, x, y, 0.0, 0.0);
+        (x, y)
+    };
+    let corners: Vec<(f32, f32)> = f.corners.iter().map(|c| spot(*c)).collect();
+    let least = |v: fn(&(f32, f32)) -> f32| corners.iter().map(v).fold(f32::MAX, f32::min);
+    let most = |v: fn(&(f32, f32)) -> f32| corners.iter().map(v).fold(f32::MIN, f32::max);
+    // Room for the line's own thickness.
+    let (x, y) = (least(|c| c.0) - 2.0, least(|c| c.1) - 2.0);
+    let (w, h) = (most(|c| c.0) + 2.0 - x, most(|c| c.1) + 2.0 - y);
+    let mut frame = String::new();
+    for (i, c) in corners.iter().enumerate() {
+        let to = if i == 0 { 'M' } else { 'L' };
+        let _ = write!(frame, "{to}{:.2} {:.2} ", c.0 - x, c.1 - y);
+    }
+    if corners.len() > 2 {
+        frame.push('Z');
+    }
+    let dot = |c: (f32, f32), kind: i32| {
+        let (x, y) = spot(c);
+        DeckDot { x, y, kind }
+    };
+    let dots = f
+        .dots
+        .iter()
+        .map(|d| dot(*d, 0))
+        .chain(f.turn.iter().map(|t| dot(*t, 1)))
+        .collect();
+    let mut guides: Vec<WordMark> = f
+        .guides
+        .iter()
+        .map(|(a, b)| {
+            let ((x, y), (x2, y2)) = (spot(*a), spot(*b));
+            WordMark {
+                x,
+                y,
+                w: (x2 - x).max(1.0),
+                h: (y2 - y).max(1.0),
+            }
+        })
+        .collect();
+    guides.extend(f.lands.map(|r| {
+        let (x, y, _, h) = stack.place(r.page, r.x, r.y, r.w, r.h);
+        WordMark { x, y, w: 2.0, h }
+    }));
+    Over {
+        picked,
+        area: WordMark { x, y, w, h },
+        frame,
+        soft: f.writing,
+        dots,
+        guides,
     }
 }
 
@@ -681,6 +780,22 @@ fn key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool) -> bool {
         (Key::PageDown, Move::PageDown, None),
     ];
     if let Some((_, plain, with_ctrl)) = moves.into_iter().find(|(k, ..)| is(*k)) {
+        // A picked thing that floats is moved; Ctrl moves it finely.
+        let step = if ctrl { 1.0 } else { 6.0 };
+        let by = match plain {
+            Move::Left => (-step, 0.0),
+            Move::Right => (step, 0.0),
+            Move::Up => (0.0, -step),
+            Move::Down => (0.0, step),
+            _ => (0.0, 0.0),
+        };
+        if by != (0.0, 0.0)
+            && !shift
+            && with_state(|s| s.word.as_mut().is_some_and(|st| st.word.nudge(by.0, by.1)))
+        {
+            show(ui, true);
+            return true;
+        }
         let to = if ctrl {
             with_ctrl.unwrap_or(plain)
         } else {
@@ -724,11 +839,24 @@ fn key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool) -> bool {
     true
 }
 
-/// A press at a point of the pages: once puts the caret there, twice
-/// selects the word, three times the paragraph.
-fn press(ui: &AppWindow, x: f32, y: f32, extend: bool) {
-    with_state(|s| {
-        let Some(st) = s.word.as_mut() else { return };
+/// What a press began, for the pages to know what a drag does.
+const NOTHING: i32 = 0;
+const TEXT: i32 = 1;
+const THING: i32 = 2;
+
+/// A press at a point of the pages. On a picture or shape it takes hold of
+/// it. On text, once puts the caret there, twice selects the word, three
+/// times the paragraph. A finger only takes what is already picked; else
+/// it scrolls, and picks when it is lifted (`tap`).
+fn press(ui: &AppWindow, x: f32, y: f32, held: (bool, bool), finger: bool) -> i32 {
+    let (shift, ctrl) = held;
+    let began = with_state(|s| {
+        let st = s.word.as_mut()?;
+        let reach = st.reach(finger);
+        let (page, px, py) = st.stack.locate(x, y)?;
+        if finger && !st.word.ready(page, px, py, reach) {
+            return Some(NOTHING);
+        }
         let count = match st.press {
             Some((when, px, py, n))
                 if when.elapsed() < AGAIN && (px - x).abs() < NEAR && (py - y).abs() < NEAR =>
@@ -738,22 +866,87 @@ fn press(ui: &AppWindow, x: f32, y: f32, extend: bool) {
             _ => 1,
         };
         st.press = Some((Instant::now(), x, y, count));
-        st.at(x, y, |w, page, px, py| match count {
+        let w = &mut st.word;
+        if w.take(page, px, py, reach, shift || ctrl) {
+            if count == 2 && w.enter_box() {
+                w.forget();
+                return Some(TEXT);
+            }
+            return Some(THING);
+        }
+        match count {
             2 => w.press_word(page, px, py),
             3 => w.press_paragraph(page, px, py),
-            _ => w.press(page, px, py, extend),
-        });
+            _ => w.press(page, px, py, shift),
+        }
+        Some(TEXT)
     });
-    show(ui, false);
+    if began != Some(NOTHING) {
+        show(ui, false);
+    }
     focus(ui);
+    began.unwrap_or(NOTHING)
 }
 
-/// The pointer moved while pressed: the selection follows, and the pages
-/// scroll when it leaves the view.
-fn drag(ui: &AppWindow, x: f32, y: f32) {
+/// A finger's tap: picks the thing there, or puts the caret in the text.
+fn tap(ui: &AppWindow, x: f32, y: f32) {
+    press(ui, x, y, (false, false), false);
+    with_state(|s| {
+        if let Some(st) = s.word.as_mut() {
+            st.word.forget();
+        }
+    });
+}
+
+/// The held picture or shape follows the pointer.
+fn pull(ui: &AppWindow, x: f32, y: f32, shift: bool) {
+    with_state(|s| {
+        let Some(st) = s.word.as_mut() else { return };
+        let reach = st.reach(false);
+        st.at(x, y, |w, page, px, py| w.pull(page, px, py, reach, shift));
+    });
+    show(ui, false);
+    keep_in_view(ui, x, y);
+}
+
+/// It is let go: the file changes now. With `copy` a copy lands instead.
+fn let_go(ui: &AppWindow, copy: bool) {
+    let done = with_state(|s| s.word.as_mut().map(|st| st.word.let_go(copy)));
+    show(ui, false);
+    if let Some(Err(e)) = done {
+        say(
+            ui,
+            format!("That could not be done: {e}"),
+            format!("تعذّر ذلك: {e}"),
+        );
+    }
+}
+
+/// The pointer's shape for what a press would take, in the numbers
+/// `DeckBridge.pointer` uses.
+fn pointer(ui: &AppWindow, x: f32, y: f32) {
+    let shape = with_state(|s| {
+        let st = s.word.as_mut()?;
+        let reach = st.reach(false);
+        let (page, px, py) = st.stack.locate(x, y)?;
+        Some(match st.word.over(page, px, py, reach) {
+            Hold::Text => 2,
+            Hold::Move => 1,
+            Hold::Turn => 4,
+            Hold::End(_) => 3,
+            Hold::Size(1 | 5) => 5,
+            Hold::Size(3 | 7) => 6,
+            Hold::Size(0 | 4) => 7,
+            Hold::Size(_) => 8,
+        })
+    });
+    ui.global::<WordBridge>().set_pointer(shape.unwrap_or(2));
+}
+
+/// The pages scroll when the pointer leaves the view.
+fn keep_in_view(ui: &AppWindow, x: f32, y: f32) {
     let scroll = with_state(|s| {
         let st = s.word.as_mut()?;
-        st.at(x, y, |w, page, px, py| w.drag(page, px, py));
         let to = st.stack.reveal((x, y, 1.0, 1.0), st.view);
         if to == (st.view.0, st.view.1) {
             return None;
@@ -761,12 +954,23 @@ fn drag(ui: &AppWindow, x: f32, y: f32) {
         (st.view.0, st.view.1) = to;
         Some(to)
     });
-    show(ui, false);
     if let Some((x, y)) = scroll {
         let bridge = ui.global::<WordBridge>();
         bridge.set_scroll_x(-x);
         bridge.set_scroll_y(-y);
     }
+}
+
+/// The pointer moved while pressed: the selection follows, and the pages
+/// scroll when it leaves the view.
+fn drag(ui: &AppWindow, x: f32, y: f32) {
+    with_state(|s| {
+        if let Some(st) = s.word.as_mut() {
+            st.at(x, y, |w, page, px, py| w.drag(page, px, py));
+        }
+    });
+    show(ui, false);
+    keep_in_view(ui, x, y);
 }
 
 /// Changes the zoom, keeping the middle of the view in place.
@@ -972,7 +1176,17 @@ pub fn wire(ui: &AppWindow) {
         }
     });
     let w = ui.as_weak();
-    bridge.on_pressed(move |x, y, extend| press(&w.unwrap(), x, y, extend));
+    bridge.on_pressed(move |x, y, shift, ctrl, finger| {
+        press(&w.unwrap(), x, y, (shift, ctrl), finger)
+    });
+    let w = ui.as_weak();
+    bridge.on_tapped(move |x, y| tap(&w.unwrap(), x, y));
+    let w = ui.as_weak();
+    bridge.on_pulled(move |x, y, shift| pull(&w.unwrap(), x, y, shift));
+    let w = ui.as_weak();
+    bridge.on_let_go(move |copy| let_go(&w.unwrap(), copy));
+    let w = ui.as_weak();
+    bridge.on_hovered(move |x, y| pointer(&w.unwrap(), x, y));
     let w = ui.as_weak();
     bridge.on_dragged(move |x, y| drag(&w.unwrap(), x, y));
     bridge.on_hold(move |start| {

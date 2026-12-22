@@ -12,13 +12,17 @@ use std::sync::{Arc, Once, OnceLock};
 
 use serde_json::{Value, json};
 use wordcraft_engine::doc::props::Align as EngineAlign;
-use wordcraft_engine::doc::styles::StyleSheet;
+use wordcraft_engine::doc::styles::{Style, StyleKind, StyleSheet};
 use wordcraft_engine::doc::{Document, Pos, StoryRef};
 use wordcraft_engine::layout::DocLayout;
 use wordcraft_engine::layout::display::DisplayOptions;
 use wordcraft_engine::render::{RenderOptions, render_page};
 use wordcraft_engine::{Selection, Session, io};
 use wordcraft_fonts::FontDb;
+
+mod things;
+
+pub use things::{Frame, Hold};
 
 use crate::tools::{self, Raw, Tool};
 use crate::{OfficeError, Result};
@@ -306,6 +310,8 @@ pub struct Word {
     /// The other end of a word or paragraph selected by clicks, while a
     /// drag extends it.
     grip: Option<(Pos, Pos)>,
+    /// The picture or shape held by a press.
+    drag: Option<things::Drag>,
 }
 
 /// The styles every file can use, whether it lists them or not.
@@ -319,17 +325,31 @@ const BASIC_STYLES: [&str; 7] = [
     "Quote",
 ];
 
-/// Word's own table styles that suit most tables.
-const TABLE_STYLES: [&str; 8] = [
-    "Table Grid",
-    "Plain Table 1",
-    "Grid Table 1 Light",
-    "Grid Table 4 Accent 1",
-    "Grid Table 5 Dark Accent 1",
-    "List Table 3 Accent 1",
-    "List Table 4 Accent 1",
-    "List Table 6 Colorful",
-];
+/// The names of the styles of one kind, each once.
+fn names_of<'a>(all: impl Iterator<Item = &'a Style>, kind: StyleKind) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in all.filter(|s| s.kind == kind) {
+        if !out.contains(&s.name) {
+            out.push(s.name.clone());
+        }
+    }
+    out
+}
+
+/// Every `key` in an answer, however deep.
+fn ids(v: &Value, key: &str) -> Vec<String> {
+    match v {
+        Value::Array(all) => all.iter().flat_map(|v| ids(v, key)).collect(),
+        Value::Object(map) => map
+            .iter()
+            .flat_map(|(k, v)| match v.as_str() {
+                Some(id) if k == key => vec![id.to_string()],
+                _ => ids(v, key),
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
 
 fn fail(e: impl std::fmt::Display) -> OfficeError {
     OfficeError(e.to_string())
@@ -406,7 +426,11 @@ impl Word {
         // underline much that is right.
         s.view.proofing = false;
         s.prefs.check_spelling = false;
-        Self { s, grip: None }
+        Self {
+            s,
+            grip: None,
+            drag: None,
+        }
     }
 
     /// The file as .docx bytes.
@@ -551,14 +575,32 @@ impl Word {
 
     fn at(&mut self, page: usize, x: f32, y: f32) -> Option<Pos> {
         let layout = self.layout();
-        layout.hit(page, x, y, self.s.sel.focus.story)
+        let mut story = self.s.sel.focus.story;
+        // Text boxes are gone into and left with a plain press.
+        let under = layout.story_at(page, x, y).unwrap_or(StoryRef::Body);
+        if self.is_box(under) {
+            story = under;
+        } else if self.is_box(story) {
+            story = match story {
+                StoryRef::Part(id) => layout.text_box_story(id, page),
+                StoryRef::Body => None,
+            }
+            .unwrap_or(StoryRef::Body);
+        }
+        layout.hit(page, x, y, story)
     }
 
     /// A press on a page: puts the caret there, or with `extend` selects
     /// up to there.
     pub fn press(&mut self, page: usize, x: f32, y: f32, extend: bool) {
         self.grip = None;
-        let Some(to) = self.at(page, x, y) else {
+        let to = if extend {
+            let layout = self.layout();
+            layout.hit(page, x, y, self.s.sel.anchor.story)
+        } else {
+            self.at(page, x, y)
+        };
+        let Some(to) = to else {
             return;
         };
         self.s.set_page_hint(page);
@@ -579,7 +621,8 @@ impl Word {
     /// The pointer moved while pressed: the selection follows it, by whole
     /// words or paragraphs when it began with one.
     pub fn drag(&mut self, page: usize, x: f32, y: f32) {
-        let Some(to) = self.at(page, x, y) else {
+        let layout = self.layout();
+        let Some(to) = layout.hit(page, x, y, self.s.sel.anchor.story) else {
             return;
         };
         self.s.set_page_hint(page);
@@ -600,7 +643,7 @@ impl Word {
     pub fn press_word(&mut self, page: usize, x: f32, y: f32) {
         let layout = self.layout();
         let story = layout.story_at(page, x, y).unwrap_or(StoryRef::Body);
-        if story != self.s.sel.focus.story {
+        if story != self.s.sel.focus.story && !self.is_box(story) {
             if let Some(to) = layout.hit(page, x, y, story) {
                 self.s.set_page_hint(page);
                 self.set(to.clone(), to);
@@ -662,6 +705,19 @@ impl Word {
     /// Makes a change. On an error the document is as it was.
     pub fn edit(&mut self, edit: &Edit) -> Result<()> {
         let none = || json!({});
+        if self.has_thing() {
+            match edit {
+                // Goes into the text box, or beside the picture: writing
+                // never takes a picked thing's place.
+                Edit::Paragraph if self.enter_box() => return Ok(()),
+                Edit::Type(_) | Edit::Paragraph | Edit::Line | Edit::Tab | Edit::PageBreak => {
+                    if !self.enter_box() {
+                        self.leave_thing();
+                    }
+                }
+                _ => {}
+            }
+        }
         if let Edit::Style(name) = edit {
             self.define_style(name);
         }
@@ -780,17 +836,71 @@ impl Word {
                     })
                 })
                 .unwrap_or_default(),
+            ("table.style" | "insert.table" | "insert.spreadsheet" | "table.fromText", "style")
+            | ("table.newStyle" | "table.modifyStyle", "basedOn")
+            | ("table.modifyStyle", "style") => self.table_styles(true),
+            ("table.deleteStyle", "style") => self.table_styles(false),
+            ("format.charStyle", "style") => {
+                let own = &self.s.doc.styles.styles;
+                let known = StyleSheet::builtin();
+                names_of(own.iter().chain(&known.styles), StyleKind::Character)
+            }
+            ("insert.icon", "id") => self
+                .run("insert.icon", json!({}))
+                .map(|v| ids(&v, "id"))
+                .unwrap_or_default(),
+            ("equation.insertStructure", "id") => self
+                .run("equation.gallery", json!({}))
+                .map(|v| {
+                    let groups = v["structures"].as_array().cloned().unwrap_or_default();
+                    groups
+                        .iter()
+                        .flat_map(|g| ids(&g["sections"], "id"))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            ("references.citation", "tag") | ("references.sources", "remove") => {
+                self.s.doc.sources.iter().map(|s| s.tag.clone()).collect()
+            }
+            ("insert.link" | "edit.goto" | "references.markEntry", "bookmark")
+            | ("insert.deleteBookmark", "name") => self
+                .run("link.targets", json!({}))
+                .map(|v| part(v["bookmarks"].clone(), "name"))
+                .unwrap_or_default(),
+            ("insert.quickParts" | "insert.autoText", "insert" | "delete") => self
+                .run(id, json!({}))
+                .map(|v| part(v["parts"].clone(), "name"))
+                .unwrap_or_default(),
+            ("tools.macros", "run" | "delete") => self.s.macros.keys().cloned().collect(),
+            ("font.remove", "family") => self
+                .run("font.list", json!({}))
+                .map(|v| ids(&v, "family"))
+                .unwrap_or_default(),
             (id, "style" | "basedOn" | "next")
-                if id.starts_with("styles.") || matches!(id, "para.style" | "format.charStyle") =>
+                if id.starts_with("styles.") || id == "para.style" =>
             {
                 self.styles()
             }
-            ("table.style" | "insert.table", "style") => TABLE_STYLES.map(str::to_string).into(),
             ("mailings.insertField", "field") => self
                 .run("mailings.editRecipients", json!({}))
                 .map(|v| part(v["headers"].clone(), "name"))
                 .unwrap_or_default(),
             _ => Vec::new(),
+        }
+    }
+
+    /// The names of the table styles: with `known` also those that every
+    /// file can use, else only the person's own.
+    fn table_styles(&mut self, known: bool) -> Vec<String> {
+        let builtin = StyleSheet::builtin();
+        let own = self.s.doc.styles.styles.iter();
+        if known {
+            names_of(own.chain(&builtin.styles), StyleKind::Table)
+        } else {
+            names_of(
+                own.filter(|s| builtin.find(&s.name).is_none()),
+                StyleKind::Table,
+            )
         }
     }
 
@@ -811,7 +921,7 @@ impl Word {
             self.define_style(name);
         }
         let before = self.revision();
-        let answer = self.run(id, params)?;
+        let answer = self.run(id, params).map_err(tools::plainly)?;
         Ok(tools::tell(&answer, self.revision() != before))
     }
 

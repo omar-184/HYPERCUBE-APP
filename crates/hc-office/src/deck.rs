@@ -889,7 +889,7 @@ impl Deck {
         let tool = tools::find(Self::tools(), id)?;
         let params = tools::params(tool, given)?;
         let before = self.revision();
-        let answer = self.run(id, params)?;
+        let answer = self.run(id, params).map_err(tools::plainly)?;
         Ok(tools::tell(&answer, self.revision() != before))
     }
 

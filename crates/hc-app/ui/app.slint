@@ -2328,8 +2328,26 @@ export global WordBridge {
     // Dragging scrolls the pages (Android); elsewhere a mouse drag selects.
     in property <bool> drag-scrolls;
     callback scrolled(length, length, length, length);
-    callback pressed(length, length, bool);
+    // A picture, shape or text box is picked, with its frame over the
+    // pages: where it is drawn, its path, whether it is only a hint, its
+    // points and the lines it falls in with.
+    in-out property <bool> thing;
+    in-out property <WordMark> over;
+    in-out property <string> frame;
+    in-out property <bool> frame-soft;
+    in-out property <[DeckDot]> dots;
+    in-out property <[WordMark]> guides;
+    // The pointer's shape, numbered as DeckBridge.pointer.
+    in-out property <int> pointer: 2;
+    callback hovered(length, length);
+    // Where, Shift, Ctrl, a finger. Tells what a drag then does: 0 scrolls,
+    // 1 selects text, 2 moves or sizes the picked thing.
+    callback pressed(length, length, bool, bool, bool) -> int;
+    callback tapped(length, length);
     callback dragged(length, length);
+    callback pulled(length, length, bool);
+    // The thing is let go; with true a copy lands.
+    callback let-go(bool);
     // A finger takes the start (true) or end of the selection.
     callback hold(bool);
     // What the unseen text field holds after typing in it.
@@ -2792,7 +2810,7 @@ component WordView inherits Rectangle {
                 content-height: max(self.height, WordBridge.content-h);
                 content-x <=> WordBridge.scroll-x;
                 content-y <=> WordBridge.scroll-y;
-                interactive: WordBridge.drag-scrolls && !start-hold.held && !end-hold.held;
+                interactive: WordBridge.drag-scrolls && !start-hold.held && !end-hold.held && touch.holding != 2;
                 function moved-to() { WordBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
                 changed content-x => { self.moved-to(); }
                 changed content-y => { self.moved-to(); }
@@ -2863,7 +2881,7 @@ component WordView inherits Rectangle {
                     property <bool> lit: true;
                     property <int> moved: WordBridge.blink;
                     changed moved => { self.lit = true; blinker.restart(); }
-                    visible: field.has-focus && self.lit && !WordBridge.selected;
+                    visible: field.has-focus && self.lit && !WordBridge.selected && !WordBridge.thing;
                     x: WordBridge.caret-x - 0.75px;
                     y: WordBridge.caret-y;
                     width: 1.5px;
@@ -2875,42 +2893,77 @@ component WordView inherits Rectangle {
                         triggered => { caret.lit = !caret.lit; }
                     }
                 }
+                for g in WordBridge.guides: Rectangle {
+                    x: g.x;
+                    y: g.y;
+                    width: g.w;
+                    height: g.h;
+                    background: #ff3b30;
+                }
+                if WordBridge.frame != "": Path {
+                    x: WordBridge.over.x;
+                    y: WordBridge.over.y;
+                    width: WordBridge.over.w;
+                    height: WordBridge.over.h;
+                    viewbox-width: self.width / 1px;
+                    viewbox-height: self.height / 1px;
+                    commands: WordBridge.frame;
+                    stroke: WordBridge.frame-soft ? Theme.accent.with-alpha(45%) : Theme.accent;
+                    stroke-width: WordBridge.frame-soft ? 1px : 1.5px;
+                }
+                for d in WordBridge.dots: Rectangle {
+                    x: d.x - self.width / 2;
+                    y: d.y - self.height / 2;
+                    width: d.kind == 0 ? 9px : 11px;
+                    height: self.width;
+                    border-radius: d.kind == 0 ? 2px : 5.5px;
+                    border-width: 1.5px;
+                    border-color: Theme.accent;
+                    background: #ffffff;
+                }
                 touch := TouchArea {
                     width: flick.content-width;
                     height: flick.content-height;
-                    mouse-cursor: text;
-                    property <bool> selecting;
+                    property <int> p: WordBridge.pointer;
+                    mouse-cursor: self.p == 1 ? move : self.p == 3 ? crosshair : self.p == 4 ? grab : self.p == 5 ? ns-resize : self.p == 6 ? ew-resize : self.p == 7 ? nwse-resize : self.p == 8 ? nesw-resize : text;
+                    // What the press began: 1 selects text, 2 holds a
+                    // picture or shape.
+                    property <int> holding;
                     property <bool> panning;
                     property <length> px;
                     property <length> py;
                     pointer-event(e) => {
+                        if (e.kind == PointerEventKind.move) {
+                            if (!self.pressed) {
+                                WordBridge.hovered(self.mouse-x, self.mouse-y);
+                            } else if (self.holding == 2) {
+                                WordBridge.pulled(self.mouse-x, self.mouse-y, e.modifiers.shift);
+                            }
+                        }
                         if (e.button != PointerEventButton.left) { return; }
                         if (e.kind == PointerEventKind.down) {
                             self.px = self.mouse-x;
                             self.py = self.mouse-y;
-                            if (!WordBridge.drag-scrolls) {
-                                // A finger scrolls; the mouse selects.
-                                self.panning = e.touch-finger-id != 0;
-                                root.finger = self.panning;
-                                if (!self.panning) {
-                                    self.selecting = true;
-                                    WordBridge.pressed(self.mouse-x, self.mouse-y, e.modifiers.shift);
-                                }
+                            // A finger scrolls, unless it is on what is
+                            // picked; the mouse selects.
+                            root.finger = !WordBridge.drag-scrolls && e.touch-finger-id != 0;
+                            self.holding = WordBridge.pressed(self.mouse-x, self.mouse-y, e.modifiers.shift, e.modifiers.control, WordBridge.drag-scrolls || root.finger);
+                            self.panning = root.finger && self.holding == 0;
+                        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                            if (self.holding == 2) {
+                                WordBridge.let-go(e.modifiers.control);
+                            } else if (self.holding == 0 && e.kind == PointerEventKind.up && abs(self.mouse-x - self.px) < 8px && abs(self.mouse-y - self.py) < 8px) {
+                                WordBridge.tapped(self.mouse-x, self.mouse-y);
                             }
-                        } else if (e.kind != PointerEventKind.move) {
-                            self.selecting = false;
+                            self.holding = 0;
+                            self.panning = false;
                         }
                     }
                     moved => {
-                        if (self.selecting) { WordBridge.dragged(self.mouse-x, self.mouse-y); }
+                        if (self.holding == 1) { WordBridge.dragged(self.mouse-x, self.mouse-y); }
                         if (self.panning) {
                             flick.content-x = clamp(flick.content-x + self.mouse-x - self.px, flick.width - flick.content-width, 0px);
                             flick.content-y = clamp(flick.content-y + self.mouse-y - self.py, flick.height - flick.content-height, 0px);
-                        }
-                    }
-                    clicked => {
-                        if ((self.panning || WordBridge.drag-scrolls) && abs(self.mouse-x - self.px) < 8px && abs(self.mouse-y - self.py) < 8px) {
-                            WordBridge.pressed(self.mouse-x, self.mouse-y, false);
                         }
                     }
                     scroll-event(e) => {

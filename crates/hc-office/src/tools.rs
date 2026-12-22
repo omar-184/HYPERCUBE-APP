@@ -255,7 +255,7 @@ const FIXES: &[(&str, &str, &str)] = &[
     (
         "W:mailings.envelopes",
         "size",
-        "Envelope 10|Envelope 9|Envelope Monarch|Envelope DL|Envelope C4|Envelope C5|Envelope C6|Envelope B5",
+        "Envelope #10|Envelope #9|Envelope Monarch|Envelope DL|Envelope C4|Envelope C5|Envelope C6|Envelope B5",
     ),
     ("W:mailings.recipients", "path", "!file"),
     ("W:mailings.recipients", "csv", "-"),
@@ -357,22 +357,17 @@ const FIXES: &[(&str, &str, &str)] = &[
     ),
     (
         "W:wordArt.transform",
-        "transform",
-        "textArchUp|textArchDown|textCircle|textWave1|textSlantUp|textSlantDown|textInflate|textDeflate|textChevron|textChevronInverted|textTriangle|textTriangleInverted",
+        "preset",
+        "!none|textArchUp|textArchDown|textCircle|textWave1|textSlantUp|textSlantDown|textInflate|textDeflate|textChevron|textChevronInverted|textTriangle|textTriangleInverted",
     ),
-    ("W:format.language", "lang", "text"),
     ("W:review.language", "lang", "text"),
     ("W:review.language.preferred", "lang", "text"),
     ("W:review.compare", "path", "!file"),
     ("W:review.compare", "original", "file"),
     ("W:review.compare", "text", "-"),
-    ("W:review.compare", "moves", "-"),
-    ("W:review.compare", "comments", "-"),
     ("W:review.combine", "path", "!file"),
     ("W:review.combine", "original", "file"),
     ("W:review.combine", "text", "-"),
-    ("W:review.combine", "moves", "-"),
-    ("W:review.combine", "comments", "-"),
     ("W:styles.copyFrom", "styles", "!lines"),
     ("W:styles.rename", "name", "!text"),
     ("W:file.versions", "restore", "place"),
@@ -388,7 +383,6 @@ const FIXES: &[(&str, &str, &str)] = &[
     ("W:developer.removeControl", "at", "-"),
     ("W:developer.properties", "control", "-"),
     ("W:developer.properties", "at", "-"),
-    ("W:insert.spreadsheet", "style", "-"),
     ("W:chart.editData", "data", "-"),
     ("W:chart.editData", "data.rows", "!rows"),
     ("W:shape.fill", "color", "color"),
@@ -496,7 +490,7 @@ const FIXES: &[(&str, &str, &str)] = &[
     ("D:format.tabs", "remove", "number"),
     ("D:design.colors", "colors", "-"),
     ("D:design.colors", "opened", "-"),
-    ("D:design.colors", "name", "!text"),
+    ("D:design.colors", "name", "text"),
     ("D:design.fonts", "opened", "-"),
     ("D:design.theme", "name", "!text"),
     ("D:design.slideSize", "preset", "widescreen|standard"),
@@ -512,9 +506,9 @@ const FIXES: &[(&str, &str, &str)] = &[
     ("D:chart.data", "series", "-"),
     ("D:chart.data", "rows", "!rows"),
     ("D:smartArt.setNodes", "nodes", "-"),
-    ("D:smartArt.setNodes", "index", "-"),
-    ("D:smartArt.setNodes", "text", "-"),
-    ("D:smartArt.setNodes", "lines", "!lines"),
+    ("D:smartArt.setNodes", "index", "place"),
+    ("D:smartArt.setNodes", "text", "text"),
+    ("D:smartArt.setNodes", "lines", "lines"),
     ("D:slide.reuse", "path", "!file"),
     ("D:slide.reuse", "data", "-"),
     ("D:slide.reuse", "slides", "places"),
@@ -532,6 +526,128 @@ const FIXES: &[(&str, &str, &str)] = &[
     ("D:review.compare", "data", "-"),
     ("D:insert.photoAlbum", "pictures", "files"),
     ("D:guide.add", "defaults", "-"),
+    ("W:para.borders", "top", "-"),
+    ("W:para.borders", "left", "-"),
+    ("W:para.borders", "bottom", "-"),
+    ("W:para.borders", "right", "-"),
+    ("W:para.borders", "between", "-"),
+    ("W:para.tabs", "clear", "number"),
+    ("W:styles.modify", "chr.font", "text"),
+    ("W:styles.modify", "chr.size", "number"),
+    ("W:styles.modify", "chr.bold", "bool"),
+    ("W:styles.modify", "chr.italic", "bool"),
+    (
+        "W:styles.modify",
+        "chr.underline",
+        "none|single|words|double|thick|dotted|dash|wave",
+    ),
+    ("W:styles.modify", "chr.color", "color"),
+    ("W:styles.modify", "chr.strike", "bool"),
+    ("W:styles.modify", "chr.smallCaps", "bool"),
+    ("W:styles.modify", "chr.caps", "bool"),
+    ("W:styles.modify", "chr.fontCs", "text"),
+    ("W:styles.modify", "chr.sizeCs", "number"),
+    ("W:styles.modify", "para.align", "left|center|right|justify"),
+    ("W:styles.modify", "para.spaceBefore", "number"),
+    ("W:styles.modify", "para.spaceAfter", "number"),
+    ("W:styles.modify", "para.lineSpacing", "number"),
+    ("W:styles.modify", "para.indentLeft", "number"),
+    ("W:styles.modify", "para.indentRight", "number"),
+    ("W:styles.modify", "para.indentFirst", "number"),
+    ("W:styles.modify", "para.keepNext", "bool"),
+    ("W:styles.modify", "para.keepLines", "bool"),
+    ("W:styles.modify", "para.pageBreakBefore", "bool"),
+    (
+        "W:styles.modify",
+        "para.outlineLevel",
+        "0|1|2|3|4|5|6|7|8|9",
+    ),
+    ("W:styles.modify", "para.shading", "color"),
+    ("W:styles.modify", "para.bidi", "bool"),
+    ("W:insert.icon", "id", "!text"),
+    ("W:insert.icon", "query", "-"),
+    ("W:insert.icon", "category", "-"),
+    ("W:equation.insertStructure", "id", "text"),
+    (
+        "W:insert.dateTime",
+        "format",
+        "M/d/yyyy|d/M/yyyy|yyyy-MM-dd|d MMMM yyyy|MMMM d, yyyy|dddd, d MMMM yyyy|dddd, MMMM d, yyyy|d-MMM-yy|HH:mm|h:mm am/pm|M/d/yyyy h:mm am/pm",
+    ),
+    ("W:insert.quickParts", "in", "document"),
+    ("W:insert.autoText", "in", "document"),
+    (
+        "W:insert.crossReference",
+        "to",
+        "!heading|bookmark|figure|table|equation",
+    ),
+    ("W:insert.crossReference", "target", "!text"),
+    (
+        "W:insert.crossReference",
+        "show",
+        "text|page|number|aboveBelow",
+    ),
+    ("W:mailings.labels", "single.row", "number"),
+    ("W:mailings.labels", "single.col", "number"),
+    ("W:mailings.recipients", "rows", "-"),
+    ("W:tools.autocorrect", "add.from", "text"),
+    ("W:tools.autocorrect", "add.to", "text"),
+    (
+        "W:file.inspect",
+        "remove",
+        "comments|revisions|properties|hidden|headers",
+    ),
+    ("W:file.properties", "custom.name", "text"),
+    ("W:file.properties", "custom.value", "text"),
+    ("W:review.restrict", "lockedStyles", "lines"),
+    ("D:shape.fill", "pattern", "-"),
+    (
+        "D:shape.fill",
+        "pattern.preset",
+        "pct5|pct10|pct20|pct25|pct30|pct40|pct50|pct60|pct70|pct75|pct80|pct90|horz|vert|dnDiag|upDiag|cross|diagCross|ltHorz|ltVert|dkHorz|dkVert|ltDnDiag|ltUpDiag|dkDnDiag|dkUpDiag|wdDnDiag|wdUpDiag|smGrid|lgGrid|smCheck|lgCheck|horzBrick|diagBrick|weave|plaid|trellis|zigZag|wave|sphere|dotGrid|dotDmnd|openDmnd|solidDmnd|shingle|divot",
+    ),
+    ("D:shape.fill", "pattern.fg", "color"),
+    ("D:shape.fill", "pattern.bg", "color"),
+    ("D:design.background", "pattern", "-"),
+    (
+        "D:design.background",
+        "pattern.preset",
+        "pct5|pct10|pct20|pct25|pct30|pct40|pct50|pct60|pct70|pct75|pct80|pct90|horz|vert|dnDiag|upDiag|cross|diagCross|ltHorz|ltVert|dkHorz|dkVert|ltDnDiag|ltUpDiag|dkDnDiag|dkUpDiag|wdDnDiag|wdUpDiag|smGrid|lgGrid|smCheck|lgCheck|horzBrick|diagBrick|weave|plaid|trellis|zigZag|wave|sphere|dotGrid|dotDmnd|openDmnd|solidDmnd|shingle|divot",
+    ),
+    ("D:design.background", "pattern.fg", "color"),
+    ("D:design.background", "pattern.bg", "color"),
+    ("D:design.background", "transparency", "number (0..1)"),
+    ("D:design.background", "picture", "-"),
+    ("D:design.background", "picture", "picture"),
+    ("D:design.background", "pictureProps.tile", "bool"),
+    ("D:smartArt.addNode", "index", "place"),
+    ("D:smartArt.removeNode", "index", "!place"),
+    ("D:smartArt.promote", "index", "!place"),
+    ("D:smartArt.demote", "index", "!place"),
+    (
+        "D:table.borders",
+        "dash",
+        "solid|sysDot|sysDash|dash|dashDot|lgDash|lgDashDot|lgDashDotDot",
+    ),
+    ("D:review.accept", "index", "place"),
+    ("D:review.reject", "index", "place"),
+    ("D:text.autocorrect", "add", "-"),
+    ("D:text.autocorrect", "add.from", "text"),
+    ("D:text.autocorrect", "add.to", "text"),
+    ("D:transition.sound", "name", "-"),
+    ("D:design.colors", "colors.dk1", "color"),
+    ("D:design.colors", "colors.lt1", "color"),
+    ("D:design.colors", "colors.dk2", "color"),
+    ("D:design.colors", "colors.lt2", "color"),
+    ("D:design.colors", "colors.accent1", "color"),
+    ("D:design.colors", "colors.accent2", "color"),
+    ("D:design.colors", "colors.accent3", "color"),
+    ("D:design.colors", "colors.accent4", "color"),
+    ("D:design.colors", "colors.accent5", "color"),
+    ("D:design.colors", "colors.accent6", "color"),
+    ("D:design.colors", "colors.hlink", "color"),
+    ("D:design.colors", "colors.folHlink", "color"),
+    ("D:format.tabs", "move.from", "number"),
+    ("D:format.tabs", "move.to", "number"),
 ];
 
 /// Why a command is not among the tools a person is offered.
@@ -569,6 +685,21 @@ pub(crate) fn offered(all: impl Iterator<Item = Raw>, left_out: LeftOut) -> Vec<
     all.filter(|raw| why_out(raw.id, left_out).is_none())
         .map(tool)
         .collect()
+}
+
+/// An engine's words for what went wrong, without its names for things.
+pub(crate) fn plainly(e: OfficeError) -> OfficeError {
+    let text = e.0;
+    let short = text
+        .strip_prefix("bad parameters: ")
+        .or_else(|| {
+            let rest = text
+                .strip_prefix("invalid parameters for ")
+                .or_else(|| text.strip_prefix("not available: "))?;
+            rest.split_once(": ").map(|(_, why)| why)
+        })
+        .unwrap_or(&text);
+    OfficeError(short.replace('`', ""))
 }
 
 /// The tool with this name.
@@ -911,9 +1042,9 @@ pub(crate) fn asks(params: &str) -> Vec<Ask> {
     let mut out: Vec<Ask> = Vec::new();
     let forms = braces(params);
     for form in &forms {
-        let fields: Vec<(&str, &str)> = split(form, ',').into_iter().filter_map(field_of).collect();
-        for (i, (name, kind)) in fields.iter().enumerate() {
-            let optional = name.ends_with('?') || forms.len() > 1;
+        let fields = fields(form);
+        for (i, (name, kind, either)) in fields.iter().enumerate() {
+            let optional = name.ends_with('?') || *either || forms.len() > 1;
             let key = name.trim_end_matches('?').trim_matches('"').to_string();
             if key.is_empty()
                 || !key.chars().all(|c| c.is_ascii_alphanumeric())
@@ -946,22 +1077,6 @@ pub(crate) fn asks(params: &str) -> Vec<Ask> {
         }
     }
     out
-}
-
-/// What the engine must be told that the form cannot ask for.
-pub(crate) fn beyond(params: &str) -> Vec<String> {
-    let forms = braces(params);
-    if forms.len() != 1 {
-        return Vec::new();
-    }
-    let known = asks(params);
-    split(&forms[0], ',')
-        .into_iter()
-        .filter_map(field_of)
-        .map(|(name, _)| name.trim_matches('"').to_string())
-        .filter(|n| !n.ends_with('?') && n.chars().all(|c| c.is_ascii_alphanumeric()))
-        .filter(|n| !known.iter().any(|a| a.key == *n))
-        .collect()
 }
 
 /// The insides of the outermost braces before any `→` (what comes back).
@@ -1049,16 +1164,53 @@ fn split(text: &str, by: char) -> Vec<&str> {
 }
 
 /// A field's name (with its `?`) and its description.
-fn field_of(field: &str) -> Option<(&str, &str)> {
-    let field = split(field, '|').first().copied().map_or(field, |first| {
-        // `rows?: "2:5" | cols?: "B:C"` is two fields; the first is enough.
-        if first.contains(':') { field } else { first }
-    });
-    match split(field, ':').first() {
-        Some(name) if name.len() < field.len() => {
-            Some((name.trim(), field[name.len() + 1..].trim()))
+/// The names in one form, with what is said of each, and whether another
+/// can be given instead of it.
+fn fields(form: &str) -> Vec<(&str, &str, bool)> {
+    let bare = |name: &str| {
+        let name = name.trim().trim_end_matches('?').trim_matches('"');
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())
+    };
+    let mut out = Vec::new();
+    for field in split(form, ',') {
+        let (head, kind) = named_kind(field);
+        // `"a"|"b"?: bool` says one thing of several.
+        let several = split(head, '|');
+        if several.len() > 1 && several.iter().all(|n| n.trim().starts_with('"') && bare(n)) {
+            let optional = head.trim_end().ends_with('?');
+            out.extend(several.iter().map(|n| (n.trim(), kind, optional)));
+            continue;
         }
-        _ => Some((field.trim(), "")),
+        // `rows?: "2:5" | cols?: "B:C" | none?` is three fields, but
+        // `kind: a|b|c` is one.
+        let parts = split(field, '|');
+        let starts: Vec<usize> = (0..parts.len())
+            .filter(|i| {
+                let (name, kind) = named_kind(parts[*i]);
+                *i == 0
+                    || (bare(name)
+                        && !name.trim().starts_with(|c: char| c.is_ascii_digit())
+                        && (name.trim_end().ends_with('?') || !kind.is_empty()))
+            })
+            .collect();
+        for (n, start) in starts.iter().enumerate() {
+            let end = starts.get(n + 1).copied().unwrap_or(parts.len());
+            // The parts lie one after another in `field`.
+            let from = parts[*start].as_ptr() as usize - field.as_ptr() as usize;
+            let last = parts[end - 1];
+            let to = last.as_ptr() as usize - field.as_ptr() as usize + last.len();
+            let (name, kind) = named_kind(&field[from..to]);
+            out.push((name, kind, starts.len() > 1));
+        }
+    }
+    out
+}
+
+/// A field's name and what is said of it.
+fn named_kind(field: &str) -> (&str, &str) {
+    match split(field, ':').first() {
+        Some(name) if name.len() < field.len() => (name.trim(), field[name.len() + 1..].trim()),
+        _ => (field.trim(), ""),
     }
 }
 
@@ -1083,6 +1235,7 @@ fn kind_of(key: &str, text: &str) -> Option<Kind> {
         "rows" => return Some(Kind::Rows),
         "places" => return Some(Kind::Places),
         "place" => return Some(Kind::Place),
+        "picture" => return Some(Kind::Picture),
         "color" => return Some(Kind::Color),
         _ => {}
     }
@@ -1190,6 +1343,40 @@ fn words(key: &str) -> String {
 
 /// Names for asks whose engine name says too little.
 const ASKED: &[(&str, &str)] = &[
+    ("chr.fontCs", "Arabic font"),
+    ("chr.sizeCs", "Arabic size"),
+    ("chr.caps", "All capitals"),
+    ("para.bidi", "Right to left"),
+    ("para.keepNext", "Keep with next"),
+    ("para.keepLines", "Keep lines together"),
+    ("para.indentFirst", "First line indent"),
+    ("para.lineSpacing", "Lines apart"),
+    ("pattern.preset", "Pattern"),
+    ("pattern.fg", "Pattern color"),
+    ("pattern.bg", "Pattern background"),
+    ("add.from", "Replace"),
+    ("add.to", "With"),
+    ("move.from", "Move from"),
+    ("move.to", "Move to"),
+    ("id", "Which"),
+    ("twoInitialCaps", "Correct two capitals"),
+    ("capSentences", "Capital at a sentence's start"),
+    ("capCells", "Capital in table cells"),
+    ("capDays", "Capital on days"),
+    ("borderLines", "Lines from dashes"),
+    ("autoAddInitialCaps", "Learn capital exceptions"),
+    ("headersFooters", "Headers and footers"),
+    ("lockedStyles", "Styles nobody may use"),
+    ("custom.name", "Own property"),
+    ("custom.value", "Its value"),
+    ("single.row", "Only the label in row"),
+    ("single.col", "And column"),
+    ("colors.dk1", "Text 1"),
+    ("colors.lt1", "Background 1"),
+    ("colors.dk2", "Text 2"),
+    ("colors.lt2", "Background 2"),
+    ("colors.hlink", "Link"),
+    ("colors.folHlink", "Visited link"),
     ("pos", "Position"),
     ("scope", "Where"),
     ("gradient.from", "Gradient from"),
@@ -1288,6 +1475,30 @@ const ASKED: &[(&str, &str)] = &[
 
 /// Names for choices whose engine name says too little.
 const CHOICES: &[(&str, &str)] = &[
+    ("dnDiag", "Falling lines"),
+    ("upDiag", "Rising lines"),
+    ("diagCross", "Crossed diagonals"),
+    ("ltHorz", "Thin horizontal"),
+    ("ltVert", "Thin vertical"),
+    ("dkHorz", "Thick horizontal"),
+    ("dkVert", "Thick vertical"),
+    ("ltDnDiag", "Thin falling lines"),
+    ("ltUpDiag", "Thin rising lines"),
+    ("dkDnDiag", "Thick falling lines"),
+    ("dkUpDiag", "Thick rising lines"),
+    ("wdDnDiag", "Wide falling lines"),
+    ("wdUpDiag", "Wide rising lines"),
+    ("smGrid", "Small grid"),
+    ("lgGrid", "Large grid"),
+    ("smCheck", "Small checks"),
+    ("lgCheck", "Large checks"),
+    ("horzBrick", "Bricks"),
+    ("diagBrick", "Slanted bricks"),
+    ("zigZag", "Zigzag"),
+    ("dotGrid", "Dotted grid"),
+    ("dotDmnd", "Dotted diamonds"),
+    ("openDmnd", "Open diamonds"),
+    ("solidDmnd", "Diamonds"),
     ("en-US", "English (US)"),
     ("sectEnd", "Section end"),
     ("docEnd", "Document end"),
@@ -1541,12 +1752,46 @@ pub(crate) fn params(tool: &Tool, given: &[(String, String)]) -> Result<Value> {
 /// Puts parts given one by one into the shapes the engines read.
 fn assemble(id: &str, map: &mut Map<String, Value>) {
     // These take a list; the form gives one.
-    for (tool, key) in [("para.tabs", "set"), ("mailings.filterRecipients", "rules")] {
+    for (tool, key) in [
+        ("para.tabs", "set"),
+        ("para.tabs", "clear"),
+        ("mailings.filterRecipients", "rules"),
+        ("file.inspect", "remove"),
+    ] {
         if tool == id
             && let Some(one) = map.remove(key)
         {
             map.insert(key.into(), json!([one]));
         }
+    }
+    // Line spacing is given in lines.
+    if id == "styles.modify"
+        && let Some(lines) = map.get_mut("para").and_then(|p| p.get_mut("lineSpacing"))
+    {
+        *lines = json!({"rule": "multiple", "value": lines});
+    }
+    // A property of the person's own: its name, then what it says.
+    if id == "file.properties"
+        && let Some(own) = map.remove("custom")
+        && let Some(name) = own["name"].as_str()
+    {
+        map.insert("custom".into(), json!({ name: own["value"] }));
+    }
+    // The looks of a table style belong to a part of the table.
+    if matches!(id, "table.newStyle" | "table.modifyStyle") && !map.contains_key("part") {
+        let whole = ["name", "basedOn", "style", "bandSize", "apply"];
+        if map.keys().any(|k| !whole.contains(&k.as_str())) {
+            map.insert("part".into(), json!("wholeTable"));
+        }
+    }
+    if id == "text.autocorrect"
+        && let Some(add) = map.remove("add")
+    {
+        map.insert("add".into(), json!([add["from"], add["to"]]));
+    }
+    if id == "smartArt.setNodes" && map.contains_key("lines") {
+        map.remove("index");
+        map.remove("text");
     }
     // A gradient goes from one colour to another.
     if let Some(Value::Object(gradient)) = map.get_mut("gradient") {
@@ -1748,305 +1993,81 @@ mod tests {
         assert_eq!(table("a,b\nc,many"), None);
         assert_eq!(hint("0..1 (opaque)"), "0 to 1");
         assert_eq!(hint("pt"), "pt");
-        assert_eq!(beyond(r#"{"page": n, "points": [[x, y], …]}"#), ["points"]);
         assert_eq!(words("spaceBefore"), "Space before");
     }
-}
 
-#[cfg(test)]
-mod probe {
-    use super::*;
-    use crate::deck::Deck;
-    use crate::word::Word;
-    fn sample(id: &str, a: &Ask, dyn_: &[String]) -> Vec<String> {
-        if !dyn_.is_empty() {
-            return dyn_.to_vec();
-        }
-        match &a.kind {
-            Kind::Switch => vec!["yes".into()],
-            Kind::Number => vec!["3".into(), "1".into(), "0".into(), "30".into()],
-            Kind::Place => vec!["1".into(), "2".into()],
-            Kind::Choice(w) => w.clone(),
-            Kind::Color => vec!["C00000".into()],
-            Kind::Text => vec!["Word".into(), "1".into(), "First Name".into()],
-            Kind::Lines => vec!["One\nTwo".into()],
-            Kind::Places => vec!["1".into()],
-            Kind::Rows => vec!["\t2024\t2025\nNorth\t3\t4\nSouth\t5\t".into()],
-            Kind::Files => vec!["/tmp/t/p.png".into()],
-            Kind::File if id.ends_with("sources") => vec!["/tmp/t/r.csv".into()],
-            Kind::Picture => vec!["/tmp/t/p.png".into()],
-            Kind::File if id.contains("ecipients") => vec!["/tmp/t/r.csv".into()],
-            Kind::File => vec![
-                "/tmp/t/a.txt".into(),
-                "/tmp/t/p.png".into(),
-                "/tmp/t/a.docx".into(),
-                "/tmp/t/a.pptx".into(),
-            ],
-        }
-    }
-    trait Ed {
-        fn mk(c: &[(&str, &str)]) -> Self;
-        fn go(&mut self, id: &str, g: &[(String, String)]) -> Result<String>;
-        fn ch(&mut self, id: &str, k: &str) -> Vec<String>;
-    }
-    fn setup<E: Ed>(e: &mut E, c: &[(&str, &str)]) {
-        for (id, p) in c {
-            let g: Vec<_> = p
-                .split(';')
-                .filter(|p| !p.is_empty())
-                .map(|p| {
-                    let (k, v) = p.split_once('=').unwrap();
-                    (k.to_string(), v.to_string())
-                })
-                .collect();
-            if let Err(e) = e.go(id, &g) {
-                eprintln!("setup {id}: {e:?}");
-            }
-        }
-    }
-    impl Ed for Word {
-        fn mk(c: &[(&str, &str)]) -> Self {
-            let blank = crate::new::blank(crate::new::Kind::Word, false).unwrap();
-            let mut w = Word::open("a.docx", &blank).unwrap();
-            w.edit(&crate::word::Edit::Type("Word one two\nWord three".into()))
-                .unwrap();
-            if c.is_empty() {
-                w.select_all();
-            }
-            setup(&mut w, c);
-            w
-        }
-        fn go(&mut self, id: &str, g: &[(String, String)]) -> Result<String> {
-            self.use_tool(id, g)
-        }
-        fn ch(&mut self, id: &str, k: &str) -> Vec<String> {
-            self.choices(id, k)
-        }
-    }
-    impl Ed for Deck {
-        fn mk(c: &[(&str, &str)]) -> Self {
-            let blank = crate::new::blank(crate::new::Kind::PowerPoint, false).unwrap();
-            let mut w = Deck::open("a.pptx", &blank).unwrap();
-            w.act("add:Title and Content").ok();
-            let id = w.things(w.current())[0].id;
-            w.set_text(id, "Word one two").unwrap();
-            w.pick(id);
-            setup(&mut w, c);
-            w
-        }
-        fn go(&mut self, id: &str, g: &[(String, String)]) -> Result<String> {
-            self.use_tool(id, g)
-        }
-        fn ch(&mut self, id: &str, k: &str) -> Vec<String> {
-            self.choices(id, k)
-        }
-    }
-    fn all<E: Ed>(name: &str, tools: &[Tool], ctx: &[&[(&str, &str)]], out: &mut String) {
-        use std::fmt::Write;
-        for t in tools {
-            let asks: Vec<(Ask, Vec<String>)> = {
-                let mut e = E::mk(&[]);
-                t.asks
+    /// What the engine must be told that a form does not ask for.
+    fn beyond(tool: &Tool, params: &str) -> Vec<String> {
+        let forms = braces(params);
+        let [form] = forms.as_slice() else {
+            return Vec::new();
+        };
+        fields(form)
+            .into_iter()
+            .filter(|(name, _, either)| !either && !name.ends_with('?'))
+            .map(|(name, ..)| name.trim_matches('"').to_string())
+            .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric()))
+            // Without a place, a new shape lands in the middle.
+            .filter(|n| n != "rect")
+            .filter(|n| {
+                let inside = format!("{n}.");
+                !tool
+                    .asks
                     .iter()
-                    .map(|a| {
-                        let d = e.ch(t.id, &a.key);
-                        (a.clone(), sample(t.id, a, &d))
-                    })
-                    .collect()
-            };
-            // every ask (or none), every value: is there a context where it works?
-            let mut cases: Vec<(String, Vec<Vec<(String, String)>>)> = Vec::new();
-            let base = |skip: &str| -> Vec<Vec<(String, String)>> {
-                (0..4)
-                    .map(|n| {
-                        asks.iter()
-                            .filter(|(a, _)| a.needed && a.key != skip)
-                            .map(|(a, v)| (a.key.clone(), v[n.min(v.len() - 1)].clone()))
-                            .collect()
-                    })
-                    .collect()
-            };
-            if asks.iter().all(|(a, _)| !a.needed) {
-                cases.push(("-".into(), vec![vec![]]));
-            }
-            for (a, vs) in &asks {
-                let one = |v: &String| {
-                    base(&a.key)
-                        .into_iter()
-                        .map(|mut b| {
-                            b.push((a.key.clone(), v.clone()));
-                            b
-                        })
-                        .collect::<Vec<_>>()
-                };
-                if matches!(a.kind, Kind::Choice(_))
-                    || (vs.len() > 4 && !matches!(a.kind, Kind::File))
-                {
-                    for v in vs.iter().take(60) {
-                        cases.push((format!("{}={v}", a.key), one(v)));
-                    }
-                } else {
-                    cases.push((format!("{}=?", a.key), vs.iter().flat_map(one).collect()));
+                    .any(|a| a.key == *n || a.key.starts_with(&inside))
+            })
+            .collect()
+    }
+
+    /// Nothing the engines can do goes missing unseen: each command is a
+    /// tool here or is left out for a reason.
+    fn complete(all: &[(&str, &str)], tools: &[Tool], left_out: LeftOut) {
+        for (id, params) in all {
+            match tools.iter().find(|t| t.id == *id) {
+                Some(tool) => {
+                    assert!(why_out(id, left_out).is_none(), "{id}: both");
+                    let gone = beyond(tool, params);
+                    assert!(gone.is_empty(), "{id}: cannot be told {gone:?}");
                 }
-            }
-            for (label, tries) in cases {
-                let mut errs: Vec<String> = Vec::new();
-                let mut ok = false;
-                'c: for c in ctx {
-                    let mut seen: Vec<&Vec<(String, String)>> = Vec::new();
-                    for g in &tries {
-                        if seen.contains(&g) {
-                            continue;
-                        }
-                        seen.push(g);
-                        let r = std::panic::catch_unwind(|| {
-                            let mut e = E::mk(c);
-                            e.go(t.id, g)
-                        });
-                        match r {
-                            Ok(Ok(_)) => {
-                                ok = true;
-                                break 'c;
-                            }
-                            Ok(Err(e)) => {
-                                let e = e.to_string();
-                                if !errs.contains(&e) {
-                                    errs.push(e);
-                                }
-                            }
-                            Err(_) => errs.push(format!("PANIC {g:?}")),
-                        }
-                    }
-                }
-                if !ok || errs.iter().any(|e| e.starts_with("PANIC")) {
-                    errs.sort_by_key(|e| !e.starts_with("PANIC"));
-                    let l: String = errs.join(" / ").chars().take(260).collect();
-                    writeln!(out, "{name}\t{}\t{label}\t{ok}\t{l}", t.id).unwrap();
-                }
+                None => assert!(why_out(id, left_out).is_some(), "{id}: missing"),
             }
         }
-    }
-    #[test]
-    #[ignore]
-    fn names() {
-        use std::fmt::Write;
-        let mut out = String::new();
-        for (n, tools) in [("W", Word::tools()), ("D", Deck::tools())] {
-            for t in tools {
-                writeln!(out, "L\t{}\nT\t{}\nG\t{}", t.label, t.tab, t.group).unwrap();
-                writeln!(
-                    out,
-                    "#\t{n}\t{}\t{:?}",
-                    t.id,
-                    t.asks
-                        .iter()
-                        .map(|a| (&a.key, &a.kind, a.needed))
-                        .collect::<Vec<_>>()
-                )
-                .unwrap();
-                for a in &t.asks {
-                    writeln!(out, "A\t{}", a.label).unwrap();
-                    if let Kind::Choice(c) = &a.kind {
-                        for c in c {
-                            writeln!(out, "C\t{}", choice_name(c)).unwrap();
-                        }
-                    }
-                }
-            }
-        }
-        std::fs::write("/tmp/names.tsv", out).unwrap();
-    }
-    #[test]
-    #[ignore]
-    fn probe() {
-        std::fs::write(
-            "/tmp/t/a.docx",
-            crate::new::blank(crate::new::Kind::Word, false).unwrap(),
-        )
-        .unwrap();
-        std::fs::write(
-            "/tmp/t/a.pptx",
-            crate::new::blank(crate::new::Kind::PowerPoint, false).unwrap(),
-        )
-        .unwrap();
-        let (a, b) = std::thread::scope(|s| {
-            let a: Vec<_> = Word::tools()
-                .chunks(Word::tools().len().div_ceil(3))
-                .map(|part| {
-                    s.spawn(move || {
-                        let mut out = String::new();
-                        all::<Word>(
-                            "W",
-                            part,
-                            &[
-                                &[],
-                                &[("text.registered", "")],
-                                &[("insert.table", "rows=3;cols=3")],
-                                &[("insert.table", "rows=3;cols=3"), ("table.selectTable", "")],
-                                &[("insert.picture", "path=/tmp/t/p.png")],
-                                &[("insert.shape", "kind=rectangle")],
-                                &[("view.outline", "")],
-                                &[("developer.checkBox", "")],
-                                &[("developer.datePicker", "")],
-                                &[(
-                                    "references.sources",
-                                    "add.tag=First Name;add.title=X;add.author=A, B",
-                                )],
-                                &[("insert.bookmark", "name=Word")],
-                                &[("insert.chart", "")],
-                                &[("insert.smartArt", "")],
-                                &[("insert.wordArt", "text=Hi")],
-                                &[("insert.canvas", "")],
-                                &[("insert.equation", "linear=a/b")],
-                                &[
-                                    ("mailings.start", "kind=letters"),
-                                    ("mailings.recipients", "path=/tmp/t/r.csv"),
-                                ],
-                                &[
-                                    ("review.trackChanges", "value=yes"),
-                                    ("text.registered", ""),
-                                ],
-                                &[("review.newComment", "text=Hi")],
-                                &[("para.heading1", "")],
-                                &[("para.numbering", "")],
-                                &[("insert.dateField", "")],
-                                &[("insert.header", "text=Hi"), ("insert.editHeader", "")],
-                                &[("developer.dropDown", "")],
-                                &[("references.footnote", "")],
-                            ],
-                            &mut out,
-                        );
-                        out
-                    })
-                })
-                .collect();
-            let b = s.spawn(|| {
-                let mut out = String::new();
-                all::<Deck>(
-                    "D",
-                    Deck::tools(),
-                    &[
-                        &[],
-                        &[("insert.table", "rows=3;cols=3")],
-                        &[("insert.picture", "path=/tmp/t/p.png")],
-                        &[("shape.insert", "preset=rect")],
-                        &[("insert.chart", "")],
-                        &[("insert.smartArt", "kind=list")],
-                        &[("view.slideMaster", "")],
-                        &[("animation.set", "effect=fade")],
-                        &[("comment.add", "text=Hi")],
-                        &[("section.add", "")],
-                        &[("insert.video", "path=/tmp/t/p.png")],
-                    ],
-                    &mut out,
-                );
-                out
+        for (name, _) in left_out {
+            let used = all.iter().any(|(id, _)| match name.strip_suffix('*') {
+                Some(start) => id.starts_with(start),
+                None => id == name,
             });
-            (
-                a.into_iter().map(|a| a.join().unwrap()).collect::<String>(),
-                b.join().unwrap(),
-            )
-        });
-        std::fs::write("/tmp/probe2.tsv", a + &b).unwrap();
+            assert!(used, "{name}: the engine has no such command");
+        }
+        for (i, tool) in tools.iter().enumerate() {
+            assert!(
+                !tool.label.is_empty() && !tool.tab.is_empty(),
+                "{}",
+                tool.id
+            );
+            assert!(tools[..i].iter().all(|t| t.id != tool.id), "{}", tool.id);
+        }
+    }
+
+    #[test]
+    fn every_command_of_the_engines_is_a_tool_or_left_out_for_a_reason() {
+        let word: Vec<(&str, &str)> = wordcraft_engine::cmd::registry()
+            .all()
+            .iter()
+            .map(|c| (c.id, c.params))
+            .collect();
+        complete(&word, crate::word::Word::tools(), WORD_LEFT_OUT);
+        let deck: Vec<(&str, &str)> = deckcraft_engine::Session::new()
+            .commands()
+            .iter()
+            .map(|c| (c.id, c.params))
+            .collect();
+        complete(&deck, crate::deck::Deck::tools(), DECK_LEFT_OUT);
+        // Each repair is of a tool there is.
+        for (id, key, _) in FIXES {
+            let (engine, id) = id.split_at(2);
+            let all = if engine == "W:" { &word } else { &deck };
+            assert!(all.iter().any(|(i, _)| *i == id), "{id} {key}");
+        }
     }
 }

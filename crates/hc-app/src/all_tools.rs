@@ -351,22 +351,31 @@ fn show_value(ui: &AppWindow, i: usize, text: &str) {
 }
 
 fn pick_file(ui: &AppWindow, i: usize) {
-    let picture = PANEL.with_borrow(|p| {
-        p.form
-            .as_ref()
-            .and_then(|(t, _)| t.asks.get(i))
-            .is_some_and(|a| a.kind == Kind::Picture)
+    let kind = PANEL.with_borrow(|p| {
+        let (tool, _) = p.form.as_ref()?;
+        Some(tool.asks.get(i)?.kind.clone())
     });
+    let Some(kind) = kind else { return };
     let mut dialog = crate::dialog::FileDialog::new();
-    if picture && tools().iter().any(|t| t.id == "insert.picture") {
+    if matches!(kind, Kind::Picture | Kind::Files) {
         dialog = dialog.add_filter("Pictures", &["png", "jpg", "jpeg", "gif"]);
     }
     let w = ui.as_weak();
-    dialog.pick_file(move |file| {
+    let put = move |files: Vec<std::path::PathBuf>| {
         let Some(ui) = w.upgrade() else { return };
-        give(i, file.to_string_lossy().into_owned());
-        show_value(&ui, i, &crate::file_name(&file));
-    });
+        let paths: Vec<String> = files
+            .iter()
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect();
+        let names: Vec<String> = files.iter().map(|f| crate::file_name(f)).collect();
+        give(i, paths.join("\n"));
+        show_value(&ui, i, &names.join(", "));
+    };
+    if kind == Kind::Files {
+        dialog.pick_files(put);
+    } else {
+        dialog.pick_file(move |file| put(vec![file]));
+    }
 }
 
 fn apply(ui: &AppWindow) {
