@@ -11,15 +11,16 @@
 //!
 //! This module uses `unsafe` in one place, [`with_activity`]: the Java VM
 //! and the activity reach Rust only as raw pointers (from the
-//! `android-activity` glue), which `jni` can wrap only in `unsafe`. Both
-//! pointers stay valid for the whole life of the process.
+//! `android-activity` glue), which `jni` can wrap only in `unsafe`. The
+//! VM lives as long as the process, and the activity's reference as long as
+//! the `AndroidApp` it came from, which is held during each call.
 
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 use jni::objects::{JObject, JValue};
 use jni::{Env, JavaVM, jni_sig, jni_str};
@@ -28,7 +29,14 @@ use slint::android::AndroidApp;
 
 use crate::ui::AppWindow;
 
-static APP: OnceLock<AndroidApp> = OnceLock::new();
+/// The running activity. Android may destroy it and make a new one in the
+/// same process (closed and opened again, or a setting it restarts apps
+/// for): then [`main`] runs again, and this must be the new one.
+static APP: Mutex<Option<AndroidApp>> = Mutex::new(None);
+
+fn app() -> Option<AndroidApp> {
+    APP.lock().ok()?.clone()
+}
 
 type Waiting = Box<dyn FnOnce(Vec<PathBuf>)>;
 
@@ -61,7 +69,9 @@ pub fn main(app: AndroidApp) {
         return;
     }
     let config = app.internal_data_path();
-    let _ = APP.set(app);
+    if let Ok(mut current) = APP.lock() {
+        *current = Some(app);
+    }
     // The update check's and download's requests go through Java's web client.
     hc_platform::update::set_web_client(web_get);
     // files sent to the app before the window was there
@@ -97,7 +107,7 @@ pub fn window_ready(ui: &AppWindow) {
 /// The app's Documents folder, where saved files go (visible to file
 /// managers under Android/data, and sent elsewhere with Share).
 pub fn documents() -> Option<PathBuf> {
-    let app = APP.get()?;
+    let app = app()?;
     let base = app
         .external_data_path()
         .or_else(|| app.internal_data_path())?;
@@ -108,9 +118,9 @@ pub fn documents() -> Option<PathBuf> {
 
 /// Runs `f` with the JNI environment and the activity object.
 fn with_activity<T>(f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>) -> Option<T> {
-    let app = APP.get()?;
+    let app = app()?;
     // SAFETY: android-activity gives the process's Java VM and the
-    // activity's global reference; both live as long as the process.
+    // activity's global reference; `app` keeps the second one alive.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let result = vm.attach_current_thread(|env| -> jni::errors::Result<T> {
         // SAFETY: as above; the reference is global, so it is valid here.
@@ -230,7 +240,7 @@ pub fn picked(id: i32, paths: String) {
 }
 
 /// Files that arrived before the window: opened once it is there.
-static EARLY: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static EARLY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 fn keep(files: Vec<PathBuf>) {
     if let Ok(mut early) = EARLY.lock() {

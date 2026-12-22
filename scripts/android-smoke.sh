@@ -52,6 +52,17 @@ adb shell am start -a android.intent.action.VIEW -t application/pdf \
 sleep 15
 adb exec-out screencap -p > "$out/2-pdf.png"
 
+# Android restarts the app's screen, in the same process, when the font size
+# is changed: everything after this runs in the second one, as when a person
+# closes the app and opens it again.
+adb shell settings put system font_scale 1.15
+sleep 12
+adb shell settings put system font_scale 1.0
+sleep 12
+times="$(adb logcat -d -s Hypercube:V | grep -c 'activity created')"
+echo "the app's screen was made $times times"
+[ "$times" -ge 2 ] || { echo "it was not restarted: nothing was checked"; fail=1; }
+
 # Taps the first element on screen whose text or description matches
 # (a regular expression), as found by uiautomator; fails when none does.
 tap() {
@@ -155,7 +166,9 @@ fi
 # why the app stopped, as Android recorded it
 adb shell dumpsys activity exit-info "$pkg" > "$out/exit-info.txt" 2>&1
 echo "--- exit info"; head -60 "$out/exit-info.txt"
-echo "--- app log"
+echo "--- the app's own log"
+cut -c1-300 "$out/hypercube-log.txt"
+echo "--- related log"
 grep -iE "hypercube|AndroidRuntime|DEBUG *:|libc *:|ANR|native_activity|NativeActivity|slint|crash" "$out/logcat.txt" \
   | grep -vE "WindowManager|Transition|TopTaskTracker|ContentCapture|UserRestrictions" | cut -c1-400 | tail -150
 exit "$fail"
