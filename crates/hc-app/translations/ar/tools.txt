@@ -2360,3 +2360,7 @@ Dictionary Downloads On or Off = تشغيل تنزيل القواميس أو إ�
 Download a Dictionary = تنزيل قاموس
 Dictionary from a File = قاموس من ملف
 Remove a Dictionary = إزالة قاموس
+
+# Outside control
+Outside Control = التحكم الخارجي
+Outside Control On or Off = تشغيل التحكم الخارجي أو إيقافه

@@ -35,6 +35,7 @@ mod languages;
 mod markdown;
 mod marking;
 mod ocr;
+mod outside;
 mod password;
 mod run_tool;
 mod scan;
@@ -91,6 +92,10 @@ struct Opened {
 struct State {
     settings: Settings,
     settings_path: Option<PathBuf>,
+    /// Programs outside may come in while this is here.
+    outside: Option<outside::Listening>,
+    /// What one of them copied in a workbook.
+    outside_copy: outside::Copy,
     bars: Bars,
     zoom: f32,
     generation: u64,
@@ -213,6 +218,8 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         *s.borrow_mut() = Some(State {
             settings,
             settings_path,
+            outside: None,
+            outside_copy: None,
             bars: Bars::default(),
             zoom: 1.0,
             generation: 0,
@@ -263,7 +270,10 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     }
     #[cfg(target_os = "android")]
     android::note("window set up, running");
-    ui.run()
+    let ended = ui.run();
+    // Programs outside find the door closed.
+    with_state(|s| s.outside = None);
+    ended
 }
 
 /// Connects every callback of the window.
@@ -305,6 +315,7 @@ fn wire(ui: &AppWindow) {
     deck::wire(ui);
     all_tools::wire(ui);
     ask::wire(ui);
+    outside::wire(ui);
     password::wire(ui);
     updates::wire(ui);
     let w = ui.as_weak();

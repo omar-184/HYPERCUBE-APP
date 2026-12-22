@@ -3,7 +3,8 @@
 
 use std::path::Path;
 
-use hc_office::word::{Copied, Edit, Word};
+use hc_office::steps;
+use hc_office::word::Word;
 
 use crate::edit_tools::guard;
 
@@ -52,49 +53,6 @@ pub fn to_pdf(input: &str, out: &str) -> Result<String, String> {
     let pdf = w.to_pdf().map_err(|e| format!("{input}: {e}\n"))?;
     write(out, &pdf)?;
     Ok(format!("wrote {out} ({} pages)\n", w.pages().len()))
-}
-
-/// One step. Says what it did when that is not plain from the step.
-fn step(w: &mut Word, step: &str) -> Result<Option<String>, String> {
-    use hc_office::word::Move;
-    match step {
-        "start" => w.go(Move::Start, false),
-        "end" => w.go(Move::End, false),
-        "select-all" => w.select_all(),
-        "copy" | "cut" => {
-            w.copy(step == "cut").ok_or("nothing is selected")?;
-        }
-        "paste" => w.paste(&Copied::default()).map_err(|e| e.0)?,
-        "undo" => {
-            if !w.undo() {
-                return Err("there is nothing to undo".into());
-            }
-        }
-        _ => {
-            if let Some(text) = step.strip_prefix("find:") {
-                let (n, of) = w.find(text, false).ok_or(format!("{text}: not found"))?;
-                return Ok(Some(format!("found {text} ({n} of {of})")));
-            }
-            if let Some(both) = step.strip_prefix("replace:") {
-                let (old, new) = both.split_once("=>").ok_or("give replace:OLD=>NEW")?;
-                let n = w.replace_all(old, new).map_err(|e| e.0)?;
-                return Ok(Some(format!("replaced {old} {n} times")));
-            }
-            if let Some(tool) = step.strip_prefix("tool:") {
-                let (name, given) = crate::all_tools::parse(tool)?;
-                let answer = w.use_tool(name, &given).map_err(|e| e.0)?;
-                return Ok(crate::all_tools::said(name, answer));
-            }
-            let edit = match step.strip_prefix("picture:") {
-                Some(file) => {
-                    Edit::Picture(std::fs::read(file).map_err(|e| format!("{file}: {e}"))?)
-                }
-                None => Edit::named(step).ok_or(format!("{step}: no such step"))?,
-            };
-            w.edit(&edit).map_err(|e| format!("{step}: {e}"))?;
-        }
-    }
-    Ok(None)
 }
 
 /// Runs the commands above; `None` for other commands.
@@ -153,7 +111,7 @@ fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
     let mut w = open_with(input, password)?;
     let mut said = String::new();
     for s in steps {
-        if let Some(line) = step(&mut w, s).map_err(|e| format!("{e}\n"))? {
+        if let Some(line) = steps::word(&mut w, s).map_err(|e| format!("{e}\n"))? {
             said.push_str(&line);
             said.push('\n');
         }

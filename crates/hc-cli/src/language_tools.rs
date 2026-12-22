@@ -13,9 +13,14 @@ Dictionaries for spelling (Arabic and 74 more; nothing is downloaded by hc):
   hc languages remove LANGUAGE               Takes it off
 ";
 
+/// The app's own folder.
+pub fn app_folder() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("Hypercube"))
+}
+
 /// The folder of the added dictionaries.
 pub fn folder() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| hc_ui::settings::languages_folder(&d.join("Hypercube")))
+    app_folder().map(|d| hc_ui::settings::languages_folder(&d))
 }
 
 pub fn run(args: &[String]) -> Result<String, String> {

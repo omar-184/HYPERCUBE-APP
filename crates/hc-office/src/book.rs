@@ -870,7 +870,7 @@ impl Book {
     pub fn tools() -> &'static [Tool] {
         static ALL: OnceLock<Vec<Tool>> = OnceLock::new();
         ALL.get_or_init(|| {
-            tools::offered(
+            let mut all = tools::offered(
                 Session::new().commands().into_iter().map(|c| Raw {
                     engine: 'E',
                     id: c.id,
@@ -879,7 +879,9 @@ impl Book {
                     params: c.params,
                 }),
                 tools::grid::LEFT_OUT,
-            )
+            );
+            all.extend(crate::outside::tool());
+            all
         })
     }
 

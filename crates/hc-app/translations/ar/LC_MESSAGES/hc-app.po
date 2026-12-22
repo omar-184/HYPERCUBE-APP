@@ -836,3 +836,6 @@ msgstr "المجموع"
 
 msgid "Wrap text"
 msgstr "التفاف النص"
+
+msgid "Outside control is on. Press to turn it off"
+msgstr "التحكم الخارجي قيد التشغيل. اضغط لإيقافه"

@@ -4,7 +4,8 @@
 
 use std::path::Path;
 
-use hc_office::deck::{Deck, Held};
+use hc_office::deck::Deck;
+use hc_office::steps::{deck as deck_step, rect, slide, stem, thing};
 
 use crate::edit_tools::guard;
 
@@ -79,40 +80,6 @@ fn save(d: &Deck, out: &str, inputs: &[&str]) -> Result<String, String> {
     Ok(format!("wrote {out} ({} slides)\n", d.count()))
 }
 
-/// A slide number from 1 to the count, as an index.
-fn slide(d: &Deck, text: &str) -> Result<usize, String> {
-    text.parse::<usize>()
-        .ok()
-        .filter(|n| (1..=d.count()).contains(n))
-        .map(|n| n - 1)
-        .ok_or_else(|| format!("{text}: a slide number from 1 to {}\n", d.count()))
-}
-
-/// The number of something on slide `i`, as given by `hc office info`.
-fn thing(d: &Deck, i: usize, text: &str) -> Result<u32, String> {
-    text.parse::<u32>()
-        .ok()
-        .filter(|id| d.things(i).iter().any(|t| t.id == *id))
-        .ok_or_else(|| format!("{text}: an id from `hc office info`\n"))
-}
-
-/// Left, top, width and height in points.
-fn rect(parts: &[&str]) -> Result<[f32; 4], String> {
-    let mut rect = [0.0f32; 4];
-    if parts.len() != 4 {
-        return Err("give X, Y, W and H in points\n".into());
-    }
-    for (slot, v) in rect.iter_mut().zip(parts) {
-        *slot = v
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| format!("{v}: a number of points\n"))?;
-    }
-    Ok(rect)
-}
-
 /// Runs a presentation `hc office ...` command; None when the file is not
 /// a presentation.
 pub fn run(all: &[&str]) -> Option<Result<String, String>> {
@@ -155,86 +122,6 @@ fn info(input: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// One step. Says what it did when that is not plain from the step.
-fn step(d: &mut Deck, step: &str) -> Result<Option<String>, String> {
-    let i = d.current();
-    let said = |e: String| e.trim_end().to_string();
-    match step.split_once(':') {
-        Some(("slide", n)) => {
-            let n = slide(d, n).map_err(said)?;
-            d.go_to(n);
-        }
-        Some(("pick", "none")) => d.pick_nothing(),
-        Some(("pick", what)) => {
-            let id = match what {
-                "title" | "text" => d
-                    .things(i)
-                    .iter()
-                    .find(|t| t.kind == what)
-                    .map(|t| t.id)
-                    .ok_or(format!("slide {} has no {what}", i + 1))?,
-                _ => thing(d, i, what).map_err(said)?,
-            };
-            if !d.pick(id) {
-                return Err(format!("{what}: could not be picked"));
-            }
-        }
-        Some(("place", at)) => {
-            let to = rect(&at.split(',').collect::<Vec<_>>()).map_err(said)?;
-            let picked = d.picked();
-            let [id] = picked[..] else {
-                return Err("pick one thing first".into());
-            };
-            d.place(id, to).map_err(|e| e.0)?;
-        }
-        Some(("picture", file)) => {
-            let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-            let id = d.add_picture(&data, &stem(file)).map_err(|e| e.0)?;
-            return Ok(Some(format!("added picture {id}")));
-        }
-        Some(("tool", tool)) => {
-            let (name, given) = crate::all_tools::parse(tool)?;
-            let answer = d.use_tool(name, &given).map_err(|e| e.0)?;
-            return Ok(crate::all_tools::said(name, answer));
-        }
-        Some(("notes", text)) => d.set_notes(i, text).map_err(|e| e.0)?,
-        Some(("replace", both)) => {
-            let (old, new) = both.split_once("=>").ok_or("give replace:OLD=>NEW")?;
-            let n = d.replace_all(old, new).map_err(|e| e.0)?;
-            return Ok(Some(format!("replaced {old} {n} times")));
-        }
-        _ => match step {
-            "undo" => {
-                if !d.undo() {
-                    return Err("there is nothing to undo".into());
-                }
-            }
-            "edit" | "enter" | "tab" => {
-                let key = if step == "tab" { "Tab" } else { "Enter" };
-                if !d.key(key, Held::default()) {
-                    return Err("pick a box first".into());
-                }
-                if step == "edit" {
-                    let ctrl = Held {
-                        ctrl: true,
-                        ..Held::default()
-                    };
-                    d.key("End", ctrl);
-                }
-            }
-            _ => d.act(step).map_err(|e| e.0)?,
-        },
-    }
-    Ok(None)
-}
-
-fn stem(path: &str) -> String {
-    Path::new(path)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 fn run_slides(all: &[&str]) -> Result<String, String> {
     let plain = |e: hc_office::OfficeError| format!("{e}\n");
     match all {
@@ -257,7 +144,7 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
             let mut d = open(input)?;
             let mut said = String::new();
             for s in steps {
-                if let Some(line) = step(&mut d, s).map_err(|e| format!("{s}: {e}\n"))? {
+                if let Some(line) = deck_step(&mut d, s).map_err(|e| format!("{s}: {e}\n"))? {
                     said.push_str(&line);
                     said.push('\n');
                 }

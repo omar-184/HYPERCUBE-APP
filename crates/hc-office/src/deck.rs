@@ -854,6 +854,7 @@ impl Deck {
                 tools::DECK_LEFT_OUT,
             );
             all.extend(crate::languages::tools());
+            all.extend(crate::outside::tool());
             all
         })
     }

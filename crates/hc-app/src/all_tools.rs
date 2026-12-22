@@ -567,6 +567,10 @@ fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
         crate::zotero::run(ui, tool.id);
         return;
     }
+    if crate::outside::is_own(tool.id) {
+        crate::outside::switch(ui);
+        return;
+    }
     if crate::languages::is_own(tool.id) {
         crate::languages::run(ui, tool.id, given);
         return;

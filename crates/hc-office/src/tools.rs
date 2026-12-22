@@ -808,6 +808,66 @@ pub(crate) fn plainly(e: OfficeError) -> OfficeError {
     OfficeError(short.replace('`', ""))
 }
 
+/// What may be given for an ask, for people.
+fn told(kind: &Kind) -> String {
+    match kind {
+        Kind::Switch => "yes or no".into(),
+        Kind::Number => "a number".into(),
+        Kind::Place => "which one, from 1".into(),
+        Kind::Choice(words) => words.join(", "),
+        Kind::Color => "a colour, RRGGBB".into(),
+        Kind::Text => "text".into(),
+        Kind::Lines => "lines of text".into(),
+        Kind::Places => "which ones, such as 1, 3-5".into(),
+        Kind::Points => "points on the page, such as 72,90 100,120".into(),
+        Kind::Rows => "rows, with tabs or commas between the cells".into(),
+        Kind::File | Kind::Picture => "a file".into(),
+        Kind::Files => "files, a line each".into(),
+    }
+}
+
+/// The tools with these words, by tab and group; a tool's own name tells
+/// all that it can be told. The error is for people, a line.
+pub fn list(tools: &[Tool], words: &str) -> std::result::Result<String, String> {
+    if let Some(tool) = tools.iter().find(|t| t.id == words) {
+        let mut out = format!(
+            "{}: {} ({}, {})\n",
+            tool.id, tool.label, tool.tab, tool.group
+        );
+        for ask in &tool.asks {
+            let needed = if ask.needed { " (needed)" } else { "" };
+            out.push_str(&format!("  {}={}{needed}\n", ask.key, told(&ask.kind)));
+        }
+        return Ok(out);
+    }
+    let mut out = String::new();
+    let mut place = None;
+    let mut found: Vec<&Tool> = tools.iter().filter(|t| t.matches(words)).collect();
+    // Tabs and groups in the order they are first met.
+    let first = |t: &Tool| {
+        (
+            tools.iter().position(|o| o.tab == t.tab),
+            tools
+                .iter()
+                .position(|o| o.tab == t.tab && o.group == t.group),
+        )
+    };
+    found.sort_by_key(|t| first(t));
+    for tool in &found {
+        let here = (&tool.tab, &tool.group);
+        if place != Some(here) {
+            out.push_str(&format!("{}, {}\n", tool.tab, tool.group));
+            place = Some(here);
+        }
+        out.push_str(&format!("  {:<34} {}\n", tool.id, tool.label));
+    }
+    if found.is_empty() {
+        return Err(format!("{words}: no tool has these words\n"));
+    }
+    out.push_str(&format!("{} tools\n", found.len()));
+    Ok(out)
+}
+
 /// The tool with this name.
 pub(crate) fn find<'a>(tools: &'a [Tool], id: &str) -> Result<&'a Tool> {
     tools

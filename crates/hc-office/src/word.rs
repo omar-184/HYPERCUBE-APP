@@ -858,6 +858,7 @@ impl Word {
             }
             all.extend(zotero::tools());
             all.extend(crate::languages::tools());
+            all.extend(crate::outside::tool());
             all
         })
     }

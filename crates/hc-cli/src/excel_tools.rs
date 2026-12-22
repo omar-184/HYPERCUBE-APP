@@ -1,8 +1,8 @@
 //! `hc office excel`, `objects` and `object`: workbooks changed with the
 //! same steps as the buttons above the sheet in the app.
 
-use hc_office::book::{ACTIONS, Book};
-use hc_office::word::Copied;
+use hc_office::book::Book;
+use hc_office::steps::{self, go_to};
 
 use crate::edit_tools::guard;
 
@@ -41,67 +41,6 @@ fn open(path: &str, password: Option<&str>) -> Result<Book, String> {
 
 fn write(out: &str, data: &[u8]) -> Result<(), String> {
     std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))
-}
-
-fn go_to(b: &mut Book, sheet: &str) -> Result<(), String> {
-    let at = b
-        .tabs()
-        .iter()
-        .position(|t| t.name.eq_ignore_ascii_case(sheet));
-    b.go_to(at.ok_or(format!("{sheet}: there is no such sheet"))?);
-    Ok(())
-}
-
-/// One step. Says what it did when that is not plain from the step.
-fn step(b: &mut Book, step: &str, copied: &mut Option<Copied>) -> Result<Option<String>, String> {
-    let (what, value) = step.split_once(':').unwrap_or((step, ""));
-    match what {
-        "at" => b.pick_named(value).map_err(|e| e.0)?,
-        "sheet" => go_to(b, value)?,
-        "find" => {
-            if !b.find(value, false) {
-                return Err(format!("{value}: not found"));
-            }
-            return Ok(Some(format!("found {value} in {}", b.address())));
-        }
-        "object" => {
-            let id = value.parse().ok();
-            b.choose(id);
-            if b.chosen().is_none() {
-                return Err(format!("{value}: there is no such object on this sheet"));
-            }
-        }
-        "type" => b.enter(value).map_err(|e| e.0)?,
-        "fill" => b.enter_all(value).map_err(|e| e.0)?,
-        "fill-color" => b.act(&format!("fill:{value}")).map_err(|e| e.0)?,
-        "replace" => {
-            let (old, new) = value.split_once("=>").ok_or("give replace:OLD=>NEW")?;
-            let n = b.replace_all(old, new).map_err(|e| e.0)?;
-            return Ok(Some(format!("replaced {old} {n} times")));
-        }
-        "copy" | "cut" => *copied = Some(b.copy(what == "cut").map_err(|e| e.0)?),
-        "paste" => {
-            let from = copied.as_ref().ok_or("nothing is copied")?;
-            b.paste(from).map_err(|e| e.0)?;
-        }
-        "lock" if !value.is_empty() => b.set_password(Some(value)),
-        "unlock" => b.set_password(None),
-        "tool" => {
-            let (name, given) = crate::all_tools::parse(value)?;
-            let answer = b.use_tool(name, &given).map_err(|e| e.0)?;
-            return Ok(crate::all_tools::said(name, answer));
-        }
-        _ => {
-            let known = ACTIONS
-                .iter()
-                .any(|a| a.split(':').next().unwrap_or_default() == what);
-            if !known {
-                return Err(format!("{step}: no such step"));
-            }
-            b.act(step).map_err(|e| format!("{step}: {e}"))?;
-        }
-    }
-    Ok(None)
 }
 
 /// Runs the commands above; `None` for other commands.
@@ -157,7 +96,7 @@ fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
     let mut said = String::new();
     let mut copied = None;
     for s in steps {
-        if let Some(line) = step(&mut b, s, &mut copied).map_err(|e| format!("{e}\n"))? {
+        if let Some(line) = steps::book(&mut b, s, &mut copied).map_err(|e| format!("{e}\n"))? {
             said.push_str(&line);
             said.push('\n');
         }

@@ -24,6 +24,9 @@ pub struct Settings {
     pub zotero: bool,
     /// Whether dictionaries may be downloaded (off until switched on).
     pub languages: bool,
+    /// Whether programs outside may use the open Office file (off until
+    /// switched on).
+    pub outside: bool,
     /// Whether unknown words in Word files are underlined.
     pub spelling: bool,
     /// Most recent first; at most [`MAX_RECENT`].
@@ -38,6 +41,7 @@ impl Default for Settings {
             check_updates: true,
             zotero: false,
             languages: false,
+            outside: false,
             spelling: false,
             recent: Vec::new(),
         }
@@ -58,6 +62,7 @@ impl Settings {
                 "updates" => s.check_updates = value.trim() != "off",
                 "zotero" => s.zotero = value.trim() == "on",
                 "languages" => s.languages = value.trim() == "on",
+                "outside" => s.outside = value.trim() == "on",
                 "spelling" => s.spelling = value.trim() == "on",
                 "recent" if s.recent.len() < MAX_RECENT && !value.is_empty() => {
                     s.recent.push(PathBuf::from(value))
@@ -71,12 +76,13 @@ impl Settings {
     /// Writes settings as text.
     pub fn to_text(&self) -> String {
         let mut out = format!(
-            "theme={}\nlanguage={}\nupdates={}\nzotero={}\nlanguages={}\nspelling={}\n",
+            "theme={}\nlanguage={}\nupdates={}\nzotero={}\nlanguages={}\noutside={}\nspelling={}\n",
             self.theme.code(),
             self.language.code(),
             on_off(self.check_updates),
             on_off(self.zotero),
             on_off(self.languages),
+            on_off(self.outside),
             on_off(self.spelling),
         );
         for p in &self.recent {
@@ -130,6 +136,7 @@ mod tests {
             check_updates: false,
             zotero: true,
             languages: true,
+            outside: true,
             spelling: true,
             recent: Vec::new(),
         };
@@ -167,7 +174,7 @@ mod tests {
         assert_eq!(s.language, Language::Arabic);
         assert!(s.recent.is_empty());
         // what talks to other programs is off unless the file says on
-        assert!(!s.zotero && !s.languages);
+        assert!(!s.zotero && !s.languages && !s.outside);
         // the update check is on unless the file says off
         assert!(s.check_updates);
         assert!(!Settings::from_text("updates=off\n").check_updates);
