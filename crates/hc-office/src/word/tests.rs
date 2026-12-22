@@ -280,3 +280,585 @@ fn bytes_are_written_in_base64() {
     assert_eq!(base64(b"Ma"), "TWE=");
     assert_eq!(base64(b"M"), "TQ==");
 }
+
+/// Presses the middle of the picked thing after the caret left it, so that
+/// only the press can have picked it.
+fn picked_by_press(w: &mut Word) -> Frame {
+    let f = w.frame().unwrap();
+    let (a, c) = (f.corners[0], f.corners[f.corners.len() / 2]);
+    w.go(Move::Start, false);
+    assert!(!w.has_thing());
+    let (x, y) = ((a.0 + c.0) / 2.0, (a.1 + c.1) / 2.0);
+    assert_eq!(w.over(f.page, x, y, 5.0), Hold::Move);
+    assert!(w.take(f.page, x, y, 5.0, false));
+    assert!(w.has_thing());
+    let same = w.frame().unwrap();
+    assert_eq!(same.corners, f.corners);
+    same
+}
+
+#[test]
+fn a_shape_is_picked_moved_sized_and_turned_by_dragging() {
+    let mut w = from("One\n\nTwo\n\nThree\n");
+    w.use_tool("insert.shape", &[("kind".into(), "rectangle".into())])
+        .unwrap();
+    w.use_tool("arrange.wrap", &[("wrap".into(), "square".into())])
+        .unwrap();
+    let f = picked_by_press(&mut w);
+    assert_eq!((f.dots.len(), f.corners.len()), (8, 4));
+    // Moved: nothing is written until it is let go.
+    let (x, y) = (f.corners[0].0 + 20.0, f.corners[0].1 + 20.0);
+    let rev = w.revision();
+    w.take(0, x, y, 5.0, false);
+    w.pull(0, x + 61.0, y + 47.0, 0.0, false);
+    assert_eq!(w.revision(), rev);
+    assert!((w.frame().unwrap().corners[0].0 - f.corners[0].0 - 61.0).abs() < 0.01);
+    assert!(w.let_go(false).unwrap());
+    let moved = w.frame().unwrap();
+    assert!((moved.corners[0].0 - f.corners[0].0 - 61.0).abs() < 0.6);
+    assert!((moved.corners[0].1 - f.corners[0].1 - 47.0).abs() < 0.6);
+    // One undo takes the drag back.
+    w.undo();
+    let back = w.frame().map(|f| f.corners[0]);
+    assert!(back.is_none_or(|b| (b.0 - f.corners[0].0).abs() < 0.6));
+    w.redo();
+    let f = w.frame().unwrap_or(moved);
+    // Sized by the last corner: the first one stays.
+    let c = f.corners[2];
+    assert_eq!(w.over(0, c.0, c.1, 5.0), Hold::Size(4));
+    w.take(0, c.0, c.1, 5.0, false);
+    w.pull(0, c.0 + 30.0, c.1 + 10.0, 5.0, false);
+    assert!(w.let_go(false).unwrap());
+    let g = w.frame().unwrap();
+    assert!((g.corners[0].0 - f.corners[0].0).abs() < 0.6);
+    assert!((g.corners[2].0 - c.0 - 30.0).abs() < 0.6, "{g:?}");
+    // Turned a quarter: straight is easy to find.
+    let t = g.turn.unwrap();
+    let (cx, cy) = (
+        (g.corners[0].0 + g.corners[2].0) / 2.0,
+        (g.corners[0].1 + g.corners[2].1) / 2.0,
+    );
+    assert_eq!(w.over(0, t.0, t.1, 5.0), Hold::Turn);
+    w.take(0, t.0, t.1, 5.0, false);
+    w.pull(0, cx + 80.0, cy + 1.0, 5.0, false);
+    assert!(w.let_go(false).unwrap());
+    let q = w.frame().unwrap();
+    assert!((q.corners[0].1 - q.corners[3].1).abs() < 0.6, "{q:?}");
+    // And all of it is in the saved file.
+    let mut file = again(&w);
+    file.run("select.objects", json!({})).unwrap();
+    let kept = file.frame().unwrap();
+    for (a, b) in kept.corners.iter().zip(&q.corners) {
+        assert!((a.0 - b.0).abs() < 1.0 && (a.1 - b.1).abs() < 1.0);
+    }
+}
+
+#[test]
+fn a_press_or_a_forgotten_drag_changes_nothing() {
+    let mut w = from("One\n\nTwo\n");
+    w.use_tool("insert.shape", &[("kind".into(), "ellipse".into())])
+        .unwrap();
+    let f = picked_by_press(&mut w);
+    let rev = w.revision();
+    assert!(!w.let_go(false).unwrap());
+    let c = f.corners[2];
+    w.take(0, c.0, c.1, 5.0, false);
+    w.pull(0, c.0 + 40.0, c.1 + 40.0, 5.0, false);
+    w.forget();
+    assert!(!w.let_go(false).unwrap());
+    assert_eq!(w.revision(), rev);
+    // Delete takes the picked thing out.
+    w.edit(&Edit::Delete).unwrap();
+    assert!(!w.has_thing());
+    assert!(w.run("select.objects", json!({})).is_err());
+}
+
+#[test]
+fn a_picture_in_the_text_is_dragged_to_another_place_in_it() {
+    let mut w = from("First line\n\nLast line\n");
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(40, 40, image::Rgb([200, 30, 30]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    w.edit(&Edit::Picture(png)).unwrap();
+    w.run("select.objects", json!({})).unwrap();
+    // A picture's corner keeps its shape.
+    let f = picked_by_press(&mut w);
+    let (c, wide) = (f.corners[2], f.corners[1].0 - f.corners[0].0);
+    w.take(0, c.0, c.1, 1.0, false);
+    w.pull(0, f.corners[0].0 + 72.0, c.1, 1.0, false);
+    w.let_go(false).unwrap();
+    let f = w.frame().unwrap();
+    let size = (
+        f.corners[2].0 - f.corners[0].0,
+        f.corners[2].1 - f.corners[0].1,
+    );
+    assert!(size.0 > wide && (size.0 - size.1).abs() < 0.6, "{size:?}");
+    let mid = (f.corners[0].0 + 30.0, f.corners[0].1 + 30.0);
+    w.take(0, mid.0, mid.1, 2.0, false);
+    w.pull(0, 500.0, f.corners[2].1 + 60.0, 2.0, false);
+    assert!(w.frame().unwrap().lands.is_some());
+    assert!(w.let_go(false).unwrap());
+    let g = w.frame().unwrap();
+    assert!(g.corners[0].1 > f.corners[0].1 + 5.0, "{f:?} {g:?}");
+}
+
+#[test]
+fn text_boxes_are_gone_into_and_left_with_a_press() {
+    let mut w = from("Above\n\nBelow\n");
+    w.use_tool("insert.textBox", &[]).unwrap();
+    let f = w.frame().unwrap();
+    let mid = (
+        (f.corners[0].0 + f.corners[2].0) / 2.0,
+        (f.corners[0].1 + f.corners[2].1) / 2.0,
+    );
+    w.go(Move::Start, false);
+    assert_eq!(w.over(0, mid.0, mid.1, 4.0), Hold::Text);
+    w.press(0, mid.0, mid.1, false);
+    assert!(w.frame().unwrap().writing);
+    typed(&mut w, "In the box");
+    // Its edge picks it, and leaving goes back to the text.
+    let edge = (
+        (f.corners[0].0 + f.corners[1].0) / 2.0 + 9.0,
+        f.corners[0].1,
+    );
+    assert!(w.take(0, edge.0, edge.1, 4.0, false));
+    assert!(w.has_thing() && !w.frame().unwrap().writing);
+    assert!(w.enter_box());
+    typed(&mut w, "!");
+    let mut file = again(&w);
+    file.run("select.objects", json!({})).unwrap();
+    assert!(file.enter_box());
+    file.go(Move::LineStart, true);
+    assert_eq!(file.selected_text(), "In the box!");
+    w.press(0, 80.0, 700.0, false);
+    assert!(w.frame().is_none());
+}
+
+fn using(w: &mut Word, id: &str, given: &[(&str, &str)]) -> String {
+    let given: Vec<(String, String)> = given
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    w.use_tool(id, &given)
+        .unwrap_or_else(|e| panic!("{id} {given:?}: {}", e.0))
+}
+
+#[test]
+fn a_style_is_changed_in_all_its_looks() {
+    let mut w = from("# Findings\n\nText\n");
+    using(
+        &mut w,
+        "styles.modify",
+        &[
+            ("style", "Heading 1"),
+            ("chr.font", "Arial"),
+            ("chr.size", "31"),
+            ("chr.bold", "yes"),
+            ("chr.underline", "double"),
+            ("chr.color", "C00000"),
+            ("chr.sizeCs", "33"),
+            ("para.align", "center"),
+            ("para.spaceBefore", "18"),
+            ("para.lineSpacing", "1.5"),
+            ("para.shading", "FFF2CC"),
+        ],
+    );
+    let mut file = again(&w);
+    file.go(Move::Start, false);
+    let looks = file.looks();
+    assert_eq!((looks.size, looks.bold), (Some(31.0), true));
+    assert_eq!(looks.align, Align::Center);
+}
+
+#[test]
+fn lists_offer_what_the_tools_take() {
+    let mut w = from("One\n\nTwo\n");
+    // Every table style in the list is one the table takes.
+    let styles = w.choices("insert.table", "style");
+    assert!(styles.len() >= 10, "{styles:?}");
+    using(&mut w, "insert.table", &[("rows", "2"), ("cols", "2")]);
+    for style in &styles {
+        using(&mut w, "table.style", &[("style", style)]);
+    }
+    assert!(w.choices("table.deleteStyle", "style").is_empty());
+    using(
+        &mut w,
+        "table.newStyle",
+        &[("name", "Lab"), ("fill", "DDEEFF"), ("bold", "yes")],
+    );
+    assert_eq!(w.choices("table.deleteStyle", "style"), ["Lab"]);
+    w.go(Move::End, false);
+    for style in w.choices("format.charStyle", "style") {
+        using(&mut w, "format.charStyle", &[("style", &style)]);
+    }
+    for (id, key) in [("insert.icon", "id"), ("equation.insertStructure", "id")] {
+        let all = w.choices(id, key);
+        assert!(all.len() > 10, "{id}: {all:?}");
+        for one in &all {
+            using(&mut w, id, &[(key, one)]);
+            w.undo();
+        }
+    }
+    using(&mut w, "insert.bookmark", &[("name", "here")]);
+    assert_eq!(w.choices("edit.goto", "bookmark"), ["here"]);
+    using(
+        &mut w,
+        "references.sources",
+        &[
+            ("add.kind", "book"),
+            ("add.author", "Harrison"),
+            ("add.year", "2022"),
+        ],
+    );
+    let tags = w.choices("references.citation", "tag");
+    assert_eq!(tags.len(), 1);
+    using(&mut w, "references.citation", &[("tag", &tags[0])]);
+}
+
+#[test]
+fn answers_become_the_shapes_the_engine_reads() {
+    let mut w = from("One teh\n\nTwo\n");
+    using(
+        &mut w,
+        "tools.autocorrect",
+        &[("add.from", "pt"), ("add.to", "patient")],
+    );
+    using(&mut w, "tools.autocorrect", &[("smartQuotes", "no")]);
+    using(
+        &mut w,
+        "file.properties",
+        &[
+            ("title", "Ward"),
+            ("custom.name", "Unit"),
+            ("custom.value", "ICU"),
+        ],
+    );
+    using(&mut w, "file.inspect", &[("remove", "properties")]);
+    using(
+        &mut w,
+        "para.tabs",
+        &[("set.pos", "72"), ("set.align", "right")],
+    );
+    using(&mut w, "para.tabs", &[("clear", "72")]);
+    using(
+        &mut w,
+        "mailings.envelopes",
+        &[("delivery", "Ward 4"), ("size", "Envelope #10")],
+    );
+    using(&mut w, "insert.wordArt", &[("text", "Hi")]);
+    using(&mut w, "wordArt.transform", &[("preset", "textWave1")]);
+}
+
+/// Presses, goes through the points and lets go.
+fn drawn(w: &mut Word, points: &[(f32, f32)]) {
+    let (first, rest) = points.split_first().unwrap();
+    assert!(w.take(0, first.0, first.1, 4.0, false));
+    for p in rest {
+        w.pull(0, p.0, p.1, 4.0, false);
+    }
+    w.let_go(false).unwrap();
+}
+
+fn ink(w: &mut Word) -> usize {
+    let layout = w.layout();
+    wordcraft_engine::cmd::draw::ink_on(&w.s, &layout, 0).len()
+}
+
+#[test]
+fn ink_is_drawn_picked_moved_and_taken_out_on_the_page() {
+    let mut w = from("One\n");
+    let looks = [
+        ("tool".to_string(), "highlighter".to_string()),
+        ("color".into(), "00FF00".into()),
+        ("width".into(), "9".into()),
+    ];
+    w.pick_up("draw.stroke", &looks).unwrap();
+    assert_eq!(w.over(0, 100.0, 300.0, 4.0), Hold::Use);
+    w.take(0, 100.0, 300.0, 4.0, false);
+    w.pull(0, 150.0, 310.0, 4.0, false);
+    let t = w.trace().unwrap();
+    assert_eq!((t.color, t.width, t.clear), (Some([0, 255, 0]), 9.0, true));
+    assert_eq!(t.lines, [vec![(100.0, 300.0), (150.0, 310.0)]]);
+    assert!(w.let_go(false).unwrap());
+    drawn(&mut w, &[(100.0, 500.0), (160.0, 520.0), (200.0, 500.0)]);
+    assert_eq!(ink(&mut w), 2);
+    // A loop around one picks it; inside the loop's frame it is moved.
+    w.pick_up("draw.lasso", &[]).unwrap();
+    drawn(
+        &mut w,
+        &[(80.0, 270.0), (180.0, 270.0), (180.0, 340.0), (80.0, 340.0)],
+    );
+    let before = w.trace().unwrap().lines[0][0];
+    drawn(&mut w, &[(125.0, 305.0), (145.0, 345.0)]);
+    let after = w.trace().unwrap().lines[0][0];
+    assert!(
+        (after.0 - before.0 - 20.0).abs() < 1.0,
+        "{before:?} {after:?}"
+    );
+    assert!((after.1 - before.1 - 40.0).abs() < 1.0);
+    // The eraser takes out what it touches, and the file keeps the rest.
+    w.pick_up("draw.erase", &[]).unwrap();
+    drawn(&mut w, &[(145.0, 400.0), (145.0, 350.0), (145.0, 330.0)]);
+    assert_eq!(ink(&mut w), 1);
+    w.put_down();
+    assert_eq!(w.over(0, 300.0, 700.0, 4.0), Hold::Text);
+    assert_eq!(ink(&mut again(&w)), 1);
+}
+
+fn grid(w: &Word) -> (usize, usize) {
+    let doc = &w.s.doc;
+    let blocks = doc.body.iter();
+    let t = blocks
+        .filter_map(|b| match &**b {
+            wordcraft_engine::doc::Block::Table(t) => Some(t),
+            _ => None,
+        })
+        .next()
+        .unwrap();
+    (t.rows.len(), t.rows[0].cells.len())
+}
+
+#[test]
+fn a_table_is_drawn_split_and_joined_by_hand() {
+    let mut w = from("One\n");
+    w.pick_up("table.draw", &[]).unwrap();
+    drawn(&mut w, &[(80.0, 100.0), (200.0, 150.0), (280.0, 180.0)]);
+    assert_eq!(grid(&w), (1, 1));
+    let g = place(&mut w);
+    let mid = (g.0 + g.2) / 2.0;
+    drawn(&mut w, &[(mid, g.1 + 3.0), (mid, g.3 - 3.0)]);
+    assert_eq!(grid(&w), (1, 2));
+    w.pick_up("table.eraser", &[]).unwrap();
+    drawn(&mut w, &[(mid, (g.1 + g.3) / 2.0)]);
+    assert_eq!(grid(&w), (1, 1));
+}
+
+/// The left, top, right and bottom of the first table.
+fn place(w: &mut Word) -> (f32, f32, f32, f32) {
+    let layout = w.layout();
+    let mut all: Option<(f32, f32, f32, f32)> = None;
+    for it in &layout.pages[0].items {
+        if let wordcraft_engine::layout::Placed::Cell { rect: r, .. } = it {
+            let (a, b, c, d) = (r.x, r.y, r.x + r.w, r.y + r.h);
+            all = Some(all.map_or((a, b, c, d), |o| {
+                (o.0.min(a), o.1.min(b), o.2.max(c), o.3.max(d))
+            }));
+        }
+    }
+    all.unwrap()
+}
+
+#[test]
+fn a_tables_lines_and_edges_are_taken_without_a_tool() {
+    let mut w = from("One\n\n| a | b |\n|---|---|\n| c | d |\n\nTwo\n");
+    w.go(Move::Start, false);
+    let g = place(&mut w);
+    let (mid, down) = ((g.0 + g.2) / 2.0, (g.1 + g.3) / 2.0);
+    // The line between the columns.
+    assert_eq!(w.over(0, mid, down + 4.0, 5.0), Hold::Column);
+    let rev = w.revision();
+    w.take(0, mid, down + 4.0, 5.0, false);
+    w.pull(0, mid - 50.0, down + 4.0, 5.0, false);
+    assert_eq!(w.revision(), rev);
+    let shown = w.trace().unwrap().lines[0][0].0;
+    assert!((shown - mid + 50.0).abs() < 1.0, "{shown} {mid}");
+    assert!(w.let_go(false).unwrap());
+    assert_eq!(w.over(0, mid - 50.0, down + 4.0, 5.0), Hold::Column);
+    // The table's lower side makes the last row taller.
+    assert_eq!(w.over(0, mid + 20.0, g.3, 5.0), Hold::Row);
+    drawn(&mut w, &[(mid + 20.0, g.3), (mid + 20.0, g.3 + 40.0)]);
+    let tall = place(&mut w);
+    assert!((tall.3 - g.3 - 40.0).abs() < 1.5, "{g:?} {tall:?}");
+    // The far corner makes all of it wider.
+    assert_eq!(
+        w.over(0, tall.2 + 3.0, tall.3 + 3.0, 5.0),
+        Hold::Corner(false)
+    );
+    drawn(
+        &mut w,
+        &[(tall.2 + 3.0, tall.3 + 3.0), (tall.2 - 57.0, tall.3 + 3.0)],
+    );
+    let slim = place(&mut w);
+    assert!((tall.2 - slim.2 - 60.0).abs() < 2.0, "{tall:?} {slim:?}");
+    // Two presses fit a column to what is in it.
+    let line = slim.0 + (mid - 50.0 - g.0) * (slim.2 - slim.0) / (tall.2 - tall.0);
+    assert!(w.fit_column(0, line, slim.1 + 8.0, 5.0));
+    let fit = place(&mut w);
+    assert!(fit.2 < slim.2 - 30.0, "{slim:?} {fit:?}");
+    w.undo();
+    // Above a column it is selected, between two a press adds one.
+    let over = w.over(0, slim.0 + 30.0, slim.1 - 3.0, 5.0);
+    assert_eq!(over, Hold::Cells);
+    drawn(&mut w, &[(slim.0 + 30.0, slim.1 - 3.0)]);
+    assert_eq!(w.selected_text().trim(), "a\nc", "{:?}", w.selected_text());
+}
+
+#[test]
+fn a_picture_is_cropped_by_its_edges() {
+    let mut w = from("Line\n");
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(100, 80, image::Rgb([200, 30, 30]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    w.edit(&Edit::Picture(png)).unwrap();
+    w.go(Move::Start, false);
+    assert!(w.pick_up("picture.crop", &[]).is_err());
+    w.run("select.objects", json!({})).unwrap();
+    w.pick_up("picture.crop", &[]).unwrap();
+    let f = w.frame().unwrap();
+    assert!(f.turn.is_none());
+    let wide = f.corners[1].0 - f.corners[0].0;
+    let right = f.dots[3];
+    drawn(&mut w, &[right, (right.0 - wide / 4.0, right.1)]);
+    let g = w.frame().unwrap();
+    assert!((g.corners[1].0 - g.corners[0].0 - wide * 0.75).abs() < 0.6);
+    let crop = hands::objects_picture(&w).unwrap();
+    assert!((crop[2] - 0.25).abs() < 0.01, "{crop:?}");
+    // Pulled out again, it stops at the picture's own edge.
+    let right = g.dots[3];
+    drawn(&mut w, &[right, (right.0 + wide, right.1)]);
+    let crop = hands::objects_picture(&w).unwrap();
+    assert!(crop[2].abs() < 0.01, "{crop:?}");
+    let g = w.frame().unwrap();
+    assert!((g.corners[1].0 - g.corners[0].0 - wide).abs() < 0.6);
+}
+
+#[test]
+fn equations_are_typed_in_place() {
+    let mut w = from("Rate: \n");
+    w.go(Move::End, false);
+    using(&mut w, "insert.equation", &[]);
+    assert!(w.in_equation());
+    let empty = w.caret().unwrap();
+    typed(&mut w, "a/b ");
+    // The fraction is built, and the caret goes among its parts.
+    let end = w.caret().unwrap();
+    assert!(end.x > empty.x, "{empty:?} {end:?}");
+    assert!(w.frame().unwrap().writing);
+    w.go(Move::Left, false);
+    let under = w.caret().unwrap();
+    assert!(under.h < end.h || under.y > end.y, "{end:?} {under:?}");
+    w.edit(&Edit::Type("c".into())).unwrap();
+    // Out at the end, and writing goes on in the text.
+    for _ in 0..12 {
+        if w.in_equation() {
+            w.go(Move::Right, false);
+        }
+    }
+    assert!(!w.in_equation());
+    typed(&mut w, " after");
+    assert!(w.text().contains(" after"), "{}", w.text());
+    // A press goes back in, in the saved file too.
+    let mut file = again(&w);
+    let (page, x, y) = (under.page, under.x, under.y + under.h / 2.0);
+    file.press(page, x, y, false);
+    assert!(file.in_equation());
+    file.edit(&Edit::Backspace).unwrap();
+    file.press(0, 80.0, 700.0, false);
+    assert!(!file.in_equation() && file.changed());
+}
+
+#[test]
+fn comments_are_answered_changed_and_closed() {
+    let mut w = from("Dose of the drug\n");
+    w.select_all();
+    using(&mut w, "review.newComment", &[("text", "Which dose?")]);
+    w.go(Move::Start, false);
+    let ask = w.choices("review.reply", "id");
+    assert_eq!(ask.len(), 1);
+    assert!(ask[0].ends_with("Hypercube, Which dose?"), "{ask:?}");
+    using(
+        &mut w,
+        "review.reply",
+        &[("id", ask[0].as_str()), ("text", "5 mg")],
+    );
+    let all = w.choices("review.editComment", "id");
+    assert_eq!(all.len(), 2);
+    let reply = all.iter().find(|l| l.ends_with("5 mg")).unwrap().clone();
+    using(
+        &mut w,
+        "review.editComment",
+        &[("id", reply.as_str()), ("text", "10 mg")],
+    );
+    using(&mut w, "review.resolveComment", &[("id", ask[0].as_str())]);
+    let mut file = again(&w);
+    let kept = file.run_quiet("review.comments");
+    let texts: Vec<&str> = kept
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["text"].as_str())
+        .map(str::trim)
+        .collect();
+    assert_eq!(texts, ["Which dose?", "10 mg"]);
+    assert_eq!(kept[0]["resolved"], true);
+    let no = [("id".into(), "first".into()), ("text".into(), "x".into())];
+    assert!(w.use_tool("review.reply", &no).is_err());
+}
+
+#[test]
+fn what_was_copied_is_pasted_in_other_ways() {
+    let mut w = from("**One**\n\nTwo\n");
+    let none = w.use_tool("edit.pasteMerge", &[]);
+    assert!(none.is_err());
+    w.go(Move::LineEnd, true);
+    w.copy(false).unwrap();
+    w.go(Move::End, false);
+    w.go(Move::LineStart, true);
+    w.copy(false).unwrap();
+    w.go(Move::End, false);
+    let kept = w.choices("edit.pasteClipboardItem", "index");
+    assert_eq!(kept, ["1: Two", "2: One"]);
+    using(&mut w, "edit.pasteClipboardItem", &[("index", &kept[1])]);
+    assert!(w.text().trim_end().ends_with("TwoOne"), "{}", w.text());
+    // Merged, text takes the looks of where it lands.
+    w.clipboard(Copied {
+        text: "Three".into(),
+        html: "<b>Three</b>".into(),
+    });
+    w.edit(&Edit::Paragraph).unwrap();
+    using(&mut w, "edit.pasteSpecial", &[("as", "text")]);
+    assert!(w.text().trim_end().ends_with("Three"));
+    using(&mut w, "edit.clearClipboard", &[]);
+    assert!(w.choices("edit.pasteClipboardItem", "index").is_empty());
+}
+
+#[test]
+fn a_list_is_numbered_as_the_person_says() {
+    let mut w = from("One\n\nTwo\n");
+    w.select_all();
+    using(
+        &mut w,
+        "list.define",
+        &[("levels", "upperRoman Part %1:\nlowerLetter (%2)")],
+    );
+    let list = again(&w).run_quiet("list.get");
+    assert_eq!(list["levels"][0]["format"], "upperRoman");
+    assert_eq!(list["levels"][0]["text"], "Part %1:");
+    let bad = [("levels".to_string(), "Part %1".to_string())];
+    assert!(w.use_tool("list.define", &bad).is_err());
+}
+
+#[test]
+fn a_file_is_locked_with_a_password_and_stays_so() {
+    let mut w = from("Patient notes\n");
+    using(&mut w, "file.encrypt", &[("password", "s3cret")]);
+    assert!(w.locked());
+    let bytes = w.to_docx().unwrap();
+    let no = Word::open("a.docx", &bytes).map(|_| ()).unwrap_err();
+    assert_eq!(crate::asks_password(&no), Some(false));
+    let no = Word::open_with("a.docx", &bytes, Some("other"));
+    let no = no.map(|_| ()).unwrap_err();
+    assert_eq!(crate::asks_password(&no), Some(true));
+    let mut open = Word::open_with("a.docx", &bytes, Some("s3cret")).unwrap();
+    typed(&mut open, "More ");
+    let bytes = open.to_docx().unwrap();
+    assert!(Word::open("a.docx", &bytes).is_err());
+    // Taken off, it opens for all.
+    using(&mut open, "file.encrypt", &[]);
+    assert!(!open.locked());
+    let bytes = open.to_docx().unwrap();
+    let w = Word::open_with("a.docx", &bytes, None).unwrap();
+    assert!(w.text().starts_with("More Patient"));
+}

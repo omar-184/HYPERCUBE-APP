@@ -1,18 +1,20 @@
 # Third-party notices
 
-Hypercube's Word editing is built on WordCraft (https://github.com/storytold/wordcraft)
-and craft-libs (https://github.com/storytold/craft-libs), used here under the MIT
-License. `vendor/craft-font-store` is our own stand-in for their font downloader and
+Hypercube's Word editing is built on WordCraft (https://github.com/storytold/wordcraft),
+its PowerPoint editing on DeckCraft (https://github.com/storytold/deckcraft), and both on
+craft-libs (https://github.com/storytold/craft-libs), used here under the MIT License.
+`vendor/deckcraft-pptx` is DeckCraft's own file reader and writer, slightly changed. `vendor/craft-font-store` is our own stand-in for their font downloader and
 never goes online.
 
 The fonts that come with WordCraft (Inter, Source Sans 3, Source Serif 4 and JetBrains
 Mono) and Noto Sans Arabic are under the SIL Open Font License 1.1, which follows the
 MIT License below with each font's copyright line.
 
-## MIT License (WordCraft, craft-libs)
-
+## MIT License (WordCraft, DeckCraft, craft-libs)
 
 Copyright (c) 2026 ArtCraft Team and the WordCraft contributors
+
+Copyright (c) 2026 ArtCraft Team and the DeckCraft contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -134,3 +136,20 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+## ISC License (Lucide icon outlines inside DeckCraft's engine)
+
+Copyright (c) 2026 Lucide Icons and Contributors. Some icons derive from Feather,
+Copyright (c) 2013-present Cole Bemis, under the MIT License above.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.

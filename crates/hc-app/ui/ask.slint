@@ -1,0 +1,72 @@
+// A question with a few answers to press, from Rust.
+import { Theme, TextButton } from "theme.slint";
+
+export global AskBridge {
+    // What is asked; "" shows nothing.
+    in-out property <string> text;
+    in-out property <string> title;
+    // The last one is what most people want.
+    in-out property <[string]> answers;
+    callback answer(int);
+}
+
+export component AskBox inherits Rectangle {
+    // The window's keys may go back to it.
+    callback done;
+    function answer(i: int) {
+        AskBridge.answer(i);
+        if (AskBridge.text == "") { root.done(); }
+    }
+    background: Theme.scrim;
+    TouchArea { }
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Back) {
+                root.answer(0);
+            } else if (event.text == Key.Return) {
+                root.answer(AskBridge.answers.length - 1);
+            }
+            accept
+        }
+        Rectangle {
+            width: min(parent.width - 32px, 420px);
+            height: col.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 3;
+            border-radius: 18px;
+            background: Theme.bg;
+            drop-shadow-blur: 40px;
+            drop-shadow-color: #00000066;
+            col := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text {
+                    text: AskBridge.title;
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: Theme.label;
+                    wrap: word-wrap;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                Text {
+                    text: AskBridge.text;
+                    font-size: Theme.subhead;
+                    color: Theme.label;
+                    wrap: word-wrap;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: Theme.rtl ? start : end;
+                    for n in AskBridge.answers.length: TextButton {
+                        property <int> i: Theme.rtl ? AskBridge.answers.length - 1 - n : n;
+                        text: AskBridge.answers[self.i];
+                        filled: self.i == AskBridge.answers.length - 1;
+                        clicked => { root.answer(self.i); }
+                    }
+                }
+            }
+        }
+    }
+}

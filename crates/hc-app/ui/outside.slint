@@ -1,0 +1,32 @@
+// The sign that programs outside may read and change the open file.
+export global OutsideBridge {
+    in-out property <bool> on;
+    callback stop();
+}
+
+export component OutsideSign inherits Rectangle {
+    width: row.preferred-width;
+    height: 36px;
+    border-radius: 18px;
+    background: touch.has-hover ? #a84300 : #bf4f00;
+    drop-shadow-blur: 8px;
+    drop-shadow-color: #00000044;
+    accessible-role: button;
+    accessible-label: text.text;
+    accessible-action-default => { OutsideBridge.stop(); }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { OutsideBridge.stop(); }
+    }
+    row := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        text := Text {
+            text: @tr("Outside control is on. Press to turn it off");
+            color: white;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}

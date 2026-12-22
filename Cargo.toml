@@ -23,16 +23,82 @@ hc-platform = { path = "crates/hc-platform" }
 # The Word editor's engine (WordCraft, MIT or Apache-2.0). One pinned
 # version, updated on purpose; see docs/specs/v0.4.md.
 wordcraft-engine = { git = "https://github.com/storytold/wordcraft", rev = "485b2c255c14b9c9b96f7e93fe6e1ee1d2d1fede" }
+wordcraft-zotero = { git = "https://github.com/storytold/wordcraft", rev = "485b2c255c14b9c9b96f7e93fe6e1ee1d2d1fede" }
 wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", rev = "485b2c255c14b9c9b96f7e93fe6e1ee1d2d1fede" }
 
-# The app is offline: the engine's download code is replaced by a stand-in
-# that has none.
+# The PowerPoint editor's engine (DeckCraft, MIT or Apache-2.0), pinned the
+# same way.
+deckcraft-engine = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+deckcraft-fonts = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+deckcraft-text = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+
+# The Excel editor's engine (GridCraft, MIT or Apache-2.0), pinned the same way.
+gridcraft-engine = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+gridcraft-model = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+gridcraft-core = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+craft-proof = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-offcrypto = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+gridcraft-chart = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+
+# The engines ask for different versions of the libraries they share.
+# All get the Word engine's, so the app carries one copy. (Cargo only lets a
+# patch replace a source with another one: the double slash makes the same
+# address count as another.)
 [patch."https://github.com/storytold/craft-libs"]
+craft = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-audio = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-cfb = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-codepage = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-deckcraft-format = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-doc-binary = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-docx = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-drawingml = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-flow = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-font-catalog = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-html = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-image-codecs = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-keymap = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-latex = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-markdown = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-math = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-media = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-metafile = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-mime = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-odf = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-ods = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-opc = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-pdf = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-proof = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-pptx = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-rtf = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-sheet = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-ssip = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-tiff = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-video = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-wordmodel = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-xls = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-xlsx = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-xml = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-zip = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-csv = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-gridcraft-format = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-offcrypto = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-pages = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-stream-codecs = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 craft-font-store = { path = "vendor/craft-font-store" }
 
-# The patched libraries the engine is written against.
+# The app is offline: the engines' download code is replaced by a stand-in
+# that has none.
+[patch."https://github.com//storytold/craft-libs"]
+craft-font-store = { path = "vendor/craft-font-store" }
+
+# Made to fit that version; see vendor/deckcraft-pptx/Cargo.toml.
+[patch."https://github.com/storytold/deckcraft"]
+deckcraft-pptx = { path = "vendor/deckcraft-pptx" }
+
+# The patched libraries the engines are written against.
 [patch.crates-io]
-krilla = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+krilla = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

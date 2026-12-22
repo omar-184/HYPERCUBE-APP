@@ -25,6 +25,8 @@ image = { version = "0.25", default-features = false }
 hc-ocr.workspace = true
 slint = "1.19"
 dirs = "6"
+# The secret that programs outside must know.
+getrandom = "0.4"
 
 # Desktops: the system's file dialogs and clipboard.
 [target.'cfg(not(target_os = "android"))'.dependencies]

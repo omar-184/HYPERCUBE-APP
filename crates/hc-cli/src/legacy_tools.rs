@@ -1,4 +1,4 @@
-//! `hc office` for old Office files (.doc, .xls, .ppt, Office 97 to 2003):
+//! `hc office` for old Office files (.doc, .xls, Office 97 to 2003):
 //! read only. They are shown, turned into PDF or text, or saved as a new
 //! .docx or .xlsx file; nothing is written in the old formats.
 
@@ -11,15 +11,14 @@ use hc_pdf::Document;
 use crate::edit_tools::guard;
 
 pub const HELP: &str = "\
-Old Office files, .doc, .xls and .ppt (read only):
-  hc office info IN.doc|IN.xls|IN.ppt        What the file holds
+Old Office files, .doc and .xls (read only):
+  hc office info IN.doc|IN.xls               What the file holds
   hc office to-text IN OUT.txt               Its text
-  hc office to-pdf IN OUT.pdf                Its pages, sheets or slides
+  hc office to-pdf IN OUT.pdf                Its pages or sheets
   hc office to-md IN.doc OUT.md              A Word file as Markdown
   hc office to-csv IN.xls [SHEET] OUT.csv    One sheet as CSV
   hc convert IN.doc OUT.docx|OUT.pdf|OUT.txt|OUT.md
   hc convert IN.xls OUT.xlsx|OUT.csv|OUT.pdf|OUT.txt
-  hc convert IN.ppt OUT.pdf|OUT.txt
 ";
 
 fn ext(path: &str) -> String {
@@ -55,23 +54,6 @@ fn workbook(path: &str) -> Result<Workbook, String> {
     legacy::xls_workbook(&read(path)?).map_err(|e| format!("{path}: {e}\n"))
 }
 
-fn slides(path: &str) -> Result<(Vec<legacy::OldSlide>, (f32, f32)), String> {
-    legacy::ppt_slides(&read(path)?).map_err(|e| format!("{path}: {e}\n"))
-}
-
-fn slides_text(list: &[legacy::OldSlide]) -> String {
-    let mut out = String::new();
-    for (i, s) in list.iter().enumerate() {
-        out.push_str(&format!("# {} {}\n", i + 1, s.title));
-        for p in &s.body {
-            out.push_str(p);
-            out.push('\n');
-        }
-        out.push('\n');
-    }
-    out
-}
-
 /// Runs an `hc office ...` command on an old file; None for other files.
 pub fn run(all: &[&str]) -> Option<Result<String, String>> {
     let input = *all.get(1)?;
@@ -98,19 +80,6 @@ fn run_old(all: &[&str], old: Old) -> Result<String, String> {
             }
             Ok(out)
         }
-        (["info", input], Old::Ppt) => {
-            let (list, (w, h)) = slides(input)?;
-            let mut out = format!(
-                "{input}: old PowerPoint file, read only; {} slides, {:.0} x {:.0} mm\n",
-                list.len(),
-                w / 72.0 * 25.4,
-                h / 72.0 * 25.4
-            );
-            for (i, s) in list.iter().enumerate() {
-                out.push_str(&format!("  {}: {}\n", i + 1, s.title));
-            }
-            Ok(out)
-        }
         (["to-text", input, out], Old::Doc) => {
             let md = word(input)?;
             let text = hc_office::docx::Docx::blank()
@@ -125,9 +94,6 @@ fn run_old(all: &[&str], old: Old) -> Result<String, String> {
             hc_office::convert::workbook_text(&workbook(input)?).as_bytes(),
             input,
         ),
-        (["to-text", input, out], Old::Ppt) => {
-            write(out, slides_text(&slides(input)?.0).as_bytes(), input)
-        }
         (["to-md", input, out], Old::Doc) => write(out, word(input)?.as_bytes(), input),
         (["to-pdf", input, out], Old::Doc) => save_pdf(
             hc_office::convert::markdown_to_pdf(&word(input)?, None),
@@ -139,14 +105,6 @@ fn run_old(all: &[&str], old: Old) -> Result<String, String> {
             out,
             input,
         ),
-        (["to-pdf", input, out], Old::Ppt) => {
-            let (list, size) = slides(input)?;
-            save_pdf(
-                Document::draw_canvases(&legacy::ppt_canvases(&list, size)),
-                out,
-                input,
-            )
-        }
         (["to-csv", input, out], Old::Xls) => csv(input, None, out),
         (["to-csv", input, sheet, out], Old::Xls) => csv(input, Some(sheet), out),
         (["to-docx", input, out], Old::Doc) => {
@@ -167,7 +125,6 @@ fn run_old(all: &[&str], old: Old) -> Result<String, String> {
             match old {
                 Old::Doc => "OUT.docx",
                 Old::Xls => "OUT.xlsx",
-                Old::Ppt => "OUT.pdf",
             }
         )),
         _ => Err(HELP.to_string()),
@@ -217,11 +174,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hc-old-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
-        let (doc, xls, ppt) = (
-            data("old-report.doc"),
-            data("old-lab.xls"),
-            data("old-deck.ppt"),
-        );
+        let (doc, xls) = (data("old-report.doc"), data("old-lab.xls"));
 
         assert!(
             run(&["info", &doc])
@@ -230,7 +183,6 @@ mod tests {
                 .contains("old Word file")
         );
         assert!(run(&["info", &xls]).unwrap().unwrap().contains("rows"));
-        assert!(run(&["info", &ppt]).unwrap().unwrap().contains("slides"));
 
         convert(&doc, &p("r.docx")).unwrap().unwrap();
         let d = hc_office::docx::Docx::open(&std::fs::read(p("r.docx")).unwrap()).unwrap();
@@ -245,13 +197,6 @@ mod tests {
         convert(&xls, &p("l.xlsx")).unwrap().unwrap();
         convert(&xls, &p("l.csv")).unwrap().unwrap();
         assert!(!std::fs::read(p("l.csv")).unwrap().is_empty());
-
-        convert(&ppt, &p("d.txt")).unwrap().unwrap();
-        assert!(
-            std::fs::read_to_string(p("d.txt"))
-                .unwrap()
-                .starts_with("# 1 ")
-        );
 
         // Nothing is written in the old formats.
         assert!(convert(&doc, &p("x.doc")).is_none());

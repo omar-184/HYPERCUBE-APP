@@ -1234,7 +1234,7 @@ mod tests {
         )
         .unwrap();
         let pdf = dir.join("two.pdf");
-        crate::files::to_pdf(&md, &pdf, Language::English).unwrap();
+        crate::files::to_pdf(&md, &pdf).unwrap();
         let n = hc_pdf::Document::open(&pdf).unwrap().page_count();
         let files = pdf_pages(&pdf, &dir).unwrap();
         assert_eq!(files.len(), n);
