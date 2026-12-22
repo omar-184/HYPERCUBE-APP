@@ -336,6 +336,15 @@ jobs:
           echo "HC_ANDROID_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
       - name: Build the APK
         run: scripts/build-android.sh
+      - name: Show who signed the APK
+        # The fingerprint is public; releases must always show the same one.
+        run: |
+          signer="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$signer" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | tee signer.txt
+          if [ -n "${HC_ANDROID_KEYSTORE:-}" ] && ! grep -qi "cc6c40526f341910eb8a362bf3945a4a3e5c20e55d232efc7b3e65ddb3c30fa4" signer.txt; then
+            echo "::error::This APK is not signed with Hypercube's release key: it could not update installed apps"
+            exit 1
+          fi
       - name: Name the APK by version
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
