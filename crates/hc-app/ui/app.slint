@@ -1611,8 +1611,8 @@ component MdEditor inherits Rectangle {
         spacing: 2px;
         alignment: Theme.rtl ? end : start;
         // Listed from the start edge: reversed when the layout is mirrored.
-        for _[i] in 9: TextButton {
-            property <int> k: Theme.rtl ? 9 - i : i;
+        for _[i] in root.kinds.length: TextButton {
+            property <int> k: Theme.rtl ? root.kinds.length - 1 - i : i;
             text: root.labels[self.k];
             clicked => { root.format(root.kinds[self.k]); input.focus(); }
         }
@@ -1728,13 +1728,30 @@ export global SheetBridge {
     in-out property <bool> can-undo;
     in-out property <length> scroll-x;
     in-out property <length> scroll-y;
+    in-out property <bool> can-redo;
+    // The selected block (the cell itself when only one is selected).
+    in-out property <bool> many;
+    in-out property <length> block-x;
+    in-out property <length> block-y;
+    in-out property <length> block-w;
+    in-out property <length> block-h;
+    // A cell is being typed in; `quick` when typing started it, so arrow
+    // keys finish it (after F2 or a double-click they move in the text).
+    in-out property <bool> editing;
+    in-out property <bool> quick;
+    // Dragging scrolls the grid (Android); elsewhere a mouse drag selects.
+    in property <bool> drag-scrolls;
     // Bumped by Rust to move the keyboard focus.
     in-out property <int> focus-entry;
     in-out property <int> focus-grid;
     callback scrolled(length, length, length, length);
-    callback clicked(length, length, bool);
+    // A press on a cell; true with Shift, to select up to it.
+    callback pressed(length, length, bool);
+    callback dragged(length, length);
+    // Starts typing in the selected cell, on what it holds.
+    callback edit;
     callback commit(string, int);
-    callback step(int, int);
+    callback step(int, int, bool);
     callback action(string);
     callback pick-tab(int);
     callback typed(string) -> bool;
@@ -1966,36 +1983,83 @@ component SlideShow inherits Rectangle {
     }
 }
 
+// A scroll bar of the grid: drag the handle, or press beside it to go a
+// view further.
+component SheetBar inherits Rectangle {
+    in property <bool> upright;
+    in-out property <length> at;
+    in property <length> shown;
+    in property <length> total;
+    property <length> track: upright ? self.height : self.width;
+    property <length> handle: clamp(track * (shown / max(total, 1px)), 28px, max(track, 28px));
+    property <length> hidden-part: max(total - shown, 1px);
+    property <length> place: (track - handle) * (-at / hidden-part);
+    visible: total > shown + 1px;
+    Rectangle {
+        x: root.upright ? 3px : root.place;
+        y: root.upright ? root.place : 3px;
+        width: root.upright ? parent.width - 5px : root.handle;
+        height: root.upright ? root.handle : parent.height - 5px;
+        border-radius: 3.5px;
+        background: Theme.label2.with-alpha(ta.pressed ? 80% : ta.has-hover ? 60% : 35%);
+    }
+    ta := TouchArea {
+        property <length> grab;
+        property <length> mouse: root.upright ? self.mouse-y : self.mouse-x;
+        function go(to: length) { root.at = -clamp(to, 0px, root.hidden-part); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                if (self.mouse < root.place) {
+                    self.go(-root.at - root.shown);
+                } else if (self.mouse > root.place + root.handle) {
+                    self.go(-root.at + root.shown);
+                }
+                self.grab = clamp(self.mouse - root.place, 0px, root.handle);
+            }
+        }
+        moved => {
+            self.go((self.mouse - self.grab) / max(root.track - root.handle, 1px) * root.hidden-part);
+        }
+    }
+}
+
 component SheetView inherits Rectangle {
     background: Theme.surface;
-    property <[string]> kinds: ["insert-row", "delete-row", "insert-col", "delete-col", "sort-up", "sort-down", "filter", "clear-filter", "undo"];
-    property <[string]> labels: [@tr("Insert row"), @tr("Delete row"), @tr("Insert column"), @tr("Delete column"), @tr("Sort A to Z"), @tr("Sort Z to A"), @tr("Filter"), @tr("Show all"), @tr("Undo")];
+    property <[string]> kinds: ["undo", "redo", "cut", "copy", "paste", "insert-row", "delete-row", "insert-col", "delete-col", "sort-up", "sort-down", "filter", "clear-filter"];
+    property <[string]> labels: [@tr("Undo"), @tr("Redo"), @tr("Cut"), @tr("Copy"), @tr("Paste"), @tr("Insert row"), @tr("Delete row"), @tr("Insert column"), @tr("Delete column"), @tr("Sort A to Z"), @tr("Sort Z to A"), @tr("Filter"), @tr("Show all")];
     property <length> head-w: 48px;
     property <length> head-h: 24px;
     property <int> fe: SheetBridge.focus-entry;
     property <int> fg: SheetBridge.focus-grid;
     changed fe => {
-        entry.focus();
+        cell-entry.focus();
         // Typing goes on after what is there.
-        entry.set-selection-offsets(entry.text.character-count * 4, entry.text.character-count * 4);
+        cell-entry.set-selection-offsets(cell-entry.text.character-count * 4, cell-entry.text.character-count * 4);
     }
     changed fg => { keys.focus(); }
+    init => { keys.focus(); }
 
-    // Tools, listed from the start edge.
-    tools := HorizontalLayout {
+    // Tools, listed from the start edge; they scroll when the window is narrow.
+    tools := Flickable {
         y: 0;
         height: 44px;
-        padding-left: 10px;
-        padding-right: 10px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 2px;
-        alignment: Theme.rtl ? end : start;
-        for _[i] in 9: ToolButton {
-            property <int> k: Theme.rtl ? 9 - i : i;
-            text: root.labels[self.k];
-            enabled: root.kinds[self.k] == "clear-filter" ? SheetBridge.filtered : root.kinds[self.k] == "undo" ? SheetBridge.can-undo : true;
-            clicked => { SheetBridge.action(root.kinds[self.k]); keys.focus(); }
+        content-width: max(self.width, tool-row.preferred-width);
+        tool-row := HorizontalLayout {
+            x: Theme.rtl ? tools.content-width - self.preferred-width : 0;
+            width: self.preferred-width;
+            height: 44px;
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 2px;
+            for _[i] in root.kinds.length: ToolButton {
+                property <int> k: Theme.rtl ? root.kinds.length - 1 - i : i;
+                property <string> kind: root.kinds[self.k];
+                text: root.labels[self.k];
+                enabled: self.kind == "clear-filter" ? SheetBridge.filtered : self.kind == "undo" ? SheetBridge.can-undo : self.kind == "redo" ? SheetBridge.can-redo : true;
+                clicked => { SheetBridge.action(self.kind); }
+            }
         }
     }
     // The cell's address and what it holds (formula or value).
@@ -2008,6 +2072,7 @@ component SheetView inherits Rectangle {
         addr := Text {
             x: Theme.rtl ? parent.width - 72px : 8px;
             width: 64px;
+            overflow: elide;
             text: SheetBridge.address;
             color: Theme.label;
             font-size: Theme.subhead;
@@ -2031,14 +2096,13 @@ component SheetView inherits Rectangle {
             capture-key-pressed(event) => {
                 if ((event.text == Key.Escape || event.text == Key.Back)) {
                     SheetBridge.commit("", -1);
-                    keys.focus();
                     return accept;
                 }
-                if (event.text == Key.Tab) {
-                    SheetBridge.commit(entry.text, 2);
-                    keys.focus();
+                if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    SheetBridge.commit(entry.text, event.modifiers.shift ? 4 : 2);
                     return accept;
                 }
+                if (event.modifiers.control && (event.text == "s" || event.text == "S")) { SheetBridge.save(); return accept; }
                 reject
             }
             entry := TextInput {
@@ -2050,7 +2114,8 @@ component SheetView inherits Rectangle {
                 font-size: Theme.subhead;
                 horizontal-alignment: SheetBridge.entry-rtl ? right : left;
                 selection-background-color: Theme.accent-tint;
-                accepted => { SheetBridge.commit(self.text, 1); keys.focus(); }
+                changed has-focus => { if (self.has-focus) { SheetBridge.quick = false; SheetBridge.editing = true; } }
+                accepted => { SheetBridge.commit(self.text, 1); }
             }
         }
     }
@@ -2062,17 +2127,27 @@ component SheetView inherits Rectangle {
         keys := FocusScope {
             key-pressed(event) => {
                 if (event.modifiers.control) {
-                    if (event.text == "z" || event.text == "Z") { SheetBridge.action("undo"); return accept; }
+                    if (event.text == "z" || event.text == "Z") { SheetBridge.action(event.modifiers.shift ? "redo" : "undo"); return accept; }
+                    if (event.text == "y" || event.text == "Y") { SheetBridge.action("redo"); return accept; }
+                    if (event.text == "c" || event.text == "C") { SheetBridge.action("copy"); return accept; }
+                    if (event.text == "x" || event.text == "X") { SheetBridge.action("cut"); return accept; }
+                    if (event.text == "v" || event.text == "V") { SheetBridge.action("paste"); return accept; }
+                    if (event.text == "a" || event.text == "A") { SheetBridge.action("select-all"); return accept; }
                     if (event.text == "s" || event.text == "S") { SheetBridge.save(); return accept; }
                     return reject;
                 }
-                if (event.text == Key.UpArrow) { SheetBridge.step(-1, 0); return accept; }
-                if (event.text == Key.DownArrow || event.text == Key.Return) { SheetBridge.step(1, 0); return accept; }
-                if (event.text == Key.LeftArrow) { SheetBridge.step(0, -1); return accept; }
-                if (event.text == Key.RightArrow) { SheetBridge.step(0, 1); return accept; }
-                if (event.text == Key.Tab) { SheetBridge.step(0, Theme.rtl || SheetBridge.rtl ? -1 : 1); return accept; }
+                if (event.text == Key.UpArrow) { SheetBridge.step(-1, 0, event.modifiers.shift); return accept; }
+                if (event.text == Key.DownArrow) { SheetBridge.step(1, 0, event.modifiers.shift); return accept; }
+                if (event.text == Key.LeftArrow) { SheetBridge.step(0, -1, event.modifiers.shift); return accept; }
+                if (event.text == Key.RightArrow) { SheetBridge.step(0, 1, event.modifiers.shift); return accept; }
+                if (event.text == Key.Return) { SheetBridge.step(event.modifiers.shift ? -1 : 1, 0, false); return accept; }
+                if (event.text == Key.Tab || event.text == Key.Backtab) {
+                    SheetBridge.step(0, (event.modifiers.shift || event.text == Key.Backtab) != SheetBridge.rtl ? -1 : 1, false);
+                    return accept;
+                }
+                if (event.text == Key.Escape && SheetBridge.many) { SheetBridge.step(0, 0, false); return accept; }
                 if (event.text == Key.Delete || event.text == Key.Backspace) { SheetBridge.action("clear"); return accept; }
-                if (event.text == Key.F2) { SheetBridge.focus-entry += 1; return accept; }
+                if (event.text == Key.F2) { SheetBridge.edit(); return accept; }
                 if (SheetBridge.typed(event.text)) { return accept; }
                 reject
             }
@@ -2143,6 +2218,7 @@ component SheetView inherits Rectangle {
             content-height: max(self.height, SheetBridge.content-h);
             content-x <=> SheetBridge.scroll-x;
             content-y <=> SheetBridge.scroll-y;
+            interactive: SheetBridge.drag-scrolls;
             changed content-x => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
             changed content-y => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
             changed width => { SheetBridge.scrolled(-self.content-x, -self.content-y, self.width, self.height); }
@@ -2180,22 +2256,126 @@ component SheetView inherits Rectangle {
                 source: ch.image;
                 image-fit: fill;
             }
+            // The selected block, then the cell that takes what is typed.
+            Rectangle {
+                visible: SheetBridge.many;
+                x: SheetBridge.block-x - 1px;
+                y: SheetBridge.block-y - 1px;
+                width: SheetBridge.block-w + 2px;
+                height: SheetBridge.block-h + 2px;
+                background: Theme.accent.with-alpha(12%);
+                border-width: 2px;
+                border-color: Theme.accent;
+            }
             Rectangle {
                 x: SheetBridge.sel-x - 1px;
                 y: SheetBridge.sel-y - 1px;
                 width: SheetBridge.sel-w + 2px;
                 height: SheetBridge.sel-h + 2px;
-                border-width: 2px;
+                border-width: SheetBridge.many ? 1px : 2px;
                 border-color: Theme.accent;
             }
-            TouchArea {
+            cells-area := TouchArea {
                 x: 0;
                 y: 0;
                 width: SheetBridge.content-w;
                 height: SheetBridge.content-h;
-                clicked => { SheetBridge.clicked(self.mouse-x, self.mouse-y, false); keys.focus(); }
-                double-clicked => { SheetBridge.clicked(self.mouse-x, self.mouse-y, true); SheetBridge.focus-entry += 1; }
+                property <bool> selecting;
+                property <bool> panning;
+                property <length> px;
+                property <length> py;
+                pointer-event(e) => {
+                    if (e.button != PointerEventButton.left) { return; }
+                    if (e.kind == PointerEventKind.down) {
+                        self.px = self.mouse-x;
+                        self.py = self.mouse-y;
+                        if (!SheetBridge.drag-scrolls) {
+                            // A finger scrolls; the mouse selects.
+                            self.panning = e.touch-finger-id != 0;
+                            if (!self.panning) {
+                                self.selecting = true;
+                                SheetBridge.pressed(self.mouse-x, self.mouse-y, e.modifiers.shift);
+                            }
+                        }
+                    } else {
+                        self.selecting = false;
+                    }
+                }
+                moved => {
+                    if (self.selecting) { SheetBridge.dragged(self.mouse-x, self.mouse-y); }
+                    if (self.panning) {
+                        flick.content-x = clamp(flick.content-x + self.mouse-x - self.px, flick.width - flick.content-width, 0px);
+                        flick.content-y = clamp(flick.content-y + self.mouse-y - self.py, flick.height - flick.content-height, 0px);
+                    }
+                }
+                clicked => {
+                    if ((self.panning || SheetBridge.drag-scrolls) && abs(self.mouse-x - self.px) < 8px && abs(self.mouse-y - self.py) < 8px) {
+                        SheetBridge.pressed(self.mouse-x, self.mouse-y, false);
+                    }
+                }
+                double-clicked => { SheetBridge.edit(); }
             }
+            // Typing in the cell itself. It grows with the text.
+            Rectangle {
+                visible: SheetBridge.editing;
+                property <length> grown: max(SheetBridge.sel-w, cell-entry.preferred-width + 14px);
+                x: SheetBridge.rtl ? SheetBridge.sel-x + SheetBridge.sel-w - self.grown : SheetBridge.sel-x;
+                y: SheetBridge.sel-y;
+                width: self.grown;
+                height: max(SheetBridge.sel-h, 20px);
+                background: Theme.surface;
+                border-width: 2px;
+                border-color: Theme.accent;
+                cell-scope := FocusScope {
+                    capture-key-pressed(event) => {
+                        if (event.text == Key.Escape || event.text == Key.Back) { SheetBridge.commit("", -1); return accept; }
+                        if (event.text == Key.Tab || event.text == Key.Backtab) {
+                            SheetBridge.commit(cell-entry.text, event.modifiers.shift || event.text == Key.Backtab ? 4 : 2);
+                            return accept;
+                        }
+                        if (event.text == Key.Return && event.modifiers.shift) { SheetBridge.commit(cell-entry.text, 3); return accept; }
+                        if (event.modifiers.control && (event.text == "s" || event.text == "S")) { SheetBridge.save(); return accept; }
+                        if (SheetBridge.quick && !event.modifiers.shift && !event.modifiers.control) {
+                            if (event.text == Key.UpArrow) { SheetBridge.commit(cell-entry.text, 3); return accept; }
+                            if (event.text == Key.DownArrow) { SheetBridge.commit(cell-entry.text, 1); return accept; }
+                            if (event.text == Key.LeftArrow) { SheetBridge.commit(cell-entry.text, SheetBridge.rtl ? 2 : 4); return accept; }
+                            if (event.text == Key.RightArrow) { SheetBridge.commit(cell-entry.text, SheetBridge.rtl ? 4 : 2); return accept; }
+                        }
+                        reject
+                    }
+                    cell-entry := TextInput {
+                        x: 4px;
+                        width: parent.width - 8px;
+                        single-line: true;
+                        text <=> SheetBridge.entry;
+                        color: Theme.label;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        horizontal-alignment: SheetBridge.entry-rtl ? right : left;
+                        selection-background-color: Theme.accent-tint;
+                        accepted => { SheetBridge.commit(self.text, 1); }
+                    }
+                }
+            }
+        }
+        SheetBar {
+            x: SheetBridge.rtl ? 0 : parent.width - self.width;
+            y: root.head-h;
+            width: 12px;
+            height: flick.height - 12px;
+            upright: true;
+            at <=> flick.content-y;
+            shown: flick.height;
+            total: flick.content-height;
+        }
+        SheetBar {
+            x: SheetBridge.rtl ? 12px : root.head-w;
+            y: parent.height - self.height;
+            width: flick.width - 12px;
+            height: 12px;
+            at <=> flick.content-x;
+            shown: flick.width;
+            total: flick.content-width;
         }
     }
     // Sheet tabs.
@@ -2213,7 +2393,7 @@ component SheetView inherits Rectangle {
             alignment: Theme.rtl ? end : start;
             if Theme.rtl: ToolButton {
                 text: "+";
-                clicked => { SheetBridge.action("add-sheet"); keys.focus(); }
+                clicked => { SheetBridge.action("add-sheet"); }
             }
             for t[i] in SheetBridge.tabs: Rectangle {
                 min-width: tab-text.preferred-width + 24px;
@@ -2228,13 +2408,13 @@ component SheetView inherits Rectangle {
                     vertical-alignment: center;
                 }
                 tab-ta := TouchArea {
-                    clicked => { SheetBridge.pick-tab(i); keys.focus(); }
+                    clicked => { SheetBridge.pick-tab(i); }
                     mouse-cursor: pointer;
                 }
             }
             if !Theme.rtl: ToolButton {
                 text: "+";
-                clicked => { SheetBridge.action("add-sheet"); keys.focus(); }
+                clicked => { SheetBridge.action("add-sheet"); }
             }
         }
     }

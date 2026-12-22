@@ -152,8 +152,6 @@ pub struct Run {
 
 thread_local! {
     static RUN: RefCell<Option<Run>> = const { RefCell::new(None) };
-    #[cfg(not(target_os = "android"))]
-    static CLIPBOARD: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) };
 }
 
 fn is_pdf(p: &Path) -> bool {
@@ -464,26 +462,6 @@ fn save_checked(ui: &AppWindow) {
     }
 }
 
-/// Copy text to the clipboard (kept alive for the app's lifetime, which
-/// some desktops need).
-#[cfg(not(target_os = "android"))]
-fn copy(text: &str) -> bool {
-    CLIPBOARD.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.is_none() {
-            *c = arboard::Clipboard::new().ok();
-        }
-        c.as_mut()
-            .is_some_and(|c| c.set_text(text.to_string()).is_ok())
-    })
-}
-
-/// Copy text to the clipboard, through Android's clipboard service.
-#[cfg(target_os = "android")]
-fn copy(text: &str) -> bool {
-    crate::android::copy_text(text)
-}
-
 /// Read the text inside a box drawn on a page (fractions of the page) and
 /// copy it.
 pub fn read_area(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32)) {
@@ -520,7 +498,7 @@ pub fn read_area(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32)) {
                 Ok(t) => {
                     let short: String = t.chars().take(120).collect();
                     let more = if t.chars().count() > 120 { "…" } else { "" };
-                    match (lang, copy(&t)) {
+                    match (lang, crate::clip::copy(&t)) {
                         (Language::English, true) => format!("Copied: {short}{more}"),
                         (Language::Arabic, true) => format!("نُسخ: {short}{more}"),
                         (Language::English, false) => {

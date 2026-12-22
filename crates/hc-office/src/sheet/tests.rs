@@ -357,3 +357,111 @@ fn iso_dates_become_day_numbers() {
     assert_eq!(xlsx::iso_serial("T06:00", false), Some(0.25));
     assert_eq!(xlsx::iso_serial("2026-13-01", false), None);
 }
+
+fn area(text: &str) -> Area {
+    Area::parse(text).unwrap()
+}
+
+/// A1:A3 hold 1, 2, 3; B1 doubles A1; C1 adds A1:A3.
+fn small() -> Workbook {
+    let mut wb = Workbook::new("Lab");
+    for (r, v) in ["1", "2", "3"].iter().enumerate() {
+        wb.set(0, r as u32, 0, v).unwrap();
+    }
+    wb.set(0, 0, 1, "=A1*2").unwrap();
+    wb.set(0, 0, 2, "=SUM(A1:A3)").unwrap();
+    wb
+}
+
+#[test]
+fn copied_formulas_move_and_fill_the_selection() {
+    let mut wb = small();
+    let b = wb.copy_block(0, area("B1")).unwrap();
+    let done = wb.paste_block(0, area("B2:B3"), &b).unwrap();
+    assert_eq!(done, area("B2:B3"));
+    assert_eq!(wb.input(0, 2, 1), "=A3*2");
+    assert_eq!(cell(&wb, "Lab", "B3"), "6");
+    // A block pasted on one cell goes there whole; empty cells empty.
+    let b = wb.copy_block(0, area("A1:B4")).unwrap();
+    wb.set(0, 5, 6, "old").unwrap();
+    wb.paste_block(0, area("F5"), &b).unwrap();
+    assert_eq!(wb.input(0, 5, 6), "=F6*2");
+    assert_eq!(cell(&wb, "Lab", "G6"), "4");
+}
+
+#[test]
+fn moved_cells_take_references_along() {
+    let mut wb = small();
+    let s2 = wb.add_sheet("My sheet");
+    wb.set(s2, 0, 0, "=Lab!A2+1").unwrap();
+    wb.move_block(0, area("A1:A3"), 0, 4, 3).unwrap();
+    assert_eq!(wb.input(0, 0, 1), "=D5*2");
+    assert_eq!(wb.input(0, 0, 2), "=SUM(D5:D7)");
+    assert_eq!(cell(&wb, "Lab", "C1"), "6");
+    assert_eq!(wb.input(s2, 0, 0), "=Lab!D6+1");
+    assert_eq!(cell(&wb, "Lab", "A1"), "");
+    // To another sheet: formulas keep reading the same cells.
+    wb.move_block(0, area("B1"), s2, 1, 0).unwrap();
+    assert_eq!(wb.input(s2, 1, 0), "=Lab!D5*2");
+    assert_eq!(cell(&wb, "My sheet", "A2"), "2");
+    wb.move_block(0, area("D5:D7"), s2, 4, 0).unwrap();
+    assert_eq!(wb.input(0, 0, 2), "=SUM('My sheet'!A5:A7)");
+    assert_eq!(cell(&wb, "Lab", "C1"), "6");
+    // Overlapping its old place.
+    wb.move_block(s2, area("A5:A7"), s2, 5, 0).unwrap();
+    assert_eq!(cell(&wb, "My sheet", "A6"), "1");
+    assert_eq!(cell(&wb, "Lab", "C1"), "6");
+}
+
+#[test]
+fn text_goes_to_and_from_other_apps() {
+    let mut wb = small();
+    assert_eq!(wb.block_text(0, area("A1:C2")), "1\t2\t6\n2\t\t");
+    let done = wb
+        .paste_text(0, area("A5"), "Hb\t12.5\r\n\"two\nlines\"\t=A1+1\r\n")
+        .unwrap();
+    assert_eq!(done, area("A5:B6"));
+    assert_eq!(wb.sheets[0].value(4, 1), &Value::Number(12.5));
+    assert_eq!(cell(&wb, "Lab", "A6"), "two\nlines");
+    assert_eq!(cell(&wb, "Lab", "B6"), "2");
+    assert_eq!(wb.block_text(0, area("A6")), "\"two\nlines\"");
+    wb.paste_text(0, area("E1:E3"), "=not a (formula").unwrap();
+    assert_eq!(cell(&wb, "Lab", "E3"), "=not a (formula");
+    let last = Area {
+        top: formula::MAX_ROW,
+        left: 0,
+        bottom: formula::MAX_ROW,
+        right: 0,
+    };
+    assert!(wb.paste_text(0, last, "a\nb").is_err());
+}
+
+#[test]
+fn rows_hidden_by_a_filter_are_not_copied_or_cleared() {
+    let mut wb = Workbook::new("Lab");
+    for (r, v) in ["Test", "1", "2", "1"].iter().enumerate() {
+        wb.set(0, r as u32, 0, v).unwrap();
+    }
+    wb.filter(0, 1, 0, vec!["1".into()]).unwrap();
+    assert_eq!(wb.block_text(0, area("A1:A4")), "Test\n1\n1");
+    let b = wb.copy_block(0, area("A1:A4")).unwrap();
+    wb.clear_filter(0);
+    wb.paste_block(0, area("C1"), &b).unwrap();
+    assert_eq!(cell(&wb, "Lab", "C3"), "1");
+    wb.filter(0, 1, 0, vec!["1".into()]).unwrap();
+    wb.clear_block(0, area("A2:A4")).unwrap();
+    wb.clear_filter(0);
+    assert_eq!(wb.block_text(0, area("A1:A4")), "Test\n\n2");
+}
+
+#[test]
+fn a_cleared_block_keeps_its_looks() {
+    let mut wb = Workbook::open(LAB, "lab.xlsx").unwrap();
+    wb.clear_block(0, area("A1:E9")).unwrap();
+    assert_eq!(cell(&wb, "Lab", "A1"), "");
+    assert!(wb.bold(0, 0, 0));
+    let b = wb.copy_block(0, area("A1")).unwrap();
+    wb.paste_block(0, area("H20"), &b).unwrap();
+    let back = Workbook::open(&wb.to_xlsx().unwrap(), "lab.xlsx").unwrap();
+    assert!(back.bold(0, 19, 7));
+}

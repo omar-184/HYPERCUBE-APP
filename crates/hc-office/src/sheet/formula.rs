@@ -934,6 +934,65 @@ pub fn move_formula(formula: &str, rows: i64, cols: i64) -> String {
     })
 }
 
+/// Where cells were moved from and to (cut and paste).
+#[derive(Debug, Clone, Copy)]
+pub struct Moved<'a> {
+    /// The sheet the cells left.
+    pub from: &'a str,
+    /// The sheet they went to.
+    pub to: &'a str,
+    /// The block they filled: top row, left column, bottom row, right column.
+    pub area: (u32, u32, u32, u32),
+    /// How many rows down they went.
+    pub rows: i64,
+    /// How many columns further they went.
+    pub cols: i64,
+}
+
+/// Points the references in a formula on sheet `home` at cells that were
+/// moved: a reference that lies wholly inside the moved block follows it.
+pub fn follow_moved(formula: &str, home: &str, moved: Moved) -> String {
+    let (top, left, bottom, right) = moved.area;
+    let go = |e: Edge, d: i64| Edge {
+        at: (e.at as i64 + d).max(0) as u32,
+        ..e
+    };
+    let inside =
+        |r: Edge, c: Edge| (top..=bottom).contains(&r.at) && (left..=right).contains(&c.at);
+    rewrite(formula, home, |r, sheet| {
+        if !sheet.eq_ignore_ascii_case(moved.from) {
+            return None;
+        }
+        let t = match r.target {
+            Target::Cell(a, b) if inside(a, b) => {
+                Target::Cell(go(a, moved.rows), go(b, moved.cols))
+            }
+            Target::Area(a, b, c, d) if inside(a, b) && inside(c, d) => Target::Area(
+                go(a, moved.rows),
+                go(b, moved.cols),
+                go(c, moved.rows),
+                go(d, moved.cols),
+            ),
+            _ => return None,
+        };
+        if moved.from.eq_ignore_ascii_case(moved.to) {
+            Some(ref_text(r, &t))
+        } else {
+            Some(format!("{}{}", sheet_prefix(moved.to), target_text(&t)))
+        }
+    })
+}
+
+/// Names sheet `home` in every reference that names none, for a formula
+/// that is moved to another sheet but must keep reading the same cells.
+pub fn name_home(formula: &str, home: &str) -> String {
+    rewrite(formula, home, |r, _| {
+        r.sheet
+            .is_none()
+            .then(|| format!("{}{}", sheet_prefix(home), target_text(&r.target)))
+    })
+}
+
 /// Renames a sheet in a formula (or marks references to it as removed when
 /// `to` is None).
 pub fn rename_in_formula(formula: &str, from: &str, to: Option<&str>) -> String {

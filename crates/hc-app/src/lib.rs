@@ -25,6 +25,7 @@ mod ui {
 }
 #[cfg(target_os = "android")]
 pub mod android;
+mod clip;
 mod deck;
 mod dialog;
 mod files;

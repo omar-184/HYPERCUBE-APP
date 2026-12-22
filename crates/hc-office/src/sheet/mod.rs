@@ -5,6 +5,7 @@
 //! conditional formats, pivot tables, macros) is kept as it was; references
 //! in them move with added or removed rows and columns.
 
+mod block;
 pub mod csv;
 pub mod format;
 pub mod formula;
@@ -17,6 +18,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+pub use block::Block;
 use formula::{Context, Shift, Unsupported};
 
 use crate::package::Package;
@@ -575,17 +577,7 @@ impl Workbook {
             .sheets
             .get_mut(sheet)
             .ok_or_else(|| OfficeError("no such sheet".into()))?;
-        let cell = s.cells.entry((row, col)).or_default();
-        cell.value = value;
-        cell.formula = formula;
-        cell.f_attrs.clear();
-        if cell.value == Value::Empty
-            && cell.formula.is_none()
-            && cell.style == 0
-            && cell.keep.is_empty()
-        {
-            s.cells.remove(&(row, col));
-        }
+        block::put(s, row, col, value, formula);
         self.recalc();
         Ok(())
     }
