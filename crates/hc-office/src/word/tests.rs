@@ -723,3 +723,142 @@ fn a_picture_is_cropped_by_its_edges() {
     let g = w.frame().unwrap();
     assert!((g.corners[1].0 - g.corners[0].0 - wide).abs() < 0.6);
 }
+
+#[test]
+fn equations_are_typed_in_place() {
+    let mut w = from("Rate: \n");
+    w.go(Move::End, false);
+    using(&mut w, "insert.equation", &[]);
+    assert!(w.in_equation());
+    let empty = w.caret().unwrap();
+    typed(&mut w, "a/b ");
+    // The fraction is built, and the caret goes among its parts.
+    let end = w.caret().unwrap();
+    assert!(end.x > empty.x, "{empty:?} {end:?}");
+    assert!(w.frame().unwrap().writing);
+    w.go(Move::Left, false);
+    let under = w.caret().unwrap();
+    assert!(under.h < end.h || under.y > end.y, "{end:?} {under:?}");
+    w.edit(&Edit::Type("c".into())).unwrap();
+    // Out at the end, and writing goes on in the text.
+    for _ in 0..12 {
+        if w.in_equation() {
+            w.go(Move::Right, false);
+        }
+    }
+    assert!(!w.in_equation());
+    typed(&mut w, " after");
+    assert!(w.text().contains(" after"), "{}", w.text());
+    // A press goes back in, in the saved file too.
+    let mut file = again(&w);
+    let (page, x, y) = (under.page, under.x, under.y + under.h / 2.0);
+    file.press(page, x, y, false);
+    assert!(file.in_equation());
+    file.edit(&Edit::Backspace).unwrap();
+    file.press(0, 80.0, 700.0, false);
+    assert!(!file.in_equation() && file.changed());
+}
+
+#[test]
+fn comments_are_answered_changed_and_closed() {
+    let mut w = from("Dose of the drug\n");
+    w.select_all();
+    using(&mut w, "review.newComment", &[("text", "Which dose?")]);
+    w.go(Move::Start, false);
+    let ask = w.choices("review.reply", "id");
+    assert_eq!(ask.len(), 1);
+    assert!(ask[0].ends_with("Hypercube, Which dose?"), "{ask:?}");
+    using(
+        &mut w,
+        "review.reply",
+        &[("id", ask[0].as_str()), ("text", "5 mg")],
+    );
+    let all = w.choices("review.editComment", "id");
+    assert_eq!(all.len(), 2);
+    let reply = all.iter().find(|l| l.ends_with("5 mg")).unwrap().clone();
+    using(
+        &mut w,
+        "review.editComment",
+        &[("id", reply.as_str()), ("text", "10 mg")],
+    );
+    using(&mut w, "review.resolveComment", &[("id", ask[0].as_str())]);
+    let mut file = again(&w);
+    let kept = file.run_quiet("review.comments");
+    let texts: Vec<&str> = kept
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["text"].as_str())
+        .map(str::trim)
+        .collect();
+    assert_eq!(texts, ["Which dose?", "10 mg"]);
+    assert_eq!(kept[0]["resolved"], true);
+    let no = [("id".into(), "first".into()), ("text".into(), "x".into())];
+    assert!(w.use_tool("review.reply", &no).is_err());
+}
+
+#[test]
+fn what_was_copied_is_pasted_in_other_ways() {
+    let mut w = from("**One**\n\nTwo\n");
+    let none = w.use_tool("edit.pasteMerge", &[]);
+    assert!(none.is_err());
+    w.go(Move::LineEnd, true);
+    w.copy(false).unwrap();
+    w.go(Move::End, false);
+    w.go(Move::LineStart, true);
+    w.copy(false).unwrap();
+    w.go(Move::End, false);
+    let kept = w.choices("edit.pasteClipboardItem", "index");
+    assert_eq!(kept, ["1: Two", "2: One"]);
+    using(&mut w, "edit.pasteClipboardItem", &[("index", &kept[1])]);
+    assert!(w.text().trim_end().ends_with("TwoOne"), "{}", w.text());
+    // Merged, text takes the looks of where it lands.
+    w.clipboard(Copied {
+        text: "Three".into(),
+        html: "<b>Three</b>".into(),
+    });
+    w.edit(&Edit::Paragraph).unwrap();
+    using(&mut w, "edit.pasteSpecial", &[("as", "text")]);
+    assert!(w.text().trim_end().ends_with("Three"));
+    using(&mut w, "edit.clearClipboard", &[]);
+    assert!(w.choices("edit.pasteClipboardItem", "index").is_empty());
+}
+
+#[test]
+fn a_list_is_numbered_as_the_person_says() {
+    let mut w = from("One\n\nTwo\n");
+    w.select_all();
+    using(
+        &mut w,
+        "list.define",
+        &[("levels", "upperRoman Part %1:\nlowerLetter (%2)")],
+    );
+    let list = again(&w).run_quiet("list.get");
+    assert_eq!(list["levels"][0]["format"], "upperRoman");
+    assert_eq!(list["levels"][0]["text"], "Part %1:");
+    let bad = [("levels".to_string(), "Part %1".to_string())];
+    assert!(w.use_tool("list.define", &bad).is_err());
+}
+
+#[test]
+fn a_file_is_locked_with_a_password_and_stays_so() {
+    let mut w = from("Patient notes\n");
+    using(&mut w, "file.encrypt", &[("password", "s3cret")]);
+    assert!(w.locked());
+    let bytes = w.to_docx().unwrap();
+    let no = Word::open("a.docx", &bytes).map(|_| ()).unwrap_err();
+    assert_eq!(crate::asks_password(&no), Some(false));
+    let no = Word::open_with("a.docx", &bytes, Some("other"));
+    let no = no.map(|_| ()).unwrap_err();
+    assert_eq!(crate::asks_password(&no), Some(true));
+    let mut open = Word::open_with("a.docx", &bytes, Some("s3cret")).unwrap();
+    typed(&mut open, "More ");
+    let bytes = open.to_docx().unwrap();
+    assert!(Word::open("a.docx", &bytes).is_err());
+    // Taken off, it opens for all.
+    using(&mut open, "file.encrypt", &[]);
+    assert!(!open.locked());
+    let bytes = open.to_docx().unwrap();
+    let w = Word::open_with("a.docx", &bytes, None).unwrap();
+    assert!(w.text().starts_with("More Patient"));
+}

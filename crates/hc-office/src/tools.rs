@@ -121,11 +121,11 @@ pub(crate) fn tool(raw: Raw) -> Tool {
         }
         let at = asks.iter().position(|a| a.key == *key);
         let needed = spec.starts_with('!');
-        match (kind_of("", spec.trim_start_matches('!')), at) {
+        match (kind_of("", spec.trim_start_matches(['!', '?'])), at) {
             _ if *spec == "-" => asks.retain(|a| a.key != *key),
             (Some(kind), Some(at)) => {
                 asks[at].kind = kind;
-                asks[at].needed |= needed;
+                asks[at].needed = needed || asks[at].needed && !spec.starts_with('?');
             }
             (Some(kind), None) => asks.push(Ask {
                 key: key.to_string(),
@@ -173,7 +173,8 @@ const TABS: [(&str, &str); 20] = [
 
 /// Where the engines' lines say too little, or ask for a structure: the
 /// engine and tool, the ask, and its kind in the same words (`!` before one
-/// that is needed, `-` to leave it out). A name with a dot goes inside the
+/// that is needed, `?` before one that is not after all, `-` to leave it
+/// out). A name with a dot goes inside the
 /// one before the dot.
 const FIXES: &[(&str, &str, &str)] = &[
     (
@@ -658,6 +659,39 @@ const FIXES: &[(&str, &str, &str)] = &[
     ("D:design.colors", "colors.folHlink", "color"),
     ("D:format.tabs", "move.from", "number"),
     ("D:format.tabs", "move.to", "number"),
+    ("W:edit.pasteMerge", "text", "-"),
+    ("W:edit.pasteMerge", "html", "-"),
+    ("W:edit.pasteMerge", "rtf", "-"),
+    ("W:edit.pasteMerge", "privateClipboard", "-"),
+    ("W:edit.pasteNestedTable", "text", "-"),
+    ("W:edit.pasteNestedTable", "html", "-"),
+    ("W:edit.pasteNestedTable", "rtf", "-"),
+    ("W:edit.pasteNestedTable", "privateClipboard", "-"),
+    ("W:edit.pasteSpecial", "as", "formatted|html|text"),
+    ("W:edit.pasteSpecial", "text", "-"),
+    ("W:edit.pasteSpecial", "html", "-"),
+    ("W:edit.pasteSpecial", "rtf", "-"),
+    ("W:edit.pasteSpecial", "picture", "-"),
+    ("W:edit.pasteSpecial", "privateClipboard", "-"),
+    ("W:edit.pasteClipboardItem", "index", "!text"),
+    ("W:edit.deleteClipboardItem", "index", "!text"),
+    ("W:review.reply", "id", "!text"),
+    ("W:review.editComment", "id", "!text"),
+    ("W:review.resolveComment", "id", "text"),
+    ("W:list.define", "levels", "!lines"),
+    ("W:file.encrypt", "password", "?text"),
+    ("W:list.define", "num", "-"),
+    ("W:list.define", "apply", "-"),
+    ("W:edit.advancedFind", "matchCase", "bool"),
+    ("W:edit.advancedFind", "wholeWord", "bool"),
+    ("W:edit.advancedFind", "matchPrefix", "bool"),
+    ("W:edit.advancedFind", "matchSuffix", "bool"),
+    ("W:edit.advancedFind", "ignorePunct", "bool"),
+    ("W:edit.advancedFind", "ignoreSpace", "bool"),
+    ("W:edit.advancedFind", "wildcards", "bool"),
+    ("W:edit.advancedFind", "regex", "bool"),
+    ("W:equation.structure", "action", "!text"),
+    ("W:equation.structure", "level", "-"),
     ("W:draw.stroke", "points", "!points"),
     ("W:draw.stroke", "page", "!place"),
     ("W:draw.lasso", "points", "points"),
@@ -878,36 +912,21 @@ pub(crate) const WORD_LEFT_OUT: LeftOut = &[
     ("review.issues", Why::Program),
     ("review.suggestions", Why::Program),
     ("proof.*", Why::Online),
-    ("equation.edit", Why::Later),
-    ("equation.exit", Why::Later),
-    ("equation.type", Why::Later),
-    ("equation.move", Why::Later),
-    ("equation.backspace", Why::Later),
-    ("equation.delete", Why::Later),
-    ("equation.deleteSurrounding", Why::Later),
-    ("equation.enter", Why::Later),
-    ("equation.structure", Why::Later),
-    ("edit.pasteNestedTable", Why::Later),
-    ("edit.pasteMerge", Why::Later),
-    ("edit.pasteSpecial", Why::Later),
-    ("edit.pasteClipboardItem", Why::Later),
-    ("edit.pasteAllClipboard", Why::Later),
-    ("edit.deleteClipboardItem", Why::Later),
-    ("edit.clearClipboard", Why::Later),
-    ("edit.advancedFind", Why::Later),
-    ("list.define", Why::Later),
-    ("review.reply", Why::Later),
-    ("review.editComment", Why::Later),
-    ("review.resolveComment", Why::Later),
-    ("file.encrypt", Why::Later),
+    ("equation.edit", Why::OwnWay),
+    ("equation.exit", Why::OwnWay),
+    ("equation.type", Why::OwnWay),
+    ("equation.move", Why::OwnWay),
+    ("equation.backspace", Why::OwnWay),
+    ("equation.delete", Why::OwnWay),
+    ("equation.deleteSurrounding", Why::OwnWay),
+    ("equation.enter", Why::OwnWay),
     ("view.markdownSource*", Why::Later),
-    ("wordArt.textOutline", Why::Later),
     ("view.read*", Why::Later),
     ("view.paperColor", Why::Later),
     ("view.hideWhiteSpace", Why::Later),
     ("view.gridlines", Why::Later),
     ("table.viewGridlines", Why::Later),
-    ("caret.pastCitation", Why::Later),
+    ("caret.pastCitation", Why::OwnWay),
 ];
 
 pub(crate) const DECK_LEFT_OUT: LeftOut = &[
@@ -1022,7 +1041,6 @@ pub(crate) const DECK_LEFT_OUT: LeftOut = &[
     ("media.stop", Why::Program),
     ("media.gifPlay", Why::Program),
     ("smartArt.picture", Why::Later),
-    ("edit.pasteSpecial", Why::Later),
     ("table.merge", Why::Later),
 ];
 
@@ -1397,6 +1415,11 @@ const ASKED: &[(&str, &str)] = &[
     ("lockedStyles", "Styles nobody may use"),
     ("custom.name", "Own property"),
     ("custom.value", "Its value"),
+    ("ignorePunct", "Ignore punctuation"),
+    ("ignoreSpace", "Ignore spaces"),
+    ("matchPrefix", "Only at the start of words"),
+    ("matchSuffix", "Only at the end of words"),
+    ("regex", "Regular expression"),
     ("single.row", "Only the label in row"),
     ("single.col", "And column"),
     ("colors.dk1", "Text 1"),

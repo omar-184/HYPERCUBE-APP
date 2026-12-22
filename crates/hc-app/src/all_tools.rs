@@ -309,6 +309,29 @@ fn by_hand(tool: &Tool, ask: &Ask) -> bool {
         && !matches!(ask.key.as_str(), "tool" | "color" | "width")
 }
 
+/// What a form needs said that its fields do not.
+fn hint(id: &str, lang: Language) -> &'static str {
+    let (english, arabic) = match id {
+        "picture.crop" => (
+            "Leave all of it empty to crop by the picture's edges.",
+            "اتركها فارغة لتقص الصورة من حوافها.",
+        ),
+        "file.encrypt" => (
+            "The file is locked when you save it. A lost password cannot be found again. Leave it empty to take the password off.",
+            "يُقفل الملف عند حفظه. لا يمكن استعادة كلمة المرور إذا ضاعت. اتركها فارغة لإزالة كلمة المرور.",
+        ),
+        "list.define" => (
+            "A line for each level: the kind of number, then how it looks, such as\ndecimal %1.\nlowerLetter (%2)\nbullet •",
+            "سطر لكل مستوى: نوع الترقيم ثم شكله، مثل\ndecimal %1.\nlowerLetter (%2)\nbullet •",
+        ),
+        _ => ("", ""),
+    };
+    match lang {
+        Language::English => english,
+        Language::Arabic => arabic,
+    }
+}
+
 /// Puts a tool in the hand, to use on the page.
 fn pick_up(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
     let done = with_state(|s| s.word.as_mut().map(|st| st.word.pick_up(tool.id, given)));
@@ -359,6 +382,7 @@ fn press(ui: &AppWindow, id: &str) {
         .map(|(ask, words)| {
             let kind = match ask.kind {
                 _ if !words.is_empty() => "choice",
+                _ if ask.key == "password" => "password",
                 Kind::Color => "color",
                 Kind::Lines | Kind::Rows => "lines",
                 Kind::File | Kind::Picture | Kind::Files => "file",
@@ -385,11 +409,10 @@ fn press(ui: &AppWindow, id: &str) {
         p.form = Some((tool, given));
         p.offered = offered;
     });
-    let crop = tool.id == "picture.crop" && word::is_open();
-    let hint = match lang {
-        _ if !crop => "",
-        Language::English => "Leave all of it empty to crop by the picture's edges.",
-        Language::Arabic => "اتركها فارغة لتقص الصورة من حوافها.",
+    let hint = if word::is_open() {
+        hint(tool.id, lang)
+    } else {
+        ""
     };
     say(ui, hint, false);
     let bridge = ui.global::<ToolsBridge>();
@@ -490,7 +513,12 @@ fn cannot(why: &str) -> String {
 /// Uses a tool and says what came of it.
 fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
     let done = with_state(|s| match (&mut s.word, &mut s.deck) {
-        (Some(st), _) => st.word.use_tool(tool.id, given),
+        (Some(st), _) => {
+            if Word::pastes(tool.id) {
+                st.word.clipboard(word::copied());
+            }
+            st.word.use_tool(tool.id, given)
+        }
         (_, Some(st)) => st.deck.use_tool(tool.id, given),
         _ => Err(OfficeError(String::new())),
     });

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use hc_office::word::{Edit, Word};
+use hc_office::word::{Copied, Edit, Word};
 
 use crate::edit_tools::guard;
 
@@ -23,16 +23,22 @@ Word files on their pages (IN is .docx or .doc; nothing overwrites IN):
     tables: table:3x4 (rows x columns), row-above, row-below, column-left,
       column-right, delete-row, delete-column, delete-table
     more: picture:FILE, link:ADDRESS, replace:OLD=>NEW (everywhere), undo,
+      copy, cut, paste (within the file),
       tool:NAME (any other tool, see `hc office tools word`)
+    a locked file: password:TEXT as the first step
 ";
 
 fn open(path: &str) -> Result<Word, String> {
+    open_with(path, None)
+}
+
+fn open_with(path: &str, password: Option<&str>) -> Result<Word, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}\n"))?;
     let lower = path.to_lowercase();
     if !lower.ends_with(".docx") && !lower.ends_with(".doc") {
         return Err(format!("{path}: not a Word file (.docx or .doc)\n"));
     }
-    Word::open(path, &bytes).map_err(|e| format!("{path}: {e}\n"))
+    Word::open_with(path, &bytes, password).map_err(|e| format!("{path}: {e}\n"))
 }
 
 fn write(out: &str, data: &[u8]) -> Result<(), String> {
@@ -55,6 +61,10 @@ fn step(w: &mut Word, step: &str) -> Result<Option<String>, String> {
         "start" => w.go(Move::Start, false),
         "end" => w.go(Move::End, false),
         "select-all" => w.select_all(),
+        "copy" | "cut" => {
+            w.copy(step == "cut").ok_or("nothing is selected")?;
+        }
+        "paste" => w.paste(&Copied::default()).map_err(|e| e.0)?,
         "undo" => {
             if !w.undo() {
                 return Err("there is nothing to undo".into());
@@ -138,7 +148,9 @@ fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
     {
         return Err(format!("{out}: Word files are written as .docx\n"));
     }
-    let mut w = open(input)?;
+    let password = steps.first().and_then(|s| s.strip_prefix("password:"));
+    let steps = &steps[usize::from(password.is_some())..];
+    let mut w = open_with(input, password)?;
     let mut said = String::new();
     for s in steps {
         if let Some(line) = step(&mut w, s).map_err(|e| format!("{e}\n"))? {
@@ -213,6 +225,28 @@ mod tests {
         run(&["page", &b, "1", &p("b.png")]).unwrap().unwrap();
         assert!(image::open(p("b.png")).unwrap().width() > 1000);
         assert!(to_pdf(&b, &p("b.pdf")).unwrap().contains("(1 pages)"));
+
+        // Copied, pasted and locked; it opens only with its password.
+        let d = p("d.docx");
+        run(&[
+            "word",
+            &a,
+            &c,
+            "type:Hb",
+            "select-all",
+            "copy",
+            "end",
+            "paste",
+            "tool:file.encrypt password=pw",
+        ])
+        .unwrap()
+        .unwrap();
+        let no = run(&["word", &c, &d, "end"]).unwrap().unwrap_err();
+        assert!(no.contains("has a password"), "{no}");
+        run(&["word", &c, &d, "password:pw", "tool:file.encrypt"])
+            .unwrap()
+            .unwrap();
+        assert!(open(&d).unwrap().text().starts_with("HbHb"));
 
         for wrong in [
             &["word", &a, &a, "bold"][..],

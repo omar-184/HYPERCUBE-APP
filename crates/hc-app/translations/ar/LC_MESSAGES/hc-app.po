@@ -800,3 +800,12 @@ msgstr "اختيار ملف"
 
 msgid "Apply"
 msgstr "تطبيق"
+
+msgid "{} has a password"
+msgstr "الملف {} محمي بكلمة مرور"
+
+msgid "That is not the password. Try again."
+msgstr "كلمة المرور غير صحيحة. حاول مرة أخرى."
+
+msgid "Open"
+msgstr "فتح"

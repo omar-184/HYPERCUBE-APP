@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hc_office::word::{Align, Copied, Edit, Hold, List, Move, Word};
+use hc_office::{OfficeError, asks_password};
 use hc_ui::bars::Edge;
 use hc_ui::pages::Stack;
 use hc_ui::{Language, zoom};
@@ -110,9 +111,10 @@ pub fn is_open() -> bool {
 /// Opens a Word file.
 pub fn open(ui: &AppWindow, path: PathBuf) {
     let name = file_name(&path);
+    let password = crate::password::take(&path);
     let read = std::fs::read(&path)
-        .map_err(|e| e.to_string())
-        .and_then(|b| Word::open(&name, &b).map_err(|e| e.0));
+        .map_err(|e| OfficeError(e.to_string()))
+        .and_then(|b| Word::open_with(&name, &b, password.as_deref()));
     match read {
         Ok(word) => {
             resume(ui, path, WordState::new(word));
@@ -121,6 +123,12 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
             ui.set_md_unsaved(name.to_lowercase().ends_with(".doc"));
         }
         Err(e) => {
+            if let Some(wrong) = asks_password(&e) {
+                crate::password::ask(ui, &path, wrong);
+                crate::tabs::failed(ui);
+                ui.set_viewing(false);
+                return;
+            }
             let text = match language() {
                 Language::English => format!("Could not open {name}: {e}"),
                 Language::Arabic => format!("تعذّر فتح {name}: {e}"),
@@ -711,11 +719,16 @@ fn copy(ui: &AppWindow, cut: bool) {
     }
 }
 
-fn paste(ui: &AppWindow) {
-    let from = Copied {
+/// What the system clipboard holds.
+pub(crate) fn copied() -> Copied {
+    Copied {
         text: crate::clip::text().unwrap_or_default(),
         html: crate::clip::html().unwrap_or_default(),
-    };
+    }
+}
+
+fn paste(ui: &AppWindow) {
+    let from = copied();
     if from.text.is_empty()
         && let Some(picture) = crate::clip::picture()
     {

@@ -17,7 +17,7 @@ export struct ToolLine {
 // One thing a tool asks for.
 export struct ToolAsk {
     label: string,
-    // "choice", "color", "lines", "file", "number" or "text".
+    // "choice", "color", "lines", "file", "number", "password" or "text".
     kind: string,
     // Marked as needed.
     needed: bool,
@@ -72,7 +72,8 @@ component AskField inherits VerticalLayout {
         accessible-label: root.ask.label;
         selected => { root.choose(self.current-index); }
     }
-    if root.ask.kind == "text" || root.ask.kind == "number" || root.ask.kind == "color": LineEdit {
+    if root.ask.kind == "text" || root.ask.kind == "number" || root.ask.kind == "color" || root.ask.kind == "password": LineEdit {
+        input-type: root.ask.kind == "password" ? InputType.password : InputType.text;
         text: root.ask.value;
         accessible-label: root.ask.label;
         placeholder-text: root.ask.kind == "color" ? "RRGGBB" : root.ask.hint;

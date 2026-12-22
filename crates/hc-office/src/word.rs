@@ -20,6 +20,8 @@ use wordcraft_engine::render::{RenderOptions, render_page};
 use wordcraft_engine::{Selection, Session, io};
 use wordcraft_fonts::FontDb;
 
+mod clips;
+mod equations;
 mod hands;
 mod things;
 
@@ -27,7 +29,7 @@ pub use hands::{Hand, Trace};
 pub use things::{Frame, Hold};
 
 use crate::tools::{self, Raw, Tool};
-use crate::{OfficeError, Result};
+use crate::{NEEDS_PASSWORD, OfficeError, Result, WRONG_PASSWORD};
 
 /// Where text stands between the margins, as seen on the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -317,6 +319,8 @@ pub struct Word {
     /// The tool used on the page, and what it or the pointer holds.
     hand: Option<Hand>,
     grasp: Option<hands::Grasp>,
+    /// What the system clipboard holds, for the paste tools.
+    outside: Copied,
 }
 
 /// The styles every file can use, whether it lists them or not.
@@ -413,15 +417,31 @@ impl Word {
     /// Opens a Word file from its bytes: .docx, or an old .doc (which is
     /// only ever saved as a .docx). `name` tells which by its extension.
     pub fn open(name: &str, bytes: &[u8]) -> Result<Self> {
+        Self::open_with(name, bytes, None)
+    }
+
+    /// The same for a file with a password, which it is then saved with
+    /// again. [`crate::asks_password`] tells whether an error is that one
+    /// is missing or wrong.
+    pub fn open_with(name: &str, bytes: &[u8], password: Option<&str>) -> Result<Self> {
         fonts();
-        let doc = io::open_bytes(name, bytes).map_err(|e| {
+        let (doc, locked) = io::open_bytes_with(name, bytes, password).map_err(|e| {
             if io::needs_password(&e) {
-                OfficeError("This file has a password. Take it off in Word first.".into())
+                OfficeError(NEEDS_PASSWORD.into())
+            } else if io::wrong_password(&e) {
+                OfficeError(WRONG_PASSWORD.into())
             } else {
                 OfficeError(e)
             }
         })?;
-        Ok(Self::from_doc(doc))
+        let mut w = Self::from_doc(doc);
+        w.s.password = password.filter(|_| locked).map(io::Password::new);
+        Ok(w)
+    }
+
+    /// Whether the file is saved with a password.
+    pub fn locked(&self) -> bool {
+        self.s.password.is_some()
     }
 
     fn from_doc(doc: Document) -> Self {
@@ -437,12 +457,15 @@ impl Word {
             drag: None,
             hand: None,
             grasp: None,
+            outside: Copied::default(),
         }
     }
 
-    /// The file as .docx bytes.
+    /// The file as .docx bytes, locked with its password if it has one.
     pub fn to_docx(&self) -> Result<Vec<u8>> {
-        io::save_bytes("document.docx", &self.s.doc).map_err(OfficeError)
+        let password = self.s.password.as_ref().map(io::Password::as_str);
+        let options = io::ExportOptions::default();
+        io::save_bytes_with("document.docx", &self.s.doc, password, &options).map_err(OfficeError)
     }
 
     /// The pages as a PDF file.
@@ -519,6 +542,9 @@ impl Word {
 
     /// The caret, as a thin upright line. None when it cannot be seen.
     pub fn caret(&mut self) -> Option<Rect> {
+        if self.in_equation() {
+            return self.equation_caret();
+        }
         let layout = self.layout();
         let c = layout.caret_on(&self.s.sel.focus, self.s.page_hint)?;
         Some(Rect {
@@ -601,6 +627,9 @@ impl Word {
     /// up to there.
     pub fn press(&mut self, page: usize, x: f32, y: f32, extend: bool) {
         self.grip = None;
+        if !extend && self.enter_equation(page, x, y) {
+            return;
+        }
         let to = if extend {
             let layout = self.layout();
             layout.hit(page, x, y, self.s.sel.anchor.story)
@@ -620,6 +649,7 @@ impl Word {
     }
 
     fn set(&mut self, anchor: Pos, focus: Pos) {
+        self.leave_equation();
         self.s.close_typing();
         self.s.goal_x = None;
         self.s.set_selection(Selection { anchor, focus });
@@ -628,6 +658,9 @@ impl Word {
     /// The pointer moved while pressed: the selection follows it, by whole
     /// words or paragraphs when it began with one.
     pub fn drag(&mut self, page: usize, x: f32, y: f32) {
+        if self.in_equation() {
+            return;
+        }
         let layout = self.layout();
         let Some(to) = layout.hit(page, x, y, self.s.sel.anchor.story) else {
             return;
@@ -658,6 +691,9 @@ impl Word {
             return;
         }
         self.press(page, x, y, false);
+        if self.in_equation() {
+            return;
+        }
         self.select("select.word");
     }
 
@@ -692,6 +728,9 @@ impl Word {
 
     /// Moves the caret; with `extend` the selection grows to it.
     pub fn go(&mut self, to: Move, extend: bool) {
+        if self.in_equation() && self.go_in_equation(to) {
+            return;
+        }
         let id = match to {
             Move::Left => "caret.left",
             Move::Right => "caret.right",
@@ -712,6 +751,9 @@ impl Word {
     /// Makes a change. On an error the document is as it was.
     pub fn edit(&mut self, edit: &Edit) -> Result<()> {
         let none = || json!({});
+        if let Some(done) = self.edit_equation(edit) {
+            return done;
+        }
         if self.has_thing() {
             match edit {
                 // Goes into the text box, or beside the picture: writing
@@ -866,6 +908,12 @@ impl Word {
                         .collect()
                 })
                 .unwrap_or_default(),
+            ("review.reply" | "review.editComment" | "review.resolveComment", "id")
+            | ("edit.pasteClipboardItem" | "edit.deleteClipboardItem", "index") => self.listed(id),
+            ("equation.structure", "action") => {
+                let all = self.run_quiet("equation.structureActions");
+                ids(&all["actions"], "action")
+            }
             ("references.citation", "tag") | ("references.sources", "remove") => {
                 self.s.doc.sources.iter().map(|s| s.tag.clone()).collect()
             }
@@ -915,7 +963,8 @@ impl Word {
     /// people to read; empty when there is nothing to say.
     pub fn use_tool(&mut self, id: &str, given: &[(String, String)]) -> Result<String> {
         let tool = tools::find(Self::tools(), id)?;
-        let params = tools::params(tool, given)?;
+        let mut params = tools::params(tool, given)?;
+        self.complete(id, &mut params)?;
         // Styles the file does not list yet are written in on first use.
         match id {
             "para.heading1" => self.define_style("Heading 1"),
@@ -979,18 +1028,7 @@ impl Word {
     /// Pastes what the system clipboard holds: text copied here with all
     /// its looks, anything else as its HTML or plain text gives it.
     pub fn paste(&mut self, from: &Copied) -> Result<()> {
-        let plain = |t: &str| t.replace("\r\n", "\n").trim_end_matches('\n').to_string();
-        let ours = self.s.clipboard.is_some() && plain(&self.s.clipboard_text) == plain(&from.text);
-        let mut params = json!({ "privateClipboard": ours });
-        if !ours {
-            if from.text.is_empty() && from.html.is_empty() {
-                return Err(OfficeError("There is nothing to paste.".into()));
-            }
-            params["text"] = json!(from.text);
-            if !from.html.is_empty() {
-                params["html"] = json!(from.html);
-            }
-        }
+        let params = self.pasted(from)?;
         self.run("edit.paste", params).map(|_| ())
     }
 

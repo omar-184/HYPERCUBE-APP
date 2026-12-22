@@ -33,6 +33,7 @@ mod files;
 mod markdown;
 mod marking;
 mod ocr;
+mod password;
 mod run_tool;
 mod scan;
 #[cfg(not(target_os = "android"))]
@@ -291,6 +292,7 @@ fn wire(ui: &AppWindow) {
     sheet::wire(ui);
     deck::wire(ui);
     all_tools::wire(ui);
+    password::wire(ui);
     updates::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {

@@ -309,6 +309,9 @@ impl Word {
 
     /// The frame of the picked thing, where a drag has it now.
     pub fn frame(&mut self) -> Option<Frame> {
+        if self.in_equation() {
+            return self.equation_frame();
+        }
         let (hit, writing) = self.picked()?;
         let drag = self.drag.clone().filter(|d| d.moved);
         let (rect, deg) = match &drag {
