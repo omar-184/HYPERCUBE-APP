@@ -770,3 +770,21 @@ msgstr "الكل"
 
 msgid "Add link"
 msgstr "إضافة رابط"
+
+msgid "Show toolbar"
+msgstr "إظهار شريط الأدوات"
+
+msgid "Hide toolbar"
+msgstr "إخفاء شريط الأدوات"
+
+msgid "Show pages"
+msgstr "إظهار الصفحات"
+
+msgid "Hide pages"
+msgstr "إخفاء الصفحات"
+
+msgid "Show tools"
+msgstr "إظهار الأدوات"
+
+msgid "Hide tools"
+msgstr "إخفاء الأدوات"
