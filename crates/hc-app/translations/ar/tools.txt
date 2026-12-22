@@ -2364,3 +2364,10 @@ Remove a Dictionary = إزالة قاموس
 # Outside control
 Outside Control = التحكم الخارجي
 Outside Control On or Off = تشغيل التحكم الخارجي أو إيقافه
+
+# Excel: notes, pages
+Correct a Word = تصحيح كلمة
+Show/Hide Note = إظهار الملاحظة أو إخفاؤها
+Show All Notes = إظهار كل الملاحظات
+Show Page Breaks = إظهار فواصل الصفحات
+Page Break Preview = معاينة فواصل الصفحات

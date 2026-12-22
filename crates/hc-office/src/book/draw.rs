@@ -53,6 +53,15 @@ pub struct Object {
 
 struct Widths;
 
+/// A comment that stays open on the sheet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Note {
+    /// The row and column of its cell.
+    pub cell: (u32, u32),
+    /// Its width and height in pixels.
+    pub size: (f32, f32),
+}
+
 impl Measure for Widths {
     fn text_width(&self, text: &str, size: f32, bold: bool) -> f32 {
         // Sizes here are pixels already.
@@ -999,6 +1008,26 @@ impl Book {
                 let mut said = vec![(m.author.clone(), m.text.clone())];
                 said.extend(m.replies.iter().cloned());
                 ((c.row, c.col), said)
+            })
+            .collect()
+    }
+
+    /// The comments that stay open on the sheet: those told to, or all.
+    pub fn open_notes(&self) -> Vec<Note> {
+        let sheet = self.sheet();
+        let all = self.s.show_all_notes;
+        sheet
+            .comments
+            .iter()
+            .filter(|(_, m)| all || m.visible)
+            .map(|(c, m)| {
+                // Excel gives sizes in points.
+                let size = m.note_box.and_then(|b| b.size_pt);
+                let px = |v: f64| (v as f32 * 4.0 / 3.0).clamp(24.0, 1200.0);
+                Note {
+                    cell: (c.row, c.col),
+                    size: size.map_or((144.0, 80.0), |(w, h)| (px(w), px(h))),
+                }
             })
             .collect()
     }

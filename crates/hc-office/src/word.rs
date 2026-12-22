@@ -1019,6 +1019,9 @@ impl Word {
         }
         let before = self.revision();
         let answer = self.run(id, params).map_err(tools::plainly)?;
+        if id == "review.addToDictionary" {
+            crate::languages::keep_own_words()?;
+        }
         Ok(tools::tell(&answer, self.revision() != before))
     }
 

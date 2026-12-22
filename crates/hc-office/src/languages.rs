@@ -71,8 +71,37 @@ pub fn find(language: &str) -> Result<&'static Pack> {
 }
 
 /// Uses the packs in this folder from now on.
+///
+/// The words added with "Add to Dictionary" are kept there too, one a line.
 pub fn use_folder(dir: &Path) {
     craft_proof::packs::set_packs_dir(Some(dir.to_path_buf()));
+    craft_proof::load_user_dictionary(&dir.join(OWN_WORDS));
+}
+
+/// The file of the person's own words.
+const OWN_WORDS: &str = "own-words.txt";
+
+/// Writes down the person's own words, where there is a folder for them.
+pub(crate) fn keep_own_words() -> Result<()> {
+    let Ok(dir) = folder() else { return Ok(()) };
+    craft_proof::save_user_dictionary(&dir.join(OWN_WORDS), &[])
+        .map_err(|e| OfficeError(format!("the word could not be kept: {e}")))
+}
+
+/// The language of a word in this letter's script, when the letter alone
+/// tells: the run's own language if it is written so, else the usual one.
+pub(crate) fn by_script(c: char, own: &str) -> Option<&'static str> {
+    let own = own.split(['-', '_']).next().unwrap_or_default();
+    match c {
+        '\u{0600}'..='\u{06FF}'
+        | '\u{0750}'..='\u{077F}'
+        | '\u{FB50}'..='\u{FDFF}'
+        | '\u{FE70}'..='\u{FEFC}' => {
+            (!["ar", "fa", "ur", "ckb", "ps", "sd", "ug", "ks"].contains(&own)).then_some("ar")
+        }
+        '\u{0590}'..='\u{05FF}' => (!["he", "yi"].contains(&own)).then_some("he"),
+        _ => None,
+    }
 }
 
 /// The folder told to [`use_folder`].
