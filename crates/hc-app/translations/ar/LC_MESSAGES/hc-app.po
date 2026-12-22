@@ -683,3 +683,9 @@ msgstr "أغلق دون حفظ"
 
 msgid "Go back and save"
 msgstr "ارجع واحفظ"
+
+msgid "Cut"
+msgstr "قص"
+
+msgid "Copy"
+msgstr "نسخ"

@@ -30,6 +30,9 @@ pub type AppTabs = Tabs<Parked>;
 /// Before another file (or Home) comes into view: the file in view keeps
 /// its state in its tab.
 pub fn leave(ui: &AppWindow) {
+    // What is being typed in a cell goes with its file.
+    sheet::flush(ui);
+    ui.global::<SheetBridge>().set_editing(false);
     let unsaved = ui.get_md_unsaved();
     let name = ui.get_file_name().to_string();
     with_state(|s| {
@@ -115,6 +118,7 @@ pub fn home(ui: &AppWindow) {
 
 /// Closes tab `i`, asking first when it has unsaved changes.
 pub fn close(ui: &AppWindow, i: usize) {
+    sheet::flush(ui);
     let active = with_state(|s| s.tabs.active());
     let unsaved = if active == Some(i) {
         ui.get_md_unsaved()

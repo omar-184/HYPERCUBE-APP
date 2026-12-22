@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use hc_office::sheet::{Kind, Workbook, formula};
+use hc_office::sheet::{Area, Kind, Workbook, formula};
 
 use crate::edit_tools::guard;
 
@@ -12,6 +12,13 @@ Spreadsheets, .xlsx or .csv (nothing overwrites IN; OUT can be .xlsx or .csv):
   hc office info IN.xlsx                      Sheets and their sizes
   hc office cell IN.xlsx 'Sheet1!B2'          Show a cell (and its formula)
   hc office cell IN.xlsx B2 '=SUM(B1:B9)' OUT Set a cell: a value or =formula
+  hc office block IN.xlsx 'Sheet1!A1:B3'      Show a block of cells (tabs between
+                                              columns)
+  hc office block IN.xlsx A1:B3 copy|move 'Sheet2!D1' OUT   Copy or move a block;
+                                              copied formulas move their
+                                              references, moved cells keep them
+  hc office block IN.xlsx A1:B3 clear OUT     Empty a block
+  hc office block IN.xlsx A1 paste TEXT.tsv OUT   Paste text, tabs between columns
   hc office rows IN.xlsx SHEET insert|delete ROW [COUNT] OUT
   hc office cols IN.xlsx SHEET insert|delete COL [COUNT] OUT   (COL like C)
   hc office sheet IN.xlsx add NAME OUT | remove NAME OUT | rename NAME NEW OUT
@@ -78,6 +85,25 @@ fn cell_ref(wb: &Workbook, text: &str) -> Result<(usize, u32, u32), String> {
     let (r, c) = formula::parse_cell(&at.replace('$', ""))
         .ok_or_else(|| format!("{text}: not a cell address (like B2 or Sheet1!B2)\n"))?;
     Ok((sheet, r, c))
+}
+
+/// Reads `Sheet1!A1:B3`; one cell is a block too.
+fn block_ref(wb: &Workbook, text: &str) -> Result<(usize, Area), String> {
+    let (first, last) = text.rsplit_once(':').unwrap_or((text, ""));
+    let (sheet, r, c) = cell_ref(wb, first)?;
+    let (r2, c2) = if last.is_empty() {
+        (r, c)
+    } else {
+        formula::parse_cell(&last.replace('$', ""))
+            .ok_or_else(|| format!("{text}: not a block of cells (like A1:B3)\n"))?
+    };
+    let area = Area {
+        top: r.min(r2),
+        left: c.min(c2),
+        bottom: r.max(r2),
+        right: c.max(c2),
+    };
+    Ok((sheet, area))
 }
 
 fn save(wb: &Workbook, out: &str, inputs: &[&str], sheet: usize) -> Result<String, String> {
@@ -165,6 +191,41 @@ fn run_sheet(all: &[&str]) -> Result<String, String> {
                 formula::cell_name(r, c),
                 wb.shown(s, r, c)
             ))
+        }
+        ["block", input, at] => {
+            let wb = open(input)?;
+            let (s, area) = block_ref(&wb, at)?;
+            Ok(format!("{}\n", wb.block_text(s, area)))
+        }
+        ["block", input, at, "clear", out] => {
+            let mut wb = open(input)?;
+            let (s, area) = block_ref(&wb, at)?;
+            wb.clear_block(s, area).map_err(|e| format!("{e}\n"))?;
+            save(&wb, out, &[input], s)
+        }
+        ["block", input, at, how @ ("copy" | "move"), to, out] => {
+            let mut wb = open(input)?;
+            let (s, area) = block_ref(&wb, at)?;
+            let (dest, into) = block_ref(&wb, to)?;
+            let wrote = if *how == "move" {
+                wb.move_block(s, area, dest, into.top, into.left)
+            } else {
+                wb.copy_block(s, area)
+                    .and_then(|b| wb.paste_block(dest, into, &b))
+            }
+            .map_err(|e| format!("{e}\n"))?;
+            let said = save(&wb, out, &[input], dest)?;
+            Ok(format!("wrote {}\n{said}", wrote.text()))
+        }
+        ["block", input, at, "paste", text, out] => {
+            let mut wb = open(input)?;
+            let (s, area) = block_ref(&wb, at)?;
+            let typed = std::fs::read_to_string(text).map_err(|e| format!("{text}: {e}\n"))?;
+            let wrote = wb
+                .paste_text(s, area, &typed)
+                .map_err(|e| format!("{e}\n"))?;
+            let said = save(&wb, out, &[input, text], s)?;
+            Ok(format!("wrote {}\n{said}", wrote.text()))
         }
         [
             what @ ("rows" | "cols"),
@@ -383,6 +444,42 @@ mod tests {
         let none = run(&["chart", &p("../nothing.csv"), &p("x.png")]).unwrap();
         assert!(none.is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blocks_are_copied_moved_pasted_and_cleared() {
+        let dir = std::env::temp_dir().join(format!("hc-block-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        std::fs::write(p("a.csv"), "2,3\n4,5\n").unwrap();
+        convert(&p("a.csv"), &p("a.xlsx")).unwrap().unwrap();
+        let r = |a: &[&str]| run(a).unwrap();
+        r(&["cell", &p("a.xlsx"), "C1", "=A1*B1", &p("b.xlsx")]).unwrap();
+        assert_eq!(
+            r(&["block", &p("b.xlsx"), "A1:C2"]).unwrap(),
+            "2\t3\t6\n4\t5\t\n"
+        );
+        // A copy points at its own row; a moved cell at what it did before.
+        let said = r(&["block", &p("b.xlsx"), "C1", "copy", "C2", &p("c.xlsx")]).unwrap();
+        assert!(said.starts_with("wrote C2"), "{said}");
+        assert_eq!(r(&["cell", &p("c.xlsx"), "C2"]).unwrap(), "20\t=A2*B2\n");
+        r(&["block", &p("b.xlsx"), "A1:B1", "move", "A5", &p("d.xlsx")]).unwrap();
+        assert_eq!(r(&["cell", &p("d.xlsx"), "C1"]).unwrap(), "6\t=A5*B5\n");
+        std::fs::write(p("t.tsv"), "7\t8\n").unwrap();
+        r(&[
+            "block",
+            &p("b.xlsx"),
+            "A1",
+            "paste",
+            &p("t.tsv"),
+            &p("e.xlsx"),
+        ])
+        .unwrap();
+        assert_eq!(r(&["cell", &p("e.xlsx"), "C1"]).unwrap(), "56\t=A1*B1\n");
+        r(&["block", &p("b.xlsx"), "A1:B2", "clear", &p("f.xlsx")]).unwrap();
+        assert_eq!(r(&["cell", &p("f.xlsx"), "A2"]).unwrap(), "\n");
+        assert!(r(&["block", &p("b.xlsx"), "A1:x"]).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

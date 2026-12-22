@@ -8,7 +8,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use hc_office::sheet::{Align, Kind, Value, Workbook, formula};
+use hc_office::sheet::{Align, Area, Block, Kind, Value, Workbook, formula};
 use hc_ui::Language;
 use hc_ui::bars::Edge;
 use hc_ui::grid::{self, Grid};
@@ -39,16 +39,74 @@ pub fn is_sheet(path: &Path) -> bool {
 pub struct SheetState {
     wb: Workbook,
     sheet: usize,
+    /// The selected cell, which takes what is typed.
     row: u32,
     col: u32,
+    /// The other corner of the selected block (the cell itself when only
+    /// one is selected).
+    to: (u32, u32),
     grid: Grid,
     /// The view: its top-left in the grid, and its size.
     view: (f32, f32, f32, f32),
     /// The rows and columns handed to the window.
     window: (Range<usize>, Range<usize>),
     undo: Vec<(Workbook, usize)>,
+    redo: Vec<(Workbook, usize)>,
+    /// What was copied or cut here.
+    clip: Option<Clip>,
     /// The charts drawn for the sheet in view, kept until they change.
     charts: Vec<ChartShown>,
+}
+
+/// A block copied or cut in this workbook. It is pasted as long as the
+/// system clipboard still holds its text.
+struct Clip {
+    block: Block,
+    text: String,
+    cut: bool,
+}
+
+impl SheetState {
+    /// The selected block, grown to hold whole merged cells.
+    fn area(&self) -> Area {
+        let mut a = Area {
+            top: self.row.min(self.to.0),
+            left: self.col.min(self.to.1),
+            bottom: self.row.max(self.to.0),
+            right: self.col.max(self.to.1),
+        };
+        let merges = &self.wb.sheets[self.sheet].merges;
+        loop {
+            let before = a;
+            for m in merges {
+                let apart =
+                    m.bottom < a.top || m.top > a.bottom || m.right < a.left || m.left > a.right;
+                if !apart {
+                    a.top = a.top.min(m.top);
+                    a.left = a.left.min(m.left);
+                    a.bottom = a.bottom.max(m.bottom);
+                    a.right = a.right.max(m.right);
+                }
+            }
+            if a == before {
+                return a;
+            }
+        }
+    }
+
+    /// Selects one cell.
+    fn pick(&mut self, row: u32, col: u32) {
+        self.row = row;
+        self.col = col;
+        self.to = (row, col);
+    }
+
+    /// Selects a block, its first cell taking what is typed.
+    fn pick_area(&mut self, area: Area) {
+        self.row = area.top;
+        self.col = area.left;
+        self.to = (area.bottom, area.right);
+    }
 }
 
 /// A chart drawn as a picture for the grid.
@@ -109,7 +167,10 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
         grid: Grid::default(),
         view: (0.0, 0.0, 800.0, 600.0),
         window: (0..0, 0..0),
+        to: (0, 0),
         undo: Vec::new(),
+        redo: Vec::new(),
+        clip: None,
         charts: Vec::new(),
     };
     resume(ui, path, st);
@@ -147,6 +208,7 @@ pub fn resume(ui: &AppWindow, path: PathBuf, st: SheetState) {
 /// Leaves the spreadsheet.
 pub fn close(ui: &AppWindow) {
     with_state(|s| s.sheet = None);
+    ui.global::<SheetBridge>().set_editing(false);
     ui.global::<SheetBridge>().set_open(false);
 }
 
@@ -211,6 +273,9 @@ fn show_sheet(ui: &AppWindow, to_start: bool) {
     }));
     bridge.set_can_undo(with_state(|s| {
         s.sheet.as_ref().is_some_and(|st| !st.undo.is_empty())
+    }));
+    bridge.set_can_redo(with_state(|s| {
+        s.sheet.as_ref().is_some_and(|st| !st.redo.is_empty())
     }));
     ui.set_page_label(label.into());
     if to_start {
@@ -495,6 +560,7 @@ fn build(st: &SheetState, rows: Range<usize>, cols: Range<usize>) -> Built {
             });
         }
     }
+    let chosen = st.area();
     let col_heads = cols
         .clone()
         .filter(|c| g.col_span(*c).1 > 0.0)
@@ -504,7 +570,7 @@ fn build(st: &SheetState, rows: Range<usize>, cols: Range<usize>) -> Built {
                 pos: x,
                 size: w,
                 label: formula::col_name(c as u32).into(),
-                on: c as u32 == st.col,
+                on: (chosen.left..=chosen.right).contains(&(c as u32)),
             }
         })
         .collect();
@@ -516,7 +582,7 @@ fn build(st: &SheetState, rows: Range<usize>, cols: Range<usize>) -> Built {
                 pos: y,
                 size: h,
                 label: (r + 1).to_string().into(),
-                on: r as u32 == st.row,
+                on: (chosen.top..=chosen.bottom).contains(&(r as u32)),
             }
         })
         .collect();
@@ -525,7 +591,7 @@ fn build(st: &SheetState, rows: Range<usize>, cols: Range<usize>) -> Built {
 
 /// Shows the selected cell: its box, address and what it holds.
 fn show_selection(ui: &AppWindow) {
-    let Some((rect, address, entry, rtl_sheet)) = with_state(|s| {
+    let Some((rect, block, area, entry, rtl_sheet)) = with_state(|s| {
         let st = s.sheet.as_ref()?;
         let sheet = &st.wb.sheets[st.sheet];
         let merge = sheet.merges.iter().find(|m| m.contains(st.row, st.col));
@@ -543,9 +609,17 @@ fn show_selection(ui: &AppWindow) {
                 st.col as usize,
             ),
         };
+        let area = st.area();
+        let block = st.grid.area(
+            area.top as usize,
+            area.left as usize,
+            (area.bottom as usize).min(st.grid.row_count().saturating_sub(1)),
+            (area.right as usize).min(st.grid.col_count().saturating_sub(1)),
+        );
         Some((
             rect,
-            formula::cell_name(st.row, st.col),
+            block,
+            area,
             st.wb.input(st.sheet, st.row, st.col),
             sheet.rtl,
         ))
@@ -557,47 +631,53 @@ fn show_selection(ui: &AppWindow) {
     bridge.set_sel_y(rect.1);
     bridge.set_sel_w(rect.2);
     bridge.set_sel_h(rect.3);
+    bridge.set_block_x(block.0);
+    bridge.set_block_y(block.1);
+    bridge.set_block_w(block.2);
+    bridge.set_block_h(block.3);
+    bridge.set_many(rect != block);
+    let address = if rect == block {
+        formula::cell_name(area.top, area.left)
+    } else {
+        area.text()
+    };
     bridge.set_address(address.into());
     bridge.set_entry_rtl(reads_rtl(&entry) || (entry.is_empty() && rtl_sheet));
     bridge.set_entry(entry.into());
     // Header marks follow the selection.
-    let heads = with_state(|s| {
-        let st = s.sheet.as_ref()?;
-        Some((st.row, st.col))
+    let mark = |heads: ModelRc<SheetHead>, on: &dyn Fn(&str) -> bool| {
+        for i in 0..heads.row_count() {
+            if let Some(mut h) = heads.row_data(i) {
+                let on = on(&h.label);
+                if h.on != on {
+                    h.on = on;
+                    heads.set_row_data(i, h);
+                }
+            }
+        }
+    };
+    mark(bridge.get_col_heads(), &|label| {
+        formula::parse_cell(&format!("{label}1"))
+            .is_some_and(|(_, c)| (area.left..=area.right).contains(&c))
     });
-    if let Some((row, col)) = heads {
-        let cols = bridge.get_col_heads();
-        for i in 0..cols.row_count() {
-            if let Some(mut h) = cols.row_data(i) {
-                let on = h.label == formula::col_name(col);
-                if h.on != on {
-                    h.on = on;
-                    cols.set_row_data(i, h);
-                }
-            }
-        }
-        let rows = bridge.get_row_heads();
-        for i in 0..rows.row_count() {
-            if let Some(mut h) = rows.row_data(i) {
-                let on = h.label == (row + 1).to_string();
-                if h.on != on {
-                    h.on = on;
-                    rows.set_row_data(i, h);
-                }
-            }
-        }
-    }
+    mark(bridge.get_row_heads(), &|label| {
+        label
+            .parse::<u32>()
+            .is_ok_and(|r| (area.top + 1..=area.bottom + 1).contains(&r))
+    });
 }
 
 /// Moves the selection by rows and columns (columns as seen: right is
 /// the next column in English sheets, the previous in Arabic ones),
-/// skipping hidden ones, and scrolls it into view.
-fn step(ui: &AppWindow, rows: i32, cols: i32) {
+/// skipping hidden ones, and scrolls it into view. With `extend` the other
+/// corner of the block moves and the cell stays.
+fn step(ui: &AppWindow, rows: i32, cols: i32, extend: bool) {
     let scroll = with_state(|s| {
         let st = s.sheet.as_mut()?;
         let cols = if st.grid.rtl { -cols } else { cols };
-        let mut r = st.row as i64;
-        let mut c = st.col as i64;
+        let (r0, c0) = if extend { st.to } else { (st.row, st.col) };
+        let mut r = r0 as i64;
+        let mut c = c0 as i64;
         let max_r = st.grid.row_count() as i64 - 1;
         let max_c = st.grid.col_count() as i64 - 1;
         let mut moved = false;
@@ -621,12 +701,15 @@ fn step(ui: &AppWindow, rows: i32, cols: i32) {
                 moved = true;
             }
         }
+        if extend {
+            st.to = (r as u32, c as u32);
+        } else {
+            st.pick(r as u32, c as u32);
+        }
         if !moved {
             return None;
         }
-        st.row = r as u32;
-        st.col = c as u32;
-        let (x, y) = st.grid.reveal(st.row as usize, st.col as usize, st.view);
+        let (x, y) = st.grid.reveal(r as usize, c as usize, st.view);
         Some((x, y))
     });
     if let Some((x, y)) = scroll {
@@ -645,10 +728,11 @@ fn step(ui: &AppWindow, rows: i32, cols: i32) {
 }
 
 /// Runs a change on the workbook, keeping the state before it to undo.
+/// False when it could not be made.
 fn change(
     ui: &AppWindow,
     f: impl FnOnce(&mut Workbook, usize, u32, u32) -> Result<Option<(String, String)>, String>,
-) {
+) -> bool {
     let result = with_state(|s| {
         let st = s.sheet.as_mut()?;
         let before = st.wb.clone();
@@ -658,6 +742,7 @@ fn change(
                 if st.undo.len() > UNDO {
                     st.undo.remove(0);
                 }
+                st.redo.clear();
                 Some(Ok(note))
             }
             Err(e) => {
@@ -673,74 +758,255 @@ fn change(
             if let Some((en, ar)) = note {
                 say(ui, en, ar);
             }
+            true
         }
-        Some(Err(e)) => say(ui, e.clone(), e),
-        None => {}
+        Some(Err(e)) => {
+            say(ui, e.clone(), e);
+            false
+        }
+        None => false,
     }
 }
 
-/// The edit line was finished: `how` is 1 to go down, 2 to go to the next
-/// column, -1 to cancel.
-fn commit(ui: &AppWindow, text: &str, how: i32) {
-    if how < 0 {
-        show_selection(ui);
-        return;
+/// Puts what is being typed in its cell. False when it cannot go there (a
+/// formula that cannot be read): the cell stays open to put it right.
+pub fn flush(ui: &AppWindow) -> bool {
+    let bridge = ui.global::<SheetBridge>();
+    if !bridge.get_editing() {
+        return true;
     }
+    let text = bridge.get_entry().to_string();
     let same = with_state(|s| {
         s.sheet
             .as_ref()
             .is_none_or(|st| st.wb.input(st.sheet, st.row, st.col) == text)
     });
     if !same {
-        let text = text.to_string();
-        change(ui, move |wb, sheet, row, col| {
+        let done = change(ui, |wb, sheet, row, col| {
             wb.set(sheet, row, col, &text).map_err(|e| e.0)?;
             Ok(None)
         });
+        if !done {
+            // `change` left the workbook alone; so is what was typed.
+            bridge.set_entry(text.into());
+            return false;
+        }
     }
-    let rtl = with_state(|s| s.sheet.as_ref().is_some_and(|st| st.grid.rtl));
+    bridge.set_editing(false);
+    true
+}
+
+/// Gives the keys back to the grid.
+fn focus_grid(ui: &AppWindow) {
+    let bridge = ui.global::<SheetBridge>();
+    bridge.set_focus_grid(bridge.get_focus_grid() + 1);
+}
+
+/// Typing in a cell was finished: `how` is 1 to go down, 2 to the next
+/// column, 3 up, 4 to the column before, -1 to cancel.
+fn commit(ui: &AppWindow, text: &str, how: i32) {
+    let bridge = ui.global::<SheetBridge>();
+    if how < 0 {
+        bridge.set_editing(false);
+        show_selection(ui);
+        focus_grid(ui);
+        return;
+    }
+    bridge.set_entry(text.into());
+    if !flush(ui) {
+        return;
+    }
+    let next = if bridge.get_rtl() { -1 } else { 1 };
     match how {
-        1 => step(ui, 1, 0),
-        2 => step(ui, 0, if rtl { -1 } else { 1 }),
+        1 => step(ui, 1, 0, false),
+        2 => step(ui, 0, next, false),
+        3 => step(ui, -1, 0, false),
+        4 => step(ui, 0, -next, false),
         _ => show_selection(ui),
+    }
+    focus_grid(ui);
+}
+
+/// Takes a step back (or forward again).
+fn travel(ui: &AppWindow, forward: bool) {
+    let moved = with_state(|s| {
+        let st = s.sheet.as_mut()?;
+        let (wb, sheet) = if forward {
+            st.redo.pop()?
+        } else {
+            st.undo.pop()?
+        };
+        let now = (std::mem::replace(&mut st.wb, wb), st.sheet);
+        if forward {
+            st.undo.push(now);
+        } else {
+            st.redo.push(now);
+        }
+        st.sheet = sheet.min(st.wb.sheets.len() - 1);
+        Some(())
+    });
+    if moved.is_some() {
+        ui.set_md_unsaved(true);
+        show_sheet(ui, false);
     }
 }
 
-fn action(ui: &AppWindow, kind: &str) {
-    match kind {
-        "undo" => {
-            let undone = with_state(|s| {
-                let st = s.sheet.as_mut()?;
-                let (wb, sheet) = st.undo.pop()?;
-                st.wb = wb;
-                st.sheet = sheet.min(st.wb.sheets.len() - 1);
-                Some(())
+/// Copies or cuts the selected block, for here and for other apps.
+fn copy(ui: &AppWindow, cut: bool) {
+    let taken = with_state(|s| {
+        let st = s.sheet.as_mut()?;
+        let area = st.area();
+        Some(st.wb.copy_block(st.sheet, area).map(|block| {
+            let text = st.wb.block_text(st.sheet, area);
+            st.clip = Some(Clip {
+                block,
+                text: text.clone(),
+                cut,
             });
-            if undone.is_some() {
-                ui.set_md_unsaved(true);
-                show_sheet(ui, false);
+            (area, text)
+        }))
+    });
+    match taken {
+        Some(Ok((area, text))) => {
+            crate::clip::copy(&text);
+            let at = area.text();
+            if cut {
+                say(
+                    ui,
+                    format!("Cut {at}: paste to move it"),
+                    format!("قُصّ {at}: ألصقه لنقله"),
+                );
+            } else {
+                say(ui, format!("Copied {at}"), format!("نُسخ {at}"));
             }
         }
-        "clear" => change(ui, |wb, s, r, c| {
-            wb.set(s, r, c, "").map_err(|e| e.0)?;
-            Ok(None)
-        }),
-        "insert-row" => change(ui, |wb, s, r, _| {
-            wb.insert_rows(s, r, 1).map_err(|e| e.0)?;
-            Ok(None)
-        }),
-        "delete-row" => change(ui, |wb, s, r, _| {
-            wb.delete_rows(s, r, 1).map_err(|e| e.0)?;
-            Ok(None)
-        }),
-        "insert-col" => change(ui, |wb, s, _, c| {
-            wb.insert_cols(s, c, 1).map_err(|e| e.0)?;
-            Ok(None)
-        }),
-        "delete-col" => change(ui, |wb, s, _, c| {
-            wb.delete_cols(s, c, 1).map_err(|e| e.0)?;
-            Ok(None)
-        }),
+        Some(Err(e)) => say(ui, e.0.clone(), e.0),
+        None => {}
+    }
+}
+
+/// Pastes at the selected block: cells copied here with their looks and
+/// formulas, anything else as text.
+fn paste(ui: &AppWindow) {
+    let text = crate::clip::text()
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    let Some((into, clip)) = with_state(|s| {
+        let st = s.sheet.as_mut()?;
+        let ours = st.clip.take_if(|c| c.text == text);
+        Some((st.area(), ours))
+    }) else {
+        return;
+    };
+    if clip.is_none() && text.is_empty() {
+        say(
+            ui,
+            "There is nothing to paste.".into(),
+            "لا شيء للصق.".into(),
+        );
+        return;
+    }
+    let mut wrote = None;
+    let done = change(ui, |wb, sheet, _, _| {
+        let area = match &clip {
+            Some(c) if c.cut => {
+                let from = wb
+                    .block_sheet(&c.block)
+                    .ok_or("The sheet this was cut from is gone.")?;
+                wb.move_block(from, c.block.area, sheet, into.top, into.left)
+            }
+            Some(c) => wb.paste_block(sheet, into, &c.block),
+            None => wb.paste_text(sheet, into, &text),
+        };
+        wrote = Some(area.map_err(|e| e.0)?);
+        Ok(None)
+    });
+    with_state(|s| {
+        if let Some(st) = s.sheet.as_mut() {
+            // A copy can be pasted again; a cut block moves once.
+            st.clip = clip.filter(|c| !(done && c.cut));
+            if let Some(area) = wrote.filter(|_| done) {
+                st.pick_area(area);
+            }
+        }
+    });
+    show_selection(ui);
+}
+
+/// The first row and column of the selected block, and how many of each.
+fn chosen(st: &SheetState) -> (u32, u32, u32, u32) {
+    let a = st.area();
+    (a.top, a.left, a.bottom - a.top + 1, a.right - a.left + 1)
+}
+
+fn action(ui: &AppWindow, kind: &str) {
+    if !flush(ui) {
+        return;
+    }
+    run_action(ui, kind);
+    focus_grid(ui);
+}
+
+fn run_action(ui: &AppWindow, kind: &str) {
+    let Some((top, left, high, wide)) = with_state(|s| s.sheet.as_ref().map(chosen)) else {
+        return;
+    };
+    match kind {
+        "undo" => travel(ui, false),
+        "redo" => travel(ui, true),
+        "copy" => copy(ui, false),
+        "cut" => copy(ui, true),
+        "paste" => paste(ui),
+        "select-all" => {
+            with_state(|s| {
+                if let Some(st) = s.sheet.as_mut() {
+                    let (rows, cols) = st.wb.sheets[st.sheet].size();
+                    st.pick_area(Area {
+                        top: 0,
+                        left: 0,
+                        bottom: rows.max(1) - 1,
+                        right: cols.max(1) - 1,
+                    });
+                }
+            });
+            show_selection(ui);
+        }
+        "clear" => {
+            let area = Area {
+                top,
+                left,
+                bottom: top + high - 1,
+                right: left + wide - 1,
+            };
+            change(ui, |wb, s, _, _| {
+                wb.clear_block(s, area).map_err(|e| e.0)?;
+                Ok(None)
+            });
+        }
+        "insert-row" => {
+            change(ui, |wb, s, _, _| {
+                wb.insert_rows(s, top, high).map_err(|e| e.0)?;
+                Ok(None)
+            });
+        }
+        "delete-row" => {
+            change(ui, |wb, s, _, _| {
+                wb.delete_rows(s, top, high).map_err(|e| e.0)?;
+                Ok(None)
+            });
+        }
+        "insert-col" => {
+            change(ui, |wb, s, _, _| {
+                wb.insert_cols(s, left, wide).map_err(|e| e.0)?;
+                Ok(None)
+            });
+        }
+        "delete-col" => {
+            change(ui, |wb, s, _, _| {
+                wb.delete_cols(s, left, wide).map_err(|e| e.0)?;
+                Ok(None)
+            });
+        }
         "sort-up" | "sort-down" => {
             let down = kind == "sort-down";
             change(ui, move |wb, s, r, c| {
@@ -752,18 +1018,22 @@ fn action(ui: &AppWindow, kind: &str) {
                 )))
             });
         }
-        "filter" => change(ui, |wb, s, r, c| {
-            let value = wb.shown(s, r, c);
-            wb.filter(s, r, c, vec![value.clone()]).map_err(|e| e.0)?;
-            Ok(Some((
-                format!("Showing rows with “{value}”"),
-                format!("تظهر الصفوف التي فيها «{value}»"),
-            )))
-        }),
-        "clear-filter" => change(ui, |wb, s, _, _| {
-            wb.clear_filter(s);
-            Ok(None)
-        }),
+        "filter" => {
+            change(ui, |wb, s, r, c| {
+                let value = wb.shown(s, r, c);
+                wb.filter(s, r, c, vec![value.clone()]).map_err(|e| e.0)?;
+                Ok(Some((
+                    format!("Showing rows with “{value}”"),
+                    format!("تظهر الصفوف التي فيها «{value}»"),
+                )))
+            });
+        }
+        "clear-filter" => {
+            change(ui, |wb, s, _, _| {
+                wb.clear_filter(s);
+                Ok(None)
+            });
+        }
         "add-sheet" => {
             let base = match language() {
                 Language::English => "Sheet",
@@ -777,8 +1047,7 @@ fn action(ui: &AppWindow, kind: &str) {
             with_state(|s| {
                 if let Some(st) = s.sheet.as_mut() {
                     st.sheet = st.wb.sheets.len() - 1;
-                    st.row = 0;
-                    st.col = 0;
+                    st.pick(0, 0);
                 }
             });
             show_sheet(ui, true);
@@ -791,6 +1060,9 @@ fn action(ui: &AppWindow, kind: &str) {
 /// keeps the sheet on show.
 /// Saves the spreadsheet (a copy the first time). False when not saved.
 pub fn save(ui: &AppWindow) -> bool {
+    if !flush(ui) {
+        return false;
+    }
     let Some(file) = with_state(|s| s.sheet.as_ref().and(s.file.clone())) else {
         return false;
     };
@@ -853,6 +1125,9 @@ pub fn save(ui: &AppWindow) -> bool {
 
 /// Exports as PDF, or as the other spreadsheet type (CSV or Excel).
 fn export(ui: &AppWindow) {
+    if !flush(ui) {
+        return;
+    }
     let Some((path, csv)) = with_state(|s| {
         let st = s.sheet.as_ref()?;
         Some((s.file.clone()?, matches!(st.wb.kind, Kind::Csv { .. })))
@@ -913,6 +1188,7 @@ fn export(ui: &AppWindow) {
 /// Connects the spreadsheet callbacks.
 pub fn wire(ui: &AppWindow) {
     let bridge = ui.global::<SheetBridge>();
+    bridge.set_drag_scrolls(cfg!(target_os = "android"));
 
     let w = ui.as_weak();
     bridge.on_scrolled(move |x, y, width, height| {
@@ -926,21 +1202,64 @@ pub fn wire(ui: &AppWindow) {
     });
 
     let w = ui.as_weak();
-    bridge.on_clicked(move |x, y, _double| {
+    bridge.on_pressed(move |x, y, extend| {
         let ui = w.unwrap();
+        if !flush(&ui) {
+            return;
+        }
         with_state(|s| {
             if let Some(st) = s.sheet.as_mut()
                 && let (Some(r), Some(c)) = (st.grid.row_at(y), st.grid.col_at(x))
             {
-                st.row = r as u32;
-                st.col = c as u32;
+                if extend {
+                    st.to = (r as u32, c as u32);
+                } else {
+                    st.pick(r as u32, c as u32);
+                }
             }
         });
+        show_selection(&ui);
+        focus_grid(&ui);
+    });
+
+    let w = ui.as_weak();
+    bridge.on_dragged(move |x, y| {
+        let ui = w.unwrap();
+        if ui.global::<SheetBridge>().get_editing() {
+            return;
+        }
+        let scroll = with_state(|s| {
+            let st = s.sheet.as_mut()?;
+            let x = x.clamp(0.0, (st.grid.width() - 1.0).max(0.0));
+            let y = y.clamp(0.0, (st.grid.height() - 1.0).max(0.0));
+            let (r, c) = (st.grid.row_at(y)?, st.grid.col_at(x)?);
+            if st.to == (r as u32, c as u32) {
+                return None;
+            }
+            st.to = (r as u32, c as u32);
+            Some(st.grid.reveal(r, c, st.view))
+        });
+        let Some((x, y)) = scroll else { return };
+        let bridge = ui.global::<SheetBridge>();
+        bridge.set_scroll_x(-x);
+        bridge.set_scroll_y(-y);
         show_selection(&ui);
     });
 
     let w = ui.as_weak();
-    bridge.on_step(move |rows, cols| step(&w.unwrap(), rows, cols));
+    bridge.on_edit(move || {
+        let bridge_ui = w.unwrap();
+        let bridge = bridge_ui.global::<SheetBridge>();
+        if bridge.get_editing() {
+            return;
+        }
+        bridge.set_quick(false);
+        bridge.set_editing(true);
+        bridge.set_focus_entry(bridge.get_focus_entry() + 1);
+    });
+
+    let w = ui.as_weak();
+    bridge.on_step(move |rows, cols, extend| step(&w.unwrap(), rows, cols, extend));
 
     let w = ui.as_weak();
     bridge.on_commit(move |text, how| commit(&w.unwrap(), &text, how));
@@ -959,6 +1278,8 @@ pub fn wire(ui: &AppWindow) {
             let bridge = ui.global::<SheetBridge>();
             bridge.set_entry_rtl(reads_rtl(&text));
             bridge.set_entry(SharedString::from(text.as_str()));
+            bridge.set_quick(true);
+            bridge.set_editing(true);
             bridge.set_focus_entry(bridge.get_focus_entry() + 1);
         }
         printable
@@ -967,6 +1288,9 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     bridge.on_pick_tab(move |i| {
         let ui = w.unwrap();
+        if !flush(&ui) {
+            return;
+        }
         with_state(|s| {
             if let Some(st) = s.sheet.as_mut() {
                 // Tabs list the shown sheets only.
@@ -980,12 +1304,12 @@ pub fn wire(ui: &AppWindow) {
                     .map(|(n, _)| n);
                 if let Some(n) = index {
                     st.sheet = n;
-                    st.row = 0;
-                    st.col = 0;
+                    st.pick(0, 0);
                 }
             }
         });
         show_sheet(&ui, true);
+        focus_grid(&ui);
     });
 
     let w = ui.as_weak();
