@@ -96,12 +96,14 @@ const SCRIPTS: &[&str] = &[
 
 /// Tools the scripts leave to tests of their own, with files, ink or a
 /// clipboard.
-const ELSEWHERE: [&str; 8] = [
+const ELSEWHERE: &[&str] = &[
     "edit.pasteSpecial",
     "home.insertCopiedCells",
     "insert.picture",
     "data.fromTextCsv",
     "data.getData",
+    "draw.pen",
+    "draw.eraser",
     "draw.inkToShape",
     "arrange.align",
     "arrange.group",
@@ -358,4 +360,19 @@ fn files_come_in_and_objects_line_up() {
     assert_eq!(all[0].rect[0], all[1].rect[0]);
     play(&mut b, &format!("arrange.group ids={ids}")).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_sheet_prints_and_tells_its_links_and_notes() {
+    let mut b = sample();
+    let pdf = b.to_pdf().unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+    b.pick(0, 0);
+    b.act("link:https://example.org").unwrap();
+    assert_eq!(b.link(0, 0), Some(("https://example.org".into(), true)));
+    assert_eq!(b.link(1, 1), None);
+    b.pick(1, 0);
+    b.act("comment:Check this").unwrap();
+    assert_eq!(b.comments()[0].0, (1, 0));
+    assert!(Book::by_hand("draw.pen") && !Book::by_hand("home.bold"));
 }

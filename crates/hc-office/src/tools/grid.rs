@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use super::{LeftOut, Why};
 
 /// Number formats that have a name.
-pub(crate) const FORMATS: [&str; 11] = [
+pub const FORMATS: [&str; 11] = [
     "General",
     "Number",
     "Currency",
@@ -212,6 +212,9 @@ pub(crate) const FORMS: &[(&str, &str)] = &[
     ),
     ("arrange.group", "{ids: lines}"),
     ("arrange.rotate", "{id?: text}"),
+    // On the sheet itself, by hand.
+    ("draw.pen", "{color?: color, width?: number = 1 to 50}"),
+    ("draw.eraser", "{}"),
     ("draw.inkToShape", "{id?: text}"),
     (
         "insert.wordArt",
@@ -568,8 +571,6 @@ pub(crate) const LEFT_OUT: LeftOut = &[
     ("view.showHorizontalScrollBar", Why::OwnWay),
     ("view.showVerticalScrollBar", Why::OwnWay),
     ("view.macros", Why::OwnWay),
-    ("draw.pen", Why::Pointer),
-    ("draw.eraser", Why::Pointer),
     ("draw.lasso", Why::Pointer),
     ("draw.stroke", Why::Pointer),
     ("document.inspect", Why::Program),

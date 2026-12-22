@@ -23,6 +23,7 @@ use crate::word::Copied;
 use crate::{OfficeError, Result};
 
 pub use crate::sheet::Area;
+pub use crate::tools::grid::FORMATS;
 pub use cells::{Border, Line, Shown, Side, Upright};
 pub use draw::Object;
 
@@ -247,6 +248,15 @@ impl Book {
             }
             _ => Ok(plain),
         }
+    }
+
+    /// Every sheet on its pages, as a PDF.
+    pub fn to_pdf(&mut self) -> Result<Vec<u8>> {
+        let done = self.run("file.exportPdf", json!({ "sheets": "all" }))?;
+        done["base64"]
+            .as_str()
+            .and_then(io::base64_decode)
+            .ok_or_else(|| OfficeError("There is nothing to print.".into()))
     }
 
     /// Whether the file is saved with a password.
@@ -530,6 +540,15 @@ impl Book {
         self.s.locked_cell_message(self.at(), at(r, c))
     }
 
+    /// Where a cell's link goes: a place in this workbook, or, when true, an
+    /// address outside it.
+    pub fn link(&self, row: u32, col: u32) -> Option<(String, bool)> {
+        let link = self.sheet().hyperlinks.get(&at(row, col))?;
+        let outside =
+            link.external || link.target.contains("://") || link.target.starts_with("mailto:");
+        Some((link.target.clone(), outside))
+    }
+
     /// The list a cell takes its value from, if it has one.
     pub fn list(&mut self) -> Vec<String> {
         self.run("data.validationList", json!({}))
@@ -761,6 +780,30 @@ impl Book {
         hits
     }
 
+    /// Puts other text in place of a match in the active cell, if it has
+    /// one.
+    pub fn replace_here(&mut self, text: &str, with: &str) -> Result<()> {
+        let (row, col) = self.cell();
+        let has = |t: String| t.to_lowercase().contains(&text.to_lowercase());
+        if text.is_empty() || !(has(self.typed(row, col)) || has(self.shown(row, col))) {
+            return Ok(());
+        }
+        self.run(
+            "edit.replace",
+            json!({ "what": text, "with": with, "all": false }),
+        )
+        .map(|_| ())
+        .map_err(tools::plainly)
+    }
+
+    /// Puts a picture, told by its file's bytes, at the active cell.
+    pub fn add_picture(&mut self, data: &[u8]) -> Result<()> {
+        let told = json!({ "base64": crate::word::base64(data) });
+        self.run("insert.picture", told)
+            .map(|_| ())
+            .map_err(tools::plainly)
+    }
+
     /// Puts other text in place of every match on the sheet; returns how
     /// many cells changed.
     pub fn replace_all(&mut self, text: &str, with: &str) -> Result<usize> {
@@ -825,6 +868,12 @@ impl Book {
                 tools::grid::LEFT_OUT,
             )
         })
+    }
+
+    /// Whether a tool is used on the sheet itself: the pen, the eraser and
+    /// the format painter.
+    pub fn by_hand(id: &str) -> bool {
+        matches!(id, "draw.pen" | "draw.eraser" | "edit.formatPainter")
     }
 
     /// Why a tool cannot be used right now, if it cannot.
@@ -1018,7 +1067,8 @@ impl Book {
             "comma" => ("home.comma", none),
             "more-decimals" => ("home.increaseDecimal", none),
             "fewer-decimals" => ("home.decreaseDecimal", none),
-            "sum" => ("formulas.autoSum", none),
+            "sum" if value.is_empty() => ("formulas.autoSum", none),
+            "sum" => ("formulas.autoSum", json!({ "function": value })),
             "row-add" => ("home.insertRows", none),
             "row-del" => ("home.deleteRows", none),
             "col-add" => ("home.insertColumns", none),
@@ -1045,10 +1095,7 @@ impl Book {
             "picture" => {
                 let data =
                     std::fs::read(value).map_err(|e| OfficeError(format!("{value}: {e}")))?;
-                (
-                    "insert.picture",
-                    json!({ "base64": crate::word::base64(&data) }),
-                )
+                return self.add_picture(&data);
             }
             _ => return Err(OfficeError(format!("{name}: there is no such action"))),
         };

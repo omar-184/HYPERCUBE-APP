@@ -1,8 +1,8 @@
-//! The "All tools" panel beside a Word file or a presentation: every tool
+//! The "All tools" panel beside a Word file, a workbook or a presentation: every tool
 //! its engine has, by tab or by search, with a form for what it asks.
 //!
 //! `hc_office::tools` describes the tools; the panel shows them the same way
-//! for both editors. Names are English in the engines; the Arabic ones stand
+//! for all three editors. Names are English in the engines; the Arabic ones stand
 //! in `translations/ar/tools.txt`.
 
 use std::cell::RefCell;
@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use hc_office::OfficeError;
+use hc_office::book::Book;
 use hc_office::deck::Deck;
 use hc_office::tools::{Ask, Kind, Tool, choice_name};
 use hc_office::word::Word;
@@ -17,7 +18,7 @@ use hc_ui::Language;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::ui::{AppWindow, ToolAsk, ToolLine, ToolsBridge};
-use crate::{deck, language, with_state, word};
+use crate::{deck, language, sheet, with_state, word};
 
 /// The tabs people use most, first; the others follow as the engine lists
 /// them.
@@ -62,7 +63,7 @@ fn arabic() -> &'static HashMap<String, &'static str> {
 
 /// A name of the engine in the language of the app. The dots after names
 /// that open a dialog there go: here the arrow shows it.
-fn name(english: &str, lang: Language) -> String {
+pub(crate) fn name(english: &str, lang: Language) -> String {
     let plain = english.trim_end_matches('…');
     match lang {
         Language::Arabic => arabic()
@@ -78,6 +79,8 @@ fn tools() -> &'static [Tool] {
         Word::tools()
     } else if deck::is_open() {
         Deck::tools()
+    } else if sheet::is_open() {
+        Book::tools()
     } else {
         &[]
     }
@@ -85,9 +88,10 @@ fn tools() -> &'static [Tool] {
 
 /// Why the open file's engine will not use a tool now.
 fn off(id: &str) -> Option<String> {
-    with_state(|s| match (&s.word, &s.deck) {
-        (Some(st), _) => st.word.tool_off(id),
-        (_, Some(st)) => st.deck.tool_off(id),
+    with_state(|s| match (&s.word, &s.deck, &s.sheet) {
+        (Some(st), ..) => st.word.tool_off(id),
+        (_, Some(st), _) => st.deck.tool_off(id),
+        (.., Some(st)) => st.book.tool_off(id),
         _ => None,
     })
 }
@@ -251,6 +255,8 @@ fn focus(ui: &AppWindow) {
         word::focus(ui);
     } else if deck::is_open() {
         deck::focus(ui);
+    } else if sheet::is_open() {
+        sheet::focus(ui);
     }
 }
 
@@ -266,9 +272,10 @@ fn words(tool: &Tool, ask: &Ask) -> Vec<String> {
     let mut words = match &ask.kind {
         Kind::Switch => vec!["yes".into(), "no".into()],
         Kind::Choice(words) => words.clone(),
-        Kind::Text => with_state(|s| match (&mut s.word, &mut s.deck) {
-            (Some(st), _) => st.word.choices(tool.id, &ask.key),
-            (_, Some(st)) => st.deck.choices(tool.id, &ask.key),
+        Kind::Text => with_state(|s| match (&mut s.word, &mut s.deck, &mut s.sheet) {
+            (Some(st), ..) => st.word.choices(tool.id, &ask.key),
+            (_, Some(st), _) => st.deck.choices(tool.id, &ask.key),
+            (.., Some(st)) => st.book.choices(tool.id, &ask.key),
             _ => Vec::new(),
         }),
         _ => Vec::new(),
@@ -304,6 +311,8 @@ pub fn label(id: &str) -> String {
 fn on_page(id: &str) -> bool {
     if word::is_open() {
         Word::by_hand(id)
+    } else if sheet::is_open() {
+        Book::by_hand(id)
     } else {
         Deck::by_hand(id)
     }
@@ -312,6 +321,10 @@ fn on_page(id: &str) -> bool {
 /// Whether a form field is not shown, since the hand on the page answers
 /// it: where a stroke goes.
 fn by_hand(tool: &Tool, ask: &Ask) -> bool {
+    if sheet::is_open() {
+        // The painter takes its cells from the next selection.
+        return tool.id == "edit.formatPainter";
+    }
     if !word::is_open() {
         return Deck::told_by_hand(tool.id, &ask.key);
     }
@@ -353,13 +366,19 @@ fn hint(id: &str, lang: Language) -> &'static str {
 
 /// Puts a tool in the hand, to use on the page.
 fn pick_up(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
-    let done = with_state(|s| match (&mut s.word, &mut s.deck) {
-        (Some(st), _) => Some(st.word.pick_up(tool.id, given)),
-        (_, Some(st)) => Some(st.pick_up(tool.id, given)),
-        _ => None,
-    });
+    let done = if sheet::is_open() {
+        Some(sheet::pick_up(tool.id, given))
+    } else {
+        with_state(|s| match (&mut s.word, &mut s.deck) {
+            (Some(st), _) => Some(st.word.pick_up(tool.id, given)),
+            (_, Some(st)) => Some(st.pick_up(tool.id, given)),
+            _ => None,
+        })
+    };
     if word::is_open() {
         word::show(ui, false);
+    } else if sheet::is_open() {
+        sheet::show(ui, false);
     } else {
         deck::show(ui, false);
     }
@@ -537,20 +556,28 @@ fn cannot(why: &str) -> String {
 
 /// Uses a tool and says what came of it.
 fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
-    let done = with_state(|s| match (&mut s.word, &mut s.deck) {
-        (Some(st), _) => {
+    // What is being typed in a cell goes there first.
+    if sheet::is_open() && !sheet::flush(ui) {
+        return;
+    }
+    let done = with_state(|s| match (&mut s.word, &mut s.deck, &mut s.sheet) {
+        (Some(st), ..) => {
             if Word::pastes(tool.id) {
                 st.word.clipboard(word::copied());
             }
             st.word.use_tool(tool.id, given)
         }
-        (_, Some(st)) => st.deck.use_tool(tool.id, given),
+        (_, Some(st), _) => st.deck.use_tool(tool.id, given),
+        (.., Some(st)) => st.book.use_tool(tool.id, given),
         _ => Err(OfficeError(String::new())),
     });
     if word::is_open() {
         word::show(ui, true);
     } else if deck::is_open() {
         deck::show(ui, true);
+    } else if sheet::is_open() {
+        sheet::show(ui, true);
+        sheet::go_on_typing(ui);
     }
     match done {
         Ok(answer) => {
@@ -637,7 +664,11 @@ mod tests {
     #[test]
     fn every_name_has_its_arabic() {
         let mut missing: Vec<String> = Vec::new();
-        for tool in Word::tools().iter().chain(Deck::tools()) {
+        for tool in Word::tools()
+            .iter()
+            .chain(Deck::tools())
+            .chain(Book::tools())
+        {
             let mut names = vec![tool.label.to_string(), tool.tab.clone(), tool.group.clone()];
             for ask in &tool.asks {
                 names.push(ask.label.clone());
@@ -690,7 +721,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_in_a_tab() {
-        for all in [Word::tools(), Deck::tools()] {
+        for all in [Word::tools(), Deck::tools(), Book::tools()] {
             let listed: usize = tabs(all)
                 .iter()
                 .map(|t| {

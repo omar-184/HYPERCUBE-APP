@@ -279,8 +279,14 @@ fn wire(ui: &AppWindow) {
         let ui = w.unwrap();
         if word::is_open() {
             word::print(&ui);
-        } else if deck::is_open() {
+            return;
+        }
+        if deck::is_open() {
             deck::print(&ui);
+            return;
+        }
+        if sheet::is_open() {
+            sheet::print(&ui);
             return;
         }
         let file = with_state(|s| s.file.clone());
@@ -387,6 +393,8 @@ fn wire(ui: &AppWindow) {
             word::fit(&ui);
         } else if deck::is_open() {
             deck::fit(&ui);
+        } else if sheet::is_open() {
+            sheet::set_zoom(&ui, |_| 1.0);
         } else {
             set_zoom(&ui, |_| 1.0);
         }
@@ -1298,6 +1306,10 @@ fn set_zoom(ui: &AppWindow, step: impl Fn(f32) -> f32) {
     }
     if deck::is_open() {
         deck::set_zoom(ui, step);
+        return;
+    }
+    if sheet::is_open() {
+        sheet::set_zoom(ui, step);
         return;
     }
     // Keep the current page in view across the zoom.

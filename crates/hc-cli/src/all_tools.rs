@@ -1,16 +1,17 @@
-//! `hc office tools` and the `tool:` step: every tool of the Word and
-//! PowerPoint editors, by name.
+//! `hc office tools` and the `tool:` step: every tool of the Word,
+//! Excel and PowerPoint editors, by name.
 
+use hc_office::book::Book;
 use hc_office::deck::Deck;
 use hc_office::tools::{Kind, Tool};
 use hc_office::word::Word;
 
 pub const HELP: &str = "\
 Every tool of the Office editors, as in their \"All tools\" panel:
-  hc office tools word|powerpoint           All of them, by tab and group
-  hc office tools word|powerpoint WORDS     Those with these words
-  hc office tools word|powerpoint NAME      What a tool can be told
-  They are steps of `hc office word` and `hc office deck`:
+  hc office tools word|excel|powerpoint         All of them, by tab and group
+  hc office tools word|excel|powerpoint WORDS   Those with these words
+  hc office tools word|excel|powerpoint NAME    What a tool can be told
+  They are steps of `hc office word`, `hc office excel` and `hc office deck`:
       'tool:references.toc'
       'tool:insert.table rows=3 cols=4'
       'tool:insert.link url=https://example.org text=\"Read more\"'
@@ -41,12 +42,13 @@ pub fn run(args: &[&str]) -> Option<Result<String, String>> {
         return None;
     };
     let [app, words @ ..] = rest else {
-        return Some(Err("give word or powerpoint\n".into()));
+        return Some(Err("give word, excel or powerpoint\n".into()));
     };
     let tools = match *app {
         "word" => Word::tools(),
+        "excel" => Book::tools(),
         "powerpoint" => Deck::tools(),
-        _ => return Some(Err(format!("{app}: give word or powerpoint\n"))),
+        _ => return Some(Err(format!("{app}: give word, excel or powerpoint\n"))),
     };
     Some(list(tools, &words.join(" ")))
 }

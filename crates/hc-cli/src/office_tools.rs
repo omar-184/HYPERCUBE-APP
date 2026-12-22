@@ -56,6 +56,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
     if let Some(done) = crate::slide_tools::run(&all) {
         return done;
     }
+    if let Some(done) = crate::excel_tools::run(&all) {
+        return done;
+    }
     if let Some(done) = crate::word_tools::run(&all) {
         return done;
     }
@@ -133,8 +136,9 @@ pub fn run(args: &[String]) -> Result<String, String> {
             write(out, &bytes, &[input, picture])
         }
         _ => Err(format!(
-            "wrong arguments for `hc office`\n\n{HELP}\n{}\n{}\n{}\n{}\n{}",
+            "wrong arguments for `hc office`\n\n{HELP}\n{}\n{}\n{}\n{}\n{}\n{}",
             crate::word_tools::HELP,
+            crate::excel_tools::HELP,
             crate::sheet_tools::HELP,
             crate::slide_tools::HELP,
             crate::all_tools::HELP,

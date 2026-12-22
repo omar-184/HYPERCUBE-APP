@@ -1065,7 +1065,7 @@ fn shortcut(key: &str, shift: bool) -> Option<&'static str> {
 }
 
 /// The engine's name of a key that does not write.
-fn key_name(text: &str) -> Option<&'static str> {
+pub(crate) fn key_name(text: &str) -> Option<&'static str> {
     use slint::platform::Key;
     [
         (Key::LeftArrow, "ArrowLeft"),
