@@ -104,7 +104,11 @@ fn signs_in_arabic_lines(engine: &Ocria) {
     for part in ["≤ 5", "≥ 10", "120/80", "± ", "× 10⁹/L"] {
         assert!(text.contains(part), "{part} is not in {text}");
     }
-    // Arrows are not read; the numbers beside them are flagged.
+    // Arrows are not read, and say so; the numbers beside them are flagged.
+    // One processor made "† 5.6" and "4 128" of them.
+    for part in ["[?] 5.6", "[?] 128"] {
+        assert!(text.contains(part), "{part} is not in {text}");
+    }
     for n in hc_ocr::numbers(&page) {
         if ["5.6", "128"].contains(&n.text.as_str()) {
             assert!(!n.flags.is_empty(), "{n:?}");

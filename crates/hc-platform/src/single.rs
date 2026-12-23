@@ -257,12 +257,11 @@ mod system {
         };
         if pipe.is_invalid() {
             let e = io::Error::last_os_error();
-            // "Access denied" says the name is taken.
-            return if e.kind() == io::ErrorKind::PermissionDenied {
-                Ok(None)
-            } else {
-                Err(e)
-            };
+            // Windows says "busy" of a pipe that is there with all the ends it
+            // may have (one), and "access denied" of one that may have more.
+            let taken = e.kind() == io::ErrorKind::PermissionDenied
+                || e.raw_os_error() == Some(ERROR_PIPE_BUSY.0.cast_signed());
+            return if taken { Ok(None) } else { Err(e) };
         }
         // SAFETY: the handle was just made, is valid, and has no other owner.
         Ok(Some(Door(unsafe { File::from_raw_handle(pipe.0) })))

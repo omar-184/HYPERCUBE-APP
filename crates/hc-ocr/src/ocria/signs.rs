@@ -26,6 +26,125 @@ struct Word {
     to: usize,
     /// Whether the ink has the size of a sign, not of a speck or a rule.
     sign: bool,
+    /// The sign it is by its shape alone.
+    drawn: Option<Drawn>,
+}
+
+/// Signs known by their shape. The readers take them for letters or digits
+/// ("ظ 10" for "≥ 10", "4 128" for "↓ 128"), on one processor and not on
+/// another, and either would be a wrong dose or result.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drawn {
+    AtLeast,
+    AtMost,
+    /// An arrow up or down.
+    Arrow,
+}
+
+/// The sign that the ink of a word draws. `dark` tells the ink, column first.
+fn drawn(wide: usize, high: usize, dark: impl Fn(usize, usize) -> bool) -> Option<Drawn> {
+    // First and last ink of each row.
+    let ends: Vec<Option<(usize, usize)>> = (0..high)
+        .map(|y| {
+            let first = (0..wide).find(|&x| dark(x, y))?;
+            Some((first, (0..wide).rfind(|&x| dark(x, y))?))
+        })
+        .collect();
+    let top = ends.iter().position(Option::is_some)?;
+    let bottom = ends.iter().rposition(Option::is_some)?;
+    if wide < 6 || bottom - top < 7 {
+        return None;
+    }
+    let ends = &ends[top..=bottom];
+    match ends.iter().position(Option::is_none) {
+        Some(gap) => comparison(wide, gap, ends, |x, y| dark(x, top + y)),
+        None => {
+            let rows: Vec<(usize, usize)> = ends.iter().copied().flatten().collect();
+            let turned: Vec<(usize, usize)> = rows.iter().copied().rev().collect();
+            (points_up(wide, &rows) || points_up(wide, &turned)).then_some(Drawn::Arrow)
+        }
+    }
+}
+
+/// ≥ or ≤: an open angle above the row `gap`, and one flat bar under it.
+fn comparison(
+    wide: usize,
+    gap: usize,
+    ends: &[Option<(usize, usize)>],
+    dark: impl Fn(usize, usize) -> bool,
+) -> Option<Drawn> {
+    let bar = gap + ends[gap..].iter().position(Option::is_some)?;
+    let part = |share: f32, of: usize| share * of as f32;
+    let flat = (ends[bar..].iter())
+        .all(|e| e.is_some_and(|(from, to)| (to - from + 1) as f32 >= part(0.8, wide)))
+        && (bar..ends.len())
+            .all(|y| (0..wide).filter(|&x| dark(x, y)).count() as f32 >= part(0.8, wide));
+    if !flat
+        || (ends.len() - bar) as f32 > part(0.25, ends.len())
+        || (gap as f32) < part(0.4, ends.len())
+    {
+        return None;
+    }
+    // How much of the angle's height a quarter of its columns spans, and
+    // whether its middle is empty there.
+    let side = |columns: std::ops::Range<usize>| {
+        let (mut span, mut open) = (0, 0);
+        let count = columns.len().max(1);
+        for x in columns {
+            let first = (0..gap).find(|&y| dark(x, y));
+            let last = (0..gap).rfind(|&y| dark(x, y));
+            if let (Some(first), Some(last)) = (first, last) {
+                span += last - first + 1;
+            }
+            open += usize::from(!dark(x, gap / 2));
+        }
+        (
+            span as f32 / (count * gap) as f32,
+            open as f32 / count as f32,
+        )
+    };
+    let quarter = (wide / 4).max(2);
+    let left = side(0..quarter);
+    let right = side(wide - quarter..wide);
+    let opens = |s: (f32, f32)| s.0 >= 0.75 && s.1 >= 0.75;
+    let closes = |s: (f32, f32)| (0.1..=0.65).contains(&s.0) && s.1 <= 0.5;
+    if opens(left) && closes(right) {
+        Some(Drawn::AtLeast)
+    } else if closes(left) && opens(right) {
+        Some(Drawn::AtMost)
+    } else {
+        None
+    }
+}
+
+/// Whether the rows, from the top, draw an arrow: a tip that grows wide on
+/// both sides alike, then a thin line. A cross grows at once, a 1 and a 4 on
+/// one side only.
+fn points_up(wide: usize, rows: &[(usize, usize)]) -> bool {
+    let share = |(from, to): (usize, usize)| (to - from + 1) as f32 / wide as f32;
+    let high = rows.len();
+    let widest = (0..high)
+        .max_by(|&a, &b| share(rows[a]).total_cmp(&share(rows[b])).then(b.cmp(&a)))
+        .unwrap_or(0);
+    let stem = &rows[(widest + high / 8 + 1).min(high)..];
+    if widest < 3
+        || widest * 2 > high
+        || share(rows[0]) > 0.5
+        || stem.len() * 3 < high
+        || stem.iter().any(|&r| share(r) > 0.4)
+    {
+        return false;
+    }
+    let axis = stem.iter().map(|&(a, b)| (a + b) as f32 / 2.0).sum::<f32>() / stem.len() as f32;
+    let slack = wide as f32 * 0.1 + 1.0;
+    let even = rows[..=widest]
+        .iter()
+        .all(|&(a, b)| ((a + b) as f32 / 2.0 - axis).abs() <= slack);
+    let grows = rows[..=widest].windows(2).all(|w| {
+        let step = share(w[1]) - share(w[0]);
+        (-0.1..=0.45).contains(&step)
+    });
+    even && grows
 }
 
 /// The words of a line picture, from the left: columns split where a gap is
@@ -43,6 +162,7 @@ fn ink_words(line: &Img) -> Vec<Word> {
                 from: x,
                 to: x + 1,
                 sign: false,
+                drawn: None,
             }),
         }
     }
@@ -56,6 +176,7 @@ fn ink_words(line: &Img) -> Vec<Word> {
             && w.to + 1 < g.w
             && (0.3..0.85).contains(&(tall as f32 / h))
             && (0.2..1.2).contains(&(wide / h));
+        w.drawn = drawn(w.to - w.from, g.h, |x, y| dark(w.from + x, y));
     }
     out
 }
@@ -159,6 +280,9 @@ fn second_look(
     let own = arabic.read(&refs)?;
     let other = latin.read(&refs)?;
     let holds_arabic = |i: usize| {
+        if words[i].drawn.is_some() {
+            return false;
+        }
         let (text, conf) = (own[i].0.trim(), own[i].1);
         // One stray Arabic letter for a clear sign: "ک" for "≤".
         let a_sign = text.chars().count() == 1 && has_sign(&other[i].0) && other[i].1 > conf;
@@ -182,6 +306,14 @@ fn second_look(
         let parts: Vec<&str> = whole.0.split_whitespace().collect();
         let together = parts.len() == end - i;
         for k in i..end {
+            if let Some(sign) = words[k].drawn {
+                chosen.push(Some(match sign {
+                    Drawn::AtLeast => Chosen::Latin("≥".to_string()),
+                    Drawn::AtMost => Chosen::Latin("≤".to_string()),
+                    Drawn::Arrow => Chosen::Unread,
+                }));
+                continue;
+            }
             let empty = own[k].0.trim().is_empty();
             let alone = other[k].0.trim();
             let part = if together { parts[k - i] } else { "" };
@@ -319,6 +451,77 @@ pub(super) fn look_again(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The picture's lines, as `drawn` sees their words from the left.
+    fn seen(picture: &image::GrayImage) -> Vec<Vec<Option<Drawn>>> {
+        let (w, h) = (picture.width() as usize, picture.height() as usize);
+        let high = h / 6;
+        (0..6)
+            .map(|i| {
+                let from = i * high;
+                let mut line = Img::new(w, high, 1);
+                (line.data).copy_from_slice(&picture.as_raw()[from * w..(from + high) * w]);
+                ink_words(&line).iter().map(|w| w.drawn).collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn signs_are_known_by_their_shape_and_nothing_else_is() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/pages/arabic-signs.png"
+        );
+        let picture = image::open(file).unwrap().to_luma8();
+        let (w, h) = picture.dimensions();
+        for percent in [80, 100, 130, 200] {
+            let size = |n: u32| n * percent / 100;
+            let filter = image::imageops::FilterType::Triangle;
+            let picture = image::imageops::resize(&picture, size(w), size(h), filter);
+            let signs: Vec<Vec<Drawn>> = (seen(&picture).into_iter())
+                .map(|line| line.into_iter().flatten().collect())
+                .collect();
+            assert_eq!(
+                signs[0],
+                [Drawn::AtLeast, Drawn::AtMost],
+                "at {percent} percent"
+            );
+            assert_eq!(signs[1], [Drawn::Arrow; 2], "at {percent} percent");
+            assert!(signs[2..].iter().all(Vec::is_empty), "{signs:?}");
+        }
+    }
+
+    #[test]
+    fn letters_and_digits_like_arrows_are_none() {
+        let word = |rows: &[&str]| {
+            let rows: Vec<Vec<char>> = rows.iter().map(|r| r.chars().collect()).collect();
+            drawn(rows[0].len(), rows.len(), |x, y| rows[y][x] == '#')
+        };
+        let arrow = [
+            "...##...", "..####..", ".######.", "########", "...##...", "...##...", "...##...",
+            "...##...", "...##...", "...##...",
+        ];
+        assert_eq!(word(&arrow), Some(Drawn::Arrow));
+        let cross = [
+            "...##...", "...##...", "...##...", "########", "########", "...##...", "...##...",
+            "...##...", "...##...", "...##...",
+        ];
+        let four = [
+            ".....##.", "....###.", "...####.", "..##.##.", ".##..##.", "##...##.", "########",
+            ".....##.", ".....##.", ".....##.",
+        ];
+        let one = [
+            "...##...", "..###...", ".####...", "...##...", "...##...", "...##...", "...##...",
+            "...##...", "...##...", "########",
+        ];
+        let tee = [
+            "########", "########", "...##...", "...##...", "...##...", "...##...", "...##...",
+            "...##...", "...##...", "...##...",
+        ];
+        for not in [cross, four, one, tee] {
+            assert_eq!(word(&not), None, "{not:?}");
+        }
+    }
 
     #[test]
     fn words_from_the_page_are_put_in_reading_order() {
