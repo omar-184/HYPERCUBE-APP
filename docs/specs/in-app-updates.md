@@ -12,8 +12,9 @@ new version itself, "without needing to install a new installer".
    background, with its progress and **Cancel**. It is kept only if its
    size and SHA-256 are the ones GitHub lists.
 4. **Install now** asks about files with unsaved changes, then:
-   - **Windows:** the app closes; a copy of it waits for that, runs Windows
-     Installer (progress window only) and opens the new version.
+   - **Windows:** the app closes; a copy of it waits for that, checks the
+     file's SHA-256 once more, runs Windows Installer (progress window
+     only) and opens the new version.
    - **Android:** the system's package installer replaces the app.
 
 `hc update`, `hc update download` and `hc update install` do the same.
@@ -29,7 +30,9 @@ new version itself, "without needing to install a new installer".
   installed app. Versions 0.1.0, 0.2.0 and 0.3.0 were each signed with a
   different throwaway key, so none can update another. Releases need the
   lasting key described in the README, and the first version signed with it
-  has to be installed by hand after removing the old one.
+  has to be installed by hand after removing the old one. Removing it
+  deletes every file saved inside it: say so, and how to share them out
+  first, wherever people are told to remove it (README, release notes).
 - Versions up to 0.3.0 do not have this feature, so the first version that
   does is installed by hand on every system.
 

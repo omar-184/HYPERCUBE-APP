@@ -302,6 +302,29 @@ fn a_file_with_a_password_keeps_it() {
 }
 
 #[test]
+fn every_kind_that_can_be_locked_stays_locked() {
+    let mut b = sample();
+    b.set_password(Some("s3cret"));
+    for name in ["a.xlsx", "a.xlsm", "a.xltx", "a.xltm", "A.XLSM"] {
+        let locked = b.to_bytes(name).unwrap();
+        assert!(craft_offcrypto::is_encrypted(&locked), "{name} is open");
+        let again = Book::open(name, &locked, Some("s3cret")).unwrap();
+        assert_eq!(again.shown(1, 0), "East", "{name}");
+        let twice = again.to_bytes(name).unwrap();
+        assert!(
+            craft_offcrypto::is_encrypted(&twice),
+            "{name} lost its lock"
+        );
+    }
+    for name in ["a.csv", "a.tsv", "a.html", "a.json"] {
+        let no = b.to_bytes(name).expect_err(name);
+        assert!(no.0.contains("password"), "{name}: {no}");
+    }
+    // Reading the cells is not saving them.
+    assert!(b.to_csv().unwrap().contains("East"));
+}
+
+#[test]
 fn ink_is_drawn_rubbed_out_and_made_a_shape() {
     let mut b = sample();
     b.ink(&[[100.0, 100.0], [200.0, 100.0]], [255, 0, 0], 6.0)

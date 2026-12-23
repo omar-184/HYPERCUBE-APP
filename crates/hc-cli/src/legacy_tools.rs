@@ -43,7 +43,11 @@ fn save_pdf(doc: hc_pdf::Result<Document>, out: &str, input: &str) -> Result<Str
     let doc = doc.map_err(|e| format!("{input}: {e}\n"))?;
     doc.save(Path::new(out))
         .map_err(|e| format!("{out}: {e}\n"))?;
-    Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+    Ok(format!(
+        "wrote {out} ({} pages)\n{}",
+        doc.page_count(),
+        crate::missing_note(&doc)
+    ))
 }
 
 fn word(path: &str) -> Result<String, String> {

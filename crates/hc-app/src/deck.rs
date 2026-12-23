@@ -1451,13 +1451,12 @@ fn write_pdf(out: &Path) -> Result<(), String> {
 /// Prints the slides, through a PDF in the temporary folder.
 pub fn print(ui: &AppWindow) {
     let name = ui.get_file_name().to_string();
-    let dir = std::env::temp_dir().join(format!("Hypercube new {}", std::process::id()));
-    let out = dir.join(format!("{name}.pdf"));
-    let made = std::fs::create_dir_all(&dir)
-        .map_err(|e| e.to_string())
-        .and_then(|()| write_pdf(&out));
+    let made = crate::scratch::dir("print").and_then(|dir| {
+        let out = dir.join(format!("{name}.pdf"));
+        write_pdf(&out).map(|()| out)
+    });
     match made {
-        Ok(()) => crate::files::print(ui, Some(out)),
+        Ok(out) => crate::files::print(ui, Some(out)),
         Err(e) => say(
             ui,
             format!("Could not print: {e}"),

@@ -242,6 +242,71 @@ fn redaction_removes_the_text_under_the_box() {
 }
 
 #[test]
+fn redaction_leaves_no_word_anywhere_in_the_file() {
+    use crate::forms::{NewKind, add_field, fields, fill};
+    use crate::structure::{Bookmark, bookmarks, set_bookmarks};
+    let area = |page, y| Area {
+        page,
+        x: 0.2,
+        y,
+        w: 0.5,
+        h: 0.05,
+    };
+    let bytes = a4(2).to_bytes().unwrap();
+    let bytes = add_field(&bytes, "patient", &NewKind::Text(false), area(1, 0.1)).unwrap();
+    let bytes = add_field(&bytes, "ward", &NewKind::Text(false), area(2, 0.1)).unwrap();
+    let bytes = fill(
+        &bytes,
+        &[
+            ("patient".into(), "Zahraqan".into()),
+            ("ward".into(), "Seven".into()),
+        ],
+    )
+    .unwrap();
+    let mark = |title: &str, page| Bookmark {
+        level: 1,
+        title: title.into(),
+        page,
+    };
+    let bytes = set_bookmarks(
+        &bytes,
+        &[mark("Patient Zahraqan", 1), mark("Ward notes", 2)],
+    )
+    .unwrap();
+    let bytes = crate::secure::set_metadata(
+        &bytes,
+        &[("Title", "Report of Zahraqan"), ("Author", "Dr Zahraqan")],
+    )
+    .unwrap();
+
+    let mut d = Document::from_bytes(bytes).unwrap();
+    d.redact(&[Area::parse("1:0,0,1,1").unwrap()], 100).unwrap();
+    let out = d.to_bytes().unwrap();
+    // every object, unpacked, as plain and as two-byte text
+    let mut raw = lopdf::Document::load_mem(&out).unwrap();
+    raw.decompress();
+    let mut all = Vec::new();
+    raw.save_to(&mut all).unwrap();
+    let wide: Vec<u8> = "Zahraqan"
+        .encode_utf16()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    for word in [b"Zahraqan".as_slice(), &wide] {
+        assert!(
+            !all.windows(word.len()).any(|w| w == word),
+            "the name is still in the file"
+        );
+    }
+    assert!(d.title().is_none());
+    let left = fields(&out).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].name, "ward");
+    // the list of bookmarks still leads to the same pages
+    let marks = bookmarks(&out).unwrap();
+    assert_eq!(marks, [mark("1", 1), mark("Ward notes", 2)]);
+}
+
+#[test]
 fn comments_are_added_and_listed() {
     let mut d = a4(1);
     let area = Area::parse("1:0.1,0.1,0.3,0.05").unwrap();
@@ -300,6 +365,42 @@ fn compare_finds_the_changed_page() {
     let fewer = reopen(&a4(2));
     let (_, found) = compare(&a, &fewer).unwrap();
     assert!(found.changed.contains(&3));
+}
+
+#[test]
+fn compare_reports_small_changes_to_doses_and_results() {
+    let page = |text: &str| {
+        let mut d = a4(1);
+        d.add_text(Area::parse("1:0.1,0.1,0.8,0.017").unwrap(), text, [0, 0, 0])
+            .unwrap();
+        reopen(&d)
+    };
+    for (a, b) in [
+        ("Warfarin 6 mg", "Warfarin 9 mg"),
+        ("INR <3", "INR >3"),
+        ("Glucose 169", "Glucose 196"),
+        ("Platelets 10.000", "Platelets 10,000"),
+        ("Hb 5.0", "Hb 5,0"),
+        ("Allergies none", "Allergies none."),
+    ] {
+        let (_, found) = compare(&page(a), &page(b)).unwrap();
+        assert_eq!(found.changed, [1], "{a} / {b}");
+        assert!(!found.text.is_empty(), "{a} / {b}");
+        // and seen without the text, as in two scans
+        let picture = |t: &str| {
+            let b = page(t).render(1, 1800).unwrap();
+            let pic = image::RgbaImage::from_raw(b.width, b.height, b.rgba).unwrap();
+            let mut d = a4(1);
+            d.place_image(&pic.into(), Area::parse("1:0,0,1,1").unwrap())
+                .unwrap();
+            reopen(&d)
+        };
+        let (_, found) = compare(&picture(a), &picture(b)).unwrap();
+        assert!(found.text.is_empty());
+        assert_eq!(found.changed, [1], "{a} / {b}, scanned");
+        let (_, same) = compare(&picture(a), &page(a)).unwrap();
+        assert!(same.text.len() == 1, "only the text differs: {same:?}");
+    }
 }
 
 #[test]
@@ -422,6 +523,55 @@ fn form_fields_are_added_filled_and_drawn() {
 }
 
 #[test]
+fn new_text_made_of_letters_already_there_is_saved() {
+    let area = Area::parse("1:0.1,0.1,0.4,0.03").unwrap();
+    let with = |text: &str| {
+        let mut d = a4(1);
+        d.add_text(area, text, [0, 0, 0]).unwrap();
+        reopen(&d)
+    };
+    let read = |d: &Document| reopen(d).page_text(1).unwrap().trim().to_string();
+    for (line, old, new, want) in [
+        ("Hb 13.5 g/dL", "13.5", "15.3", "Hb 15.3 g/dL"),
+        ("Dose 250 mg", "250", "205", "Dose 205 mg"),
+        ("Page 1", "Page 1", "Page 11", "Page 11"),
+        ("high fever", "fever", "high fever", "high high fever"),
+    ] {
+        let mut d = with(line);
+        assert_eq!(d.replace_text(&[1], old, new, true).unwrap(), 1, "{line}");
+        assert_eq!(read(&d), want);
+        let mut d = with(line);
+        d.retype(Area::parse("1:0.05,0.05,0.9,0.12").unwrap(), want)
+            .unwrap();
+        assert_eq!(read(&d), want, "retyped");
+    }
+}
+
+#[test]
+fn replacing_leaves_other_numbers_and_words_alone() {
+    let mut d = a4(1);
+    let at = |y| Area {
+        page: 1,
+        x: 0.1,
+        y,
+        w: 0.5,
+        h: 0.03,
+    };
+    d.add_text(at(0.1), "Hb 13.5, record 00123, dose 1 mg", [0, 0, 0])
+        .unwrap();
+    d.add_text(at(0.2), "K 1.1 and 1,000", [0, 0, 0]).unwrap();
+    let mut d = reopen(&d);
+    assert_eq!(d.replace_text(&[1], "1", "7", true).unwrap(), 1);
+    let text = reopen(&d).page_text(1).unwrap();
+    assert!(text.contains("Hb 13.5, record 00123, dose 7 mg"), "{text}");
+    assert!(text.contains("K 1.1 and 1,000"), "{text}");
+    // inside words too, when asked
+    assert_eq!(d.replace_text(&[1], "00123", "00124", false).unwrap(), 1);
+    assert_eq!(d.replace_text(&[1], "012", "x", true).unwrap(), 0);
+    assert_eq!(d.replace_text(&[1], "012", "9", false).unwrap(), 1);
+}
+
+#[test]
 fn text_is_replaced_retyped_and_added() {
     use crate::markup::Area;
     let mut d = a4(2);
@@ -443,7 +593,7 @@ fn text_is_replaced_retyped_and_added() {
         .unwrap();
     let mut d = reopen(&d);
 
-    assert_eq!(d.replace_text(&[1, 2], "12.0", "11.5").unwrap(), 1);
+    assert_eq!(d.replace_text(&[1, 2], "12.0", "11.5", true).unwrap(), 1);
     let mut d = reopen(&d);
     let text = d.page_text(1).unwrap();
     assert!(text.contains("Haemoglobin 11.5 g/dL"), "{text}");
@@ -474,7 +624,11 @@ fn text_is_replaced_retyped_and_added() {
     assert!(!one.contains("13.0"), "{one}");
     assert!(d.page_text(2).unwrap().contains("Second page"));
     assert!(crate::letters(&one).contains("النتيجة"), "{one}");
-    assert_eq!(d.replace_text(&[1], "nothing like this", "x").unwrap(), 0);
+    assert_eq!(
+        d.replace_text(&[1], "nothing like this", "x", true)
+            .unwrap(),
+        0
+    );
 }
 
 #[test]

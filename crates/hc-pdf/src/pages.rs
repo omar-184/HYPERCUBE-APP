@@ -136,6 +136,11 @@ impl Document {
         let mut out = Document::empty()?;
         for d in docs {
             out.doc.pages_mut().append(&d.doc).map_err(engine)?;
+            for c in &d.missing {
+                if !out.missing.contains(c) {
+                    out.missing.push(*c);
+                }
+            }
         }
         Ok(out)
     }

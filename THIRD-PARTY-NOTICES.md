@@ -4,10 +4,12 @@ Hypercube's Word editing is built on WordCraft (https://github.com/storytold/wor
 its PowerPoint editing on DeckCraft (https://github.com/storytold/deckcraft), and both on
 craft-libs (https://github.com/storytold/craft-libs), used here under the MIT License.
 `vendor/deckcraft-pptx` is DeckCraft's own file reader and writer, slightly changed. `vendor/craft-font-store` is our own stand-in for their font downloader and
-never goes online.
+never goes online. `vendor/unicode-bidi-mirroring` (https://github.com/RazrFalcon/unicode-bidi-mirroring,
+MIT License, Copyright (c) 2020 Yevhenii Reizner) is that library with one repair.
 
 The fonts that come with WordCraft (Inter, Source Sans 3, Source Serif 4 and JetBrains
-Mono) and Noto Sans Arabic are under the SIL Open Font License 1.1, which follows the
+Mono), Noto Sans Arabic, and Hypercube Signs (cut from Noto Sans, Noto Sans Math, Noto
+Sans Symbols and Noto Sans Symbols 2 by `tools/make-signs-font.py`) are under the SIL Open Font License 1.1, which follows the
 MIT License below with each font's copyright line.
 
 ## MIT License (WordCraft, DeckCraft, craft-libs)
@@ -45,6 +47,9 @@ Copyright 2014 - 2023 Adobe (http://www.adobe.com/), with Reserved Font Name ‘
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
+
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic,
+https://github.com/notofonts/math and https://github.com/notofonts/symbols)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

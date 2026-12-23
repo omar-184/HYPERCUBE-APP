@@ -262,54 +262,99 @@ fn rules(img: &RgbImage, bg: &Background) -> Vec<bool> {
 /// Paints `[x, y, w, h]` with the paper just outside it, blended across
 /// so the patch does not show.
 pub fn erase(img: &mut RgbImage, area: [u32; 4]) {
+    let [x, y, w, h] = area.map(|v| v as f32);
+    if area[2] > 0 && area[3] > 0 {
+        fill(img, &[[x, y], [x + w, y], [x + w, y + h], [x, y + h]], 0.0);
+    }
+}
+
+/// [`erase`] for any shape, given by its corners in pixels, and a pixel or
+/// so around it.
+pub(crate) fn erase_shape(img: &mut RgbImage, shape: &[[f32; 2]]) {
+    fill(img, shape, 1.5);
+}
+
+fn fill(img: &mut RgbImage, shape: &[[f32; 2]], grow: f32) {
     let (iw, ih) = img.dimensions();
-    let [x, y, w, h] = area;
-    let (x0, y0) = (x.min(iw), y.min(ih));
-    let (x1, y1) = ((x + w).min(iw), (y + h).min(ih));
+    if shape.len() < 3 || shape.iter().flatten().any(|v| !v.is_finite()) {
+        return;
+    }
+    let least = |i: usize| shape.iter().map(|p| p[i]).fold(f32::MAX, f32::min) - grow;
+    let most = |i: usize| shape.iter().map(|p| p[i]).fold(f32::MIN, f32::max) + grow;
+    let edge = |v: f32, side: u32| v.clamp(0.0, side as f32) as u32;
+    let (x0, y0) = (edge(least(0).floor(), iw), edge(least(1).floor(), ih));
+    let (x1, y1) = (edge(most(0).ceil(), iw), edge(most(1).ceil(), ih));
     if x1 <= x0 || y1 <= y0 {
         return;
     }
-    let ring = 3u32;
-    // Average of a few pixels just outside, at a border point.
-    let around = |img: &RgbImage, px: i64, py: i64, dx: i64, dy: i64| -> Option<[f32; 3]> {
-        let mut sum = [0.0f32; 3];
-        let mut n = 0.0;
-        for k in 1..=ring as i64 {
-            let (sx, sy) = (px + dx * k, py + dy * k);
-            if sx >= 0 && sy >= 0 && (sx as u32) < iw && (sy as u32) < ih {
-                let p = img.get_pixel(sx as u32, sy as u32);
-                for c in 0..3 {
-                    sum[c] += p[c] as f32;
+    // The paper's colour just outside each side of the box, never the ink
+    // that happens to touch it (that would be pulled across as streaks).
+    let bg = Background::of(img);
+    let rows: Vec<[Option<[f32; 3]>; 2]> = (y0..y1)
+        .map(|y| {
+            [
+                (x0 > 0).then(|| bg.at(x0 - 1, y)),
+                (x1 < iw).then(|| bg.at(x1, y)),
+            ]
+        })
+        .collect();
+    let columns: Vec<[Option<[f32; 3]>; 2]> = (x0..x1)
+        .map(|x| {
+            [
+                (y0 > 0).then(|| bg.at(x, y0 - 1)),
+                (y1 < ih).then(|| bg.at(x, y1)),
+            ]
+        })
+        .collect();
+    let inside = |x: f32, y: f32| {
+        let mut odd = false;
+        for (i, a) in shape.iter().enumerate() {
+            let b = shape[(i + 1) % shape.len()];
+            if (a[1] > y) != (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0] {
+                odd = !odd;
+            }
+            if grow > 0.0 {
+                // within `grow` of this side counts too
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let long = (dx * dx + dy * dy).max(1e-6);
+                let t = (((x - a[0]) * dx + (y - a[1]) * dy) / long).clamp(0.0, 1.0);
+                if (x - a[0] - t * dx).hypot(y - a[1] - t * dy) <= grow {
+                    return true;
                 }
-                n += 1.0;
             }
         }
-        (n > 0.0).then(|| sum.map(|s| s / n))
+        odd
     };
-    let src = img.clone();
-    for yy in y0..y1 {
-        for xx in x0..x1 {
-            let (fx, fy) = (xx as i64, yy as i64);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if !inside(x as f32 + 0.5, y as f32 + 0.5) {
+                continue;
+            }
+            let (row, column) = (rows[(y - y0) as usize], columns[(x - x0) as usize]);
             let sides = [
-                (around(&src, x0 as i64, fy, -1, 0), (xx - x0 + 1) as f32),
-                (around(&src, x1 as i64 - 1, fy, 1, 0), (x1 - xx) as f32),
-                (around(&src, fx, y0 as i64, 0, -1), (yy - y0 + 1) as f32),
-                (around(&src, fx, y1 as i64 - 1, 0, 1), (y1 - yy) as f32),
+                (row[0], x - x0 + 1),
+                (row[1], x1 - x),
+                (column[0], y - y0 + 1),
+                (column[1], y1 - y),
             ];
             let mut sum = [0.0f32; 3];
             let mut weight = 0.0;
-            for (colour, d) in sides {
+            for (colour, far) in sides {
                 if let Some(c) = colour {
-                    let wgt = 1.0 / d;
+                    let share = 1.0 / far as f32;
                     for i in 0..3 {
-                        sum[i] += c[i] * wgt;
+                        sum[i] += c[i] * share;
                     }
-                    weight += wgt;
+                    weight += share;
                 }
             }
-            if weight > 0.0 {
-                img.put_pixel(xx, yy, Rgb(sum.map(|s| (s / weight).round() as u8)));
-            }
+            // (a shape over the whole page has no paper left to match)
+            let out = if weight > 0.0 {
+                sum.map(|s| (s / weight).round() as u8)
+            } else {
+                [255; 3]
+            };
+            img.put_pixel(x, y, Rgb(out));
         }
     }
 }
@@ -406,5 +451,26 @@ mod tests {
         erase(&mut img, [20, 40, 260, 30]);
         let p = img.get_pixel(150, 55);
         assert!((p[0] as i32 - 238).abs() < 6, "{p:?}");
+    }
+
+    #[test]
+    fn erase_leaves_no_streaks_when_its_edge_crosses_text() {
+        // Words above and below, touched by the box's top and bottom edge.
+        let mut img = RgbImage::from_fn(300, 200, |x, y| {
+            let word = (60..90).contains(&y) || (110..140).contains(&y);
+            if word && x % 10 < 5 {
+                Rgb([20, 20, 20])
+            } else {
+                Rgb([240, 240, 240])
+            }
+        });
+        erase(&mut img, [40, 75, 200, 50]);
+        for y in 75..125 {
+            for x in 40..240 {
+                assert!(img.get_pixel(x, y)[0] > 220, "a streak at {x}, {y}");
+            }
+        }
+        // and nothing outside it changed
+        assert!(img.get_pixel(43, 74)[0] < 40);
     }
 }

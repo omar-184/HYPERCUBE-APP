@@ -23,12 +23,13 @@ pub mod markup;
 pub mod pages;
 pub mod ranges;
 pub mod scan;
+mod scrub;
 pub mod secure;
 pub mod structure;
 pub mod textedit;
 pub mod typeset;
 mod writing;
-pub use writing::{arabic_font, can_write};
+pub use writing::{arabic_font, can_write, missing_letters};
 
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {
@@ -155,20 +156,29 @@ pub struct Bitmap {
 /// Page tools live in [`pages`]; page lists such as "1-3, 5" in [`ranges`].
 pub struct Document {
     doc: PdfDocument<'static>,
-    /// The Arabic font, once something Arabic has been written.
-    arabic: std::cell::Cell<Option<PdfFontToken>>,
+    /// The fonts the app carries, each once something was written with it.
+    carried: [std::cell::Cell<Option<PdfFontToken>>; 2],
+    /// Letters a laid-out document had that no font here can write.
+    missing: Vec<char>,
 }
 
 impl From<PdfDocument<'static>> for Document {
     fn from(doc: PdfDocument<'static>) -> Self {
         Document {
             doc,
-            arabic: std::cell::Cell::new(None),
+            carried: Default::default(),
+            missing: Vec::new(),
         }
     }
 }
 
 impl Document {
+    /// Letters that no font here can write, met while this document was
+    /// laid out from text. Each is shown as an empty box (□).
+    pub fn missing_letters(&self) -> &[char] {
+        &self.missing
+    }
+
     /// Opens a PDF from a file.
     pub fn open(path: &Path) -> Result<Self> {
         let doc = pdfium()?

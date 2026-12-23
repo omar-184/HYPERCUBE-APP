@@ -148,22 +148,52 @@ fn convert_picked(ui: &AppWindow, input: PathBuf, lang: Language) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let out = pdf_name(&input);
-        let done = to_pdf(&input, &out).map(|()| out);
+        let done = to_pdf(&input, &out).map(|missing| (out, missing));
         let _ = weak.upgrade_in_event_loop(move |ui| match done {
-            Ok(out) => open(&ui, out),
+            // Kept on Home when a letter is missing, so the note is seen.
+            Ok((out, Some(missing))) => {
+                let name = crate::file_name(&out);
+                ui.set_message(
+                    match language() {
+                        Language::English => format!("Saved {name}. {missing}"),
+                        Language::Arabic => format!("حُفظ {name}. {missing}"),
+                    }
+                    .into(),
+                );
+            }
+            Ok((out, None)) => open(&ui, out),
             Err(e) => ui.set_message(e.into()),
         });
     });
 }
 
-/// Writes `input` (office, Markdown or picture) as a PDF to `out`.
-pub(crate) fn to_pdf(input: &Path, out: &Path) -> Result<(), String> {
+/// Writes `input` (office, Markdown or picture) as a PDF to `out`. Gives a
+/// note when some of its letters could not be written.
+pub(crate) fn to_pdf(input: &Path, out: &Path) -> Result<Option<String>, String> {
     let doc = if is_picture(input) {
         hc_pdf::Document::from_images(&[input], None, 0.0).map_err(|e| e.to_string())?
     } else {
         hc_office::convert::file_to_pdf(input).map_err(|e| e.to_string())?
     };
-    doc.save(out).map_err(|e| e.to_string())
+    doc.save(out).map_err(|e| e.to_string())?;
+    Ok(missing_note(&doc))
+}
+
+/// Says which letters of a document show as an empty box in its PDF.
+pub(crate) fn missing_note(doc: &hc_pdf::Document) -> Option<String> {
+    let missing = doc.missing_letters();
+    if missing.is_empty() {
+        return None;
+    }
+    let letters: String = missing.iter().take(12).map(|c| format!("{c} ")).collect();
+    Some(match language() {
+        Language::English => {
+            format!("These letters cannot be written yet and show as □: {letters}")
+        }
+        Language::Arabic => {
+            format!("هذه الحروف لا يمكن كتابتها بعد وتظهر على شكل □: {letters}")
+        }
+    })
 }
 
 /// Prints the open PDF through the system's print dialog.

@@ -5,13 +5,16 @@
 //! and other ligatures) with the bundled Noto Sans Arabic and written as
 //! real text: the file keeps a map from each drawn letter shape back to the
 //! letters, so the text can be searched and copied. Latin runs use the
-//! built-in PDF font the caller picks.
+//! built-in PDF font the caller picks. What neither has (≥, ≤, β, arrows,
+//! Greek, Cyrillic, ticks) is written the same way as Arabic, with a small
+//! bundled font of signs.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use pdfium_render::prelude::*;
 use rustybuzz::{Direction, Face, UnicodeBuffer};
-use unicode_bidi::BidiInfo;
+use unicode_bidi::{BidiInfo, Level};
 
 use crate::edit::standard_font_can_write;
 use crate::{Document, PdfError, Result};
@@ -28,8 +31,40 @@ fn engine(e: PdfiumError) -> PdfError {
     PdfError::Render(e.to_string())
 }
 
-fn face() -> Face<'static> {
-    Face::from_slice(ARABIC, 0).expect("the bundled Arabic font is valid")
+/// Greek, Cyrillic, arrows, maths and other signs, cut from the Noto Sans
+/// fonts by `tools/make-signs-font.py`; the same licence.
+static SIGNS: &[u8] = include_bytes!("../fonts/HypercubeSigns-Regular.ttf");
+
+/// A font the app carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Carried {
+    Arabic,
+    Signs,
+}
+
+impl Carried {
+    fn file(self) -> &'static [u8] {
+        match self {
+            Carried::Arabic => ARABIC,
+            Carried::Signs => SIGNS,
+        }
+    }
+
+    fn face(self) -> &'static Face<'static> {
+        static FACES: [OnceLock<Face<'static>>; 2] = [OnceLock::new(), OnceLock::new()];
+        FACES[self as usize].get_or_init(|| {
+            Face::from_slice(self.file(), 0).expect("the fonts the app carries are valid")
+        })
+    }
+
+    fn can(self, c: char) -> bool {
+        self.face().glyph_index(c).is_some()
+    }
+
+    fn codes(self) -> &'static Codes {
+        static CODES: [OnceLock<Codes>; 2] = [OnceLock::new(), OnceLock::new()];
+        CODES[self as usize].get_or_init(|| Codes::build(self))
+    }
 }
 
 /// Whether a letter is written right to left (Arabic, Hebrew and the like).
@@ -50,32 +85,92 @@ fn latin_can(c: char) -> bool {
     standard_font_can_write(c.encode_utf8(&mut b))
 }
 
-/// Whether every letter can be written, by a built-in font or the
-/// bundled Arabic font.
+fn one_can_write(c: char) -> bool {
+    c.is_whitespace() || latin_can(c) || Carried::Arabic.can(c) || Carried::Signs.can(c)
+}
+
+/// Whether every letter can be written, by a built-in font or one of the
+/// fonts the app carries.
 pub fn can_write(text: &str) -> bool {
-    let f = face();
-    text.chars()
-        .all(|c| c.is_whitespace() || latin_can(c) || f.glyph_index(c).is_some())
+    text.chars().all(one_can_write)
+}
+
+/// The letters of `text` that no font here can write, each once.
+pub fn missing_letters(text: &str) -> Vec<char> {
+    let mut out = Vec::new();
+    for c in text.chars() {
+        if !one_can_write(c) && !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Says which letters cannot be written, with their numbers, as some of
+/// them may not show on the reader's screen either.
+pub(crate) fn cannot_write(text: &str) -> PdfError {
+    let missing = missing_letters(text);
+    let mut names: Vec<String> = missing
+        .iter()
+        .take(5)
+        .map(|&c| format!("\u{2068}{c}\u{2069} (U+{:04X})", c as u32))
+        .collect();
+    if missing.len() > 5 {
+        names.push(format!("and {} more", missing.len() - 5));
+    }
+    PdfError::Invalid(format!(
+        "the text has letters that the fonts here cannot write: {}",
+        names.join(", ")
+    ))
 }
 
 /// A run of the line, in the order it is seen.
 #[derive(Debug, PartialEq)]
 enum Run {
-    /// Written with the Arabic font, shaped; `rtl` for right to left.
-    Shaped { text: String, rtl: bool },
+    /// Written with a font the app carries, shaped; `rtl` for right to left.
+    Shaped {
+        font: Carried,
+        text: String,
+        rtl: bool,
+    },
     /// Written with the built-in font.
     Plain(String),
 }
 
+/// The font a letter is written with (`None` is the built-in one), next to
+/// letters written with `beside`. The built-in font is not used right to
+/// left: it would not turn signs such as "<" and "(" round.
+fn font_for(c: char, rtl: bool, beside: Option<Option<Carried>>) -> Option<Carried> {
+    let can = |font: Option<Carried>| match font {
+        None => !rtl && latin_can(c),
+        Some(f) => f.can(c),
+    };
+    let neutral = !c.is_alphanumeric();
+    if let Some(font) = beside
+        && neutral
+        && can(font)
+    {
+        return font;
+    }
+    if is_arabic(c) && can(Some(Carried::Arabic)) {
+        return Some(Carried::Arabic);
+    }
+    [None, Some(Carried::Arabic), Some(Carried::Signs)]
+        .into_iter()
+        .find(|&f| can(f))
+        .unwrap_or(Some(Carried::Signs))
+}
+
 /// Splits a line into runs in the order they are seen, and says whether
-/// the line as a whole reads right to left.
-fn visual_runs(text: &str) -> (Vec<Run>, bool) {
+/// the line as a whole reads right to left. `base` is the direction of the
+/// paragraph the line is in, when that is known.
+fn visual_runs(text: &str, base: Option<bool>) -> (Vec<Run>, bool) {
     let text: String = text
         .chars()
         .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
         .collect();
-    let f = face();
-    let info = BidiInfo::new(&text, None);
+    let base = base.map(|rtl| if rtl { Level::rtl() } else { Level::ltr() });
+    let info = BidiInfo::new(&text, base);
     let Some(para) = info.paragraphs.first() else {
         return (Vec::new(), false);
     };
@@ -84,39 +179,33 @@ fn visual_runs(text: &str) -> (Vec<Run>, bool) {
     let mut out = Vec::new();
     for range in ranges {
         let run_rtl = levels[range.start].is_rtl();
-        // Stretches by font: (shaped, text).
-        let mut stretches: Vec<(bool, String)> = Vec::new();
+        // Stretches by font.
+        let mut stretches: Vec<(Option<Carried>, String)> = Vec::new();
         for c in text[range].chars() {
-            let arabic_can = f.glyph_index(c).is_some() || c == ' ';
-            let wants_arabic = is_arabic(c) || !latin_can(c);
-            let neutral = !c.is_alphanumeric();
-            let shaped = match stretches.last() {
-                Some(&(cur, _)) if neutral && (if cur { arabic_can } else { latin_can(c) }) => cur,
-                _ => wants_arabic || (neutral && run_rtl && arabic_can),
-            };
+            let font = font_for(c, run_rtl, stretches.last().map(|(f, _)| *f));
             match stretches.last_mut() {
-                Some((cur, s)) if *cur == shaped => s.push(c),
-                _ => stretches.push((shaped, c.to_string())),
+                Some((cur, s)) if *cur == font => s.push(c),
+                _ => stretches.push((font, c.to_string())),
             }
         }
         if run_rtl {
             stretches.reverse();
         }
-        for (shaped, s) in stretches {
-            out.push(if shaped {
-                Run::Shaped {
-                    text: s,
+        for (font, text) in stretches {
+            out.push(match font {
+                Some(font) => Run::Shaped {
+                    font,
+                    text,
                     rtl: run_rtl,
-                }
-            } else {
-                Run::Plain(s)
+                },
+                None => Run::Plain(text),
             });
         }
     }
     (out, rtl)
 }
 
-/// How the Arabic font is written: each code (CID) names a glyph and the
+/// How a carried font is written: each code (CID) names a glyph and the
 /// letters it stands for. Codes below the glyph count are the glyphs
 /// themselves with their usual letters; codes above are extra pairs, for
 /// a glyph that stands for different letters in different words (a
@@ -132,8 +221,8 @@ struct Codes {
 }
 
 impl Codes {
-    fn build() -> Codes {
-        let f = face();
+    fn build(font: Carried) -> Codes {
+        let f = font.face();
         let glyphs = f.number_of_glyphs();
         let mut text: BTreeMap<u16, String> = BTreeMap::new();
         // Presentation forms (old encodings of joined shapes) come last,
@@ -165,6 +254,9 @@ impl Codes {
         let tatweel = '\u{0640}';
         let mut samples: Vec<String> = Vec::new();
         for cp in (0x0620..=0x064A).chain(0x0671..=0x06D3) {
+            if font != Carried::Arabic {
+                break;
+            }
             if let Some(c) = char::from_u32(cp)
                 && f.glyph_index(c).is_some()
             {
@@ -174,12 +266,17 @@ impl Codes {
                 samples.push(format!("{tatweel}{c}"));
             }
         }
-        for alef in ['\u{0627}', '\u{0623}', '\u{0625}', '\u{0622}'] {
+        let alefs: &[char] = if font == Carried::Arabic {
+            &['\u{0627}', '\u{0623}', '\u{0625}', '\u{0622}']
+        } else {
+            &[]
+        };
+        for alef in alefs {
             samples.push(format!("\u{0644}{alef}"));
             samples.push(format!("{tatweel}\u{0644}{alef}"));
         }
         for sample in samples {
-            for (g, letters) in shape(&f, &sample, true).0 {
+            for (g, letters) in shape(f, &sample, true).0 {
                 if letters.contains(tatweel) {
                     continue;
                 }
@@ -268,11 +365,6 @@ impl Codes {
         out.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
         out
     }
-}
-
-fn codes() -> &'static Codes {
-    static CODES: std::sync::OnceLock<Codes> = std::sync::OnceLock::new();
-    CODES.get_or_init(Codes::build)
 }
 
 /// Shapes `text`; returns each glyph (in the order seen, left to right)
@@ -364,17 +456,17 @@ impl Line {
 }
 
 impl Document {
-    fn arabic_font(&mut self) -> Result<PdfFontToken> {
-        if let Some(font) = self.arabic.get() {
+    fn carried_font(&mut self, which: Carried) -> Result<PdfFontToken> {
+        if let Some(font) = self.carried[which as usize].get() {
             return Ok(font);
         }
-        let c = codes();
+        let c = which.codes();
         let font = self
             .doc
             .fonts_mut()
-            .load_cid_type2_from_bytes(ARABIC, &c.to_unicode(), &c.cid_to_gid())
+            .load_cid_type2_from_bytes(which.file(), &c.to_unicode(), &c.cid_to_gid())
             .map_err(engine)?;
-        self.arabic.set(Some(font));
+        self.carried[which as usize].set(Some(font));
         Ok(font)
     }
 
@@ -392,15 +484,15 @@ impl Document {
 
     /// How wide `text` is written at `size` points, Latin runs in `latin`.
     pub(crate) fn measure(&self, text: &str, size: f32, latin: PdfFontToken) -> Result<f32> {
-        let (runs, _) = visual_runs(text);
-        let f = face();
-        let scale = size / f.units_per_em() as f32;
+        let (runs, _) = visual_runs(text, None);
         let mut width = 0.0;
         for run in runs {
             width += match run {
                 Run::Plain(s) => self.advance(&s, latin, size)?,
-                Run::Shaped { text, rtl } => {
-                    let (_, pens) = shape(&f, &text, rtl);
+                Run::Shaped { font, text, rtl } => {
+                    let f = font.face();
+                    let scale = size / f.units_per_em() as f32;
+                    let (_, pens) = shape(f, &text, rtl);
                     pens.iter().map(|(_, adv)| *adv as f32).sum::<f32>() * scale
                 }
             };
@@ -418,7 +510,21 @@ impl Document {
         latin: PdfFontToken,
         color: PdfColor,
     ) -> Result<Line> {
-        let mut line = self.build_line(text, size, latin, color)?;
+        self.write_line_in(page, text, None, size, latin, color)
+    }
+
+    /// [`Document::write_line`] for a piece of a paragraph whose direction
+    /// is known: `Some(true)` for right to left.
+    pub(crate) fn write_line_in(
+        &mut self,
+        page: &mut PdfPage<'static>,
+        text: &str,
+        base: Option<bool>,
+        size: f32,
+        latin: PdfFontToken,
+        color: PdfColor,
+    ) -> Result<Line> {
+        let mut line = self.build_line_in(text, base, size, latin, color)?;
         let mut placed = Vec::with_capacity(line.objects.len());
         for obj in line.objects.drain(..) {
             placed.push(page.objects_mut().add_object(obj).map_err(engine)?);
@@ -436,14 +542,21 @@ impl Document {
         latin: PdfFontToken,
         color: PdfColor,
     ) -> Result<Line> {
+        self.build_line_in(text, None, size, latin, color)
+    }
+
+    fn build_line_in(
+        &mut self,
+        text: &str,
+        base: Option<bool>,
+        size: f32,
+        latin: PdfFontToken,
+        color: PdfColor,
+    ) -> Result<Line> {
         if !can_write(text) {
-            return Err(PdfError::Invalid(
-                "the text has letters that the fonts here cannot write".into(),
-            ));
+            return Err(cannot_write(text));
         }
-        let (runs, rtl) = visual_runs(text);
-        let f = face();
-        let scale = size / f.units_per_em() as f32;
+        let (runs, rtl) = visual_runs(text, base);
         let mut objects = Vec::new();
         let mut x = 0.0;
         for run in runs {
@@ -458,15 +571,21 @@ impl Document {
                     x += self.advance(&s, latin, size)?;
                     objects.push(obj);
                 }
-                Run::Shaped { text, rtl } => {
-                    let font = self.arabic_font()?;
-                    let (glyphs, pens) = shape(&f, &text, rtl);
+                Run::Shaped {
+                    font: which,
+                    text,
+                    rtl,
+                } => {
+                    let font = self.carried_font(which)?;
+                    let f = which.face();
+                    let scale = size / f.units_per_em() as f32;
+                    let (glyphs, pens) = shape(f, &text, rtl);
                     if glyphs.is_empty() {
                         continue;
                     }
                     let mut t = PdfPageTextObject::new(&self.doc, " ", font, PdfPoints::new(size))
                         .map_err(engine)?;
-                    let table = codes();
+                    let table = which.codes();
                     let codes: Vec<u32> = glyphs.iter().map(|(g, t)| table.code(*g, t)).collect();
                     t.set_charcodes(&codes).map_err(engine)?;
                     if codes.len() > 1 {
@@ -533,29 +652,63 @@ mod tests {
 
     #[test]
     fn runs_come_in_the_order_seen() {
-        let (runs, rtl) = visual_runs("الهيموجلوبين 12.5 g/dL");
+        let (runs, rtl) = visual_runs("الهيموجلوبين 12.5 g/dL", None);
         assert!(rtl);
         // Seen from the left: the Latin unit, the number, then the Arabic word.
         assert_eq!(runs.len(), 4, "{runs:?}");
         assert_eq!(runs[0], Run::Plain("g/dL".into()));
         assert_eq!(runs[2], Run::Plain("12.5".into()));
         assert!(
-            matches!(&runs[3], Run::Shaped { text, rtl: true } if text.starts_with("الهيموجلوبين"))
+            matches!(&runs[3], Run::Shaped { font: Carried::Arabic, text, rtl: true } if text.starts_with("الهيموجلوبين"))
         );
-        let (runs, rtl) = visual_runs("Total 12");
+        let (runs, rtl) = visual_runs("Total 12", None);
         assert!(!rtl);
         assert_eq!(runs, [Run::Plain("Total 12".into())]);
     }
 
     #[test]
+    fn signs_use_the_carried_font_and_turn_round_in_arabic() {
+        let (runs, _) = visual_runs("SBP ≥ 90", None);
+        assert_eq!(runs.len(), 3, "{runs:?}");
+        assert!(matches!(
+            &runs[1],
+            Run::Shaped {
+                font: Carried::Signs,
+                rtl: false,
+                ..
+            }
+        ));
+        // Read from the right, "at least" is drawn the other way round.
+        for (sign, seen) in [('≥', '≤'), ('≤', '≥'), ('<', '>'), ('(', ')')] {
+            let (runs, _) = visual_runs(&sign.to_string(), Some(true));
+            let [
+                Run::Shaped {
+                    font,
+                    text,
+                    rtl: true,
+                },
+            ] = &runs[..]
+            else {
+                panic!("{runs:?}");
+            };
+            let (glyphs, _) = shape(font.face(), text, true);
+            assert_eq!(glyphs[0].0, font.face().glyph_index(seen).unwrap().0);
+        }
+        assert!(can_write("≥ ≤ β α Δ → ↑ ↓ ≠ ≈ ∞ µ μ √ ✓ ☐ ♀ ♂ ₂ Ж"));
+        assert_eq!(missing_letters("a 你好 你"), ['你', '好']);
+        let said = cannot_write("你").to_string();
+        assert!(said.contains("你") && said.contains("U+4F60"), "{said}");
+    }
+
+    #[test]
     fn arabic_is_joined_and_mapped_back() {
-        let f = face();
-        let (glyphs, _) = shape(&f, "سلام", true);
+        let f = Carried::Arabic.face();
+        let (glyphs, _) = shape(f, "سلام", true);
         assert_eq!(glyphs.len(), 4, "{glyphs:?}");
         // The first letter (drawn last, at the right) takes its joining form.
         let alone = f.glyph_index('س').unwrap().0;
         assert_ne!(glyphs[3].0, alone);
-        let table = codes();
+        let table = Carried::Arabic.codes();
         let back: String = glyphs
             .iter()
             .rev()
@@ -566,7 +719,7 @@ mod tests {
             .collect();
         assert_eq!(back, "سلام");
         // A final yeh is drawn like an alef maksura plus dots, yet reads back as yeh.
-        let (glyphs, _) = shape(&f, "سري", true);
+        let (glyphs, _) = shape(f, "سري", true);
         let back: String = glyphs
             .iter()
             .rev()

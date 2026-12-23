@@ -458,11 +458,26 @@ impl Document {
     /// with an area is redrawn as a picture at `dpi` with black boxes
     /// burned in, then replaces the original page. Text elsewhere on those
     /// pages can no longer be selected; other pages are untouched.
+    ///
+    /// What the rest of the file says about those pages goes too: their
+    /// form values, the words of their bookmarks, the title and author,
+    /// and the tag tree.
     pub fn redact(&mut self, areas: &[Area], dpi: u32) -> Result<usize> {
         let mut pages: Vec<usize> = areas.iter().map(|a| a.page).collect();
         pages.sort_unstable();
         pages.dedup();
         let dpi = dpi.clamp(72, 600);
+        if pages.is_empty() {
+            return Ok(0);
+        }
+        let gone = crate::scrub::page_ids(self, &pages)?;
+        let mut hidden = String::new();
+        for a in areas.iter().filter_map(|a| a.clipped()) {
+            let page = self.page(a.page)?;
+            let under = Frame::of(&page)?.rect(&a);
+            hidden.push_str(&page.text().map_err(engine)?.inside_rect(under));
+            hidden.push('\n');
+        }
         for &n in &pages {
             let size = self.page_size(n)?;
             let turned = self.rotation(n)? % 180 != 0;
@@ -527,6 +542,8 @@ impl Document {
                 .delete()
                 .map_err(engine)?;
         }
+        let clean = crate::scrub::scrub(self.to_bytes()?, &gone, &hidden)?;
+        *self = Document::from_bytes(clean)?;
         Ok(pages.len())
     }
 
@@ -791,17 +808,22 @@ impl Document {
 /// What [`compare`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comparison {
-    /// Pages (from 1) that look different, or exist in only one file.
+    /// Pages (from 1) that look different, whose text differs, or that
+    /// exist in only one file.
     pub changed: Vec<usize>,
     /// Lines of text in the first file and not the second ("- ...") and the
     /// other way round ("+ ..."), per page.
     pub text: Vec<(usize, Vec<String>)>,
 }
 
-/// Width in pixels pages are drawn at for comparing.
-const COMPARE_WIDTH: u32 = 900;
+/// Width in pixels pages are drawn at for comparing: enough for a full
+/// stop and a comma to differ.
+const COMPARE_WIDTH: u32 = 1800;
 /// Size of the squares changes are counted in.
-const CELL: u32 = 12;
+const CELL: u32 = 24;
+/// How much darker or lighter a pixel must be than everything next to its
+/// place on the other page to count as changed.
+const TELLING: u32 = 70;
 
 /// Line differences between two texts, as "- old" and "+ new" lines.
 pub fn text_changes(a: &str, b: &str) -> Vec<String> {
@@ -850,7 +872,7 @@ fn blank_bitmap(width: u32, height: u32) -> Bitmap {
 /// Puts two drawn pages side by side, with changed squares outlined in red
 /// on both. Returns the picture and whether anything changed.
 fn side_by_side(a: &Bitmap, b: &Bitmap) -> (RgbaImage, bool) {
-    let gap = 24;
+    let gap = 48;
     let height = a.height.max(b.height);
     let mut out =
         RgbaImage::from_pixel(a.width + gap + b.width, height, Rgba([230, 230, 235, 255]));
@@ -874,37 +896,51 @@ fn side_by_side(a: &Bitmap, b: &Bitmap) -> (RgbaImage, bool) {
     }
     let width = a.width.max(b.width);
     let mut changed = false;
+    // A pixel is new when nothing within one pixel of its place on the
+    // other page is as dark (or as light): the same text drawn a little
+    // differently (smoothing, half a pixel over) is not a change, but one
+    // digit for another is.
+    let shade = |bm: &Bitmap| -> Vec<u8> {
+        (0..width * height)
+            .map(|i| luma(pixel(bm, i % width, i / width)) as u8)
+            .collect()
+    };
+    let (la, lb) = (shade(a), shade(b));
+    let new_in = |from: &[u8], other: &[u8], x: u32, y: u32| {
+        let v = from[(y * width + x) as usize] as u32;
+        if v.abs_diff(other[(y * width + x) as usize] as u32) <= TELLING {
+            return false;
+        }
+        let (mut least, mut most) = (255u32, 0u32);
+        for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+            for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                let o = other[(ny * width + nx) as usize] as u32;
+                (least, most) = (least.min(o), most.max(o));
+            }
+        }
+        v + TELLING < least || v > most + TELLING
+    };
     for cy in (0..height).step_by(CELL as usize) {
         for cx in (0..width).step_by(CELL as usize) {
-            // Compare how dark each square is on average, so that the same
-            // text drawn a little differently (smoothing, resolution) is not
-            // a change, but a word added, removed or replaced is.
-            let (mut sum_a, mut sum_b, mut count) = (0u32, 0u32, 0u32);
-            let mut strong = 0;
+            let mut new = 0;
             for y in cy..(cy + CELL).min(height) {
                 for x in cx..(cx + CELL).min(width) {
-                    let (p, q) = (pixel(a, x, y), pixel(b, x, y));
-                    let (la, lb) = (luma(p), luma(q));
-                    sum_a += la;
-                    sum_b += lb;
-                    count += 1;
-                    if la.abs_diff(lb) > 40 {
-                        strong += 1;
+                    if new_in(&la, &lb, x, y) || new_in(&lb, &la, x, y) {
+                        new += 1;
                     }
                 }
             }
-            let mean_gap = sum_a.abs_diff(sum_b) / count.max(1);
-            if mean_gap < 8 || strong < 4 {
+            if new < 3 {
                 continue;
             }
             changed = true;
             for offset in [0, a.width + gap] {
                 for y in cy..(cy + CELL).min(height) {
                     for x in cx..(cx + CELL).min(width) {
-                        let edge = y == cy
-                            || x == cx
-                            || y + 1 == (cy + CELL).min(height)
-                            || x + 1 == (cx + CELL).min(width);
+                        let edge = y < cy + 2
+                            || x < cx + 2
+                            || y + 2 >= (cy + CELL).min(height)
+                            || x + 2 >= (cx + CELL).min(width);
                         let p = out.get_pixel_mut(offset + x, y);
                         if edge {
                             *p = Rgba([230, 30, 30, 255]);
@@ -941,13 +977,13 @@ pub fn compare(a: &Document, b: &Document) -> Result<(Document, Comparison)> {
         };
         let (pa, pb) = (draw(a)?, draw(b)?);
         let missing = pa.is_none() || pb.is_none();
-        let height = pa.as_ref().or(pb.as_ref()).map_or(1200, |p| p.height);
+        let height = pa
+            .as_ref()
+            .or(pb.as_ref())
+            .map_or(COMPARE_WIDTH * 4 / 3, |p| p.height);
         let pa = pa.unwrap_or_else(|| blank_bitmap(COMPARE_WIDTH, height));
         let pb = pb.unwrap_or_else(|| blank_bitmap(COMPARE_WIDTH, height));
         let (sheet, changed) = side_by_side(&pa, &pb);
-        if changed || missing {
-            result.changed.push(n);
-        }
         let text_of = |d: &Document| {
             if n <= d.page_count() {
                 d.page_text(n).unwrap_or_default()
@@ -956,10 +992,15 @@ pub fn compare(a: &Document, b: &Document) -> Result<(Document, Comparison)> {
             }
         };
         let lines = text_changes(&text_of(a), &text_of(b));
+        if changed || missing || !lines.is_empty() {
+            result.changed.push(n);
+        }
         if !lines.is_empty() {
             result.text.push((n, lines));
         }
-        // 0.5 point per pixel: the two pages side by side at half size.
+        // Kept at half the pixels, half a point each: the two pages side by
+        // side at about their own size.
+        let sheet = image::imageops::thumbnail(&sheet, sheet.width() / 2, sheet.height() / 2);
         let (w, h) = (sheet.width() as f32 * 0.5, sheet.height() as f32 * 0.5);
         let mut page = out
             .pages_mut()

@@ -145,9 +145,13 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
      * The emulator check (scripts/android-smoke.sh) presses buttons by
      * sending {@code --es hypercube.test open|scan|camera|update}: the
      * same as pressing Open, Scan photos, Camera or, with an update of this
-     * app put in its Documents folder as update.apk, Install now. Nothing else reads it.
+     * app put in its Documents folder as update.apk, Install now. Only the
+     * emulator's build listens: other apps can send this too.
      */
     private void testAction(Intent intent) {
+        if (!BuildConfig.TEST_BUTTONS) {
+            return;
+        }
         String action = intent != null ? intent.getStringExtra("hypercube.test") : null;
         if (action == null || action.isEmpty()) {
             return;

@@ -135,7 +135,7 @@ fn walk(
 }
 
 /// The page an outline item opens: its `Dest`, or a `GoTo` action's `D`.
-fn target_page(
+pub(crate) fn target_page(
     doc: &lopdf::Document,
     pages: &BTreeMap<ObjectId, usize>,
     item: &Dictionary,

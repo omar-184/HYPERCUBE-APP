@@ -13,7 +13,7 @@ use crate::book::Book;
 use crate::deck::Deck;
 use crate::tools::{self, Kind, Tool};
 use crate::word::{Copied, Word};
-use crate::{OfficeError, Result, steps};
+use crate::{Result, steps};
 
 /// The app's switch for this: not an engine's tool.
 pub const SWITCH: &str = "outside.switch";
@@ -256,8 +256,7 @@ fn read(open: &Open) -> Result<String> {
         Open::Word(w) => Ok(w.text()),
         Open::Excel(b, _) => {
             let names: Vec<String> = b.tabs().into_iter().map(|t| t.name).collect();
-            let cells = String::from_utf8(b.to_bytes("cells.csv")?)
-                .map_err(|e| OfficeError(e.to_string()))?;
+            let cells = b.to_csv()?;
             let cells = cells.trim_start_matches('\u{feff}');
             Ok(format!(
                 "Sheets: {}. Now at {}. The cells of the sheet in view, from A1:\n{cells}",

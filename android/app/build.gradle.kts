@@ -23,6 +23,9 @@ android {
         ndk {
             abiFilters += hcAbi
         }
+        // The emulator check presses buttons through an intent; an app that
+        // people install must not listen to it, as any other app could send it.
+        buildConfigField("boolean", "TEST_BUTTONS", (hcAbi != "arm64-v8a").toString())
     }
 
     // Android accepts an update only when it is signed with the same key as
@@ -38,6 +41,10 @@ android {
             keyAlias = "hypercube"
             keyPassword = System.getenv("HC_ANDROID_KEYSTORE_PASSWORD")
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {

@@ -34,6 +34,7 @@ pub fn leave(ui: &AppWindow) {
     // What is being typed in a cell goes with its file.
     sheet::flush(ui);
     ui.global::<SheetBridge>().set_editing(false);
+    crate::marking::park(ui);
     let unsaved = ui.get_md_unsaved();
     let name = ui.get_file_name().to_string();
     with_state(|s| {
@@ -180,7 +181,9 @@ pub fn answer(ui: &AppWindow, what: i32) {
 pub fn failed(ui: &AppWindow) {
     with_state(|s| {
         if let Some(a) = s.tabs.active() {
-            s.tabs.close(a);
+            if let Some((tab, _)) = s.tabs.close(a) {
+                crate::marking::forget(&tab.path);
+            }
             s.tabs.set_active(None);
         }
     });
@@ -197,6 +200,7 @@ fn close_now(ui: &AppWindow, i: usize) {
     }) else {
         return;
     };
+    crate::marking::forget(&tab.path);
     if tab.fresh {
         std::fs::remove_file(&tab.path).ok();
     }
@@ -377,11 +381,9 @@ pub fn new_file(ui: &AppWindow, id: &str) {
         return;
     };
     let lang = language();
-    let dir = std::env::temp_dir().join(format!("Hypercube new {}", std::process::id()));
-    let made = std::fs::create_dir_all(&dir)
-        .map_err(|e| e.to_string())
-        .and_then(|()| blank(kind, lang == Language::Arabic))
-        .and_then(|bytes| {
+    let made = crate::scratch::dir("new")
+        .and_then(|dir| Ok((dir, blank(kind, lang == Language::Arabic)?)))
+        .and_then(|(dir, bytes)| {
             let path = crate::scan::unused(&dir.join(kind.file_name(lang)));
             std::fs::write(&path, bytes)
                 .map(|()| path)

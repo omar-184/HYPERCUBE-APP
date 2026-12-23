@@ -297,6 +297,44 @@ fn run_text(run: &[Piece]) -> String {
     text
 }
 
+/// `text` with every `old` replaced, or `None` when it has none.
+fn replaced(text: &str, old: &str, new: &str, whole: bool) -> Option<String> {
+    let mut out = String::new();
+    let mut from = 0;
+    let mut found = false;
+    while let Some(at) = text[from..].find(old).map(|i| from + i) {
+        let end = at + old.len();
+        let alone = !whole || stands_alone(&text[..at], old, &text[end..]);
+        out.push_str(&text[from..at]);
+        out.push_str(if alone { new } else { old });
+        found |= alone;
+        from = end;
+    }
+    out.push_str(&text[from..]);
+    found.then_some(out)
+}
+
+/// Whether `word`, between `before` and `after`, is not part of a longer
+/// word or number.
+fn stands_alone(before: &str, word: &str, after: &str) -> bool {
+    /// `near` lists the letters going away from the word.
+    fn joined(edge: Option<char>, near: &mut dyn Iterator<Item = char>) -> bool {
+        let (Some(edge), Some(next)) = (edge, near.next()) else {
+            return false;
+        };
+        if !edge.is_alphanumeric() {
+            return false;
+        }
+        // 13.5, 1,000 and 12/2026 are one number each.
+        next.is_alphanumeric()
+            || (edge.is_numeric()
+                && matches!(next, '.' | ',' | '/' | '٫' | '٬')
+                && near.next().is_some_and(char::is_numeric))
+    }
+    !joined(word.chars().next(), &mut before.chars().rev())
+        && !joined(word.chars().next_back(), &mut after.chars())
+}
+
 impl Document {
     /// Applies edits to one page (`all` is every piece of the page). An
     /// edit that rewrites a whole object in place, with only letters it
@@ -308,6 +346,7 @@ impl Document {
         let mut pg = self.page(page)?;
         let parts_of = |index: usize| all.iter().filter(move |p| p.index == index).count();
         let mut redo: Vec<Edit> = Vec::new();
+        let mut in_place_edits: Vec<Edit> = Vec::new();
         for edit in edits {
             if let ([(index, _)], [(piece, text)]) = (edit.parts.as_slice(), edit.writes.as_slice())
             {
@@ -325,11 +364,31 @@ impl Document {
                     let mut obj = pg.objects().get(*index).map_err(engine)?;
                     if let Some(t) = obj.as_text_object_mut() {
                         t.set_text(text).map_err(engine)?;
+                        in_place_edits.push(edit);
                         continue;
                     }
                 }
             }
             redo.push(edit);
+        }
+        if !in_place_edits.is_empty() {
+            // Without this the page keeps its old drawing in the file.
+            pg.regenerate_content().map_err(engine)?;
+            // A font can hold a letter for one use and not write it for
+            // another: what does not read back as asked is written anew.
+            let now = pieces(&pg)?;
+            let plain = |t: &str| t.split_whitespace().collect::<String>();
+            for edit in in_place_edits {
+                let (index, _) = edit.parts[0];
+                let reads: String = now
+                    .iter()
+                    .filter(|p| p.index == index)
+                    .map(|p| plain(&p.text))
+                    .collect();
+                if reads != plain(&edit.writes[0].1) {
+                    redo.push(edit);
+                }
+            }
         }
         let mut touched: Vec<usize> = redo
             .iter()
@@ -346,15 +405,11 @@ impl Document {
         for e in redo {
             writes.extend(e.writes);
         }
-        if writes
+        if let Some((_, text)) = writes
             .iter()
-            .any(|(_, text)| !crate::writing::can_write(text))
+            .find(|(_, text)| !crate::writing::can_write(text))
         {
-            return Err(PdfError::Invalid(
-                "this text has letters Hypercube cannot write yet; \
-                 it writes Latin and Arabic letters"
-                    .into(),
-            ));
+            return Err(crate::writing::cannot_write(text));
         }
         // Remove from the highest index down so the others stay valid.
         for &i in touched.iter().rev() {
@@ -377,8 +432,15 @@ impl Document {
     }
 
     /// Replaces every `old` with `new` in the text of the given pages.
-    /// Returns how many runs changed.
-    pub fn replace_text(&mut self, pages: &[usize], old: &str, new: &str) -> Result<usize> {
+    /// With `whole`, only where `old` stands alone: not inside a longer
+    /// word or number (the 1 of 13.5). Returns how many runs changed.
+    pub fn replace_text(
+        &mut self,
+        pages: &[usize],
+        old: &str,
+        new: &str,
+        whole: bool,
+    ) -> Result<usize> {
         if old.trim().is_empty() {
             return Err(PdfError::Invalid("type the text to find".into()));
         }
@@ -389,9 +451,10 @@ impl Document {
                 .into_iter()
                 .filter_map(|run| {
                     let text = run_text(&run);
-                    text.contains(old).then(|| Edit {
+                    let changed = replaced(&text, old, new, whole)?;
+                    Some(Edit {
                         parts: run.iter().map(|p| (p.index, p.part)).collect(),
-                        writes: vec![(run[0].clone(), text.replace(old, new))],
+                        writes: vec![(run[0].clone(), changed)],
                     })
                 })
                 .collect();

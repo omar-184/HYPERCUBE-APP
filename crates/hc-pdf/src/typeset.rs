@@ -309,9 +309,27 @@ impl Setter<'_> {
         Ok(())
     }
 
+    /// What is written for a letter: itself, or an empty box when no font
+    /// here has it, which is then noted ([`Document::missing_letters`]).
+    /// Marks that show nothing by themselves are dropped.
+    fn letter(&mut self, c: char) -> Option<char> {
+        if crate::writing::can_write(c.encode_utf8(&mut [0; 4])) {
+            return Some(c);
+        }
+        if c.is_control()
+            || matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}')
+        {
+            return None;
+        }
+        if !self.doc.missing.contains(&c) {
+            self.doc.missing.push(c);
+        }
+        Some('□')
+    }
+
     /// Splits spans into words, measured.
     fn words(
-        &self,
+        &mut self,
         spans: &[Span],
         size: f32,
         heading: bool,
@@ -319,7 +337,7 @@ impl Setter<'_> {
     ) -> Result<Vec<Word>> {
         let mut out: Vec<Word> = Vec::new();
         for span in spans {
-            let f = &self.fonts;
+            let f = self.fonts;
             let font = match (span.mono, span.bold || heading, span.italic) {
                 (true, _, _) => f.mono,
                 (false, true, true) => f.bold_italic,
@@ -358,10 +376,7 @@ impl Setter<'_> {
                 match c {
                     '\n' => push(&mut out, &mut word, false, true),
                     c if c.is_whitespace() => push(&mut out, &mut word, true, false),
-                    // A letter no font here has is shown as a question mark
-                    // rather than stopping the whole document.
-                    c if !crate::writing::can_write(c.encode_utf8(&mut [0; 4])) => word.push('?'),
-                    c => word.push(c),
+                    c => word.extend(self.letter(c)),
                 }
             }
             push(&mut out, &mut word, false, false);
@@ -439,7 +454,7 @@ impl Setter<'_> {
                     m_left + indent - 5.0 - width
                 };
                 match m {
-                    Marker::Word(w) => self.draw_word(w, x, baseline)?,
+                    Marker::Word(w) => self.draw_word(w, x, baseline, rtl)?,
                     Marker::Box(done) => self.check_box(x, baseline, width, *done)?,
                 }
             }
@@ -458,7 +473,7 @@ impl Setter<'_> {
             .iter()
             .map(|w| (w.text.as_str(), w.space_after))
             .collect();
-        let order = visual_order(&seen, rtl);
+        let (order, levels) = visual_order(&seen, rtl);
         let mut total = 0.0;
         for (k, &i) in order.iter().enumerate() {
             total += line[i].width;
@@ -481,7 +496,11 @@ impl Setter<'_> {
             TextAlign::Center => left + (room - total) / 2.0,
         };
         for (k, &i) in order.iter().enumerate() {
-            self.draw_word(&line[i], x, baseline)?;
+            // A sign alone ("≥", "(") has no direction of its own: it takes
+            // the one of its place, so it is turned round where it has to be.
+            let own = line[i].text.chars().any(char::is_alphanumeric);
+            let word_rtl = if own { rtl } else { levels[i] % 2 == 1 };
+            self.draw_word(&line[i], x, baseline, word_rtl)?;
             x += line[i].width;
             if k + 1 < order.len() {
                 x += self.gap_between(line, i, order[k + 1]);
@@ -501,12 +520,12 @@ impl Setter<'_> {
         }
     }
 
-    fn draw_word(&mut self, w: &Word, x: f32, baseline: f32) -> Result<()> {
+    fn draw_word(&mut self, w: &Word, x: f32, baseline: f32, rtl: bool) -> Result<()> {
         let y = self.pdf_y(baseline);
         let pg = self.pg.as_mut().ok_or_else(no_page)?;
-        let mut line = self
-            .doc
-            .write_line(&mut *pg, &w.text, w.size, w.font, w.color)?;
+        let mut line =
+            self.doc
+                .write_line_in(&mut *pg, &w.text, Some(rtl), w.size, w.font, w.color)?;
         line.each(|o| o.translate(PdfPoints::new(x), PdfPoints::new(y)))?;
         let marks = [
             (w.strike, y + w.size * 0.3),
@@ -583,23 +602,12 @@ impl Setter<'_> {
         let mut lines: Vec<String> = Vec::new();
         for l in text.trim_end_matches('\n').split('\n') {
             let l = l.replace('\t', "    ");
-            let chars: Vec<char> = l.chars().collect();
+            let chars: Vec<char> = l.chars().filter_map(|c| self.letter(c)).collect();
             if chars.is_empty() {
                 lines.push(String::new());
             }
             for piece in chars.chunks(per_line) {
-                lines.push(
-                    piece
-                        .iter()
-                        .map(|&c| {
-                            if crate::writing::can_write(c.encode_utf8(&mut [0; 4])) {
-                                c
-                            } else {
-                                '?'
-                            }
-                        })
-                        .collect(),
-                );
+                lines.push(piece.iter().collect());
             }
         }
         let m = self.layout.margin;
@@ -710,63 +718,88 @@ impl Setter<'_> {
                 .enumerate()
                 .map(|(c, words)| self.break_lines(words, widths[c] - 2.0 * pad))
                 .collect();
-            let height = laid.iter().map(Vec::len).max().unwrap_or(1).max(1) as f32 * line_height
-                + 2.0 * pad;
-            self.room(height)?;
-            let top = self.at.y;
-            if header && r == 0 {
-                let rect = PdfRect::new_from_values(
-                    self.pdf_y(top + height),
-                    left,
-                    self.pdf_y(top),
-                    left + table_width,
-                );
-                let pg = self.pg.as_mut().ok_or_else(no_page)?;
-                pg.objects_mut()
-                    .create_path_object_rect(rect, None, None, Some(SHADE))
-                    .map_err(engine)?;
-            }
-            let mut x = if rtl { left + table_width } else { left };
-            for (c, lines) in laid.iter().enumerate() {
-                let w = widths[c];
-                let cell_left = if rtl { x - w } else { x };
-                for (n, line) in lines.iter().enumerate() {
-                    let baseline =
-                        top + pad + n as f32 * line_height + line_height * 0.5 + size * 0.35;
-                    let cell_rtl = direction(line);
-                    self.set_cell_line(line, cell_left + pad, w - 2.0 * pad, baseline, cell_rtl)?;
+            let mut left_over = laid.iter().map(Vec::len).max().unwrap_or(1).max(1);
+            // A row that no page can hold is split over pages, line by line;
+            // any other row moves whole.
+            let page = self.bottom() - self.layout.margin;
+            let whole = left_over as f32 * line_height + 2.0 * pad;
+            self.room(if whole <= page {
+                whole
+            } else {
+                3.0 * line_height + 2.0 * pad
+            })?;
+            let mut from = 0;
+            while left_over > 0 {
+                let fit = ((self.bottom() - self.at.y - 2.0 * pad) / line_height + 0.01).floor();
+                let here = (fit as usize).clamp(1, left_over);
+                let height = here as f32 * line_height + 2.0 * pad;
+                let top = self.at.y;
+                if header && r == 0 {
+                    let rect = PdfRect::new_from_values(
+                        self.pdf_y(top + height),
+                        left,
+                        self.pdf_y(top),
+                        left + table_width,
+                    );
+                    let pg = self.pg.as_mut().ok_or_else(no_page)?;
+                    pg.objects_mut()
+                        .create_path_object_rect(rect, None, None, Some(SHADE))
+                        .map_err(engine)?;
                 }
-                x = if rtl { x - w } else { x + w };
-            }
-            // Borders: the line under the row, and the cells' sides.
-            let bottom = self.pdf_y(top + height);
-            let row_top = self.pdf_y(top);
-            let page_top = top <= self.layout.margin + 0.5;
-            let pg = self.pg.as_mut().ok_or_else(no_page)?;
-            let line = |pg: &mut PdfPage, x1: f32, y1: f32, x2: f32, y2: f32| {
-                pg.objects_mut()
-                    .create_path_object_line(
-                        PdfPoints::new(x1),
-                        PdfPoints::new(y1),
-                        PdfPoints::new(x2),
-                        PdfPoints::new(y2),
-                        RULE,
-                        PdfPoints::new(0.75),
-                    )
-                    .map(|_| ())
-                    .map_err(engine)
-            };
-            if r == 0 || page_top {
-                line(&mut *pg, left, row_top, left + table_width, row_top)?;
-            }
-            line(&mut *pg, left, bottom, left + table_width, bottom)?;
-            let mut edge = left;
-            line(&mut *pg, edge, row_top, edge, bottom)?;
-            for w in &widths {
-                edge += w;
+                let mut x = if rtl { left + table_width } else { left };
+                for (c, lines) in laid.iter().enumerate() {
+                    let w = widths[c];
+                    let cell_left = if rtl { x - w } else { x };
+                    for (n, line) in lines.iter().skip(from).take(here).enumerate() {
+                        let baseline =
+                            top + pad + n as f32 * line_height + line_height * 0.5 + size * 0.35;
+                        let cell_rtl = direction(line);
+                        self.set_cell_line(
+                            line,
+                            cell_left + pad,
+                            w - 2.0 * pad,
+                            baseline,
+                            cell_rtl,
+                        )?;
+                    }
+                    x = if rtl { x - w } else { x + w };
+                }
+                // Borders: the line under the row, and the cells' sides.
+                let bottom = self.pdf_y(top + height);
+                let row_top = self.pdf_y(top);
+                let page_top = top <= self.layout.margin + 0.5;
+                let pg = self.pg.as_mut().ok_or_else(no_page)?;
+                let line = |pg: &mut PdfPage, x1: f32, y1: f32, x2: f32, y2: f32| {
+                    pg.objects_mut()
+                        .create_path_object_line(
+                            PdfPoints::new(x1),
+                            PdfPoints::new(y1),
+                            PdfPoints::new(x2),
+                            PdfPoints::new(y2),
+                            RULE,
+                            PdfPoints::new(0.75),
+                        )
+                        .map(|_| ())
+                        .map_err(engine)
+                };
+                if r == 0 || page_top {
+                    line(&mut *pg, left, row_top, left + table_width, row_top)?;
+                }
+                line(&mut *pg, left, bottom, left + table_width, bottom)?;
+                let mut edge = left;
                 line(&mut *pg, edge, row_top, edge, bottom)?;
+                for c in 0..cols {
+                    // The first column of a right-to-left table is at the right.
+                    edge += widths[if rtl { cols - 1 - c } else { c }];
+                    line(&mut *pg, edge, row_top, edge, bottom)?;
+                }
+                self.at.y = top + height;
+                from += here;
+                left_over -= here;
+                if left_over > 0 {
+                    self.new_page()?;
+                }
             }
-            self.at.y = top + height;
         }
         Ok(())
     }
@@ -870,7 +903,9 @@ fn direction(words: &[Word]) -> bool {
 
 /// The order words are seen in, left to right, by the Unicode rules for
 /// mixed directions (applied to whole words).
-fn visual_order(line: &[(&str, bool)], rtl: bool) -> Vec<usize> {
+///
+/// Also gives each word's level (odd is right to left).
+fn visual_order(line: &[(&str, bool)], rtl: bool) -> (Vec<usize>, Vec<u8>) {
     let mut text = String::new();
     let mut starts = Vec::new();
     for (word, space_after) in line {
@@ -918,7 +953,7 @@ fn visual_order(line: &[(&str, bool)], rtl: bool) -> Vec<usize> {
         }
         level -= 1;
     }
-    order
+    (order, levels)
 }
 
 /// Where a line sits across its box. `Start` follows the paragraph's own
@@ -1365,7 +1400,7 @@ impl Setter<'_> {
                 } else {
                     left + set.indent - set.size * 0.3 - b.width
                 };
-                self.draw_word(b, x.max(rect[0]), baseline)?;
+                self.draw_word(b, x.max(rect[0]), baseline, set.rtl)?;
             }
         }
         (self.layout, self.align) = saved;
@@ -1406,12 +1441,129 @@ mod tests {
             .collect();
         // Right to left: the last Arabic word is leftmost; the number and
         // unit keep their own left-to-right order.
-        assert_eq!(visual_order(&line, true), vec![3, 1, 2, 0]);
+        assert_eq!(visual_order(&line, true).0, vec![3, 1, 2, 0]);
         let line: Vec<(&str, bool)> = ["Result", "النتيجة", "الأولى", "ok"]
             .iter()
             .map(|t| (*t, true))
             .collect();
-        assert_eq!(visual_order(&line, false), vec![0, 2, 1, 3]);
+        assert_eq!(visual_order(&line, false).0, vec![0, 2, 1, 3]);
+    }
+
+    fn paragraph(text: &str) -> Block {
+        Block::Paragraph {
+            depth: 0,
+            quote: false,
+            spans: vec![Span::plain(text)],
+        }
+    }
+
+    #[test]
+    fn signs_are_written_not_replaced() {
+        let line = "Keep SBP ≥ 90 mmHg and INR ≤ 3, β α Δ → ↑ ↓ ≠ ≈ ∞ µ μ ½";
+        let code = Block::Code {
+            depth: 0,
+            text: "K ≥ 5.5 → ECG".into(),
+        };
+        let d = Document::typeset(&[paragraph(line), code], &Layout::default(), None).unwrap();
+        let text = Document::from_bytes(d.to_bytes().unwrap())
+            .unwrap()
+            .page_text(1)
+            .unwrap();
+        assert!(text.contains(line), "{text}");
+        assert!(text.contains("K ≥ 5.5 → ECG"), "{text}");
+        assert!(d.missing_letters().is_empty());
+    }
+
+    #[test]
+    fn signs_in_arabic_lines_are_turned_round_and_read_back() {
+        // "Pressure at least 90, and at most 3".
+        let line = "الضغط ≥ 90 و ≤ 3";
+        let d = Document::typeset(&[paragraph(line)], &Layout::default(), None).unwrap();
+        let text = Document::from_bytes(d.to_bytes().unwrap())
+            .unwrap()
+            .page_text(1)
+            .unwrap();
+        let at = |t: &str| text.find(t).unwrap_or_else(|| panic!("{t} in {text}"));
+        assert!(at("≥") < at("≤"), "{text}");
+        assert!(at("≥") < at("90") && at("≤") < at("3"), "{text}");
+    }
+
+    #[test]
+    fn a_letter_no_font_has_is_told() {
+        let d = Document::typeset(
+            &[paragraph("Name 你 5"), paragraph("你好 again ✓\u{FE0F}")],
+            &Layout::default(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(d.missing_letters(), ['你', '好']);
+        let text = d.page_text(1).unwrap();
+        assert!(text.contains("Name □ 5"), "{text}");
+        assert!(!text.contains('?'), "{text}");
+        let both = Document::merge(&[&d, &d]).unwrap();
+        assert_eq!(both.missing_letters(), ['你', '好']);
+    }
+
+    #[test]
+    fn a_row_longer_than_a_page_goes_on_over_pages() {
+        let long: Vec<String> = (0..1200).map(|i| format!("w{i}")).collect();
+        let cell = |t: &str| vec![Span::plain(t)];
+        let rows = vec![
+            vec![cell("Bed"), cell("Notes")],
+            vec![cell("4"), cell(&long.join(" "))],
+            vec![cell("5"), cell("after")],
+        ];
+        let table = Block::Table { rows, header: true };
+        let d = Document::typeset(&[table], &Layout::default(), None).unwrap();
+        assert!(d.page_count() >= 2);
+        let all: String = (1..=d.page_count())
+            .map(|p| d.page_text(p).unwrap() + " ")
+            .collect();
+        let words: Vec<&str> = all.split_whitespace().collect();
+        for w in &long {
+            assert_eq!(words.iter().filter(|x| *x == w).count(), 1, "{w}");
+        }
+        assert!(words.contains(&"after"));
+        // Nothing runs into the bottom margin.
+        let bottom = Layout::default().margin - 2.0;
+        for p in 1..=d.page_count() {
+            for o in d.page(p).unwrap().objects().iter() {
+                assert!(o.bounds().unwrap().bottom().value >= bottom);
+            }
+        }
+    }
+
+    #[test]
+    fn lines_of_an_arabic_table_stay_between_its_columns() {
+        let cell = |t: &str| vec![Span::plain(t)];
+        let rows = vec![
+            vec![
+                cell("التحليل"),
+                cell("ملاحظات طويلة جدًا عن المريض"),
+                cell("س"),
+            ],
+            vec![cell("الصوديوم"), cell("135 - 145"), cell("ص")],
+        ];
+        let table = Block::Table { rows, header: true };
+        let d = Document::typeset(&[table], &Layout::default(), None).unwrap();
+        let page = d.page(1).unwrap();
+        let mut lines = Vec::new();
+        let mut words = Vec::new();
+        for o in page.objects().iter() {
+            let b = o.bounds().unwrap();
+            let (l, r) = (b.left().value, b.right().value);
+            if o.as_text_object().is_some() {
+                words.push((l, r));
+            } else if r - l < 2.0 {
+                lines.push((l + r) / 2.0);
+            }
+        }
+        assert!(lines.len() >= 8, "{lines:?}");
+        for x in lines {
+            for (l, r) in &words {
+                assert!(x <= *l || x >= *r, "the line at {x} cuts {l}..{r}");
+            }
+        }
     }
 
     #[test]

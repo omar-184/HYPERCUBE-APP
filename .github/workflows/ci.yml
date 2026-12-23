@@ -81,6 +81,11 @@ jobs:
   windows-beta:
     name: Windows build and installer
     runs-on: windows-latest
+    env:
+      # The C runtime goes into the programs, so they start on a PC that has
+      # no "Visual C++ Redistributable" (and so does the copy of the app
+      # that installs an update, alone in its folder).
+      RUSTFLAGS: -D warnings -C target-feature=+crt-static
     permissions:
       contents: write
     steps:
@@ -110,10 +115,39 @@ jobs:
           cp LICENSE "$out/LICENSE.txt"
           cp .pdfium/LICENSE "$out/PDFIUM-LICENSE.txt"
           cp THIRD-PARTY-NOTICES.md "$out/THIRD-PARTY-NOTICES.txt"
+          # ONNX Runtime needs Microsoft's C++ runtime. Not every PC has it, and
+          # Microsoft allows shipping these files beside a program.
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          vs=$(cygpath -u "$("$vswhere" -latest -products '*' -property installationPath)")
+          crt=$(ls -d "$vs"/VC/Redist/MSVC/14*/x64/Microsoft.VC*.CRT | sort -V | tail -1)
+          for dll in msvcp140 msvcp140_1 vcruntime140 vcruntime140_1; do
+            cp "$crt/$dll.dll" "$out/"
+          done
           "$out/hc.exe" doctor
           "$out/hc.exe" ocr info
           "$out/hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-ar__clean.png lab-ar.md
           grep -q "البوتاسيوم" lab-ar.md
+      - name: Check that nothing it needs is missing on a clean PC
+        # Runners have the C++ runtime installed, which would hide a file
+        # that is missing here: so the lists of needed files are read.
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = (Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1).FullName
+          $bad = @()
+          foreach ($file in Get-ChildItem $env:HC_OUT -Recurse -Include *.exe, *.dll) {
+            $needs = & $dumpbin /nologo /dependents $file.FullName | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[\w.+-]+\.dll$' }
+            Write-Output "$($file.Name): $($needs -join ', ')"
+            foreach ($dll in $needs) {
+              $runtime = $dll -match '^(msvcp|vcruntime|vccorlib|concrt|vcomp|mfc)\d'
+              if ($runtime -and $file.Extension -eq '.exe') { $bad += "$($file.Name) needs $dll" }
+              if ($runtime -and -not (Test-Path "$env:HC_OUT\$dll")) { $bad += "$dll is missing for $($file.Name)" }
+              $here = (Test-Path "$env:HC_OUT\$dll") -or (Test-Path "$($file.DirectoryName)\$dll")
+              $windows = $dll -match '^(api|ext)-ms-' -or (Test-Path "$env:SystemRoot\System32\$dll")
+              if (-not $here -and -not $windows) { $bad += "$dll is missing for $($file.Name)" }
+            }
+          }
+          if ($bad) { throw ($bad -join "; ") }
       - name: Build the installer (WiX Toolset 5)
         shell: bash
         run: |
@@ -172,7 +206,7 @@ jobs:
           for ($i = 0; $i -lt 30 -and (Get-Process hypercube-update -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
           Copy-Item $app "$dir\hypercube-update.exe"
           New-Item -ItemType File "$dir\empty.txt" | Out-Null
-          Start-Process "$dir\hypercube-update.exe" -RedirectStandardInput "$dir\empty.txt" -ArgumentList "--finish-update `"$dir\99.0.1.msi`" `"$app`""
+          Start-Process "$dir\hypercube-update.exe" -RedirectStandardInput "$dir\empty.txt" -ArgumentList "--finish-update `"$dir\99.0.1.msi`" $((Get-FileHash "$dir\99.0.1.msi" -Algorithm SHA256).Hash) `"$app`""
           WaitFor "99.0.1"
           for ($i = 0; $i -lt 30 -and -not (Get-Process hypercube -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
           $running = Get-Process hypercube -ErrorAction SilentlyContinue
