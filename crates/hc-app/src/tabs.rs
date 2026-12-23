@@ -665,9 +665,7 @@ fn documents() -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-            .map(|h| PathBuf::from(h).join("Documents"))
-            .filter(|d| d.is_dir())
+        hc_platform::folder::documents()
     }
 }
 

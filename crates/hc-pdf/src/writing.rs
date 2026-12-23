@@ -31,7 +31,7 @@ pub fn arabic_font() -> &'static [u8] {
 }
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// Greek, Cyrillic, arrows, maths and other signs, cut from the Noto Sans

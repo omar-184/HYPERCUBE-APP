@@ -34,6 +34,8 @@ fn reads_rtl(text: &str) -> bool {
 #[derive(Default)]
 pub struct MdState {
     pub saved: String,
+    /// The width the pages were laid out to, on a narrow screen.
+    narrow: Option<f32>,
     /// Edits not saved yet, kept per file for this session so leaving a
     /// file never loses them.
     pub drafts: Vec<(PathBuf, String)>,
@@ -76,23 +78,76 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_md_rtl(reads_rtl(&text));
     ui.set_md_text(text.clone().into());
     ui.invoke_md_select(0, 0);
+    let narrow = narrow(ui);
     with_state(|s| {
         s.generation += 1;
         s.file = Some(path.clone());
+        s.md.narrow = narrow;
         let _ = s.jobs.send(Job::Typeset {
             generation: s.generation,
             text,
             base: path.parent().map(Path::to_path_buf),
+            narrow,
             refresh: false,
         });
     });
     mark_unsaved(ui);
 }
 
+/// A4 shown narrower than this has letters too small to read.
+const NARROW: f32 = 520.0;
+
+/// The width of the pages on a screen too narrow for A4, in points.
+fn narrow(ui: &AppWindow) -> Option<f32> {
+    let width = crate::page_width(ui, 1.0);
+    (width < NARROW).then(|| (width * 0.75).max(150.0))
+}
+
+/// Lays the text out again when the screen became narrow, wide, or turned.
+pub fn fit(ui: &AppWindow) {
+    if !ui.get_md_open() {
+        return;
+    }
+    let same = match (narrow(ui), with_state(|s| s.md.narrow)) {
+        (Some(a), Some(b)) => (a - b).abs() < 20.0,
+        (a, b) => a.is_none() == b.is_none(),
+    };
+    if !same {
+        refresh(ui);
+    }
+}
+
+/// Prints the text in view, on A4.
+pub fn print(ui: &AppWindow) {
+    let Some(path) = with_state(|s| s.file.clone()) else {
+        return;
+    };
+    let text = ui.get_md_text().to_string();
+    let made = crate::scratch::dir("print").and_then(|dir| {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let out = dir.join(format!("{stem}.pdf"));
+        let pdf = hc_office::convert::markdown_to_pdf(&text, path.parent())
+            .and_then(|d| d.to_bytes())
+            .map_err(|e| e.to_string())?;
+        hc_core::files::write(&out, pdf).map_err(|e| e.to_string())?;
+        Ok(out)
+    });
+    match made {
+        Ok(out) => crate::files::print(ui, Some(out)),
+        Err(e) => say(
+            ui,
+            format!("Could not print: {e}"),
+            format!("تعذّرت الطباعة: {e}"),
+        ),
+    }
+}
+
 /// Lays the editor's text out again, keeping the place in the pages.
 fn refresh(ui: &AppWindow) {
     let text = ui.get_md_text().to_string();
+    let narrow = narrow(ui);
     with_state(|s| {
+        s.md.narrow = narrow;
         let base = s
             .file
             .as_deref()
@@ -102,6 +157,7 @@ fn refresh(ui: &AppWindow) {
             generation: s.generation,
             text,
             base,
+            narrow,
             refresh: true,
         });
     });

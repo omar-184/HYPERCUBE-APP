@@ -6,7 +6,7 @@
 // their children from the reading-direction start.
 
 import { LineEdit, ScrollView, ListView, Palette, ComboBox, CheckBox, TextEdit } from "std-widgets.slint";
-import { Theme, Icon, IconButton, TextButton, Group, SectionHeader } from "theme.slint";
+import { Theme, Icon, IconButton, TextButton, Tick, Group, SectionHeader } from "theme.slint";
 import { Sheet, SheetBody, ButtonRow, WrapRow, MoreLine } from "sheets.slint";
 import { SettingsSheet } from "settings.slint";
 import { ToolsPanel, ToolsBridge } from "tools.slint";
@@ -53,6 +53,8 @@ export struct FormRow {
 export struct RecentItem {
     name: string,
     folder: string,
+    // Not where it was any more.
+    gone: bool,
 }
 
 // One open file's tab.
@@ -74,13 +76,16 @@ export struct ToolItem {
     name: string,
     group: int,
     available: bool,
+    // What it does, and its icon.
     note: string,
+    icon: string,
 }
 
 component RecentRow inherits Rectangle {
     in property <RecentItem> item;
     in property <bool> first;
     callback clicked;
+    callback remove;
     height: 60px;
     background: ta.pressed ? Theme.fill3 : ta.has-hover ? Theme.fill4 : transparent;
     accessible-role: button;
@@ -107,36 +112,35 @@ component RecentRow inherits Rectangle {
         }
     }
     VerticalLayout {
-        x: Theme.rtl ? 40px : 56px;
-        width: parent.width - 96px;
+        x: Theme.rtl ? 52px : 56px;
+        width: parent.width - 108px;
         alignment: center;
         spacing: 2px;
         Text {
             text: root.item.name;
             font-size: 16px;
-            color: Theme.label;
+            color: root.item.gone ? Theme.label2 : Theme.label;
             overflow: elide;
             horizontal-alignment: Theme.rtl ? right : left;
         }
         Text {
-            text: root.item.folder;
+            text: root.item.gone ? @tr("Not there any more: {}", root.item.folder) : root.item.folder;
             font-size: Theme.footnote;
             color: Theme.label2;
             overflow: elide;
             horizontal-alignment: Theme.rtl ? right : left;
         }
     }
-    Icon {
-        x: Theme.rtl ? 16px : parent.width - 16px - self.width;
-        width: 14px;
-        height: 14px;
-        tint: Theme.label3;
-        stroke-width: 2.6px;
-        commands: Theme.rtl ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6";
-    }
     ta := TouchArea {
         clicked => { root.clicked(); }
         mouse-cursor: pointer;
+    }
+    IconButton {
+        x: Theme.rtl ? 6px : parent.width - 6px - self.width;
+        y: 10px;
+        icon: "M8 8l8 8 M16 8l-8 8";
+        label: @tr("Remove from this list");
+        clicked => { root.remove(); }
     }
 }
 
@@ -522,8 +526,14 @@ component Home inherits Rectangle {
     property <length> bar: 56px;
     // More than three open files: all of them, or the first three.
     property <bool> all-tabs;
+    // The recent files: all of them, or the first few.
+    property <bool> all-recent;
+    property <int> few: root.short || root.tabs.length > 0 ? 3 : 5;
+    property <int> recent-shown: root.all-recent ? root.recent.length : min(root.recent.length, root.few);
     callback open-file;
     callback open-recent(int);
+    callback remove-recent(int);
+    callback clear-recent;
     callback show-tools;
     callback show-settings;
     callback toggle-theme;
@@ -698,13 +708,28 @@ component Home inherits Rectangle {
                 height: 24px;
             }
             if root.recent.length > 0: Group {
-                height: min(root.recent.length, root.short || root.tabs.length > 0 ? 3 : 5) * 60px;
+                height: root.recent-shown * 60px;
                 for r[i] in root.recent: RecentRow {
                     y: i * 60px;
-                    visible: i < (root.short || root.tabs.length > 0 ? 3 : 5);
+                    visible: i < root.recent-shown;
                     item: r;
                     first: i == 0;
                     clicked => { root.open-recent(i); }
+                    remove => { root.remove-recent(i); }
+                }
+            }
+            if root.recent.length > 0: WrapRow {
+                alignment: space-between;
+                TextButton {
+                    compact: true;
+                    text: root.all-recent ? @tr("Show fewer") : @tr("Show all ({})", root.recent.length);
+                    visible: root.recent.length > root.few;
+                    clicked => { root.all-recent = !root.all-recent; }
+                }
+                TextButton {
+                    compact: true;
+                    text: @tr("Clear list");
+                    clicked => { root.clear-recent(); }
                 }
             }
             Rectangle { height: 16px; }
@@ -755,7 +780,7 @@ component ToolTile inherits Rectangle {
             height: 18px;
             tint: white;
             stroke-width: 2px;
-            commands: tool.group == 0 ? "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5" : tool.group == 1 ? "M5 6h14 M5 12h14 M5 18h9" : tool.group == 2 ? "M4 20h4L19 9l-4-4L4 16z" : "M4 12h16 M14 6l6 6-6 6";
+            commands: tool.icon;
         }
     }
     VerticalLayout {
@@ -770,10 +795,11 @@ component ToolTile inherits Rectangle {
             wrap: word-wrap;
             horizontal-alignment: Theme.rtl ? right : left;
         }
-        if !root.tool.available: Text {
+        Text {
             text: root.tool.note;
             font-size: Theme.caption;
             color: Theme.label2;
+            overflow: elide;
             horizontal-alignment: Theme.rtl ? right : left;
         }
     }
@@ -843,6 +869,13 @@ component ToolsSheet inherits Rectangle {
                     clicked => { root.close(); }
                 }
             }
+            if root.tools.length == 0: Text {
+                text: @tr("Nothing found. Try another word, such as join, smaller or password.");
+                font-size: Theme.subhead;
+                color: Theme.label2;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
             ScrollView {
                 property <int> cols: max(1, floor(self.visible-width / 260px));
                 property <length> tile-w: (self.visible-width - (cols - 1) * 10px) / cols;
@@ -902,6 +935,12 @@ component ToolForm inherits Sheet {
     callback stop;
     callback show-result;
     in property <string> source;
+    // What the tool does.
+    in property <string> about;
+    // Protect PDF: the password can be seen, or is typed twice.
+    property <bool> password-seen;
+    property <string> password-again;
+    property <bool> passwords-differ: root.show-owner && !root.password-seen && root.password != root.password-again;
     in property <bool> busy;
     in property <string> status;
     in property <bool> failed;
@@ -1001,6 +1040,13 @@ component ToolForm inherits Sheet {
             overflow: elide;
             horizontal-alignment: Theme.rtl ? right : left;
         }
+        if root.about != "": Text {
+            text: root.about;
+            font-size: Theme.footnote;
+            color: Theme.label2;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
         if root.show-files: FieldLabel { text: @tr("Files, joined in this order"); }
         if root.show-pictures: FieldLabel { text: @tr("Pictures, one per page, in this order"); }
         if root.show-files || root.show-pictures: Group {
@@ -1041,23 +1087,38 @@ component ToolForm inherits Sheet {
         if root.show-text: FieldLabel { text: @tr("Watermark text"); }
         if root.show-text: LineEdit {
             text <=> root.text;
-            placeholder-text: "CONFIDENTIAL";
+            placeholder-text: @tr("for example {}", "CONFIDENTIAL");
             horizontal-alignment: left;
         }
         if root.show-password: FieldLabel { text: root.show-owner ? @tr("Password to open the file") : @tr("The file's password"); }
         if root.show-password: LineEdit {
-            input-type: InputType.password;
+            input-type: root.password-seen ? InputType.text : InputType.password;
             text <=> root.password;
             horizontal-alignment: left;
         }
+        if root.show-owner && !root.password-seen: FieldLabel { text: @tr("The same password again"); }
+        if root.show-owner && !root.password-seen: LineEdit {
+            input-type: InputType.password;
+            text <=> root.password-again;
+            horizontal-alignment: left;
+        }
+        if root.show-password: Tick { text: @tr("Show the password"); checked <=> root.password-seen; }
+        if root.show-owner && root.passwords-differ && root.password-again != "": FieldLabel {
+            text: @tr("The two passwords are not the same.");
+            color: Theme.red-text;
+        }
+        if root.show-owner: FieldLabel {
+            text: @tr("Keep the password somewhere safe. If it is lost, nobody can open the file again, not even Hypercube.");
+            color: Theme.label;
+        }
         if root.show-owner: FieldLabel { text: @tr("Owner password, to change the file later (optional)"); }
         if root.show-owner: LineEdit {
-            input-type: InputType.password;
+            input-type: root.password-seen ? InputType.text : InputType.password;
             text <=> root.owner-password;
             horizontal-alignment: left;
         }
-        if root.show-allow: CheckBox { text: @tr("Allow printing"); checked <=> root.allow-print; }
-        if root.show-allow: CheckBox { text: @tr("Allow copying text"); checked <=> root.allow-copy; }
+        if root.show-allow: Tick { text: @tr("Allow printing"); checked <=> root.allow-print; }
+        if root.show-allow: Tick { text: @tr("Allow copying text"); checked <=> root.allow-copy; }
         if root.show-position: FieldLabel { text: @tr("Place"); }
         if root.show-position: ComboBox {
             model: [@tr("Bottom, middle"), @tr("Bottom, right"), @tr("Bottom, left"), @tr("Top, middle"), @tr("Top, right"), @tr("Top, left")];
@@ -1096,7 +1157,7 @@ component ToolForm inherits Sheet {
         }
         if root.show-prefs: FieldLabel { text: @tr("When the file is opened in other PDF readers"); }
         if root.show-prefs: FieldLabel { text: @tr("Open on page (empty = first)"); }
-        if root.show-prefs: LineEdit { text <=> root.open-page; placeholder-text: "1"; horizontal-alignment: left; }
+        if root.show-prefs: LineEdit { text <=> root.open-page; horizontal-alignment: left; }
         if root.show-prefs: FieldLabel { text: @tr("Page layout"); }
         if root.show-prefs: ComboBox {
             model: [@tr("Reader's default"), @tr("One page at a time"), @tr("Continuous"), @tr("Two pages side by side"), @tr("Two pages, continuous")];
@@ -1107,10 +1168,10 @@ component ToolForm inherits Sheet {
             model: [@tr("Reader's default"), @tr("Nothing"), @tr("Bookmarks"), @tr("Page thumbnails"), @tr("Full screen")];
             current-index <=> root.panel;
         }
-        if root.show-prefs: CheckBox { text: @tr("Fit the window to the page"); checked <=> root.fit-window; }
-        if root.show-prefs: CheckBox { text: @tr("Hide the reader's toolbar and menus"); checked <=> root.hide-bars; }
-        if root.show-prefs: CheckBox { text: @tr("Show the title, not the file name"); checked <=> root.show-title; }
-        if root.show-prefs: CheckBox { text: @tr("Pages read right to left"); checked <=> root.right-to-left; }
+        if root.show-prefs: Tick { text: @tr("Fit the window to the page"); checked <=> root.fit-window; }
+        if root.show-prefs: Tick { text: @tr("Hide the reader's toolbar and menus"); checked <=> root.hide-bars; }
+        if root.show-prefs: Tick { text: @tr("Show the title, not the file name"); checked <=> root.show-title; }
+        if root.show-prefs: Tick { text: @tr("Pages read right to left"); checked <=> root.right-to-left; }
         if root.show-strength: FieldLabel { text: @tr("Compression"); }
         if root.show-strength: ComboBox {
             model: [@tr("Lossless (looks exactly the same)"), @tr("Balanced (pictures 150 dpi)"), @tr("Strong (pictures 100 dpi)")];
@@ -1152,14 +1213,11 @@ component ToolForm inherits Sheet {
                         horizontal-alignment: Theme.rtl ? right : left;
                         edited(t) => { root.form-row-text(i, t); }
                     }
-                    if row.kind == 1: HorizontalLayout {
-                        alignment: Theme.rtl ? end : start;
-                        CheckBox {
-                            text: row.name;
-                            checked: row.checked;
-                            enabled: !row.read-only;
-                            toggled => { root.form-row-check(i, self.checked); }
-                        }
+                    if row.kind == 1: Tick {
+                        text: row.name;
+                        checked: row.checked;
+                        enabled: !row.read-only;
+                        toggled => { root.form-row-check(i, self.checked); }
                     }
                     if row.kind == 2: ComboBox {
                         model: row.options;
@@ -1217,7 +1275,7 @@ component ToolForm inherits Sheet {
             current-index <=> root.split-mode;
         }
         if root.show-split && root.split-mode > 0: LineEdit {
-            placeholder-text: root.split-mode == 1 ? "2" : "1-3; 4-9; 10-";
+            placeholder-text: @tr("for example {}", root.split-mode == 1 ? "2" : "1-3; 4-9; 10-");
             text <=> root.split-text;
             horizontal-alignment: left;
         }
@@ -1226,7 +1284,6 @@ component ToolForm inherits Sheet {
         }
         if root.show-pages: LineEdit {
             text <=> root.pages;
-            placeholder-text: "1-3, 5, 8-";
             horizontal-alignment: left;
         }
         if root.status != "": Text {
@@ -1257,7 +1314,7 @@ component ToolForm inherits Sheet {
         TextButton {
             text: root.busy ? @tr("Working…") : @tr("Save as a copy");
             filled: true;
-            enabled: !root.busy;
+            enabled: !root.busy && !root.passwords-differ;
             clicked => { root.run(); }
         }
     }
@@ -1502,6 +1559,7 @@ component MdEditor inherits Rectangle {
                 color: Theme.label;
                 font-size: Theme.body;
                 selection-background-color: Theme.accent-tint;
+                selection-foreground-color: Theme.label;
                 horizontal-alignment: root.rtl-text ? right : left;
                 edited => { root.edited(); }
                 cursor-position-changed(pos) => {
@@ -3574,6 +3632,7 @@ component SheetView inherits Rectangle {
                     font-size: Theme.subhead;
                     horizontal-alignment: SheetBridge.entry-rtl ? right : left;
                     selection-background-color: Theme.accent-tint;
+                    selection-foreground-color: Theme.label;
                     changed has-focus => { if (self.has-focus) { SheetBridge.quick = false; SheetBridge.edit(); } }
                 }
             }
@@ -3875,6 +3934,7 @@ component SheetView inherits Rectangle {
                         vertical-alignment: center;
                         horizontal-alignment: SheetBridge.entry-rtl ? right : left;
                         selection-background-color: Theme.accent-tint;
+                        selection-foreground-color: Theme.label;
                     }
                 }
             }
@@ -5883,6 +5943,7 @@ export component AppWindow inherits Window {
     in property <[ToolItem]> tools;
     // The open tool's sheet.
     in-out property <bool> form-open;
+    in property <string> form-about;
     in property <string> form-title;
     in property <string> form-source;
     in property <bool> form-busy;
@@ -6004,6 +6065,8 @@ export component AppWindow inherits Window {
     out property <length> list-y: viewer.list-y;
 
     callback open-file;
+    callback remove-recent(int);
+    callback clear-recent;
     callback open-recent(int);
     callback toggle-theme;
     callback toggle-language;
@@ -6180,6 +6243,8 @@ export component AppWindow inherits Window {
             new-file(k) => { root.new-file(k); root.page-keys(); }
             open-file => { root.open-file(); }
             open-recent(i) => { root.open-recent(i); }
+            remove-recent(i) => { root.remove-recent(i); }
+            clear-recent => { root.clear-recent(); }
             show-tools => { root.tools-open = true; }
             show-settings => { root.settings-open = true; }
             toggle-theme => { root.toggle-theme(); }
@@ -6285,6 +6350,7 @@ export component AppWindow inherits Window {
         }
         if root.form-open: ToolForm {
             title: root.form-title;
+            about: root.form-about;
             source: root.form-source;
             busy: root.form-busy;
             progress: root.form-progress;

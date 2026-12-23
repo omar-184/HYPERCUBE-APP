@@ -37,6 +37,21 @@ pub fn save() {
     }
 }
 
+/// The window's handle on Windows, for the system's own dialogs.
+#[cfg(not(target_os = "android"))]
+pub fn handle(ui: &crate::ui::AppWindow) -> Option<isize> {
+    use slint::ComponentHandle;
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    ui.window()
+        .with_winit_window(|w| match w.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+            _ => None,
+        })
+        .flatten()
+}
+
 /// Puts the window where it was, or in the middle of the screen, and never
 /// larger than the screen.
 #[cfg(not(target_os = "android"))]

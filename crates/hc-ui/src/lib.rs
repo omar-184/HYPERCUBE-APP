@@ -7,6 +7,7 @@ use hc_core::{ComponentInfo, Readiness};
 
 pub mod bars;
 pub mod checks;
+pub mod counted;
 pub mod form;
 pub mod grid;
 pub mod marks;
@@ -18,6 +19,7 @@ pub mod scan;
 pub mod settings;
 pub mod stage;
 pub mod tabs;
+pub mod tool_words;
 pub mod tools;
 pub mod zoom;
 

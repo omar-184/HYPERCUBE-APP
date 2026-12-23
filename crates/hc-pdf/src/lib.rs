@@ -32,6 +32,7 @@ pub mod secure;
 pub mod structure;
 mod tables;
 pub mod textedit;
+mod told;
 pub mod typeset;
 mod writing;
 
@@ -73,12 +74,12 @@ pub enum PdfError {
 impl std::fmt::Display for PdfError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PdfError::Library(s) => write!(f, "PDFium could not be loaded: {s}"),
-            PdfError::Open(s) => write!(f, "the file could not be opened as a PDF: {s}"),
+            PdfError::Library(s) => write!(f, "the PDF reader is missing: {s}"),
+            PdfError::Open(s) => write!(f, "the file could not be opened: {s}"),
             PdfError::NoSuchPage { page, pages } => {
                 write!(f, "page {page} does not exist (the document has {pages})")
             }
-            PdfError::Render(s) => write!(f, "PDFium failed: {s}"),
+            PdfError::Render(s) => f.write_str(s),
             PdfError::Invalid(s) => f.write_str(s),
             PdfError::Stopped => f.write_str("stopped"),
         }
@@ -198,7 +199,7 @@ impl Document {
     pub fn open(path: &Path) -> Result<Self> {
         let doc = pdfium()?
             .load_pdf_from_file(path, None)
-            .map_err(|e| PdfError::Open(e.to_string()))?;
+            .map_err(crate::told::opening)?;
         Ok(Self::from(doc))
     }
 
@@ -206,7 +207,7 @@ impl Document {
     pub fn open_with_password(path: &Path, password: &str) -> Result<Self> {
         let doc = pdfium()?
             .load_pdf_from_file(path, Some(password))
-            .map_err(|e| PdfError::Open(e.to_string()))?;
+            .map_err(crate::told::opening)?;
         Ok(Self::from(doc))
     }
 
@@ -214,7 +215,7 @@ impl Document {
     pub fn from_bytes_with_password(bytes: Vec<u8>, password: &str) -> Result<Self> {
         let doc = pdfium()?
             .load_pdf_from_byte_vec(bytes, Some(password))
-            .map_err(|e| PdfError::Open(e.to_string()))?;
+            .map_err(crate::told::opening)?;
         Ok(Self::from(doc))
     }
 
@@ -222,23 +223,21 @@ impl Document {
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
         let doc = pdfium()?
             .load_pdf_from_byte_vec(bytes, None)
-            .map_err(|e| PdfError::Open(e.to_string()))?;
+            .map_err(crate::told::opening)?;
         Ok(Self::from(doc))
     }
 
     /// Makes a new document of blank pages of the given sizes (used by tests
     /// and, later, by the tools that build PDFs).
     pub fn blank(pages: &[PageSize]) -> Result<Self> {
-        let mut doc = pdfium()?
-            .create_new_pdf()
-            .map_err(|e| PdfError::Render(e.to_string()))?;
+        let mut doc = pdfium()?.create_new_pdf().map_err(crate::told::working)?;
         for size in pages {
             doc.pages_mut()
                 .create_page_at_end(PdfPagePaperSize::Custom(
                     PdfPoints::new(size.width),
                     PdfPoints::new(size.height),
                 ))
-                .map_err(|e| PdfError::Render(e.to_string()))?;
+                .map_err(crate::told::working)?;
         }
         Ok(Self::from(doc))
     }
@@ -263,10 +262,7 @@ impl Document {
             return Err(PdfError::NoSuchPage { page, pages });
         }
         let index = i32::try_from(page - 1).map_err(|_| PdfError::NoSuchPage { page, pages })?;
-        self.doc
-            .pages()
-            .get(index)
-            .map_err(|e| PdfError::Render(e.to_string()))
+        self.doc.pages().get(index).map_err(crate::told::working)
     }
 
     /// Size of a page (pages count from 1).
@@ -289,11 +285,8 @@ impl Document {
             .render_annotations(true);
         let bitmap = p
             .render_with_config(&config)
-            .map_err(|e| PdfError::Render(e.to_string()))?;
-        let rgba = bitmap
-            .as_image()
-            .map_err(|e| PdfError::Render(e.to_string()))?
-            .to_rgba8();
+            .map_err(crate::told::working)?;
+        let rgba = bitmap.as_image().map_err(crate::told::working)?.to_rgba8();
         Ok(Bitmap {
             width: rgba.width(),
             height: rgba.height(),
@@ -306,15 +299,13 @@ impl Document {
     /// [`Document::page_text`] is the text to show.
     pub fn engine_text(&self, page: usize) -> Result<String> {
         let page = self.page(page)?;
-        let text = page.text().map_err(|e| PdfError::Render(e.to_string()))?;
+        let text = page.text().map_err(crate::told::working)?;
         Ok(text.all())
     }
 
     /// Writes the document to bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        self.doc
-            .save_to_bytes()
-            .map_err(|e| PdfError::Render(e.to_string()))
+        self.doc.save_to_bytes().map_err(crate::told::working)
     }
 }
 
@@ -328,7 +319,7 @@ impl Bitmap {
             self.height,
             image::ExtendedColorType::Rgba8,
         )
-        .map_err(|e| PdfError::Render(e.to_string()))
+        .map_err(crate::told::working)
     }
 }
 

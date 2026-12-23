@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use lopdf::{Object, ObjectId};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{PdfError, Result};
+use crate::Result;
 
 /// The one code for `letters` drawn as one shape, if there is one.
 pub(crate) fn one_code(letters: &str) -> Option<char> {
@@ -35,7 +35,7 @@ pub(crate) fn one_code(letters: &str) -> Option<char> {
 /// Names joined shapes by their one code in a finished PDF, so that its
 /// Arabic can be searched and copied. A file without any stays as it is.
 pub fn name_joined_shapes(pdf: Vec<u8>) -> Result<Vec<u8>> {
-    let fail = |e: lopdf::Error| PdfError::Render(e.to_string());
+    let fail = |e: lopdf::Error| crate::told::working(e);
     let mut doc = lopdf::Document::load_mem(&pdf).map_err(fail)?;
     let maps: Vec<ObjectId> = (doc.objects.values())
         .filter_map(|o| {
@@ -69,8 +69,7 @@ pub fn name_joined_shapes(pdf: Vec<u8>) -> Result<Vec<u8>> {
         return Ok(pdf);
     }
     let mut out = Vec::new();
-    doc.save_to(&mut out)
-        .map_err(|e| PdfError::Render(e.to_string()))?;
+    doc.save_to(&mut out).map_err(crate::told::working)?;
     Ok(out)
 }
 

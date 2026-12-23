@@ -9,12 +9,12 @@ use lopdf::{EncryptionState, EncryptionVersion, Object, Permissions};
 
 use crate::{PdfError, Result};
 
-fn fail(e: impl std::fmt::Display) -> PdfError {
-    PdfError::Render(e.to_string())
+fn fail(e: impl Into<Box<dyn std::error::Error>>) -> PdfError {
+    crate::told::working(e)
 }
 
 fn load(bytes: &[u8]) -> Result<lopdf::Document> {
-    lopdf::Document::load_mem(bytes).map_err(|e| PdfError::Open(e.to_string()))
+    lopdf::Document::load_mem(bytes).map_err(crate::told::opening)
 }
 
 fn write(mut doc: lopdf::Document) -> Result<Vec<u8>> {
@@ -65,7 +65,7 @@ pub fn protect(bytes: &[u8], open: &str, owner: &str, allow: Allow) -> Result<Ve
     let mut unknown = String::new();
     if limits && owner.is_empty() {
         let mut bytes = [0u8; 16];
-        getrandom::fill(&mut bytes).map_err(fail)?;
+        getrandom::fill(&mut bytes).map_err(|e| fail(e.to_string()))?;
         unknown = bytes.iter().map(|b| format!("{b:02x}")).collect();
     } else if limits && owner == open {
         return Err(fail(
@@ -95,7 +95,7 @@ pub fn protect(bytes: &[u8], open: &str, owner: &str, allow: Allow) -> Result<Ve
             | Permissions::ASSEMBLABLE;
     }
     let mut key = [0u8; 32];
-    getrandom::fill(&mut key).map_err(fail)?;
+    getrandom::fill(&mut key).map_err(|e| fail(e.to_string()))?;
     let filter: Arc<dyn CryptFilter> = Arc::new(Aes256CryptFilter);
     let state = EncryptionState::try_from(EncryptionVersion::V5 {
         encrypt_metadata: true,
@@ -125,7 +125,10 @@ pub fn protect(bytes: &[u8], open: &str, owner: &str, allow: Allow) -> Result<Ve
 pub fn unlock(bytes: &[u8], password: &str) -> Result<Vec<u8>> {
     let mut doc =
         lopdf::Document::load_mem_with_options(bytes, lopdf::LoadOptions::with_password(password))
-            .map_err(|e| PdfError::Open(format!("wrong password or damaged file ({e})")))?;
+            .map_err(|e| {
+                hc_core::raw::note(&format!("{e:?}"));
+                PdfError::Open("the password is wrong, or it is damaged".into())
+            })?;
     if doc.trailer.get(b"Encrypt").is_ok() {
         doc.decrypt(password)
             .map_err(|_| PdfError::Open("wrong password".into()))?;

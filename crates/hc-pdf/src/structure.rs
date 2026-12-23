@@ -8,12 +8,12 @@ use lopdf::{Dictionary, Object, ObjectId, SaveOptions};
 
 use crate::{PdfError, Result};
 
-pub(crate) fn fail(e: impl std::fmt::Display) -> PdfError {
-    PdfError::Render(e.to_string())
+pub(crate) fn fail(e: impl Into<Box<dyn std::error::Error>>) -> PdfError {
+    crate::told::working(e)
 }
 
 pub(crate) fn load(bytes: &[u8]) -> Result<lopdf::Document> {
-    let doc = lopdf::Document::load_mem(bytes).map_err(|e| PdfError::Open(e.to_string()))?;
+    let doc = lopdf::Document::load_mem(bytes).map_err(crate::told::opening)?;
     if doc.is_encrypted() {
         return Err(PdfError::Open(
             "the file has a password; unlock it first".into(),

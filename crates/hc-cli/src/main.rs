@@ -63,7 +63,10 @@ Usage:
 fn print(file: &str) -> Result<String, String> {
     use hc_platform::print::{Printed, available};
     if !available() {
-        return Err("printing works on Windows for now\n".into());
+        return Err(
+            "Hypercube cannot print on this system yet; save as PDF and print it elsewhere\n"
+                .into(),
+        );
     }
     let doc = hc_pdf::Document::open(Path::new(file)).map_err(|e| format!("{file}: {e}\n"))?;
     let mut draw = |page: usize, width: u32| {
@@ -71,8 +74,11 @@ fn print(file: &str) -> Result<String, String> {
         image::RgbaImage::from_raw(bmp.width, bmp.height, bmp.rgba.clone())
             .map(|img| image::DynamicImage::ImageRgba8(img).to_rgb8())
     };
-    match hc_platform::print::print(file, doc.page_count(), &mut draw) {
-        Ok(Printed::Pages(n)) => Ok(format!("sent {n} pages to the printer\n")),
+    match hc_platform::print::print(file, doc.page_count(), None, &mut draw) {
+        Ok(Printed::Pages(n)) => Ok(format!(
+            "sent {} to the printer\n",
+            hc_ui::counted::english(n, "page", "pages")
+        )),
         Ok(Printed::Cancelled) => Ok("not printed\n".into()),
         Err(e) => Err(format!("{e}\n")),
     }
@@ -405,7 +411,7 @@ mod tests {
     fn printing_says_where_it_works() {
         assert_eq!(
             run(&args(&["pdf", "print", "x.pdf"])).unwrap_err(),
-            "printing works on Windows for now\n"
+            "Hypercube cannot print on this system yet; save as PDF and print it elsewhere\n"
         );
     }
 

@@ -11,7 +11,7 @@ use pdfium_render::prelude::*;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::extract::Letter;
-use crate::{Document, PdfError, Result};
+use crate::{Document, Result};
 
 /// A place where a searched text stands.
 #[derive(Debug, Clone, PartialEq)]
@@ -230,7 +230,7 @@ impl Document {
     /// The links on a page (from 1) that go to a page of this file, a web
     /// page or a mail address.
     pub fn links(&self, page: usize) -> Result<Vec<Link>> {
-        let engine = |e: PdfiumError| PdfError::Render(e.to_string());
+        let engine = |e: PdfiumError| crate::told::working(e);
         let p = self.page(page)?;
         let frame = crate::edit::Frame::of(&p)?;
         let to_page = |d: PdfDestination| {

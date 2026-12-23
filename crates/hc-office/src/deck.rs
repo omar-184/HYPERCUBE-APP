@@ -361,7 +361,7 @@ impl Deck {
                     "This old .ppt file has a password. Take it off in PowerPoint first.".into(),
                 )
             } else {
-                OfficeError(text)
+                crate::unreadable(&text)
             }
         })?;
         if doc.slides.is_empty() {

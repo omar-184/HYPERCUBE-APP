@@ -14,7 +14,9 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 #[cfg(not(target_os = "android"))]
 use hc_platform::single;
 use hc_ui::bars::{Bars, Edge};
+use hc_ui::counted::FILES;
 use hc_ui::settings::Settings;
+use hc_ui::tool_words::about;
 use hc_ui::{Language, Theme as UiTheme, tools, zoom};
 use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
@@ -99,6 +101,8 @@ enum Job {
         generation: u64,
         text: String,
         base: Option<PathBuf>,
+        /// The width of a narrow screen's page, in points; None for A4.
+        narrow: Option<f32>,
         /// The same file again after an edit: keep the place.
         refresh: bool,
     },
@@ -107,7 +111,6 @@ enum Job {
 /// What the PDF thread found when it opened a file.
 struct Opened {
     sizes: Vec<(f32, f32)>,
-    title: Option<String>,
     refresh: bool,
 }
 
@@ -241,6 +244,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     }
     let settings_path = config_dir.map(|d| hc_ui::settings::file_in(&d));
     if let Some(app) = settings_path.as_deref().and_then(Path::parent) {
+        hc_core::raw::keep_in(app.join("errors.log"));
         hc_office::languages::use_folder(&hc_ui::settings::languages_folder(app));
     }
     let settings = settings_path
@@ -364,6 +368,10 @@ fn wire(ui: &AppWindow) {
             sheet::print(&ui);
             return;
         }
+        if ui.get_md_open() {
+            markdown::print(&ui);
+            return;
+        }
         let file = with_state(|s| s.file.clone());
         files::print(&ui, file);
     });
@@ -420,9 +428,42 @@ fn wire(ui: &AppWindow) {
     ui.on_open_recent(move |i| {
         let ui = w.unwrap();
         let path = with_state(|s| s.settings.recent.get(i as usize).cloned());
-        if let Some(path) = path {
-            open(&ui, path);
+        let Some(path) = path else { return };
+        if matches!(path.try_exists(), Ok(false)) {
+            let name = file_name(&path);
+            ui.set_message(
+                match language() {
+                    Language::English => {
+                        format!("{name} is not there any more. It was moved, renamed or deleted.")
+                    }
+                    Language::Arabic => {
+                        format!("لم يعد {name} في مكانه. نُقل أو أُعيدت تسميته أو حُذف.")
+                    }
+                }
+                .into(),
+            );
+            mark_gone(&ui);
+            return;
         }
+        open(&ui, path);
+    });
+
+    let w = ui.as_weak();
+    ui.on_remove_recent(move |i| {
+        with_state(|s| {
+            if (i as usize) < s.settings.recent.len() {
+                s.settings.recent.remove(i as usize);
+            }
+        });
+        save_settings();
+        show_recent(&w.unwrap());
+    });
+
+    let w = ui.as_weak();
+    ui.on_clear_recent(move || {
+        with_state(|s| s.settings.recent.clear());
+        save_settings();
+        show_recent(&w.unwrap());
     });
 
     let w = ui.as_weak();
@@ -767,6 +808,7 @@ fn show_form(ui: &AppWindow, tool: &'static tools::Tool, source: Option<PathBuf>
         .collect();
     ui.set_form_fields(ModelRc::new(VecModel::from(flags)));
     ui.set_form_title(tool.name(lang).into());
+    ui.set_form_about(about(tool.id).map_or("", |a| a.text(lang)).into());
     ui.set_form_tool_id(tool.id.into());
     ui.set_form_source(source.as_deref().map(file_name).unwrap_or_default().into());
     // Never carry a password from one sheet to the next.
@@ -972,7 +1014,9 @@ fn run_form(ui: &AppWindow) {
                         (Language::English, 1) => format!("Saved as {}", names[0]),
                         (Language::English, n) => format!("Saved {n} files: {}", names.join(", ")),
                         (Language::Arabic, 1) => format!("حُفظ باسم {}", names[0]),
-                        (Language::Arabic, n) => format!("حُفظت {n} ملفات: {}", names.join("، ")),
+                        (Language::Arabic, n) => {
+                            format!("حُفظ {}: {}", FILES.say(n), names.join("، "))
+                        }
                     };
                     if tool == "compress"
                         && let (Some(before), Some(after)) = (
@@ -1086,10 +1130,36 @@ fn show_recent(ui: &AppWindow) {
                     .map(|d| format!("\u{2066}{}\u{2069}", d.display()))
                     .unwrap_or_default()
                     .into(),
+                gone: false,
             })
             .collect()
     });
     ui.set_recent(ModelRc::new(VecModel::from(items)));
+    mark_gone(ui);
+}
+
+/// Marks the recent files that are not there any more. A folder on the
+/// network can take long to answer, so this waits for none of them.
+fn mark_gone(ui: &AppWindow) {
+    let files = with_state(|s| s.settings.recent.clone());
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        for (i, file) in files.iter().enumerate() {
+            if matches!(file.try_exists(), Ok(false)) {
+                let file = file.clone();
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if with_state(|s| s.settings.recent.get(i) != Some(&file)) {
+                        return;
+                    }
+                    let rows = ui.get_recent();
+                    if let Some(mut row) = rows.row_data(i) {
+                        row.gone = true;
+                        rows.set_row_data(i, row);
+                    }
+                });
+            }
+        }
+    });
 }
 
 fn show_tools(ui: &AppWindow, query: &str) {
@@ -1106,11 +1176,8 @@ fn show_tools(ui: &AppWindow, query: &str) {
                 tools::Group::Convert => 3,
             },
             available: t.available(),
-            note: match lang {
-                Language::English => format!("Beta milestone {}", t.milestone),
-                Language::Arabic => format!("المرحلة التجريبية {}", t.milestone),
-            }
-            .into(),
+            note: about(t.id).map_or("", |a| a.text(lang)).into(),
+            icon: about(t.id).map_or("", |a| a.icon).into(),
         })
         .collect();
     ui.set_tools(ModelRc::new(VecModel::from(items)));
@@ -1272,11 +1339,8 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             ui.set_message(crate::errors::told(text));
         }
         Ok(found) => {
-            let name = found
-                .title
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| file_name(&path));
-            ui.set_file_name(name.into());
+            // The title inside a file is often another file's, or "untitled".
+            ui.set_file_name(file_name(&path).into());
             let bars = window::bars();
             with_state(|s| {
                 s.note_opened(&path);
@@ -1357,6 +1421,7 @@ fn relayout(ui: &AppWindow) {
     if word::is_open() {
         return;
     }
+    markdown::fit(ui);
     let zoom_level = with_state(|s| s.zoom);
     let width = page_width(ui, zoom_level);
     with_state(|s| {
@@ -1574,11 +1639,9 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                             .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
                             .collect::<Result<Vec<_>, _>>()
                             .map_err(|e| e.to_string())?;
-                        let title = d.title();
                         doc = Some(d);
                         Ok(Opened {
                             sizes,
-                            title,
                             refresh: false,
                         })
                     });
@@ -1588,6 +1651,7 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                     generation: g,
                     text,
                     base,
+                    narrow,
                     refresh,
                 } => {
                     generation = g;
@@ -1595,19 +1659,20 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                     unread.clear();
                     copies.clear();
                     finding = None;
-                    let laid = hc_office::convert::markdown_to_pdf(&text, base.as_deref())
-                        .map_err(|e| e.to_string());
+                    let laid = match narrow {
+                        Some(width) => {
+                            hc_office::convert::markdown_to_screen(&text, base.as_deref(), width)
+                        }
+                        None => hc_office::convert::markdown_to_pdf(&text, base.as_deref()),
+                    }
+                    .map_err(|e| e.to_string());
                     let result = laid.and_then(|d| {
                         let sizes = (1..=d.page_count())
                             .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
                             .collect::<Result<Vec<_>, _>>()
                             .map_err(|e| e.to_string())?;
                         doc = Some(d);
-                        Ok(Opened {
-                            sizes,
-                            title: None,
-                            refresh,
-                        })
+                        Ok(Opened { sizes, refresh })
                     });
                     let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
                 }

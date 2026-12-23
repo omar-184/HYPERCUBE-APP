@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use hc_office::kinds;
 use hc_ui::Language;
+#[cfg(not(target_os = "android"))]
+use hc_ui::counted::{PAGES, english};
 use hc_ui::scan::is_picture;
 use slint::ComponentHandle;
 #[cfg(not(target_os = "android"))]
@@ -342,14 +344,15 @@ fn print_here(ui: &AppWindow, file: Option<PathBuf>, lang: Language) {
     if !hc_platform::print::available() {
         ui.set_message(
             match lang {
-                Language::English => "Printing works on Windows for now.",
-                Language::Arabic => "الطباعة متاحة على Windows حاليًا.",
+                Language::English => "Hypercube cannot print on this system yet. Save or export the file as PDF and print it from another program.",
+                Language::Arabic => "لا يستطيع Hypercube الطباعة على هذا النظام بعد. احفظ الملف أو صدّره بصيغة PDF واطبعه من برنامج آخر.",
             }
             .into(),
         );
         return;
     }
     let Some(file) = file else { return };
+    let owner = crate::window::handle(ui);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let result = (|| {
@@ -363,18 +366,18 @@ fn print_here(ui: &AppWindow, file: Option<PathBuf>, lang: Language) {
                 image::RgbaImage::from_raw(bmp.width, bmp.height, bmp.rgba.clone())
                     .map(|img| image::DynamicImage::ImageRgba8(img).to_rgb8())
             };
-            hc_platform::print::print(&title, doc.page_count(), &mut draw)
+            hc_platform::print::print(&title, doc.page_count(), owner, &mut draw)
                 .map_err(|e| e.to_string())
         })();
         let text: slint::SharedString = match (result, lang) {
             (Ok(hc_platform::print::Printed::Pages(n)), Language::English) => {
-                format!("Sent {n} page(s) to the printer.").into()
+                format!("Sent {} to the printer.", english(n, "page", "pages")).into()
             }
             (Ok(hc_platform::print::Printed::Pages(n)), Language::Arabic) => {
-                format!("أُرسلت {n} صفحة إلى الطابعة.").into()
+                format!("أُرسل إلى الطابعة: {}.", PAGES.say(n)).into()
             }
             (Ok(hc_platform::print::Printed::Cancelled), _) => slint::SharedString::new(),
-            (Err(e), _) => e.into(),
+            (Err(e), _) => crate::errors::in_words(&e, lang).into(),
         };
         let _ = weak.upgrade_in_event_loop(move |ui| ui.set_message(text));
     });

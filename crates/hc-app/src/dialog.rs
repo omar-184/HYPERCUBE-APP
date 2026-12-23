@@ -9,6 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_os = "android"))]
+use hc_ui::Language;
+
 /// A file dialog being set up.
 pub struct FileDialog {
     #[cfg(not(target_os = "android"))]
@@ -53,6 +56,16 @@ fn shown<T>(dialog: rfd::FileDialog, show: impl FnOnce(rfd::FileDialog) -> T) ->
     show(dialog)
 }
 
+/// The name of a kind of file in the language of the app.
+#[cfg(not(target_os = "android"))]
+fn kind(name: &str, lang: Language) -> &str {
+    match (lang, name) {
+        (Language::Arabic, "Pictures") => "صور",
+        (Language::Arabic, "PDF / pictures") => "ملفات PDF وصور",
+        (_, name) => name,
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 impl FileDialog {
     pub fn new() -> Self {
@@ -64,7 +77,9 @@ impl FileDialog {
     pub fn add_filter(self, name: &str, extensions: &[&str]) -> Self {
         FileDialog {
             // Linux tells `.pdf` and `.PDF` apart.
-            inner: self.inner.add_filter(name, &both_cases(extensions)),
+            inner: self
+                .inner
+                .add_filter(kind(name, crate::language()), &both_cases(extensions)),
         }
     }
 

@@ -1,8 +1,62 @@
-//! Showing a file in the system's file manager.
+//! Showing a file in the system's file manager, and where documents go.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// The person's Documents folder, wherever it was moved to.
+pub fn documents() -> Option<PathBuf> {
+    system::documents()
+        .or_else(|| {
+            std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(|h| PathBuf::from(h).join("Documents"))
+        })
+        .filter(|d| d.is_dir())
+}
+
+/// OneDrive and people move Documents; only `SHGetKnownFolderPath` knows
+/// where to, which the `windows` crate exposes as `unsafe`. The text it
+/// gives is copied and then freed, once, the way Windows asks.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod system {
+    use std::path::PathBuf;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Documents, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+
+    pub fn documents() -> Option<PathBuf> {
+        // SAFETY: the id lives for ever, and no other person is asked for.
+        let text = unsafe { SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None) };
+        let text = text.ok()?;
+        // SAFETY: Windows gave a text that ends in zero; it is ours to free
+        // and not used after.
+        let path = unsafe {
+            let path = text.to_string();
+            CoTaskMemFree(Some(text.0.cast_const().cast()));
+            path
+        };
+        path.ok().map(PathBuf::from)
+    }
+}
+
+/// Linux names the folder in the language of the computer.
+#[cfg(not(windows))]
+mod system {
+    use std::path::PathBuf;
+
+    pub fn documents() -> Option<PathBuf> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let list = std::fs::read_to_string(home.join(".config/user-dirs.dirs")).ok()?;
+        let line = list
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("XDG_DOCUMENTS_DIR="))?;
+        let place = line.trim_matches('"');
+        Some(match place.strip_prefix("$HOME/") {
+            Some(rest) => home.join(rest),
+            None => PathBuf::from(place),
+        })
+    }
+}
 
 /// Opens the folder of `path` with the file marked, where the system can
 /// mark one; opens `path` itself when it is a folder.

@@ -11,7 +11,7 @@ use crate::tables;
 use crate::{Document, PdfError, Result};
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// Re-reads a damaged file and writes a clean copy. PDFium rebuilds broken
@@ -25,8 +25,7 @@ pub fn repair(bytes: &[u8]) -> Result<Vec<u8>> {
             let mut doc = lopdf::Document::load_mem(bytes)
                 .map_err(|_| PdfError::Open(format!("not even partly readable ({pdfium})")))?;
             let mut out = Vec::new();
-            doc.save_to(&mut out)
-                .map_err(|e| PdfError::Render(e.to_string()))?;
+            doc.save_to(&mut out).map_err(crate::told::working)?;
             // PDFium must be able to open what we hand back.
             Document::from_bytes(out.clone())?;
             out
@@ -305,7 +304,7 @@ impl Document {
     /// named `stem p3-1.png`, `stem p3-2.jpg`, ... JPEG pictures are copied
     /// byte for byte; others are saved as PNG. Returns the files written.
     pub fn save_images(&self, pages: &[usize], folder: &Path, stem: &str) -> Result<Vec<PathBuf>> {
-        std::fs::create_dir_all(folder).map_err(|e| PdfError::Render(e.to_string()))?;
+        std::fs::create_dir_all(folder).map_err(crate::told::working)?;
         let mut written = Vec::new();
         for (i, &n) in pages.iter().enumerate() {
             crate::step(i, pages.len())?;
@@ -920,7 +919,7 @@ fn image_file(img: &PdfPageImageObject) -> Result<Option<(Vec<u8>, &'static str)
     let mut out = std::io::Cursor::new(Vec::new());
     picture
         .write_to(&mut out, image::ImageFormat::Png)
-        .map_err(|e| PdfError::Render(e.to_string()))?;
+        .map_err(crate::told::working)?;
     Ok(Some((out.into_inner(), "png")))
 }
 
@@ -929,7 +928,7 @@ fn save_image(img: &PdfPageImageObject, base: &Path) -> Result<Option<PathBuf>> 
         return Ok(None);
     };
     let path = base.with_extension(ext);
-    hc_core::files::write(&path, data).map_err(|e| PdfError::Render(e.to_string()))?;
+    hc_core::files::write(&path, data).map_err(crate::told::working)?;
     Ok(Some(path))
 }
 

@@ -5,10 +5,10 @@
 //! The webcam ([`camera`]) and scanners ([`scanner`]) use Windows' own
 //! services through their safe calls, so they need no `unsafe`.
 //!
-//! `unsafe` is allowed in four places only, the Windows parts of [`print`],
-//! [`update`], [`region`] and [`single`]: the print dialog, the printer's
-//! drawing surface, Windows' web client (WinHTTP), its regional settings and
-//! named pipes exist only as Win32 functions, which are `unsafe` to call.
+//! `unsafe` is allowed in five places only, the Windows parts of [`print`],
+//! [`update`], [`region`], [`folder`] and [`single`]: the print dialog, the
+//! printer's drawing surface, Windows' web client (WinHTTP), its regional
+//! settings, the place of its Documents folder and named pipes exist only as Win32 functions, which are `unsafe` to call.
 //! See those modules' notes.
 
 use hc_core::{ComponentInfo, Readiness};

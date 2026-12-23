@@ -100,6 +100,66 @@ export component TextButton inherits Rectangle {
     }
 }
 
+// A check box that reads from the start of the reading direction: the
+// standard one stays left to right.
+export component Tick inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback toggled;
+    min-height: max(32px, words.preferred-height + 8px);
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => { root.press(); }
+    function press() {
+        if (root.enabled) {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+    opacity: enabled ? 1 : 0.5;
+    keys := FocusScope {
+        enabled: root.enabled;
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == " ") { root.press(); return accept; }
+            reject
+        }
+    }
+    Rectangle {
+        x: Theme.rtl ? parent.width - self.width - 2px : 2px;
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        border-width: root.checked && !keys.has-focus ? 0px : keys.has-focus ? 2px : 1.5px;
+        border-color: keys.has-focus ? Theme.link : Theme.label2;
+        background: root.checked ? Theme.accent : Theme.surface;
+        if root.checked: Icon {
+            width: 14px;
+            height: 14px;
+            tint: white;
+            stroke-width: 2.4px;
+            commands: "M5 12l5 5 9-10";
+        }
+    }
+    words := Text {
+        x: Theme.rtl ? 0px : 32px;
+        width: parent.width - 32px;
+        text: root.text;
+        color: Theme.label;
+        font-size: Theme.subhead;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+    ta := TouchArea {
+        clicked => { root.press(); }
+        mouse-cursor: pointer;
+    }
+}
+
 // A white group of rows, as in the design system.
 export component Group inherits Rectangle {
     background: Theme.surface;

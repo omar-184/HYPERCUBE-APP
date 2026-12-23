@@ -11,7 +11,7 @@ use pdfium_render::prelude::*;
 use crate::{Document, PageSize, PdfError, Result, carry, pdfium};
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// Standard paper sizes, portrait, in points.
@@ -120,7 +120,7 @@ impl Document {
     /// Writes the document to a file.
     pub fn save(&self, path: &Path) -> Result<()> {
         let bytes = self.to_bytes()?;
-        hc_core::files::write(path, bytes).map_err(|e| PdfError::Render(e.to_string()))
+        hc_core::files::write(path, bytes).map_err(crate::told::working)
     }
 
     /// A new document holding the given pages (counted from 1) in the order
@@ -149,9 +149,8 @@ impl Document {
     fn bare(&self, pages: &[usize]) -> Result<Document> {
         let mut out = Document::empty()?;
         for (at, &page) in pages.iter().enumerate() {
-            let from =
-                PdfPageIndex::try_from(page - 1).map_err(|e| PdfError::Render(e.to_string()))?;
-            let to = PdfPageIndex::try_from(at).map_err(|e| PdfError::Render(e.to_string()))?;
+            let from = PdfPageIndex::try_from(page - 1).map_err(crate::told::working)?;
+            let to = PdfPageIndex::try_from(at).map_err(crate::told::working)?;
             out.doc
                 .pages_mut()
                 .copy_page_range_from_document(&self.doc, from..=from, to)
@@ -232,8 +231,7 @@ impl Document {
         }
         self.check(pages)?;
         for &page in pages {
-            let index =
-                PdfPageIndex::try_from(page - 1).map_err(|e| PdfError::Render(e.to_string()))?;
+            let index = PdfPageIndex::try_from(page - 1).map_err(crate::told::working)?;
             let mut p = self.doc.pages().get(index).map_err(engine)?;
             let old = match p.rotation().map_err(engine)? {
                 PdfPageRenderRotation::None => 0,
@@ -267,8 +265,7 @@ impl Document {
     pub fn crop(&mut self, pages: &[usize], margins: Margins) -> Result<()> {
         self.check(pages)?;
         for &page in pages {
-            let index =
-                PdfPageIndex::try_from(page - 1).map_err(|e| PdfError::Render(e.to_string()))?;
+            let index = PdfPageIndex::try_from(page - 1).map_err(crate::told::working)?;
             let mut p = self.doc.pages().get(index).map_err(engine)?;
             let media = p.boundaries().media().map_err(engine)?.bounds;
             let margins = margins.on_paper(self.rotation(page)?);
@@ -316,8 +313,7 @@ impl Document {
         let mut fits = Vec::new();
         for page in 1..=count {
             let turned = out.rotation(page)? % 180 != 0;
-            let index =
-                PdfPageIndex::try_from(page - 1).map_err(|e| PdfError::Render(e.to_string()))?;
+            let index = PdfPageIndex::try_from(page - 1).map_err(crate::told::working)?;
             let mut p = out.doc.pages().get(index).map_err(engine)?;
             let media = p.boundaries().media().map_err(engine)?.bounds;
             let (w, h) = (media.width().value, media.height().value);
@@ -390,7 +386,7 @@ impl Document {
                 pages: count,
             });
         }
-        let at = PdfPageIndex::try_from(after).map_err(|e| PdfError::Render(e.to_string()))?;
+        let at = PdfPageIndex::try_from(after).map_err(crate::told::working)?;
         self.doc
             .pages_mut()
             .create_page_at_index(

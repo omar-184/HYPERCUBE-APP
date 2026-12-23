@@ -218,6 +218,16 @@ impl Book {
         if let Some(made) = plain::open(name, bytes) {
             return made;
         }
+        // The engine takes any bytes for text, and shows pages of signs.
+        if name.to_lowercase().ends_with(".xls")
+            && !bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0])
+            && !bytes.starts_with(b"PK")
+            && bytes.iter().take(4096).any(|b| *b == 0)
+            // The oldest ones (Excel 2 to 4) start with this record.
+            && !matches!(bytes, [0x09, 0x00 | 0x02 | 0x04 | 0x08, ..])
+        {
+            return Err(OfficeError(crate::DAMAGED.into()));
+        }
         let locked = craft_offcrypto::is_encrypted(bytes);
         let (wb, _) = io::open_bytes_with_password(name, bytes, password).map_err(|e| {
             let text = e.to_string();
@@ -226,7 +236,7 @@ impl Book {
             } else if text.contains(io::PASSWORD_REQUIRED) {
                 OfficeError(crate::NEEDS_PASSWORD.into())
             } else {
-                OfficeError(text)
+                crate::unreadable(&text)
             }
         })?;
         let mut book = Self::of(name, wb, Trust::FromFile);

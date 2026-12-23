@@ -47,6 +47,30 @@ pub fn asks_password(error: &OfficeError) -> Option<bool> {
     }
 }
 
+/// A file that could not be read, from what its engine said. The engines
+/// speak of zip archives and streams; people are told what it means, and
+/// the engine's words go to the log.
+fn unreadable(engine: &str) -> OfficeError {
+    const RAW: [&str; 7] = [
+        "zip",
+        "compound file",
+        "EOCD",
+        "XML",
+        "xml",
+        "DeckCraft",
+        "not an RTF",
+    ];
+    if RAW.iter().any(|r| engine.contains(r)) {
+        // Which kind of trouble, never the file's name.
+        let what = engine.rsplit(": ").next().unwrap_or_default();
+        hc_core::raw::note(what);
+        return OfficeError(DAMAGED.into());
+    }
+    OfficeError(engine.into())
+}
+
+const DAMAGED: &str = "The file is damaged, or it is of another kind than its name says.";
+
 use hc_core::{ComponentInfo, Readiness};
 
 /// This component's description, shown by `hc doctor`.

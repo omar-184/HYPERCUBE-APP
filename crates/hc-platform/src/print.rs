@@ -18,7 +18,7 @@ pub enum PrintError {
 impl std::fmt::Display for PrintError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PrintError::NotHere => write!(f, "printing works on Windows for now"),
+            PrintError::NotHere => write!(f, "Hypercube cannot print on this system yet"),
             PrintError::Failed(e) => write!(f, "printing failed: {e}"),
         }
     }
@@ -54,15 +54,23 @@ pub fn fit(w: u32, h: u32, aw: u32, ah: u32) -> (u32, u32, u32, u32) {
     ((aw - fw) / 2, (ah - fh) / 2, fw, fh)
 }
 
+/// Whether a `w` × `h` page goes on `aw` × `ah` paper turned on its side.
+pub fn on_its_side(w: u32, h: u32, aw: u32, ah: u32) -> bool {
+    (w > h && aw < ah) || (w < h && aw > ah)
+}
+
 /// Shows the print dialog for a document of `pages` pages called `title`,
 /// then prints the chosen pages. `draw(page, width)` draws page `page`
-/// (counted from 0) about `width` pixels wide; `None` skips it.
+/// (counted from 0) about `width` pixels wide; `None` skips it. `owner` is
+/// the handle of the window the dialog belongs to (Windows' `HWND`), so it
+/// cannot hide behind it.
 pub fn print(
     title: &str,
     pages: usize,
+    owner: Option<isize>,
     draw: &mut dyn FnMut(usize, u32) -> Option<RgbImage>,
 ) -> Result<Printed, PrintError> {
-    system::print(title, pages, draw)
+    system::print(title, pages, owner, draw)
 }
 
 #[cfg(not(windows))]
@@ -73,6 +81,7 @@ mod system {
     pub fn print(
         _title: &str,
         _pages: usize,
+        _owner: Option<isize>,
         _draw: &mut dyn FnMut(usize, u32) -> Option<RgbImage>,
     ) -> Result<Printed, PrintError> {
         Err(PrintError::NotHere)
@@ -89,9 +98,9 @@ mod system {
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod system {
-    use super::{PrintError, Printed, fit};
+    use super::{PrintError, Printed, fit, on_its_side};
     use image::RgbImage;
-    use windows::Win32::Foundation::{GlobalFree, HGLOBAL};
+    use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND};
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteDC, GetDeviceCaps, HALFTONE,
         HORZRES, LOGPIXELSX, SRCCOPY, SetStretchBltMode, StretchDIBits, VERTRES,
@@ -126,11 +135,13 @@ mod system {
     pub fn print(
         title: &str,
         pages: usize,
+        owner: Option<isize>,
         draw: &mut dyn FnMut(usize, u32) -> Option<RgbImage>,
     ) -> Result<Printed, PrintError> {
         let last = pages.clamp(1, u16::MAX as usize) as u16;
         let mut pd = PRINTDLGW {
             lStructSize: std::mem::size_of::<PRINTDLGW>() as u32,
+            hwndOwner: HWND(owner.unwrap_or_default() as *mut _),
             Flags: PD_RETURNDC | PD_NOSELECTION | PD_USEDEVMODECOPIESANDCOLLATE,
             nFromPage: 1,
             nToPage: last,
@@ -201,15 +212,17 @@ mod system {
         };
         let mut done = 0;
         for page in from.max(1)..=to.min(pages) {
-            let Some(img) = draw(page - 1, want.max(1)) else {
+            let Some(mut img) = draw(page - 1, want.max(1)) else {
                 continue;
             };
-            let (x, y, w, h) = fit(
-                img.width(),
-                img.height(),
-                aw.max(1) as u32,
-                ah.max(1) as u32,
-            );
+            let (paper_w, paper_h) = (aw.max(1) as u32, ah.max(1) as u32);
+            if on_its_side(img.width(), img.height(), paper_w, paper_h) {
+                // Its width runs along the paper's height: as sharp there.
+                let long = u64::from(want) * u64::from(paper_h) / u64::from(paper_w);
+                img = draw(page - 1, (long as u32).max(1)).unwrap_or(img);
+                img = image::imageops::rotate270(&img);
+            }
+            let (x, y, w, h) = fit(img.width(), img.height(), paper_w, paper_h);
             let bits = bgr_rows(&img);
             let bmi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -274,10 +287,18 @@ mod tests {
     }
 
     #[test]
+    fn wide_pages_turn_on_tall_paper() {
+        assert!(on_its_side(842, 595, 4800, 6600));
+        assert!(on_its_side(595, 842, 6600, 4800));
+        assert!(!on_its_side(595, 842, 4800, 6600));
+        assert!(!on_its_side(500, 500, 4800, 6600));
+    }
+
+    #[test]
     #[cfg(not(windows))]
     fn other_systems_say_so() {
         assert!(!available());
         let mut draw = |_: usize, _: u32| None;
-        assert_eq!(print("x", 1, &mut draw), Err(PrintError::NotHere));
+        assert_eq!(print("x", 1, None, &mut draw), Err(PrintError::NotHere));
     }
 }

@@ -14,6 +14,20 @@ pub fn markdown_to_pdf(md: &str, base: Option<&Path>) -> hc_pdf::Result<Document
     Document::typeset(&markdown::blocks(md), &Layout::default(), base)
 }
 
+/// Lays Markdown out for a narrow screen, on pages `width` points wide, so
+/// the letters keep their size there.
+pub fn markdown_to_screen(md: &str, base: Option<&Path>, width: f32) -> hc_pdf::Result<Document> {
+    let layout = Layout {
+        paper: hc_pdf::PageSize {
+            width,
+            height: width * 1.6,
+        },
+        margin: 14.0,
+        ..Layout::default()
+    };
+    Document::typeset(&markdown::blocks(md), &layout, base)
+}
+
 /// Whether [`file_to_pdf`] takes this file, by its extension.
 pub fn can_make_pdf(path: &Path) -> bool {
     kinds::is_word(path)

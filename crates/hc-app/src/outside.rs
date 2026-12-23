@@ -24,6 +24,8 @@ use crate::{all_tools, ask, deck, file_name, language, save_settings, sheet, wit
 const LONGEST: u64 = 4 << 20;
 /// The most programs at once.
 const MOST: usize = 4;
+/// How long one may stay without asking anything.
+const IDLE: Duration = Duration::from_secs(60);
 
 /// Listening for programs, until dropped.
 pub struct Listening {
@@ -62,8 +64,8 @@ pub fn switch(ui: &AppWindow) {
         ui,
         words("Turn on outside control?", "تشغيل التحكم الخارجي؟"),
         words(
-            "Programs on this computer, such as AI assistants, will be able to read and change the open Word, Excel or PowerPoint file, patient details included. An assistant may send what it reads to its own company over the internet. Programs cannot save the file, open other files or set passwords. Turn it off when you are done.",
-            "ستتمكن البرامج على هذا الجهاز، مثل مساعدي الذكاء الاصطناعي، من قراءة ملف Word أو Excel أو PowerPoint المفتوح وتغييره، بما فيه بيانات المرضى. قد يرسل المساعد ما يقرؤه إلى شركته عبر الإنترنت. لا تستطيع البرامج حفظ الملف ولا فتح ملفات أخرى ولا وضع كلمات مرور. أوقفه عند الانتهاء.",
+            "Programs on this computer, such as AI assistants, will be able to read and change the open Word, Excel or PowerPoint file, patient details included. An assistant may send what it reads to its own company over the internet. Programs cannot save the file, open other files or set passwords. Turn it off when you are done; it is also off each time Hypercube starts.",
+            "ستتمكن البرامج على هذا الجهاز، مثل مساعدي الذكاء الاصطناعي، من قراءة ملف Word أو Excel أو PowerPoint المفتوح وتغييره، بما فيه بيانات المرضى. قد يرسل المساعد ما يقرؤه إلى شركته عبر الإنترنت. لا تستطيع البرامج حفظ الملف ولا فتح ملفات أخرى ولا وضع كلمات مرور. أوقفه عند الانتهاء؛ ويكون متوقفًا أيضًا كلما بدأ Hypercube.",
         ),
         &[words("Cancel", "إلغاء"), words("Turn on", "تشغيل")],
         |ui, answer| {
@@ -104,6 +106,10 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.global::<OutsideBridge>()
         .on_stop(move || set(&w.unwrap(), false));
+    // Left on, it would let programs in to files opened days later.
+    if with_state(|s| std::mem::take(&mut s.settings.outside)) {
+        save_settings();
+    }
     if let Err(e) = start(ui) {
         eprintln!("outside control did not start: {e}");
     }
@@ -122,7 +128,7 @@ pub fn start(ui: &AppWindow) -> std::io::Result<()> {
         return Ok(());
     };
     let w = ui.as_weak();
-    let listening = listen(app, move |line| {
+    let listening = listen(app, IDLE, move |line| {
         let (tell, told) = channel();
         w.upgrade_in_event_loop(move |ui| {
             tell.send(serve(&ui, &line)).ok();
@@ -178,6 +184,7 @@ fn secret() -> std::io::Result<String> {
 /// the program's own thread; it gives None when nothing is to be said.
 fn listen(
     app: PathBuf,
+    idle: Duration,
     reply: impl Fn(String) -> Option<Option<String>> + Clone + Send + 'static,
 ) -> std::io::Result<Listening> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -206,7 +213,7 @@ fn listen(
                 let (secret, reply) = (secret.clone(), reply.clone());
                 let (over, left) = (over.clone(), inside.clone());
                 std::thread::spawn(move || {
-                    talk(program, &secret, &over, reply);
+                    talk(program, &secret, &over, idle, reply);
                     left.fetch_sub(1, Ordering::Relaxed);
                 });
             }
@@ -220,6 +227,7 @@ fn talk(
     program: TcpStream,
     secret: &str,
     over: &AtomicBool,
+    idle: Duration,
     reply: impl Fn(String) -> Option<Option<String>>,
 ) -> Option<()> {
     program
@@ -238,9 +246,15 @@ fn talk(
     if !same {
         return None;
     }
-    from.get_ref().set_read_timeout(None).ok()?;
+    // One that says nothing makes room for others; `hc mcp` comes in again
+    // by itself with the next question.
+    from.get_ref().set_read_timeout(Some(idle)).ok()?;
     while !over.load(Ordering::Relaxed) {
         let asked = line(&mut from)?;
+        // Switched off while it was thinking, even if on again since.
+        if over.load(Ordering::Relaxed) {
+            break;
+        }
         if asked.trim().is_empty() {
             continue;
         }
@@ -264,7 +278,8 @@ mod tests {
     #[test]
     fn only_a_program_with_the_secret_is_heard_and_only_while_on() {
         let app = std::env::temp_dir().join(format!("hc-outside-{}", std::process::id()));
-        let on = listen(app.clone(), |l| Some(Some(format!("<{l}>")))).unwrap();
+        let idle = Duration::from_millis(300);
+        let on = listen(app.clone(), idle, |l| Some(Some(format!("<{l}>")))).unwrap();
         let door = Door::find(&app).unwrap();
         let talk = |first: &str| {
             let mut to = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port)).unwrap();
@@ -275,7 +290,26 @@ mod tests {
         assert_eq!(talk(&door.secret).as_deref(), Some("<marhaba>"));
         assert_eq!(talk("wrong"), None);
         assert_eq!(talk(&"0".repeat(64)), None);
+        // Quiet ones do not keep others out for long.
+        let quiet: Vec<_> = (0..MOST)
+            .map(|_| {
+                let mut to = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port)).unwrap();
+                to.write_all(format!("{}\n", door.secret).as_bytes())
+                    .unwrap();
+                to
+            })
+            .collect();
+        std::thread::sleep(idle * 3);
+        assert_eq!(talk(&door.secret).as_deref(), Some("<marhaba>"));
+        drop(quiet);
+        // One that was in before gets no answer once it is off.
+        let mut old = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port)).unwrap();
+        old.write_all(format!("{}\n", door.secret).as_bytes())
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(50));
         drop(on);
+        old.write_all(b"marhaba\n").ok();
+        assert_eq!(line(&mut BufReader::new(old)), None);
         assert_eq!(Door::find(&app), None);
         std::fs::remove_dir_all(&app).unwrap();
     }

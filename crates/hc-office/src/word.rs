@@ -437,7 +437,7 @@ impl Word {
             } else if io::wrong_password(&e) {
                 OfficeError(WRONG_PASSWORD.into())
             } else {
-                OfficeError(e)
+                crate::unreadable(&e)
             }
         })?;
         let mut w = Self::from_doc(doc);

@@ -10,6 +10,7 @@ pub mod digits;
 pub mod files;
 pub mod flow;
 pub mod job;
+pub mod raw;
 
 use std::fmt;
 use std::sync::Arc;

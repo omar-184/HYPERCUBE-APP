@@ -22,7 +22,7 @@ use crate::reading::{Drawn, Reading, read, turns};
 use crate::{Document, PdfError, Result};
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// One piece of text on a page: a stretch of one drawn text object

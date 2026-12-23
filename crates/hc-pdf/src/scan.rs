@@ -92,7 +92,7 @@ pub fn scan_pdf(pages: &[ScanPage]) -> Result<Vec<u8>> {
                     data.clone(),
                 );
                 // Flate; a page of text shrinks to a few tens of kilobytes.
-                s.compress().map_err(|e| PdfError::Render(e.to_string()))?;
+                s.compress().map_err(crate::told::working)?;
                 s
             }
         };
@@ -102,9 +102,7 @@ pub fn scan_pdf(pages: &[ScanPage]) -> Result<Vec<u8>> {
             page.width, page.height
         );
         let mut content = Stream::new(Dictionary::new(), draw.into_bytes());
-        content
-            .compress()
-            .map_err(|e| PdfError::Render(e.to_string()))?;
+        content.compress().map_err(crate::told::working)?;
         let content_id = doc.add_object(content);
         let page_id = doc.add_object(dictionary! {
             "Type" => "Page",

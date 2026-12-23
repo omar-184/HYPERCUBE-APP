@@ -159,4 +159,22 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn damaged_files_are_told_in_plain_words() {
+        let junk: Vec<u8> = (0u32..5000).map(|i| (i * 7919 % 251) as u8).collect();
+        for (name, e) in [
+            ("a.docx", crate::word::Word::open("a.docx", &junk).err()),
+            ("a.odt", crate::word::Word::open("a.odt", &junk).err()),
+            ("a.doc", crate::word::Word::open("a.doc", &junk).err()),
+            (
+                "a.xlsx",
+                crate::book::Book::open("a.xlsx", &junk, None).err(),
+            ),
+            ("a.xls", crate::book::Book::open("a.xls", &junk, None).err()),
+            ("a.pptx", crate::deck::Deck::open("a.pptx", &junk).err()),
+        ] {
+            assert_eq!(e.map(|e| e.0).as_deref(), Some(crate::DAMAGED), "{name}");
+        }
+    }
 }

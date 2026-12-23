@@ -393,6 +393,7 @@ fn home_shows_its_name_and_scrolls_to_the_rest() {
             ui.set_recent(list((0..8).map(|i| RecentItem {
                 name: format!("Recent {i}.pdf").into(),
                 folder: "Documents".into(),
+                gone: i == 1,
             })));
         },
         |ui, place| {

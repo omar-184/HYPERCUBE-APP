@@ -23,7 +23,7 @@ pub struct HiddenLine {
 }
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// Letters no font here can write are left out of the hidden text.

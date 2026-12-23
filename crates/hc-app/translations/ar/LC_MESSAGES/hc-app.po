@@ -9,7 +9,7 @@ msgid "All Tools"
 msgstr "كل الأدوات"
 
 msgid "PDF, Word, Excel or PowerPoint. Click here or press Ctrl+O"
-msgstr "PDF أو Word أو Excel أو PowerPoint. انقر هنا أو اضغط Ctrl+O"
+msgstr "‏PDF أو Word أو Excel أو PowerPoint. انقر هنا أو اضغط Ctrl+O"
 
 msgid "Fit width"
 msgstr "ملاءمة العرض"
@@ -135,13 +135,13 @@ msgid "Open result"
 msgstr "فتح النتيجة"
 
 msgid "Pages (empty = every page), for example 1-3, 5, 8-"
-msgstr "الصفحات (فارغ = كل الصفحات)، مثلاً 1-3، 5، 8-"
+msgstr "الصفحات (فارغ = كل الصفحات)، مثلاً ⁦1-3, 5, 8-⁩"
 
 msgid "Pages per sheet"
 msgstr "صفحات في كل ورقة"
 
 msgid "Pages, for example 1-3, 5, 8-"
-msgstr "الصفحات، مثلاً 1-3، 5، 8-"
+msgstr "الصفحات، مثلاً ⁦1-3, 5, 8-⁩"
 
 msgid "Paper size"
 msgstr "حجم الورق"
@@ -426,7 +426,7 @@ msgid "Save the text as"
 msgstr "حفظ النص بصيغة"
 
 msgid "Searchable PDF (looks the same)"
-msgstr "PDF قابل للبحث (بنفس الشكل)"
+msgstr "‏PDF قابل للبحث (بنفس الشكل)"
 
 msgid "Text (.txt)"
 msgstr "نص (.txt)"
@@ -574,7 +574,7 @@ msgid "All pages"
 msgstr "كل الصفحات"
 
 msgid "Excel (.xlsx), a sheet per page"
-msgstr "Excel ‏(.xlsx)، ورقة لكل صفحة"
+msgstr "‏Excel ‏(.xlsx)، ورقة لكل صفحة"
 
 msgid "Table"
 msgstr "جدول"
@@ -926,3 +926,30 @@ msgstr "تحديد الكل"
 
 msgid "Show in folder"
 msgstr "إظهار في المجلد"
+
+msgid "Not there any more: {}"
+msgstr "لم يعد موجودًا: {}"
+
+msgid "Remove from this list"
+msgstr "إزالة من هذه القائمة"
+
+msgid "Clear list"
+msgstr "مسح القائمة"
+
+msgid "Nothing found. Try another word, such as join, smaller or password."
+msgstr "لا توجد نتائج. جرّب كلمة أخرى مثل ضم أو تصغير أو كلمة مرور."
+
+msgid "for example {}"
+msgstr "مثلًا {}"
+
+msgid "The same password again"
+msgstr "كلمة المرور نفسها مرة أخرى"
+
+msgid "Show the password"
+msgstr "إظهار كلمة المرور"
+
+msgid "The two passwords are not the same."
+msgstr "كلمتا المرور غير متطابقتين."
+
+msgid "Keep the password somewhere safe. If it is lost, nobody can open the file again, not even Hypercube."
+msgstr "احفظ كلمة المرور في مكان آمن. إذا ضاعت فلن يستطيع أحد فتح الملف مرة أخرى، ولا حتى Hypercube."

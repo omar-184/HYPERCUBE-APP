@@ -11,7 +11,7 @@ use pdfium_render::prelude::*;
 use crate::{Document, PageSize, PdfError, Result, pdfium};
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// Where page numbers go.
@@ -290,7 +290,7 @@ fn place_text(
 /// which would push stamps, numbers and signatures out of place.
 fn isolate_contents(bytes: &[u8]) -> Result<Vec<u8>> {
     use lopdf::{Object, Stream, dictionary};
-    let mut doc = lopdf::Document::load_mem(bytes).map_err(|e| PdfError::Open(e.to_string()))?;
+    let mut doc = lopdf::Document::load_mem(bytes).map_err(crate::told::opening)?;
     let open = doc.add_object(Stream::new(dictionary! {}, b"q\n".to_vec()));
     let close = doc.add_object(Stream::new(dictionary! {}, b"\nQ\n".to_vec()));
     for (_, page_id) in doc.get_pages() {
@@ -312,8 +312,7 @@ fn isolate_contents(bytes: &[u8]) -> Result<Vec<u8>> {
         }
     }
     let mut out = Vec::new();
-    doc.save_to(&mut out)
-        .map_err(|e| PdfError::Render(e.to_string()))?;
+    doc.save_to(&mut out).map_err(crate::told::working)?;
     Ok(out)
 }
 
@@ -497,7 +496,7 @@ impl Document {
             let rgb = image::RgbaImage::from_raw(bmp.width, bmp.height, bmp.rgba.clone())
                 .map(|i| image::DynamicImage::ImageRgba8(i).to_rgb8())
                 .ok_or_else(|| PdfError::Render("bad bitmap".into()))?;
-            rgb.save(out).map_err(|e| PdfError::Render(e.to_string()))?;
+            rgb.save(out).map_err(crate::told::working)?;
         } else {
             bmp.save_png(out)?;
         }

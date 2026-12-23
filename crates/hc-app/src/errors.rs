@@ -105,10 +105,17 @@ fn arabic(text: &str) -> String {
     text.to_string()
 }
 
+/// Without the number the system puts after its own errors.
+fn plain(text: &str) -> &str {
+    text.rsplit_once(" (os error ")
+        .filter(|(_, n)| n.trim_end_matches(')').parse::<u32>().is_ok())
+        .map_or(text, |(told, _)| told)
+}
+
 /// An error text for the screen, in `lang`.
 pub(crate) fn in_words(text: &str, lang: Language) -> String {
     match lang {
-        Language::English => text.to_string(),
+        Language::English => plain(text).to_string(),
         Language::Arabic => arabic(text),
     }
 }
@@ -136,7 +143,7 @@ mod tests {
         );
         assert_eq!(arabic("something new"), "something new");
         assert_eq!(
-            in_words("wrong password", Language::English),
+            in_words("wrong password (os error 5)", Language::English),
             "wrong password"
         );
     }

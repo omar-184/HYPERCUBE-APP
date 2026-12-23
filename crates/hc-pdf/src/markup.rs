@@ -11,7 +11,7 @@ use pdfium_render::prelude::*;
 use crate::{Bitmap, Document, PdfError, Result, pdfium};
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// A box on a page, in fractions (0 to 1) of the page as the reader sees

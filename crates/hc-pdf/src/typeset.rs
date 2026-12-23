@@ -13,7 +13,7 @@ use crate::writing::is_rtl;
 use crate::{Document, PageSize, PdfError, Result, pdfium};
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// The page and type sizes a document is laid out with.
