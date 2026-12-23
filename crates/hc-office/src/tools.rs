@@ -1126,12 +1126,6 @@ pub(crate) const DECK_LEFT_OUT: LeftOut = &[
     ("smartArt.nodes", Why::Program),
     ("design.ideas", Why::Program),
     ("media.info", Why::Program),
-    ("media.seek", Why::Later),
-    ("media.play", Why::Later),
-    ("media.pause", Why::Later),
-    ("media.toggle", Why::Later),
-    ("media.stop", Why::Later),
-    ("media.gifPlay", Why::Later),
 ];
 
 /// Asks that say which one in a row, counted from 0 by the engines.
@@ -2255,6 +2249,8 @@ pub(crate) mod tests {
                         matches!(a.key.as_str(), "id" | "ids") || tool.id == "chart.shapeOutline"
                     })
             })
+            // Our own spelling check corrects the cell in view.
+            .filter(|n| !(tool.id == "review.changeSpelling" && n == "cell"))
             // `2–8,760` is a number, not a name.
             .filter(|n| n.parse::<f64>().is_err())
             .filter(|n| {

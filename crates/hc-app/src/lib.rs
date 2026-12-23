@@ -42,6 +42,7 @@ mod scan;
 #[cfg(not(target_os = "android"))]
 mod scan_devices;
 mod sheet;
+mod sound;
 mod tabs;
 mod updates;
 mod word;

@@ -201,6 +201,22 @@ pub fn open_page(url: &str) -> std::io::Result<()> {
     if !url.starts_with("https://") {
         return Err(std::io::Error::other("only https pages are opened"));
     }
+    start(url)
+}
+
+/// Opens a link the user clicked in a file: a web page, or a new message
+/// to an address. Nothing else, as the file may come from anyone.
+pub fn open_link(url: &str) -> std::io::Result<()> {
+    let kind = url.split(':').next().unwrap_or_default().to_lowercase();
+    if !matches!(kind.as_str(), "https" | "http" | "mailto") || url.contains(char::is_control) {
+        return Err(std::io::Error::other(
+            "only web pages and mail addresses are opened",
+        ));
+    }
+    start(url)
+}
+
+fn start(url: &str) -> std::io::Result<()> {
     #[cfg(windows)]
     let mut cmd = std::process::Command::new("explorer");
     #[cfg(target_os = "macos")]

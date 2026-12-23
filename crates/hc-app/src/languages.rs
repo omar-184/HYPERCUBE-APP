@@ -71,6 +71,15 @@ fn open_page(url: &str) -> Result<(), String> {
     hc_platform::update::open_page(url).map_err(|e| e.to_string())
 }
 
+/// Opens a link that was clicked in a file, in the browser or the mail
+/// program. On Android only pages that are sent safely (https).
+pub(crate) fn open_link(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return open_page(url);
+    #[cfg(not(target_os = "android"))]
+    hc_platform::update::open_link(url).map_err(|e| e.to_string())
+}
+
 fn switch(ui: &AppWindow) {
     if with_state(|s| s.settings.languages) {
         set(ui, false);

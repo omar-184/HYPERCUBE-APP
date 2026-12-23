@@ -653,6 +653,11 @@ Previous Comment = التعليق السابق
 Spelling = التدقيق الإملائي
 Insert Synonym = إدراج مرادف
 Poster Frame = إطار العرض
+Play = تشغيل
+Preview = معاينة
+Pause = إيقاف مؤقت
+Seek = الانتقال إلى موضع
+Play/Pause GIF = تشغيل الصورة المتحركة أو إيقافها
 
 # What the tools ask for, and the choices
 Code = الرمز

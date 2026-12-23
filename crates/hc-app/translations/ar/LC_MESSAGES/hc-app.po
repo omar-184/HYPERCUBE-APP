@@ -857,3 +857,12 @@ msgstr "إظهار الأدوات"
 
 msgid "Hide tools"
 msgstr "إخفاء الأدوات"
+
+msgid "Play"
+msgstr "تشغيل"
+
+msgid "Pause"
+msgstr "إيقاف مؤقت"
+
+msgid "Position"
+msgstr "الموضع"
