@@ -8,6 +8,7 @@
 //! inch, as Excel counts them, from the corner where the sheet starts: the
 //! top left, or the top right of a right-to-left sheet.
 
+mod careful;
 mod cells;
 mod draw;
 
@@ -26,6 +27,7 @@ mod plain;
 mod script;
 mod typed;
 pub use crate::tools::grid::FORMATS;
+pub use careful::{FilterValue, Lost};
 pub use cells::{Border, Line, Shown, Side, Upright};
 pub use draw::Object;
 pub use plain::Table;
@@ -353,7 +355,8 @@ impl Book {
 
     fn run(&mut self, id: &str, params: Value) -> Result<Value> {
         let done = match self.s.execute_headless(id, params.clone()) {
-            // It asks before it covers what is there; undo brings that back.
+            // It asks before it covers what is there. The person was asked
+            // already ([`Book::move_deletes`]); undo brings it back.
             Err(gridcraft_engine::EngineError::Confirm(_)) => {
                 let mut params = params;
                 params["overwrite"] = json!(true);
@@ -794,34 +797,6 @@ impl Book {
     /// Selects whole rows.
     pub fn pick_rows(&mut self, from: u32, to: u32) {
         self.pick_area(area(RangeRef::rows(from.min(to), from.max(to))));
-    }
-
-    /// The values a column can be filtered by, as shown, with whether each
-    /// is let through now: the column of the active cell.
-    pub fn filter_values(&self) -> Vec<(String, bool)> {
-        let s = self.sheet();
-        let (row, col) = self.cell();
-        let c = at(row, col);
-        let r = match (s.table_at(c), &s.autofilter) {
-            (Some(t), _) => t.range,
-            (None, Some(f)) => f.range,
-            (None, None) => selection::current_region(s, c),
-        };
-        let mut found: Vec<(String, bool)> = Vec::new();
-        for row in r.start.row + 1..=r.end.row.min(r.start.row + 50_000) {
-            let text = self.shown(row, col);
-            let on = !s.is_row_filtered(row);
-            if let Some(one) = found.iter_mut().find(|(t, _)| *t == text) {
-                one.1 |= on;
-            } else if found.len() < 1000 {
-                found.push((text, on));
-            }
-        }
-        found.sort_by(|a, b| match (a.0.parse::<f64>(), b.0.parse::<f64>()) {
-            (Ok(x), Ok(y)) => x.total_cmp(&y),
-            _ => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
-        });
-        found
     }
 
     /// Shows only the rows whose cell in the active column shows one of

@@ -780,9 +780,12 @@ fn release(ui: &AppWindow, _x: f32, _y: f32) {
                 show_selection(ui);
                 return;
             }
-            change(ui, |b| {
-                let to = shifted(b.block(), from, now);
-                b.move_to(to.top, to.left)
+            let to =
+                with_state(|s| (s.sheet.as_ref()).map(|st| shifted(st.book.block(), from, now)));
+            let Some(to) = to else { return };
+            let lost = super::lost_by(|b| b.move_deletes(to.top, to.left));
+            super::ask_to_delete(ui, &lost, move |ui| {
+                change(ui, |b| b.move_to(to.top, to.left));
             });
         }
         Some(Held::Object {

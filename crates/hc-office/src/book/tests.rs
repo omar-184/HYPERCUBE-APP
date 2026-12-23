@@ -272,7 +272,10 @@ fn copies_filters_and_undoes() {
     b.pick(0, 0);
     b.act("filter").unwrap();
     let values = b.filter_values();
-    assert!(values.contains(&("West".into(), true)), "{values:?}");
+    assert!(
+        values.iter().any(|v| v.text == "West" && v.on),
+        "{values:?}"
+    );
     b.filter(&["West".into()]).unwrap();
     assert_eq!(b.height(1), 0.0);
     assert!(b.height(2) > 0.0);
@@ -569,4 +572,63 @@ fn printed_sheets_hold_every_letter_and_digit() {
     assert!(!text.contains('#') && !text.contains("E+"), "{text}");
     assert_eq!(text.matches("29901011234567").count(), 2, "{text}");
     assert!(text.contains('≥') && text.contains("25 Dec 2026"), "{text}");
+}
+
+#[test]
+fn what_a_step_deletes_is_known_before() {
+    let mut b = sample();
+    b.pick_area(block("A2:C3"));
+    let names = |lost: Vec<Lost>| lost.into_iter().map(|l| l.0).collect::<Vec<_>>();
+    assert_eq!(
+        names(b.act_deletes("merge")),
+        ["B2", "C2", "A3", "B3", "C3"]
+    );
+    assert_eq!(
+        names(b.tool_deletes("home.mergeAcross", &[])),
+        ["B2", "C2", "B3", "C3"]
+    );
+    let given = [("range".to_string(), "C2:D2".to_string())];
+    assert_eq!(
+        b.tool_deletes("home.mergeCells", &given),
+        [("D2".to_string(), "4".to_string())]
+    );
+    assert!(b.act_deletes("bold").is_empty());
+    // One down: the cells it leaves do not count.
+    assert_eq!(names(b.move_deletes(2, 0)), ["A4", "B4", "C4"]);
+    assert!(b.move_deletes(20, 0).is_empty());
+    b.act("merge").unwrap();
+    assert!(b.act_deletes("merge").is_empty());
+}
+
+#[test]
+fn a_filter_keeps_what_another_one_hides() {
+    let mut b = sample();
+    b.pick(0, 0);
+    let mut regions = b.filter_values();
+    assert_eq!(regions.len(), 3);
+    regions.iter_mut().for_each(|v| v.on = v.text == "East");
+    b.filter_marked(&regions).unwrap();
+    assert!(b.height(1) > 0.0 && b.height(2) == 0.0 && b.height(4) == 0.0);
+    // Sales now: only those of East are listed.
+    b.pick(0, 2);
+    let mut sales = b.filter_values();
+    let texts: Vec<&str> = sales.iter().map(|v| v.text.as_str()).collect();
+    assert_eq!(texts, ["10", "30"]);
+    sales[0].on = false;
+    b.filter_marked(&sales).unwrap();
+    assert!(b.height(1) == 0.0 && b.height(3) > 0.0);
+    // Without the first filter the rows of West and North show, for
+    // their sales were never unmarked.
+    b.pick(0, 0);
+    let mut regions = b.filter_values();
+    regions.iter_mut().for_each(|v| v.on = true);
+    b.filter_marked(&regions).unwrap();
+    assert!(b.height(2) > 0.0 && b.height(4) > 0.0 && b.height(1) == 0.0);
+}
+
+#[test]
+fn a_long_column_is_listed_whole() {
+    let text: String = (0..1500).map(|i| format!("row {i}\n")).collect();
+    let b = Book::open("long.csv", format!("Name\n{text}").as_bytes(), None).unwrap();
+    assert_eq!(b.filter_values().len(), 1500);
 }

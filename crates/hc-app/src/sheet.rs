@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use hc_office::asks_password;
-use hc_office::book::{Book, Object, Side, Typing};
+use hc_office::book::{Book, FilterValue, Lost, Object, Side, Typing};
 use hc_ui::bars::Edge;
 use hc_ui::grid::Grid;
 use hc_ui::{Language, zoom};
@@ -55,7 +55,7 @@ pub struct SheetState {
     tool: Option<hands::Tool>,
     held: hands::Held,
     /// The values offered by the open filter list.
-    filter: Vec<(String, bool)>,
+    filter: Vec<FilterValue>,
     /// In a formula being typed, where the last cell pointed at was put.
     pointed: Option<usize>,
 }
@@ -698,6 +698,49 @@ fn change(ui: &AppWindow, f: impl FnOnce(&mut Book) -> hc_office::Result<()>) ->
     }
 }
 
+/// The values a step would delete from the workbook in view.
+pub(crate) fn lost_by(step: impl FnOnce(&Book) -> Vec<Lost>) -> Vec<Lost> {
+    with_state(|s| s.sheet.as_ref().map_or_else(Vec::new, |st| step(&st.book)))
+}
+
+/// Does a step, after a question when it deletes values.
+pub(crate) fn ask_to_delete(
+    ui: &AppWindow,
+    lost: &[Lost],
+    step: impl FnOnce(&AppWindow) + 'static,
+) {
+    if lost.is_empty() {
+        step(ui);
+        return;
+    }
+    let mut cells: Vec<String> = (lost.iter().take(5))
+        .map(|(cell, text)| format!("{cell}: {}", text.chars().take(40).collect::<String>()))
+        .collect();
+    if lost.len() > cells.len() {
+        cells.push(format!("+ {}", lost.len() - cells.len()));
+    }
+    let cells = cells.join("\n");
+    let (title, text, answers) = match language() {
+        Language::English => (
+            "Delete these values?",
+            format!("This deletes what is in these cells:\n{cells}"),
+            ["Cancel", "Delete them"],
+        ),
+        Language::Arabic => (
+            "حذف هذه القيم؟",
+            format!("سيُحذف ما في هذه الخلايا:\n{cells}"),
+            ["إلغاء", "حذفها"],
+        ),
+    };
+    crate::ask::ask(ui, title, &text, &answers, move |ui, answer| {
+        if answer == 1 {
+            step(ui);
+        } else {
+            focus(ui);
+        }
+    });
+}
+
 // ----------------------------------------------------------------------
 // Typing
 
@@ -1225,13 +1268,15 @@ fn open_filter(ui: &AppWindow) {
 fn filter_press(ui: &AppWindow, id: &str) -> bool {
     let stays = with_state(|s| {
         let st = s.sheet.as_mut()?;
-        if id == "filter-all" {
-            let all = st.filter.iter().all(|v| v.1);
-            st.filter.iter_mut().for_each(|v| v.1 = !all);
+        if id == "filter-more" {
+            // Says something, does nothing.
+        } else if id == "filter-all" {
+            let all = st.filter.iter().all(|v| v.on);
+            st.filter.iter_mut().for_each(|v| v.on = !all);
         } else {
             let i: usize = id.strip_prefix("filter-value:")?.parse().ok()?;
             let one = st.filter.get_mut(i)?;
-            one.1 = !one.1;
+            one.on = !one.on;
         }
         Some(st.filter.clone())
     });
@@ -1299,17 +1344,18 @@ pub(crate) fn act(ui: &AppWindow, id: &str) {
         "close-bar" => bridge.set_bar("".into()),
         "print" => print(ui),
         "filter-done" => {
-            let picked: Vec<String> = with_state(|s| {
-                let all = s.sheet.as_ref().map(|st| st.filter.clone());
-                let all = all.unwrap_or_default();
-                // All of them is no filter.
-                if all.iter().all(|v| v.1) {
-                    Vec::new()
-                } else {
-                    all.into_iter().filter(|v| v.1).map(|v| v.0).collect()
-                }
+            let marked = with_state(|s| {
+                (s.sheet.as_mut()).map_or_else(Vec::new, |st| std::mem::take(&mut st.filter))
             });
-            change(ui, |b| b.filter(&picked));
+            if marked.iter().any(|v| v.on) {
+                change(ui, |b| b.filter_marked(&marked));
+            } else {
+                say(
+                    ui,
+                    "Mark at least one value first.".into(),
+                    "حدّد قيمة واحدة على الأقل أولًا.".into(),
+                );
+            }
         }
         "sheet-copy" | "sheet-before" | "sheet-after" => move_sheet(ui, id),
         "sheet-add" => {
@@ -1319,8 +1365,21 @@ pub(crate) fn act(ui: &AppWindow, id: &str) {
         }
         _ => {
             if let Some(tool) = id.strip_prefix("run:") {
-                change(ui, |b| b.use_tool(tool, &[]).map(|_| ()));
-                go_on_typing(ui);
+                let lost = lost_by(|b| b.tool_deletes(tool, &[]));
+                let tool = tool.to_string();
+                ask_to_delete(ui, &lost, move |ui| {
+                    change(ui, |b| b.use_tool(&tool, &[]).map(|_| ()));
+                    go_on_typing(ui);
+                });
+                return;
+            }
+            let lost = lost_by(|b| b.act_deletes(id));
+            if !lost.is_empty() {
+                let id = id.to_string();
+                ask_to_delete(ui, &lost, move |ui| {
+                    change(ui, |b| b.act(&id));
+                    focus(ui);
+                });
                 return;
             }
             if let Some(text) = id.strip_prefix("give:") {

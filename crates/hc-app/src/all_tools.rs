@@ -562,7 +562,7 @@ fn cannot(why: &str) -> String {
 }
 
 /// Uses a tool and says what came of it.
-fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
+fn run(ui: &AppWindow, tool: &'static Tool, given: &[(String, String)]) {
     if is_zotero(tool.id) {
         crate::zotero::run(ui, tool.id);
         return;
@@ -579,6 +579,18 @@ fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
     if sheet::is_open() && !sheet::flush(ui) {
         return;
     }
+    if sheet::is_open() {
+        let lost = sheet::lost_by(|b| b.tool_deletes(tool.id, given));
+        if !lost.is_empty() {
+            let given = given.to_vec();
+            sheet::ask_to_delete(ui, &lost, move |ui| use_now(ui, tool, &given));
+            return;
+        }
+    }
+    use_now(ui, tool, given);
+}
+
+fn use_now(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
     let done = with_state(|s| match (&mut s.word, &mut s.deck, &mut s.sheet) {
         (Some(st), ..) => {
             if Word::pastes(tool.id) {
