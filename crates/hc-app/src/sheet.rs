@@ -30,14 +30,7 @@ use crate::word::{copied, size_label};
 use crate::{all_tools, file_name, language, save_settings, sync_bars, with_state};
 
 /// Whether a path is a spreadsheet this opens.
-pub fn is_sheet(path: &Path) -> bool {
-    path.extension().is_some_and(|e| {
-        matches!(
-            e.to_string_lossy().to_lowercase().as_str(),
-            "xlsx" | "xlsm" | "csv" | "tsv" | "xls" | "ods"
-        )
-    })
-}
+pub use hc_office::kinds::is_sheet;
 
 /// The open workbook.
 pub struct SheetState {

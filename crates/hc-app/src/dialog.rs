@@ -63,7 +63,8 @@ impl FileDialog {
 
     pub fn add_filter(self, name: &str, extensions: &[&str]) -> Self {
         FileDialog {
-            inner: self.inner.add_filter(name, extensions),
+            // Linux tells `.pdf` and `.PDF` apart.
+            inner: self.inner.add_filter(name, &both_cases(extensions)),
         }
     }
 
@@ -183,6 +184,19 @@ pub fn written(path: &Path, new: bool) {
     let _ = (path, new);
 }
 
+#[cfg(not(target_os = "android"))]
+fn both_cases(extensions: &[&str]) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for e in extensions {
+        for e in [e.to_string(), e.to_uppercase()] {
+            if !all.contains(&e) {
+                all.push(e);
+            }
+        }
+    }
+    all
+}
+
 /// `dir/name`, or `dir/stem (2).ext` and so on when that exists.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn free_name(dir: &Path, name: &str) -> PathBuf {
@@ -208,6 +222,15 @@ pub fn free_name(dir: &Path, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn endings_are_found_in_small_and_big_letters() {
+        assert_eq!(
+            both_cases(&["pdf", "PDF", "md"]),
+            ["pdf", "PDF", "md", "MD"]
+        );
+    }
 
     #[test]
     fn free_names_count_up() {

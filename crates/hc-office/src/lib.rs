@@ -6,6 +6,7 @@ pub mod convert;
 pub mod damage;
 pub mod deck;
 pub mod docx;
+pub mod kinds;
 pub mod languages;
 pub mod legacy;
 pub mod markdown;

@@ -31,10 +31,7 @@ const REACH: f32 = 7.0;
 const REACH_FINGER: f32 = 20.0;
 
 /// Whether a path is a Word file this opens.
-pub fn is_word(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "docx" | "doc"))
-}
+pub use hc_office::kinds::is_word;
 
 /// A page as last drawn.
 struct Drawn {

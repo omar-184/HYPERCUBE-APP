@@ -21,7 +21,8 @@ sys-locale = "0.3"
 [target.'cfg(windows)'.dependencies]
 xcap = "0.10"
 # Printing (the Windows print dialog and printer drawing), the order of
-# dates in the regional settings, the update
+# dates in the regional settings, passing files to the window already open
+# (named pipes), the update
 # check and download (WinHTTP), the webcam (Windows.Media.Capture) and scanners
 # (Windows.Devices.Scanners, which is WIA); the same version xcap uses.
 windows = { version = "0.62", features = [
@@ -39,8 +40,13 @@ windows = { version = "0.62", features = [
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
     "Win32_UI_Controls_Dialogs",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [lints]

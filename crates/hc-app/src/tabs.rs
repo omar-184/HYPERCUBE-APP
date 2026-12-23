@@ -79,6 +79,21 @@ pub fn take(ui: &AppWindow, path: &Path) -> bool {
     true
 }
 
+/// Gives each of `files` that has no tab yet one behind the tab in view, in
+/// order. Each is read when its tab is picked.
+pub fn wait(ui: &AppWindow, files: &[PathBuf]) {
+    with_state(|s| {
+        let here = s.tabs.active();
+        for path in files.iter().rev() {
+            if s.tabs.find(path).is_none() {
+                s.tabs.add(path.clone(), file_name(path), false);
+                s.tabs.set_active(here);
+            }
+        }
+    });
+    show_tabs(ui);
+}
+
 /// Puts tab `i` in view, as it was left.
 pub fn show(ui: &AppWindow, i: usize) {
     let Some((path, parked, unsaved)) = with_state(|s| {
@@ -371,14 +386,10 @@ fn say(ui: &AppWindow, english: String, arabic: String) {
 /// `path`, or for a kind of file the app reads but cannot write, a free
 /// name beside it with the ending of today's kind.
 fn with_new_ending(path: &Path) -> PathBuf {
-    let ext = path.extension().unwrap_or_default().to_string_lossy();
-    let new = match ext.to_lowercase().as_str() {
-        "doc" => "docx",
-        "xls" => "xlsx",
-        "ppt" => "pptx",
-        _ => return path.to_path_buf(),
-    };
-    crate::scan::unused(&path.with_extension(new))
+    match hc_office::kinds::saved_as(path) {
+        Some(new) => crate::scan::unused(&path.with_extension(new)),
+        None => path.to_path_buf(),
+    }
 }
 
 /// No backup could be made (the folder may not be written, or the disk is

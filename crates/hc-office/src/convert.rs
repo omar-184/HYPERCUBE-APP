@@ -6,6 +6,7 @@ use hc_pdf::Document;
 use hc_pdf::typeset::Layout;
 
 use crate::docx::Docx;
+use crate::kinds;
 use crate::markdown;
 
 /// Lays Markdown out on A4 pages; pictures are found from `base`.
@@ -15,25 +16,10 @@ pub fn markdown_to_pdf(md: &str, base: Option<&Path>) -> hc_pdf::Result<Document
 
 /// Whether [`file_to_pdf`] takes this file, by its extension.
 pub fn can_make_pdf(path: &Path) -> bool {
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    matches!(
-        ext.as_str(),
-        "docx"
-            | "doc"
-            | "xlsx"
-            | "xlsm"
-            | "xls"
-            | "ods"
-            | "csv"
-            | "tsv"
-            | "pptx"
-            | "ppt"
-            | "md"
-            | "markdown"
-    )
+    kinds::is_word(path)
+        || kinds::is_sheet(path)
+        || kinds::is_slides(path)
+        || kinds::is_markdown(path)
 }
 
 /// Any office file or Markdown file as a PDF: Word at its paper size,
@@ -46,39 +32,23 @@ pub fn file_to_pdf(path: &Path) -> crate::Result<Document> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let base = path.parent();
-    let pdf = match ext.as_str() {
-        // The engines the editors use, so the pages are the same.
-        "docx" | "doc" => Document::from_bytes(
-            crate::word::Word::open(&name, &bytes)
-                .and_then(|w| w.to_pdf())
-                .map_err(|e| err(&e))?,
-        ),
-        "xlsx" | "xlsm" | "xls" | "ods" | "csv" | "tsv" => Document::from_bytes(
-            crate::book::Book::open(&name, &bytes, None)
-                .and_then(|mut b| b.to_pdf())
-                .map_err(|e| err(&e))?,
-        ),
-        "pptx" | "ppt" => Document::from_bytes(
-            crate::deck::Deck::open(&name, &bytes)
-                .and_then(|d| d.to_pdf())
-                .map_err(|e| err(&e))?,
-        ),
-        "md" | "markdown" => {
-            let text = String::from_utf8_lossy(&bytes);
-            markdown_to_pdf(&text, base)
-        }
-        _ => {
-            return Err(OfficeError(format!(
-                "{name}: not an office or Markdown file"
-            )));
-        }
-    };
-    pdf.map_err(|e| err(&e))
+    // The engines the editors use, so the pages are the same.
+    let bytes = if kinds::is_word(path) {
+        crate::word::Word::open(&name, &bytes).and_then(|w| w.to_pdf())
+    } else if kinds::is_sheet(path) {
+        crate::book::Book::open(&name, &bytes, None).and_then(|mut b| b.to_pdf())
+    } else if kinds::is_slides(path) {
+        crate::deck::Deck::open(&name, &bytes).and_then(|d| d.to_pdf())
+    } else if kinds::is_markdown(path) {
+        let text = String::from_utf8_lossy(&bytes);
+        return markdown_to_pdf(&text, path.parent()).map_err(|e| err(&e));
+    } else {
+        return Err(OfficeError(format!(
+            "{name}: not an office or Markdown file"
+        )));
+    }
+    .map_err(|e| err(&e))?;
+    Document::from_bytes(bytes).map_err(|e| err(&e))
 }
 
 #[cfg(test)]

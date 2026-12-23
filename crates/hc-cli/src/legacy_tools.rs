@@ -1,17 +1,18 @@
-//! `hc office` for old Word files (.doc, Word 97 to 2003): read only. They
-//! are shown, turned into PDF or text, or saved as a new .docx file; nothing
-//! is written in the old format. Old Excel files are in `sheet_tools`.
+//! `hc office` for the text files that are read but not written: old Word
+//! files (.doc, Word 97 to 2003), .docm, .dotx, .rtf, .odt and .txt. They
+//! are shown, turned into PDF or text, or saved as a new .docx file. Old
+//! Excel files are in `sheet_tools`.
 
 use std::path::Path;
 
-use hc_office::legacy;
 use hc_office::word::Word;
+use hc_office::{kinds, legacy};
 use hc_pdf::Document;
 
 use crate::edit_tools::guard;
 
 pub const HELP: &str = "\
-Old Word files, .doc (read only):
+Old Word files, .doc, and .docm, .dotx, .rtf, .odt and .txt (read only):
   hc office info IN.doc                      What the file holds
   hc office to-text IN.doc OUT.txt           Its text
   hc office to-pdf IN.doc OUT.pdf            Its pages
@@ -36,17 +37,30 @@ fn write(out: &str, data: &[u8], input: &str) -> Result<String, String> {
     Ok(format!("wrote {out}\n"))
 }
 
+/// Whether the app reads this Word or text file but does not write its kind.
+fn read_only(path: &str) -> bool {
+    let path = Path::new(path);
+    kinds::is_word(path) && kinds::saved_as(path).is_some()
+}
+
 fn markdown(path: &str) -> Result<String, String> {
-    legacy::doc_markdown(&read(path)?).map_err(|e| format!("{path}: {e}\n"))
+    if legacy::is_doc(path) {
+        return legacy::doc_markdown(&read(path)?).map_err(|e| format!("{path}: {e}\n"));
+    }
+    word(path)?
+        .to_docx()
+        .and_then(|b| hc_office::docx::Docx::open(&b))
+        .map(|d| d.markdown())
+        .map_err(|e| format!("{path}: {e}\n"))
 }
 
 fn word(path: &str) -> Result<Word, String> {
-    Word::open("old.doc", &read(path)?).map_err(|e| format!("{path}: {e}\n"))
+    Word::open(path, &read(path)?).map_err(|e| format!("{path}: {e}\n"))
 }
 
 /// Runs an `hc office ...` command on an old file; None for other files.
 pub fn run(all: &[&str]) -> Option<Result<String, String>> {
-    legacy::is_doc(all.get(1)?).then(|| run_old(all))
+    read_only(all.get(1)?).then(|| run_old(all))
 }
 
 fn run_old(all: &[&str]) -> Result<String, String> {
@@ -56,7 +70,7 @@ fn run_old(all: &[&str]) -> Result<String, String> {
             let blocks = hc_office::markdown::units(&md).len();
             let tables = md.lines().filter(|l| l.starts_with("| ---")).count();
             Ok(format!(
-                "{input}: old Word file, read only; {blocks} blocks, {tables} tables\n"
+                "{input}: Word or text file, read only here; {blocks} blocks, {tables} tables\n"
             ))
         }
         ["to-text", input, out] => {
@@ -88,7 +102,7 @@ fn run_old(all: &[&str]) -> Result<String, String> {
             write(out, &bytes, input)
         }
         [cmd, input, ..] => Err(format!(
-            "{input}: old Word files are read only here (`{cmd}` is not offered); \
+            "{input}: this kind of file is read only here (`{cmd}` is not offered); \
              save it as a new file first, like `hc convert {input} OUT.docx`\n\n{HELP}"
         )),
         _ => Err(HELP.to_string()),
@@ -97,7 +111,7 @@ fn run_old(all: &[&str]) -> Result<String, String> {
 
 /// `hc convert` from an old file; None for other files.
 pub fn convert(input: &str, out: &str) -> Option<Result<String, String>> {
-    if !legacy::is_doc(input) {
+    if !read_only(input) {
         return None;
     }
     let cmd = match ext(out).as_str() {
@@ -122,18 +136,34 @@ mod tests {
     }
 
     #[test]
+    fn text_files_become_word_and_pdf() {
+        let dir = std::env::temp_dir().join(format!("hc-text-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        std::fs::write(p("a.rtf"), br"{\rtf1\ansi Hb {\b 12.0}\par}").unwrap();
+        std::fs::write(p("b.txt"), "Hb 12.0\nالنتيجة طبيعية\n").unwrap();
+        for input in ["a.rtf", "b.txt"] {
+            for out in ["out.docx", "out.pdf", "out.md"] {
+                convert(&p(input), &p(out)).unwrap().unwrap();
+            }
+            let md = std::fs::read_to_string(p("out.md")).unwrap();
+            assert!(md.contains("12.0"), "{input}: {md}");
+            for made in ["out.docx", "out.pdf", "out.md"] {
+                std::fs::remove_file(p(made)).unwrap();
+            }
+        }
+        assert!(convert(&p("a.docx"), &p("a.pdf")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn old_files_are_read_and_saved_as_new_ones() {
         let dir = std::env::temp_dir().join(format!("hc-old-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
         let doc = data("old-report.doc");
 
-        assert!(
-            run(&["info", &doc])
-                .unwrap()
-                .unwrap()
-                .contains("old Word file")
-        );
+        assert!(run(&["info", &doc]).unwrap().unwrap().contains("read only"));
         convert(&doc, &p("r.docx")).unwrap().unwrap();
         let d = hc_office::docx::Docx::open(&std::fs::read(p("r.docx")).unwrap()).unwrap();
         assert!(d.text().contains("Signed: Dr. Omar"));

@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
+use hc_office::kinds;
 use hc_ui::Language;
 use hc_ui::scan::is_picture;
 use slint::ComponentHandle;
@@ -11,7 +12,7 @@ use slint::ComponentHandle;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 
 use crate::ui::{AppWindow, ScanBridge};
-use crate::{language, open, scan};
+use crate::{file_name, language, open, scan};
 
 thread_local! {
     /// Files dropped in the last moment; one drop of several files
@@ -19,12 +20,49 @@ thread_local! {
     static DROPPED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
-/// What a drop of `files` does: pictures go to the Scan screen (all of
-/// them), and the first other file opens.
-pub(crate) fn sort_drop(files: &[PathBuf]) -> (Vec<PathBuf>, Option<PathBuf>) {
-    let pictures = files.iter().filter(|f| is_picture(f)).cloned().collect();
-    let other = files.iter().find(|f| !is_picture(f)).cloned();
-    (pictures, other)
+/// What a drop of `files` does: pictures go to the Scan screen, the other
+/// files open in tabs.
+pub(crate) fn sort_drop(files: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    files.iter().cloned().partition(|f| is_picture(f))
+}
+
+/// Whether the app opens this file, by its name, or, for a PDF with
+/// another name, by how it begins. A file that cannot be read passes: to
+/// open it tells why.
+pub(crate) fn can_open(path: &Path) -> bool {
+    use std::io::Read;
+    if hc_office::convert::can_make_pdf(path) || kinds::ending(path) == "pdf" {
+        return true;
+    }
+    let mut start = Vec::new();
+    match std::fs::File::open(path).and_then(|f| f.take(1024).read_to_end(&mut start)) {
+        Ok(_) => start.windows(5).any(|w| w == b"%PDF-"),
+        Err(_) => true,
+    }
+}
+
+/// Says that a kind of file is not one the app opens.
+pub(crate) fn cannot_open(path: &Path) -> String {
+    unknown_kind(path, language())
+}
+
+fn unknown_kind(path: &Path, lang: Language) -> String {
+    let name = file_name(path);
+    let photo = matches!(kinds::ending(path).as_str(), "heic" | "heif");
+    match (lang, photo) {
+        (Language::English, false) => format!("Hypercube cannot open this kind of file: {name}"),
+        (Language::Arabic, false) => {
+            format!("لا يستطيع Hypercube فتح هذا النوع من الملفات: {name}")
+        }
+        (Language::English, true) => format!(
+            "Hypercube cannot open iPhone photos of this kind: {name}. On the iPhone, choose \
+             Settings > Camera > Formats > Most Compatible, and new photos can be opened."
+        ),
+        (Language::Arabic, true) => format!(
+            "لا يستطيع Hypercube فتح صور iPhone من هذا النوع: {name}. اختر على iPhone: \
+             الإعدادات > الكاميرا > التنسيقات > الأكثر توافقًا، وستُفتح الصور الجديدة."
+        ),
+    }
 }
 
 #[cfg_attr(target_os = "android", allow(dead_code))]
@@ -57,24 +95,65 @@ pub(crate) fn results_folder(source: &Path) -> Result<Option<PathBuf>, ()> {
     }
 }
 
-/// Opens files given to the app all at once (dropped on the window, or
-/// sent to it on a phone): pictures go to the Scan screen, else the first
-/// other file opens.
+/// Opens files given to the app all at once (picked, dropped on the window,
+/// or sent to it): pictures go to the Scan screen, every other file gets a
+/// tab, the first one in view.
 pub(crate) fn open_files(ui: &AppWindow, files: &[PathBuf]) {
     let (pictures, other) = sort_drop(files);
+    let other: Vec<PathBuf> = other.into_iter().map(hc_core::files::real).collect();
+    let (other, strange): (Vec<PathBuf>, Vec<PathBuf>) =
+        other.into_iter().partition(|f| can_open(f));
+    if let Some((first, rest)) = other.split_first() {
+        // A newer version of an open file may have come from another app.
+        #[cfg(target_os = "android")]
+        for file in &other {
+            crate::tabs::close_unchanged(ui, file);
+        }
+        ui.global::<ScanBridge>().set_open(false);
+        open(ui, first.clone());
+        crate::tabs::wait(ui, rest);
+    }
     if !pictures.is_empty() {
         if ui.global::<ScanBridge>().get_open() {
             scan::add_paths(ui, pictures);
         } else {
             scan::open_with(ui, pictures);
         }
-    } else if let Some(file) = other {
-        // A newer version of an open file may have come from another app.
-        #[cfg(target_os = "android")]
-        crate::tabs::close_unchanged(ui, &file);
-        ui.global::<ScanBridge>().set_open(false);
-        open(ui, file);
     }
+    if let Some(file) = strange.first() {
+        let text = cannot_open(file);
+        if ui.global::<ScanBridge>().get_open() {
+            ui.global::<ScanBridge>().set_status(text.into());
+        } else if ui.get_viewing() || !other.is_empty() {
+            let (title, ok) = match language() {
+                Language::English => ("Not opened", "OK"),
+                Language::Arabic => ("لم يُفتح", "حسنًا"),
+            };
+            crate::ask::ask(ui, title, &text, &[ok], |_, _| {});
+        } else {
+            ui.set_message(text.into());
+        }
+    }
+}
+
+/// Files of later starts of the app open in this window, which then comes
+/// to the front.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn let_in(ui: &AppWindow, door: hc_platform::single::Door) {
+    let weak = ui.as_weak();
+    door.open(move |files| {
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            match files.split_first() {
+                Some((first, photos)) if first.as_os_str() == "--scan" => {
+                    scan::open_with(&ui, photos.to_vec());
+                }
+                Some(_) => open_files(&ui, &files),
+                None => {}
+            }
+            ui.window().set_minimized(false);
+            ui.window().with_winit_window(|w| w.focus_window());
+        });
+    });
 }
 
 /// Lets files be dropped on the window (phones have no dropping: files
@@ -119,19 +198,19 @@ pub(crate) fn wire_drop(ui: &AppWindow) {
     });
 }
 
-const OFFICE: &[&str] = &[
-    "docx", "DOCX", "xlsx", "XLSX", "xlsm", "csv", "CSV", "pptx", "PPTX", "doc", "DOC", "xls",
-    "XLS", "ppt", "PPT",
-];
+/// The endings of Office files.
+fn office() -> Vec<&'static str> {
+    [kinds::WORD, kinds::SHEET, kinds::SLIDES].concat()
+}
 
-/// "Open Office Files": pick a Word, Excel or PowerPoint file and open it.
+/// "Open Office Files": pick Word, Excel or PowerPoint files and open them.
 pub(crate) fn open_office(ui: &AppWindow) {
     let w = ui.as_weak();
     crate::dialog::FileDialog::new()
-        .add_filter("Word, Excel, PowerPoint", OFFICE)
-        .pick_file(move |path| {
+        .add_filter("Word, Excel, PowerPoint", &office())
+        .pick_files(move |files| {
             if let Some(ui) = w.upgrade() {
-                open(&ui, path);
+                open_files(&ui, &files);
             }
         });
 }
@@ -157,8 +236,8 @@ pub(crate) fn pdf_name(input: &Path) -> PathBuf {
 /// to them, which then opens.
 pub(crate) fn convert_to_pdf(ui: &AppWindow) {
     let lang = language();
-    let mut all: Vec<&str> = OFFICE.to_vec();
-    all.extend(["md", "MD", "markdown"]);
+    let mut all = office();
+    all.extend(kinds::MARKDOWN);
     all.extend(hc_ui::scan::PICTURE_EXTENSIONS);
     let w = ui.as_weak();
     crate::dialog::FileDialog::new()
@@ -306,14 +385,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drops_send_pictures_to_scan_and_open_the_first_file() {
+    fn drops_send_pictures_to_scan_and_open_the_rest() {
         let files: Vec<PathBuf> = ["a.pdf", "b.JPG", "c.docx", "d.png"]
             .iter()
             .map(PathBuf::from)
             .collect();
         let (pics, other) = sort_drop(&files);
         assert_eq!(pics, vec![PathBuf::from("b.JPG"), PathBuf::from("d.png")]);
-        assert_eq!(other, Some(PathBuf::from("a.pdf")));
+        assert_eq!(other, vec![PathBuf::from("a.pdf"), PathBuf::from("c.docx")]);
+    }
+
+    #[test]
+    fn only_files_the_app_reads_are_opened() {
+        let dir = std::env::temp_dir().join(format!("hc-kinds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, content, opens) in [
+            ("notes.txt", "Hb 12", true),
+            ("a.PDF", "anything", true),
+            ("report", "%PDF-1.7", true),
+            ("photo.heic", "ftypheic", false),
+            ("song.mp3", "ID3", false),
+        ] {
+            std::fs::write(dir.join(name), content).unwrap();
+            assert_eq!(can_open(&dir.join(name)), opens, "{name}");
+        }
+        assert!(can_open(&dir.join("not-there.xyz")));
+        assert!(
+            unknown_kind(Path::new("photo.heic"), Language::English).contains("Most Compatible")
+        );
+        assert!(
+            unknown_kind(Path::new("song.mp3"), Language::English)
+                .contains("this kind of file: song.mp3")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

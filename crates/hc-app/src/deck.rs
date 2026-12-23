@@ -44,10 +44,7 @@ thread_local! {
 }
 
 /// Whether a path is a presentation this opens.
-pub fn is_slides(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "pptx" | "ppt"))
-}
+pub use hc_office::kinds::is_slides;
 
 /// What the slide's picture was drawn from: the slide, its width in device
 /// pixels, and whether its text is being typed (which hides the prompts).

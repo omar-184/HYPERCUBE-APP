@@ -38,10 +38,7 @@ can be .xlsx, .xlsm, .csv or .tsv):
 
 /// File types handled here.
 pub fn is_sheet(path: &str) -> bool {
-    matches!(
-        ext(path).as_str(),
-        "xlsx" | "xlsm" | "xls" | "ods" | "csv" | "tsv"
-    )
+    hc_office::kinds::is_sheet(Path::new(path))
 }
 
 fn ext(path: &str) -> String {

@@ -236,10 +236,7 @@ fn add(ui: &AppWindow) {
                 Language::English => "Pictures and PDF",
                 Language::Arabic => "الصور و PDF",
             },
-            &[
-                "jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "JPG", "JPEG", "PNG", "pdf",
-                "PDF",
-            ],
+            &["jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "pdf"],
         )
         .pick_files(move |paths| {
             if let Some(ui) = w.upgrade() {
@@ -252,7 +249,14 @@ fn add_picked(ui: &AppWindow, paths: Vec<PathBuf>) {
     let (pdfs, pictures): (Vec<PathBuf>, Vec<PathBuf>) = paths
         .into_iter()
         .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
+    let (pictures, other): (Vec<PathBuf>, Vec<PathBuf>) = pictures
+        .into_iter()
+        .partition(|p| hc_ui::scan::is_picture(p));
     add_paths(ui, pictures);
+    if let Some(other) = other.first() {
+        ui.global::<ScanBridge>()
+            .set_status(crate::files::cannot_open(other).into());
+    }
     for pdf in pdfs {
         add_pdf(ui, pdf);
     }

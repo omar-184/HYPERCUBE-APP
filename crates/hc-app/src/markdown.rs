@@ -21,9 +21,7 @@ fn ext(path: &Path) -> String {
 }
 
 /// Whether a path is a file shown through the text editor.
-pub fn is_markdown(path: &Path) -> bool {
-    matches!(ext(path).as_str(), "md" | "markdown")
-}
+pub use hc_office::kinds::is_markdown;
 
 /// Whether text reads right to left, by its first strong letter.
 fn reads_rtl(text: &str) -> bool {

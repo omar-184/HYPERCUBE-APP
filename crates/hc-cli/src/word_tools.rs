@@ -8,7 +8,8 @@ use hc_office::steps;
 use hc_office::word::Word;
 
 pub const HELP: &str = "\
-Word files on their pages (IN is .docx or .doc; OUT may be IN itself:
+Word files on their pages (IN is .docx, .doc,
+.rtf, .odt or .txt; OUT may be IN itself:
 IN as it was is then kept beside it, as \"NAME (Hypercube backup)\"):
   hc office pages IN                        How many pages, their size, words
   hc office page IN PAGE OUT.png            A picture of a page, as printed
@@ -35,8 +36,7 @@ fn open(path: &str) -> Result<Word, String> {
 
 fn open_with(path: &str, password: Option<&str>) -> Result<Word, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}\n"))?;
-    let lower = path.to_lowercase();
-    if !lower.ends_with(".docx") && !lower.ends_with(".doc") {
+    if !hc_office::kinds::is_word(Path::new(path)) {
         return Err(format!("{path}: not a Word file (.docx or .doc)\n"));
     }
     Word::open_with(path, &bytes, password).map_err(|e| format!("{path}: {e}\n"))

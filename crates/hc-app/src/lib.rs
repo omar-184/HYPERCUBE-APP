@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
+#[cfg(not(target_os = "android"))]
+use hc_platform::single;
 use hc_ui::bars::{Bars, Edge};
 use hc_ui::settings::Settings;
 use hc_ui::{Language, Theme as UiTheme, tools, zoom};
@@ -216,6 +218,13 @@ fn crash_log(path: PathBuf) {
 /// `config_dir/Hypercube/settings.txt`. Call [`hc_ocr::offline`] first,
 /// before any thread starts.
 pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint::PlatformError> {
+    // Files go to the window that is open already.
+    #[cfg(not(target_os = "android"))]
+    let door = match (config_dir.as_deref()).map(|d| single::start(&d.join("Hypercube"), &args)) {
+        Some(single::Start::Handed) => return Ok(()),
+        Some(single::Start::First(door)) => Some(door),
+        Some(single::Start::Alone) | None => None,
+    };
     let ui = AppWindow::new()?;
     hc_office::book::set_month_first(hc_platform::region::month_first());
     scratch::start();
@@ -303,10 +312,13 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         Some((first, photos)) if first.as_os_str() == "--scan" => {
             scan::open_with(&ui, photos.to_vec());
         }
-        // files sent to the app on a phone ("Open with", Share)
-        Some(_) if cfg!(target_os = "android") => files::open_files(&ui, &args),
-        Some((first, _)) => open(&ui, first.clone()),
+        // also those sent to the app on a phone ("Open with", Share)
+        Some(_) => files::open_files(&ui, &args),
         None => {}
+    }
+    #[cfg(not(target_os = "android"))]
+    if let Some(door) = door {
+        files::let_in(&ui, door);
     }
     #[cfg(not(target_os = "android"))]
     window::place(&ui);
@@ -368,6 +380,7 @@ fn wire(ui: &AppWindow) {
     updates::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {
+        use hc_office::kinds::{MARKDOWN, SHEET, SLIDES, WORD};
         let ui = w.unwrap();
         let w = ui.as_weak();
         crate::dialog::FileDialog::new()
@@ -376,19 +389,19 @@ fn wire(ui: &AppWindow) {
                     Language::English => "PDF, Word, Excel, PowerPoint and Markdown",
                     Language::Arabic => "PDF و Word و Excel و PowerPoint و Markdown",
                 },
-                &[
-                    "pdf", "PDF", "md", "MD", "markdown", "docx", "DOCX", "xlsx", "XLSX", "xlsm",
-                    "csv", "CSV", "pptx", "PPTX", "doc", "DOC", "xls", "XLS", "ppt", "PPT",
-                ],
+                &[&["pdf"], MARKDOWN, WORD, SHEET, SLIDES].concat(),
             )
-            .add_filter("PDF", &["pdf", "PDF"])
-            .add_filter("Markdown", &["md", "MD", "markdown"])
-            .add_filter("Word", &["docx", "DOCX", "doc", "DOC"])
+            .add_filter("PDF", &["pdf"])
+            .add_filter("Markdown", MARKDOWN)
             .add_filter(
-                "Excel, CSV",
-                &["xlsx", "XLSX", "xlsm", "csv", "CSV", "xls", "XLS"],
+                match language() {
+                    Language::English => "Word and text",
+                    Language::Arabic => "Word والنصوص",
+                },
+                WORD,
             )
-            .add_filter("PowerPoint", &["pptx", "PPTX", "ppt", "PPT"])
+            .add_filter("Excel, CSV", SHEET)
+            .add_filter("PowerPoint", SLIDES)
             .add_filter(
                 match language() {
                     Language::English => "Pictures (to scan)",
@@ -396,9 +409,9 @@ fn wire(ui: &AppWindow) {
                 },
                 hc_ui::scan::PICTURE_EXTENSIONS,
             )
-            .pick_file(move |path| {
+            .pick_files(move |files| {
                 if let Some(ui) = w.upgrade() {
-                    open(&ui, path);
+                    files::open_files(&ui, &files);
                 }
             });
     });
@@ -1162,6 +1175,10 @@ pub(crate) fn open(ui: &AppWindow, path: PathBuf) {
         scan::open_with(ui, vec![path]);
         return;
     }
+    if !files::can_open(&path) {
+        ui.set_message(files::cannot_open(&path).into());
+        return;
+    }
     if tabs::take(ui, &path) {
         open_in_view(ui, path);
     }
@@ -1170,6 +1187,8 @@ pub(crate) fn open(ui: &AppWindow, path: PathBuf) {
 /// Shows `path` in the tab in view, read from the file.
 pub(crate) fn open_in_view(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
+    // Another file may come into view before this one is read.
+    ui.set_file_name(file_name(&path).into());
     reader::reset(ui, false);
     sheet::close(ui);
     deck::close(ui);
@@ -1196,6 +1215,8 @@ pub(crate) fn open_in_view(ui: &AppWindow, path: PathBuf) {
     markdown::close(ui);
     let password = password::of_pdf(&path);
     with_state(|s| {
+        // Until it is read, it is at its start.
+        s.current = 0;
         s.generation += 1;
         let _ = s.jobs.send(Job::Open {
             generation: s.generation,

@@ -53,7 +53,7 @@ a .pptx file):
 
 /// File types handled here.
 pub fn is_slides(path: &str) -> bool {
-    matches!(ext(path).as_str(), "pptx" | "ppt")
+    hc_office::kinds::is_slides(Path::new(path))
 }
 
 fn ext(path: &str) -> String {

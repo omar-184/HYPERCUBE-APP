@@ -318,7 +318,7 @@ fn run(args: &[String]) -> Result<String, String> {
             .or_else(|| structure_tools::convert(&args[1..]))
             .unwrap_or_else(|| {
                 Err(format!(
-                    "usage: hc convert IN.pdf OUT.txt|OUT.md|OUT.docx|OUT.xlsx, IN.md OUT.html|OUT.pdf|OUT.docx, IN.docx OUT.pdf|OUT.txt|OUT.md, IN.xlsx|IN.csv OUT.pdf|OUT.txt|OUT.csv|OUT.xlsx, IN.pptx OUT.pdf|OUT.txt, or old IN.doc|IN.xls|IN.ppt (see hc office)\n\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+                    "usage: hc convert IN.pdf OUT.txt|OUT.md|OUT.docx|OUT.xlsx, IN.md OUT.html|OUT.pdf|OUT.docx, IN.docx OUT.pdf|OUT.txt|OUT.md, IN.xlsx|IN.csv OUT.pdf|OUT.txt|OUT.csv|OUT.xlsx, IN.pptx OUT.pdf|OUT.txt, or IN.doc|IN.rtf|IN.odt|IN.txt|IN.xls|IN.ods|IN.ppt (see hc office)\n\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
                     structure_tools::HELP,
                     md_tools::HELP,
                     office_tools::HELP,
