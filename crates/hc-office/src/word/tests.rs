@@ -991,5 +991,17 @@ fn a_long_page_is_drawn_in_parts() {
     let both = w.draw_part(0, 30_000.0, 200.0, 2.0).unwrap();
     let next = w.draw_part(0, 30_100.0, 100.0, 2.0).unwrap();
     let joined = [part.rgba, next.rgba].concat();
-    assert!(both.rgba == joined, "no seam");
+    // So far down a long page the letters' soft edges are rounded a little
+    // differently by each kind of processor. A seam, such as a row drawn
+    // twice, turns dark dots light.
+    let off = |other: &[u8]| {
+        let far = both.rgba.iter().zip(other).map(|(a, b)| a.abs_diff(*b));
+        far.max().unwrap_or(0)
+    };
+    assert_eq!(both.rgba.len(), joined.len());
+    assert!(off(&joined) <= 8, "a seam: {} off", off(&joined));
+    let row = 1600 * 4;
+    let mut slipped = joined.clone();
+    slipped.copy_within(200 * row..399 * row, 201 * row);
+    assert!(off(&slipped) > 100, "a slip of one row is noticed");
 }
