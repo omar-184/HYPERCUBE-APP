@@ -227,6 +227,23 @@ pub fn read_contents(ui: &AppWindow, generation: u64, path: std::path::PathBuf) 
     });
 }
 
+/// Brings a place on a page (its share of the page's height) to the top of
+/// the view.
+pub fn go_to_place(ui: &AppWindow, page: usize, y: f32) {
+    let view = ui.get_view_width();
+    let place = with_state(|s| {
+        let last = page_place(s, s.pages.row_count().checked_sub(1)?, view)?;
+        Some((page_place(s, page, view)?, last[1] + last[3] + GAP / 2.0))
+    });
+    if let Some(([_, top, _, h], all)) = place {
+        let most = (all - ui.get_view_height()).max(0.0);
+        let to = (top + y * h - GAP).clamp(0.0, most);
+        ui.set_scroll_y(-to);
+        with_state(|s| s.scroll = to);
+        crate::refresh_view(ui);
+    }
+}
+
 /// Shows what is found and picked on the pages near the view.
 fn show(ui: &AppWindow) {
     let view = ui.get_view_width();

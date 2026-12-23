@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 use hc_office::docx::Docx;
 
 use hc_office::markdown;
+use hc_pdf::typeset::PlacedHeading;
 use hc_ui::Language;
 use hc_ui::bars::Edge;
-use slint::{ComponentHandle, SharedString, Timer, TimerMode};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use crate::ui::AppWindow;
+use crate::ui::{AppWindow, ContentsItem, ReadBridge};
 use crate::{Job, file_name, language, sync_bars, with_state};
 
 fn ext(path: &Path) -> String {
@@ -35,6 +36,8 @@ fn reads_rtl(text: &str) -> bool {
 pub struct MdState {
     pub saved: String,
     undo: hc_ui::undo::Undo,
+    /// The headings, as they lie on the pages in view.
+    headings: Vec<PlacedHeading>,
     /// The width the pages were laid out to, on a narrow screen.
     narrow: Option<f32>,
     /// Edits not saved yet, kept per file for this session so leaving a
@@ -150,6 +153,47 @@ pub fn print(ui: &AppWindow) {
     }
 }
 
+/// Lists the text's headings beside the pages.
+pub fn show_headings(ui: &AppWindow, found: Vec<PlacedHeading>) {
+    let top = found.iter().map(|h| h.level).min().unwrap_or(1);
+    let items: Vec<ContentsItem> = found
+        .iter()
+        .map(|h| ContentsItem {
+            title: h.text.as_str().into(),
+            level: i32::from(h.level - top) + 1,
+            page: h.page as i32 - 1,
+        })
+        .collect();
+    with_state(|s| s.md.headings = found);
+    ui.global::<ReadBridge>()
+        .set_contents(ModelRc::new(VecModel::from(items)));
+}
+
+/// Goes to a heading: in the pages, and in the text while it is edited.
+fn go_to_heading(ui: &AppWindow, at: usize) {
+    let Some((place, count)) =
+        with_state(|s| Some((s.md.headings.get(at)?.clone(), s.md.headings.len())))
+    else {
+        return;
+    };
+    crate::reader::go_to_place(ui, place.page - 1, place.y);
+    if !ui.get_md_editing() {
+        return;
+    }
+    let text = ui.get_md_text();
+    let lines = hc_office::markdown::outline(&text);
+    // The text may be ahead of the pages by a heading just typed.
+    if lines.len() == count {
+        let start: usize = text
+            .split_inclusive('\n')
+            .take(lines[at].line - 1)
+            .map(str::len)
+            .sum();
+        let start = i32::try_from(start).unwrap_or(0);
+        ui.invoke_md_select(start, start);
+    }
+}
+
 /// Lays the editor's text out again, keeping the place in the pages.
 fn refresh(ui: &AppWindow) {
     let text = ui.get_md_text().to_string();
@@ -228,6 +272,13 @@ fn say(ui: &AppWindow, english: String, arabic: String) {
 /// Connects the Markdown callbacks.
 pub fn wire(ui: &AppWindow) {
     let timer = std::rc::Rc::new(Timer::default());
+
+    let w = ui.as_weak();
+    ui.global::<ReadBridge>().on_heading(move |at| {
+        if let (Some(ui), Ok(at)) = (w.upgrade(), usize::try_from(at)) {
+            go_to_heading(&ui, at);
+        }
+    });
 
     let w = ui.as_weak();
     ui.on_md_toggle_edit(move || {

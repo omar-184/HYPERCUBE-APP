@@ -181,6 +181,8 @@ pub struct Document {
     carried: [std::cell::Cell<Option<PdfFontToken>>; 2],
     /// Letters a laid-out document had that no font here can write.
     missing: Vec<char>,
+    /// The headings of a laid-out document.
+    headings: Vec<typeset::PlacedHeading>,
 }
 
 impl From<PdfDocument<'static>> for Document {
@@ -189,6 +191,7 @@ impl From<PdfDocument<'static>> for Document {
             doc,
             carried: Default::default(),
             missing: Vec::new(),
+            headings: Vec::new(),
         }
     }
 }

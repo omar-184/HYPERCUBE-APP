@@ -4347,7 +4347,9 @@ component Viewer inherits Rectangle {
     out property <length> list-y: list.absolute-position.y;
     // The page itself was pressed: the keys go to it.
     callback page-pressed;
-    property <bool> show-contents;
+    // A Markdown file starts with its headings.
+    property <bool> show-contents: root.markdown;
+    changed markdown => { root.show-contents = root.markdown; }
     callback go-home;
     callback zoom-in;
     callback zoom-out;
@@ -4588,8 +4590,8 @@ component Viewer inherits Rectangle {
         if ReadBridge.contents.length > 0 && root.show-contents: ContentsList {
             y: 44px;
             height: parent.height - 44px;
-            go-to(p) => {
-                root.go-to(p);
+            go-to(p, i) => {
+                if (root.markdown) { ReadBridge.heading(i); } else { root.go-to(p); }
                 if (!root.can-dock) { root.tapped(); }
             }
         }

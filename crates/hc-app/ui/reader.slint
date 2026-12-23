@@ -33,6 +33,8 @@ export global ReadBridge {
     in property <int> pages;
     in property <[ReadBox]> boxes;
     in property <[ContentsItem]> contents;
+    // Goes to a heading of a Markdown file, by its place in the contents.
+    callback heading(int);
     in property <bool> picked;
     // A finger picks: show handles to pull.
     in property <bool> fingers;
@@ -237,13 +239,14 @@ export component PickedBar inherits Rectangle {
 
 // The file's bookmarks, in the panel of pages.
 export component ContentsList inherits ListView {
-    callback go-to(int);
-    for item in ReadBridge.contents: Rectangle {
+    // The page, and the place in the list.
+    callback go-to(int, int);
+    for item[i] in ReadBridge.contents: Rectangle {
         height: max(36px, name.preferred-height + 12px);
         background: ta.has-hover ? Theme.fill4 : transparent;
         accessible-role: button;
         accessible-label: item.title;
-        accessible-action-default => { root.go-to(item.page); }
+        accessible-action-default => { root.go-to(item.page, i); }
         name := Text {
             property <length> in: 10px + min(item.level - 1, 5) * 12px;
             x: Theme.rtl ? 10px : self.in;
@@ -260,7 +263,7 @@ export component ContentsList inherits ListView {
         ta := TouchArea {
             enabled: item.page >= 0;
             mouse-cursor: pointer;
-            clicked => { root.go-to(item.page); }
+            clicked => { root.go-to(item.page, i); }
         }
     }
 }

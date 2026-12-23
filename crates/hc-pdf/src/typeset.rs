@@ -88,7 +88,25 @@ struct Cursor {
     y: f32,
 }
 
+/// Where a heading came to lie when a text was laid out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedHeading {
+    /// 1 (largest) to 6.
+    pub level: u8,
+    /// Its words.
+    pub text: String,
+    /// Its page, from 1.
+    pub page: usize,
+    /// Its distance from the top of the page, 0 to 1.
+    pub y: f32,
+}
+
 impl Document {
+    /// The headings of a document made with [`Document::typeset`], in order.
+    pub fn headings(&self) -> &[PlacedHeading] {
+        &self.headings
+    }
+
     /// Lays `blocks` out on new pages. Pictures are found relative to
     /// `base` (the folder of the file they come from).
     pub fn typeset(blocks: &[Block], layout: &Layout, base: Option<&Path>) -> Result<Document> {
@@ -206,6 +224,13 @@ impl Setter<'_> {
                 let words = self.words(spans, h, true, INK)?;
                 // Keep a heading with the line after it.
                 self.room(h * 1.3 + size * 1.45)?;
+                let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+                self.doc.headings.push(PlacedHeading {
+                    level: *level,
+                    text: text.trim().to_string(),
+                    page: self.at.page,
+                    y: self.at.y / self.layout.paper.height,
+                });
                 self.paragraph(&words, 0.0, h * 1.3, None)?;
                 if *level <= 2 {
                     let y = self.pdf_y(self.at.y + 3.0);
@@ -1654,6 +1679,10 @@ mod tests {
             marker: "☑".into(),
             spans: vec![Span::plain("النتيجة طبيعية")],
         });
+        blocks.push(Block::Heading {
+            level: 2,
+            spans: vec![Span::plain("The "), Span::plain("end")],
+        });
         let d = Document::typeset(&blocks, &Layout::default(), None).unwrap();
         assert!(d.page_count() >= 3, "{}", d.page_count());
         let first = d.page_text(1).unwrap();
@@ -1661,5 +1690,15 @@ mod tests {
         assert!(first.contains("Row 0: haemoglobin"), "{first}");
         let last = crate::letters(&d.page_text(d.page_count()).unwrap());
         assert!(last.contains("النتيجةطبيعية"), "{last}");
+        let [report, end] = d.headings() else {
+            panic!("{:?}", d.headings());
+        };
+        assert_eq!(
+            (report.text.as_str(), report.level, report.page),
+            ("Report", 1, 1)
+        );
+        assert!(report.y < 0.1);
+        assert_eq!((end.text.as_str(), end.page), ("The end", d.page_count()));
+        assert!(end.y > 0.05 && end.y < 1.0, "{}", end.y);
     }
 }

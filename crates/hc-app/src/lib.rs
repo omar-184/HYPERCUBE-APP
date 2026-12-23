@@ -114,6 +114,8 @@ enum Job {
 struct Opened {
     sizes: Vec<(f32, f32)>,
     refresh: bool,
+    /// The headings of a Markdown file.
+    headings: Vec<hc_pdf::typeset::PlacedHeading>,
 }
 
 /// State of the open window, owned by the interface thread.
@@ -1395,6 +1397,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                 s.current = s.current.min(s.sizes.len().saturating_sub(1));
             });
             reader::reset(ui, true);
+            markdown::show_headings(ui, found.headings);
             relayout(ui);
         }
         Err(e) => {
@@ -1429,7 +1432,9 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             save_settings();
             sync_bars(ui);
             reader::reset(ui, true);
-            if !markdown::is_markdown(&path) {
+            if markdown::is_markdown(&path) {
+                markdown::show_headings(ui, found.headings);
+            } else {
                 reader::read_contents(ui, generation, path.clone());
             }
             ui.set_scroll_y(0.0);
@@ -1718,6 +1723,7 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                         Ok(Opened {
                             sizes,
                             refresh: false,
+                            headings: Vec::new(),
                         })
                     });
                     let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
@@ -1746,8 +1752,13 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                             .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
                             .collect::<Result<Vec<_>, _>>()
                             .map_err(|e| e.to_string())?;
+                        let headings = d.headings().to_vec();
                         doc = Some(d);
-                        Ok(Opened { sizes, refresh })
+                        Ok(Opened {
+                            sizes,
+                            refresh,
+                            headings,
+                        })
                     });
                     let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
                 }
