@@ -8,8 +8,8 @@ use slint::{
 };
 
 use crate::ui::{
-    AppWindow, AskBridge, FormRow, OcrBridge, PasswordBridge, RecentItem, ScanBridge, ScanLook,
-    ScanThumb, TabItem, Theme,
+    AppWindow, AskBridge, ContentsItem, FormRow, OcrBridge, PageItem, PasswordBridge, ReadBridge,
+    RecentItem, ScanBridge, ScanLook, ScanThumb, TabItem, Theme,
 };
 
 /// Small and usual phones upright and sideways, a tablet, a small laptop.
@@ -423,4 +423,44 @@ fn a_picture_page_asks_in_full() {
             );
         },
     );
+}
+
+/// A PDF with its toolbar, the search bar and picked text.
+fn reader(ui: &AppWindow) {
+    ui.set_viewing(true);
+    ui.set_top_visible(true);
+    ui.set_top_pinned(true);
+    ui.set_can_print(true);
+    ui.set_page_label("Page 118 of 1240".into());
+    ui.set_zoom_label("100 %".into());
+    ui.set_file_name("Discharge letters of December".into());
+    ui.set_pages(list([PageItem {
+        w: 330.0,
+        h: 460.0,
+        image: picture(330, 460),
+        loaded: true,
+    }]));
+    let b = ui.global::<ReadBridge>();
+    b.set_on(true);
+    b.set_bar(1);
+    b.set_count("128 of 1240+".into());
+    b.set_picked(true);
+    b.set_contents(list([ContentsItem {
+        title: "Chapter 1".into(),
+        level: 1,
+        page: 0,
+    }]));
+}
+
+#[test]
+fn a_pdf_can_be_searched_and_copied_from() {
+    everywhere("reader", reader, |ui, place| {
+        all_in_view(ui, place, "ReadBar", "IconButton", 3);
+        all_in_view(ui, place, "ReadBar", "LineEdit", 1);
+        all_in_view(ui, place, "PickedBar", "TextButton", 2);
+        let field = ElementHandle::find_by_element_type_name(ui, "LineEdit")
+            .next()
+            .unwrap();
+        assert!(field.size().width >= 80.0, "{place}: {:?}", field.size());
+    });
 }

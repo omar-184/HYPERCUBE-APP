@@ -68,6 +68,13 @@ pub(crate) fn wire_drop(ui: &AppWindow) {
             window.dispatch_event(key);
             return EventResult::PreventDefault;
         }
+        match event {
+            winit::event::WindowEvent::Resized(s) => {
+                crate::window::changed(window, slint::PhysicalSize::new(s.width, s.height));
+            }
+            winit::event::WindowEvent::Moved(_) => crate::window::changed(window, window.size()),
+            _ => {}
+        }
         if let winit::event::WindowEvent::DroppedFile(path) = event {
             let first = DROPPED.with(|d| {
                 let mut d = d.borrow_mut();

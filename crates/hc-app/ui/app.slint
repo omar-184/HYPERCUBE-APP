@@ -13,9 +13,10 @@ import { ToolsPanel, ToolsBridge } from "tools.slint";
 import { AskBox, AskBridge } from "ask.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
+import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView } from "sheet.slint";
 
-export { Theme, ToolsBridge, PasswordBridge, AskBridge, SheetBridge, OutsideBridge }
+export { Theme, ToolsBridge, PasswordBridge, AskBridge, SheetBridge, OutsideBridge, ReadBridge, ReadBox, ContentsItem }
 
 export struct PageItem {
     image: image,
@@ -4154,7 +4155,15 @@ component Viewer inherits Rectangle {
     public function focus-editor() { editor.focus-input(); }
     property <bool> side: root.editing && root.width >= 1000px;
     in-out property <length> scroll-y <=> list.content-y;
+    in-out property <length> scroll-x <=> list.content-x;
     out property <length> view-width: list.visible-width;
+    out property <length> view-height: list.visible-height;
+    // Where the pages begin in the window.
+    out property <length> list-x: list.absolute-position.x;
+    out property <length> list-y: list.absolute-position.y;
+    // The page itself was pressed: the keys go to it.
+    callback page-pressed;
+    property <bool> show-contents;
     callback go-home;
     callback zoom-in;
     callback zoom-out;
@@ -4172,7 +4181,7 @@ component Viewer inherits Rectangle {
     // Touch screens: a pinch ended at this scale; a tap beside an open side
     // menu; a tap on a menu's handle.
     in property <bool> touch;
-    callback pinched(float);
+    callback pinched(float, length, length);
     callback tapped;
     callback handle-tapped(int);
     background: Theme.canvas;
@@ -4192,17 +4201,21 @@ component Viewer inherits Rectangle {
         property <float> last: 1;
         started => { self.last = 1; }
         updated => { self.last = self.scale; }
-        ended => { root.pinched(self.last); }
+        ended => { root.pinched(self.last, self.center.x - list.x, self.center.y - list.y); }
         list := ListView {
             y: root.top-dock;
             height: parent.height - self.y;
             visible: (!root.editing || root.side) && !SheetBridge.open && !WordBridge.open && !DeckBridge.open;
             x: Theme.rtl ? end-dock : (root.side ? parent.width - end-dock - root.pages-width : start-dock);
             width: root.pages-width;
+            // A zoomed page is wider than the window: the list then moves
+            // sideways too. (All pages are shown equally wide.)
+            content-width: max(self.visible-width, root.pages.length > 0 ? root.pages[0].w + 32px : 0px);
             for p[i] in root.pages: Rectangle {
                 height: p.h + 16px;
+                width: list.content-width;
                 Rectangle {
-                    x: max(0, (parent.width - p.w) / 2);
+                    x: max(16px, (parent.width - p.w) / 2);
                     y: 8px;
                     width: p.w;
                     height: p.h;
@@ -4214,6 +4227,11 @@ component Viewer inherits Rectangle {
                         width: parent.width;
                         height: parent.height;
                         image-fit: fill;
+                    }
+                    PageText {
+                        page: i + 1;
+                        touch: root.touch;
+                        taken => { root.page-pressed(); }
                     }
                     for m in root.marks: Rectangle {
                         visible: m.page == i + 1;
@@ -4270,6 +4288,15 @@ component Viewer inherits Rectangle {
         }
     }
     changed scroll-y => { root.scrolled(-self.scroll-y); }
+    if ReadBridge.on && ReadBridge.picked && ReadBridge.fingers && !root.mark-mode: Rectangle {
+        x: list.x;
+        y: list.y;
+        width: list.width;
+        height: list.height;
+        clip: true;
+        ReadHandle { start: true; from-x: list.content-x; from-y: list.content-y; }
+        ReadHandle { from-x: list.content-x; from-y: list.content-y; }
+    }
 
     if WordBridge.open: WordView {
         y: root.top-dock;
@@ -4357,10 +4384,28 @@ component Viewer inherits Rectangle {
             width: parent.width - 64px;
             height: 36px;
             text: @tr("Pages");
+            visible: ReadBridge.contents.length == 0;
             color: Theme.label2;
             font-size: Theme.footnote;
             vertical-alignment: center;
             horizontal-alignment: Theme.rtl ? right : left;
+        }
+        // A file with bookmarks: its pages or its contents.
+        if ReadBridge.contents.length > 0: TextButton {
+            x: Theme.rtl ? parent.width - self.width - 4px : 4px;
+            y: 4px;
+            height: 36px;
+            compact: true;
+            text: root.show-contents ? @tr("Show pages") : @tr("Contents");
+            clicked => { root.show-contents = !root.show-contents; }
+        }
+        if ReadBridge.contents.length > 0 && root.show-contents: ContentsList {
+            y: 44px;
+            height: parent.height - 44px;
+            go-to(p) => {
+                root.go-to(p);
+                if (!root.can-dock) { root.tapped(); }
+            }
         }
         IconButton {
             x: Theme.rtl ? 4px : parent.width - self.width - 4px;
@@ -4372,6 +4417,7 @@ component Viewer inherits Rectangle {
             clicked => { root.pin(1); }
         }
         ListView {
+            visible: !root.show-contents || ReadBridge.contents.length == 0;
             y: 44px;
             height: parent.height - 44px;
             for p[i] in root.pages: Rectangle {
@@ -4501,7 +4547,7 @@ component Viewer inherits Rectangle {
         // end group leaves).
         HorizontalLayout {
             x: Theme.rtl ? parent.width - self.width - 8px : 8px;
-            width: min(self.preferred-width, root.narrow ? parent.width - end-group.width - 24px : parent.width / 2 - 160px);
+            width: min(self.preferred-width, root.narrow ? parent.width - end-group.width - 24px : parent.width / 2 - 200px);
             spacing: 6px;
             if !Theme.rtl: IconButton {
                 y: 8px;
@@ -4557,9 +4603,17 @@ component Viewer inherits Rectangle {
             alignment: center;
             Text {
                 text: root.page-label;
-                color: Theme.label2;
+                color: ReadBridge.on ? Theme.link : Theme.label2;
                 font-size: Theme.subhead;
                 vertical-alignment: center;
+                accessible-role: button;
+                accessible-enabled: ReadBridge.on;
+                accessible-label: ReadBridge.on ? @tr("Go to page") : self.text;
+                TouchArea {
+                    enabled: ReadBridge.on;
+                    mouse-cursor: pointer;
+                    clicked => { ReadBridge.key("g", true, false); }
+                }
             }
             Rectangle { width: 12px; }
             IconButton { y: 8px; icon: "M6 12h12"; label: @tr("Zoom out"); clicked => { root.zoom-out(); } }
@@ -4584,6 +4638,12 @@ component Viewer inherits Rectangle {
                 icon: "M12 15V3 M8 7l4-4 4 4 M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7";
                 label: @tr("Share");
                 clicked => { root.share(); }
+            }
+            if ReadBridge.on: IconButton {
+                y: 8px;
+                icon: "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z M16 16l5 5";
+                label: @tr("Find");
+                clicked => { ReadBridge.key("f", true, false); }
             }
             if root.can-print && !root.markdown: IconButton {
                 y: 8px;
@@ -4664,8 +4724,19 @@ component Viewer inherits Rectangle {
         clicked => { root.handle-tapped(2); }
     }
 
+    if ReadBridge.on && ReadBridge.picked && !root.mark-mode: PickedBar {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px;
+    }
+    if ReadBridge.on && ReadBridge.bar > 0 && !root.mark-mode: ReadBar {
+        width: min(parent.width - 24px, ReadBridge.bar == 1 ? 440px : 280px);
+        x: Theme.rtl ? 12px + (root.can-dock ? root.end-dock : 0px) : parent.width - self.width - 12px - (root.can-dock ? root.end-dock : 0px);
+        y: (root.top-visible ? root.bar-h : 0px) + 10px;
+        done => { root.page-pressed(); }
+    }
+
     // A page with no text: offer to read it.
-    if OcrBridge.picture-page && !root.markdown && !SheetBridge.open && !DeckBridge.open && !WordBridge.open: Rectangle {
+    if !ReadBridge.picked && OcrBridge.picture-page && !root.markdown && !SheetBridge.open && !DeckBridge.open && !WordBridge.open: Rectangle {
         width: min(parent.width - 24px, 560px);
         height: pill.preferred-height;
         x: (parent.width - self.width) / 2;
@@ -5732,7 +5803,8 @@ component ScanView inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "Hypercube";
+    // The file in view first: that is what a crowded taskbar shows.
+    title: root.viewing && root.active-tab >= 0 && root.active-tab < root.tabs.length ? root.tabs[root.active-tab].name + " - Hypercube" : "Hypercube";
     icon: @image-url("../icons/hypercube.png");
     preferred-width: 1200px;
     preferred-height: 800px;
@@ -5867,7 +5939,7 @@ export component AppWindow inherits Window {
     in property <bool> can-share;
     callback share-file;
     in property <bool> touch;
-    callback pinched(float);
+    callback pinched(float, length, length);
     callback tapped;
     callback handle-tapped(int);
     in-out property <bool> md-editing;
@@ -5887,7 +5959,11 @@ export component AppWindow inherits Window {
     }
     in-out property <string> tool-query;
     in-out property <length> scroll-y;
+    in-out property <length> scroll-x;
     out property <length> view-width: viewer.view-width;
+    out property <length> view-height: viewer.view-height;
+    out property <length> list-x: viewer.list-x;
+    out property <length> list-y: viewer.list-y;
 
     callback open-file;
     callback open-recent(int);
@@ -5971,6 +6047,9 @@ export component AppWindow inherits Window {
                     if (!root.mark-busy) { root.mark-cancel(); }
                 } else if (event.text == Key.Back && root.viewing && ((root.start-visible && !root.start-pinned) || (root.end-visible && !root.end-pinned))) {
                     root.tapped();
+                } else if (root.viewing && ReadBridge.on && (ReadBridge.bar > 0 || ReadBridge.picked)) {
+                    ReadBridge.action("close");
+                    ReadBridge.action("clear");
                 } else if (event.text == Key.Back) {
                     // Android's Back: out of a file to Home; on Home the
                     // system closes the app.
@@ -6040,6 +6119,9 @@ export component AppWindow inherits Window {
                 root.zoom-out();
                 return accept;
             }
+            if (root.viewing && ReadBridge.on && !root.mark-mode && !root.form-open && !root.tools-open && ReadBridge.key(event.text, event.modifiers.control, event.modifiers.shift)) {
+                return accept;
+            }
             if (root.viewing && event.text == Key.PageDown) {
                 root.page-step(1);
                 return accept;
@@ -6094,7 +6176,9 @@ export component AppWindow inherits Window {
             share => { root.share-file(); }
             can-share: root.can-share;
             touch: root.touch;
-            pinched(f) => { root.pinched(f); }
+            pinched(f, x, y) => { root.pinched(f, x, y); }
+            scroll-x <=> root.scroll-x;
+            page-pressed => { root.page-keys(); }
             tapped => { root.tapped(); }
             handle-tapped(e) => { root.handle-tapped(e); }
             hover(e, on) => { root.hover(e, on); }

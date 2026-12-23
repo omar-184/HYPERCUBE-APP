@@ -743,7 +743,8 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
 
     /** Opens an https page in the browser. */
     public void openPage(String url) {
-        if (!url.startsWith("https://")) {
+        String low = url.toLowerCase(java.util.Locale.ROOT);
+        if (!low.startsWith("https://") && !low.startsWith("http://") && !low.startsWith("mailto:")) {
             return;
         }
         runOnUiThread(() -> {

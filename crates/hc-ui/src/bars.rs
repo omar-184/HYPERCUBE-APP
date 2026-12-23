@@ -54,15 +54,11 @@ impl Bars {
         }
     }
 
-    /// Esc: the first press hides every bar that is not pinned; when none is
-    /// showing that way, it unpins them all for a clean full-screen page.
-    pub fn escape(&mut self) {
-        if self.hot.iter().zip(self.pinned).any(|(&h, p)| h && !p) {
-            self.hot = [false; 3];
-        } else {
-            self.pinned = [false; 3];
-            self.hot = [false; 3];
-        }
+    /// Esc: hides every bar that is not pinned. False when there was none.
+    pub fn escape(&mut self) -> bool {
+        let any = self.hot.iter().zip(self.pinned).any(|(&h, p)| h && !p);
+        self.hot = [false; 3];
+        any
     }
 
     /// A tap on a bar's handle (touch screens): opens that bar, or closes it.
@@ -121,14 +117,15 @@ mod tests {
     }
 
     #[test]
-    fn escape_hides_then_unpins() {
+    fn escape_hides_only_what_is_not_pinned() {
         let mut bars = Bars::default();
         bars.toggle_pin(Edge::Top);
         bars.hover(Edge::End, true);
-        bars.escape();
+        assert!(bars.escape());
         assert!(bars.visible(Edge::Top) && !bars.visible(Edge::End));
-        bars.escape();
-        assert!(EDGES.iter().all(|&e| !bars.visible(e)));
+        // Nothing left to hide: the toolbar does not go by accident.
+        assert!(!bars.escape());
+        assert!(bars.visible(Edge::Top));
     }
 
     #[test]

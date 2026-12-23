@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use hc_pdf::extract::repair;
+use hc_pdf::look::Target;
 use hc_pdf::structure::{
     Layout, Panel, Strength, ViewerPrefs, bookmarks, compress, format_bookmarks, parse_bookmarks,
     set_bookmarks, set_viewer_prefs, viewer_prefs,
@@ -28,6 +29,8 @@ Structure and extraction tools (nothing overwrites IN):
   hc pdf images IN OUTDIR [--pages PAGES]   Save the pictures in the file
   hc pdf text IN OUT [--pages PAGES] [--markdown]   OUT.md gives Markdown,
                                     OUT.docx a Word file, OUT.xlsx a workbook
+  hc pdf find IN TEXT [--pages PAGES]   Where a text stands: page and line
+  hc pdf links IN [--pages PAGES]     Links and where they go
   hc convert IN.pdf OUT.txt|OUT.md|OUT.docx|OUT.xlsx   The same as `hc pdf text`
 ";
 
@@ -129,7 +132,15 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
     let (&tool, rest) = all.split_first()?;
     if !matches!(
         tool,
-        "bookmarks" | "prefs" | "compress" | "repair" | "images" | "text" | "web-optimize"
+        "bookmarks"
+            | "prefs"
+            | "compress"
+            | "repair"
+            | "images"
+            | "text"
+            | "find"
+            | "links"
+            | "web-optimize"
     ) {
         return None;
     }
@@ -159,6 +170,35 @@ fn run_tool(tool: &str, args: &[&str]) -> Result<String, String> {
             };
             let bytes = set_bookmarks(&read(input)?, &list).map_err(err)?;
             write_bytes(&bytes, out, &[input]).map(|s| format!("{}{} bookmarks\n", s, list.len()))
+        }
+        ("find", [input, what]) => {
+            let doc = open(input)?;
+            let mut out = String::new();
+            let mut count = 0;
+            for page in pages(&doc, &f)? {
+                for found in doc.find(page, what).map_err(err)? {
+                    count += 1;
+                    out.push_str(&format!("page {page}: {}\n", found.line));
+                }
+            }
+            Ok(format!("{out}{count} found\n"))
+        }
+        ("links", [input]) => {
+            let doc = open(input)?;
+            let mut out = String::new();
+            for page in pages(&doc, &f)? {
+                for link in doc.links(page).map_err(err)? {
+                    let to = match link.target {
+                        Target::Page(n) => format!("page {n}"),
+                        Target::Web(address) => address,
+                    };
+                    out.push_str(&format!("page {page}: {to}\n"));
+                }
+            }
+            if out.is_empty() {
+                out = format!("{input} has no links\n");
+            }
+            Ok(out)
         }
         ("prefs", [input]) => Ok(show_prefs(&viewer_prefs(&read(input)?).map_err(err)?)),
         ("prefs", [input, out]) => {
@@ -256,6 +296,12 @@ mod tests {
         doc.number_pages(&[1, 2, 3], hc_pdf::edit::Numbering::default())
             .unwrap();
         doc.save(Path::new(&p("in.pdf"))).unwrap();
+
+        // The page numbers are the only text.
+        let hit = ok(&["find", &p("in.pdf"), "2"]);
+        assert!(hit.contains('2') && hit.lines().count() <= 2, "{hit}");
+        assert!(ok(&["find", &p("in.pdf"), "2", "--pages", "1"]).contains("0 found"));
+        assert!(ok(&["links", &p("in.pdf")]).contains("no links"));
 
         std::fs::write(p("list.txt"), "1 One\n  2 Two\n3 Three\n").unwrap();
         ok(&["bookmarks", &p("in.pdf"), &p("b.pdf"), &p("list.txt")]);

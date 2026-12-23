@@ -513,6 +513,16 @@ pub fn open_page(url: &str) -> bool {
     url.starts_with("https://") && call_with_text("openPage", url)
 }
 
+/// Opens a link the user pressed in a file, in the phone's browser or mail
+/// program.
+pub fn open_link(address: &str) -> bool {
+    let low = address.to_lowercase();
+    ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|k| low.starts_with(k))
+        && call_with_text("openPage", address)
+}
+
 /// Shows Android's print dialog for a PDF.
 pub fn print(pdf: &std::path::Path) -> bool {
     call_with_text("printPdf", &pdf.to_string_lossy())

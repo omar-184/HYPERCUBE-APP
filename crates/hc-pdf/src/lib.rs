@@ -20,6 +20,7 @@ pub mod forms;
 pub mod hidden;
 mod joined;
 pub mod linearize;
+pub mod look;
 pub mod markup;
 pub mod pages;
 pub mod ranges;

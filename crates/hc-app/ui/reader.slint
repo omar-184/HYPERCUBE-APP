@@ -1,0 +1,266 @@
+// Reading a PDF: the search bar, picked text, links, and the contents list.
+// The work is in `src/reader.rs`.
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Theme, IconButton, TextButton } from "theme.slint";
+
+export struct ReadBox {
+    // From 1.
+    page: int,
+    // Fractions of the page.
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    // 0 found, 1 the one found in view, 2 picked.
+    kind: int,
+}
+
+export struct ContentsItem {
+    title: string,
+    level: int,
+    // From 0; -1 goes nowhere.
+    page: int,
+}
+
+export global ReadBridge {
+    // The pages in view hold text to find and pick.
+    in property <bool> on;
+    // 0 no bar, 1 find, 2 go to a page.
+    in-out property <int> bar;
+    // Bumped to put the keyboard in the bar.
+    in-out property <int> ask;
+    in property <string> count;
+    in property <int> pages;
+    in property <[ReadBox]> boxes;
+    in property <[ContentsItem]> contents;
+    in property <bool> picked;
+    // A finger picks: show handles to pull.
+    in property <bool> fingers;
+    // The ends of what is picked, from the top left of all pages.
+    in property <length> start-x;
+    in property <length> start-y;
+    in property <length> end-x;
+    in property <length> end-y;
+    in property <string> said;
+
+    callback search(string);
+    callback step(int);
+    callback go(string);
+    // Page (from 1) and a point on it, in fractions; Shift; a finger.
+    callback pressed(int, float, float, bool, bool);
+    callback dragged(int, float, float);
+    // Whether the pointer moved while it was down.
+    callback released(int, float, float);
+    callback word(int, float, float, bool);
+    // What the pointer is over: 0 paper, 1 text, 2 a link.
+    callback hovered(int, float, float) -> int;
+    // A handle: the start one, and a point from the top left of all pages.
+    callback pulled(bool, length, length);
+    callback wheel(length, length, bool);
+    // copy, all, close, clear
+    callback action(string);
+    // A key: its text, Ctrl, Shift. True when it did something.
+    callback key(string, bool, bool) -> bool;
+}
+
+// What lies over one page: colours over found and picked text, and the
+// pointer.
+export component PageText inherits Rectangle {
+    // From 1.
+    in property <int> page;
+    in property <bool> touch;
+    callback taken;
+    for b in ReadBridge.boxes: Rectangle {
+        visible: b.page == root.page;
+        x: b.x * parent.width;
+        y: b.y * parent.height;
+        width: b.w * parent.width;
+        height: b.h * parent.height;
+        background: b.kind == 2 ? #0071e344 : b.kind == 1 ? #ff950088 : #ffd60a66;
+    }
+    if ReadBridge.on: ta := TouchArea {
+        property <int> over;
+        property <bool> long;
+        property <bool> moving;
+        property <length> px;
+        property <length> py;
+        mouse-cursor: self.over == 2 ? pointer : self.over == 1 ? text : default;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.move && !self.pressed) {
+                self.over = ReadBridge.hovered(root.page, self.mouse-x / self.width, self.mouse-y / self.height);
+            }
+            if (e.button != PointerEventButton.left) { return; }
+            if (e.kind == PointerEventKind.down) {
+                self.long = false;
+                self.moving = false;
+                self.px = self.mouse-x;
+                self.py = self.mouse-y;
+                root.taken();
+                ReadBridge.pressed(root.page, self.mouse-x / self.width, self.mouse-y / self.height, e.modifiers.shift, root.touch);
+            }
+            if (e.kind == PointerEventKind.up && !self.long) {
+                ReadBridge.released(root.page, self.mouse-x / self.width, self.mouse-y / self.height);
+            }
+        }
+        moved => {
+            if (abs(self.mouse-x - self.px) > 4px || abs(self.mouse-y - self.py) > 4px) { self.moving = true; }
+            if (self.moving && !root.touch) {
+                ReadBridge.dragged(root.page, self.mouse-x / self.width, self.mouse-y / self.height);
+            }
+        }
+        double-clicked => {
+            if (!root.touch) { ReadBridge.word(root.page, self.mouse-x / self.width, self.mouse-y / self.height, false); }
+        }
+        scroll-event(e) => {
+            if (e.modifiers.control) {
+                ReadBridge.wheel(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, e.delta-y > 0px);
+                return accept;
+            }
+            reject
+        }
+        // A finger held still picks the word under it.
+        Timer {
+            interval: 450ms;
+            running: root.touch && ta.pressed && !ta.moving && !ta.long;
+            triggered => {
+                ta.long = true;
+                ReadBridge.word(root.page, ta.px / ta.width, ta.py / ta.height, true);
+            }
+        }
+    }
+}
+
+// An end of the picked text, for a finger to pull.
+export component ReadHandle inherits Rectangle {
+    in property <bool> start;
+    // Where all pages begin, seen from here.
+    in property <length> from-x;
+    in property <length> from-y;
+    property <length> at-x: root.start ? ReadBridge.start-x : ReadBridge.end-x;
+    property <length> at-y: root.start ? ReadBridge.start-y : ReadBridge.end-y;
+    x: root.from-x + root.at-x - 22px;
+    y: root.from-y + root.at-y - 4px;
+    width: 44px;
+    height: 44px;
+    Rectangle { y: 4px; width: 18px; height: 18px; border-radius: 9px; background: Theme.accent; }
+    TouchArea {
+        // The text is just above the finger.
+        moved => { ReadBridge.pulled(root.start, root.x + self.mouse-x - root.from-x, root.y + self.mouse-y - 24px - root.from-y); }
+    }
+}
+
+// Find, or go to a page.
+export component ReadBar inherits Rectangle {
+    property <bool> finding: ReadBridge.bar == 1;
+    height: 52px;
+    border-radius: 14px;
+    background: Theme.sheet;
+    drop-shadow-blur: 20px;
+    drop-shadow-color: #00000040;
+    callback done;
+    function close() { ReadBridge.action("close"); root.done(); }
+    property <int> ask: ReadBridge.ask;
+    changed ask => { field.focus(); field.select-all(); }
+    init => { field.focus(); }
+    // Clicks beside the buttons stay here.
+    TouchArea { }
+    scope := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Back) {
+                root.close();
+                return accept;
+            }
+            if (event.text == Key.F3 || (root.finding && event.text == Key.Return)) {
+                ReadBridge.step(event.modifiers.shift ? -1 : 1);
+                return accept;
+            }
+            reject
+        }
+        HorizontalLayout {
+            padding: 6px;
+            padding-left: Theme.rtl ? 6px : 10px;
+            padding-right: Theme.rtl ? 10px : 6px;
+            spacing: 2px;
+            if Theme.rtl: IconButton { icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Close"); clicked => { root.close(); } }
+            if Theme.rtl && root.finding: IconButton { icon: "M6 9l6 6 6-6"; label: @tr("Next"); clicked => { ReadBridge.step(1); } }
+            if Theme.rtl && root.finding: IconButton { icon: "M6 15l6-6 6 6"; label: @tr("Previous"); clicked => { ReadBridge.step(-1); } }
+            if Theme.rtl: Text {
+                text: root.finding ? ReadBridge.count : "/ " + ReadBridge.pages;
+                min-width: 64px;
+                color: Theme.label2;
+                font-size: Theme.footnote;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+            field := LineEdit {
+                height: 40px;
+                horizontal-stretch: 1;
+                min-width: 60px;
+                horizontal-alignment: Theme.rtl ? right : left;
+                placeholder-text: root.finding ? @tr("Find in this file") : @tr("Page number");
+                edited(t) => { if (root.finding) { ReadBridge.search(t); } }
+                accepted(t) => { if (!root.finding) { ReadBridge.go(t); root.close(); } }
+            }
+            if !Theme.rtl: Text {
+                text: root.finding ? ReadBridge.count : "/ " + ReadBridge.pages;
+                min-width: 64px;
+                color: Theme.label2;
+                font-size: Theme.footnote;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+            if !Theme.rtl && root.finding: IconButton { icon: "M6 15l6-6 6 6"; label: @tr("Previous"); clicked => { ReadBridge.step(-1); } }
+            if !Theme.rtl && root.finding: IconButton { icon: "M6 9l6 6 6-6"; label: @tr("Next"); clicked => { ReadBridge.step(1); } }
+            if !Theme.rtl: IconButton { icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Close"); clicked => { root.close(); } }
+        }
+    }
+}
+
+// What to do with the picked text.
+export component PickedBar inherits Rectangle {
+    width: row.preferred-width;
+    height: 48px;
+    border-radius: 24px;
+    background: Theme.sheet;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000040;
+    TouchArea { }
+    row := HorizontalLayout {
+        padding: 2px;
+        padding-left: 10px;
+        padding-right: 10px;
+        TextButton { text: ReadBridge.said != "" ? ReadBridge.said : @tr("Copy"); clicked => { ReadBridge.action("copy"); } }
+        TextButton { text: @tr("Select all"); clicked => { ReadBridge.action("all"); } }
+        IconButton { y: 4px; icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Close"); clicked => { ReadBridge.action("clear"); } }
+    }
+}
+
+// The file's bookmarks, in the panel of pages.
+export component ContentsList inherits ListView {
+    callback go-to(int);
+    for item in ReadBridge.contents: Rectangle {
+        height: max(36px, name.preferred-height + 12px);
+        background: ta.has-hover ? Theme.fill4 : transparent;
+        accessible-role: button;
+        accessible-label: item.title;
+        accessible-action-default => { root.go-to(item.page); }
+        name := Text {
+            property <length> in: 10px + min(item.level - 1, 5) * 12px;
+            x: Theme.rtl ? 10px : self.in;
+            width: parent.width - self.in - 10px;
+            height: parent.height;
+            text: item.title;
+            wrap: word-wrap;
+            color: item.page < 0 ? Theme.label2 : Theme.label;
+            font-size: Theme.footnote;
+            font-weight: item.level == 1 ? 600 : 400;
+            vertical-alignment: center;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        ta := TouchArea {
+            enabled: item.page >= 0;
+            mouse-cursor: pointer;
+            clicked => { root.go-to(item.page); }
+        }
+    }
+}

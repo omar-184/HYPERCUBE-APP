@@ -12,6 +12,7 @@ pub mod grid;
 pub mod marks;
 pub mod outside;
 pub mod pages;
+pub mod place;
 pub mod recovery;
 pub mod scan;
 pub mod settings;

@@ -908,3 +908,18 @@ msgstr "إظهار الأدوات"
 
 msgid "Hide tools"
 msgstr "إخفاء الأدوات"
+
+msgid "Find in this file"
+msgstr "ابحث في هذا الملف"
+
+msgid "Page number"
+msgstr "رقم الصفحة"
+
+msgid "Go to page"
+msgstr "الانتقال إلى صفحة"
+
+msgid "Contents"
+msgstr "المحتويات"
+
+msgid "Select all"
+msgstr "تحديد الكل"

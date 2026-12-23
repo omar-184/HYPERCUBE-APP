@@ -41,6 +41,7 @@ mod marking;
 mod ocr;
 mod outside;
 mod password;
+mod reader;
 mod recovery;
 mod run_tool;
 mod scan;
@@ -50,6 +51,7 @@ mod scratch;
 mod sheet;
 mod tabs;
 mod updates;
+mod window;
 mod word;
 mod zotero;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
@@ -69,11 +71,26 @@ enum Job {
     Open {
         generation: u64,
         path: PathBuf,
+        password: Option<String>,
     },
     Render {
         generation: u64,
         page: usize,
         width: u32,
+    },
+    /// Read a page's letters and links.
+    Read { generation: u64, page: usize },
+    /// Find `what` on every page (nothing: stop finding).
+    Find {
+        generation: u64,
+        search: u64,
+        what: String,
+    },
+    /// The text between two letters, for the clipboard.
+    Copy {
+        generation: u64,
+        from: (usize, usize),
+        to: (usize, usize),
     },
     /// Lay Markdown text out as pages (pictures found from `base`).
     Typeset {
@@ -101,6 +118,10 @@ struct State {
     /// What one of them copied in a workbook.
     outside_copy: outside::Copy,
     bars: Bars,
+    /// The bars from before the window filled the screen.
+    bars_before: Option<Bars>,
+    /// The window's size and place.
+    place: hc_ui::place::Place,
     zoom: f32,
     generation: u64,
     file: Option<PathBuf>,
@@ -130,6 +151,8 @@ struct State {
     deck: Option<deck::DeckState>,
     /// Which pages of the open PDF are scans, as far as they were drawn.
     picture: Vec<bool>,
+    /// Finding, picking and copying text.
+    reading: reader::Reading,
     /// The open files, one tab each.
     tabs: tabs::AppTabs,
     /// The page and zoom to come back to once the file in view is drawn.
@@ -214,6 +237,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         .map(Settings::load)
         .unwrap_or_default();
 
+    let place = window::load(settings_path.as_deref());
     let (jobs, inbox) = channel();
     let weak = ui.as_weak();
     std::thread::Builder::new()
@@ -230,6 +254,8 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
             outside: None,
             outside_copy: None,
             bars: Bars::default(),
+            bars_before: None,
+            place,
             zoom: 1.0,
             generation: 0,
             file: None,
@@ -250,6 +276,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
             sheet: None,
             deck: None,
             picture: Vec::new(),
+            reading: reader::Reading::default(),
             tabs: tabs::AppTabs::default(),
             restore: None,
             after_open: None,
@@ -278,11 +305,15 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         Some((first, _)) => open(&ui, first.clone()),
         None => {}
     }
+    #[cfg(not(target_os = "android"))]
+    window::place(&ui);
     recovery::start(&ui);
     #[cfg(target_os = "android")]
     android::note("window set up, running");
     let ended = ui.run();
     recovery::end(&ui);
+    #[cfg(not(target_os = "android"))]
+    window::save();
     // Programs outside find the door closed.
     with_state(|s| s.outside = None);
     scratch::end();
@@ -328,6 +359,7 @@ fn wire(ui: &AppWindow) {
     deck::wire(ui);
     all_tools::wire(ui);
     ask::wire(ui);
+    reader::wire(ui);
     outside::wire(ui);
     password::wire(ui);
     updates::wire(ui);
@@ -435,9 +467,9 @@ fn wire(ui: &AppWindow) {
         || std::env::var_os("HYPERCUBE_TOUCH").is_some_and(|v| v == "1");
     ui.set_touch(touch);
     let w = ui.as_weak();
-    ui.on_pinched(move |scale| {
+    ui.on_pinched(move |scale, x, y| {
         if scale.is_finite() && (scale - 1.0).abs() > 0.05 {
-            set_zoom(&w.unwrap(), |z| zoom::clamp(z * scale));
+            zoom_at(&w.unwrap(), x, y, |z| z * scale);
         }
     });
     let w = ui.as_weak();
@@ -468,32 +500,32 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_pin(move |edge| {
         let ui = w.unwrap();
-        with_state(|s| s.bars.toggle_pin(edge_of(edge)));
+        with_state(|s| {
+            s.bars.toggle_pin(edge_of(edge));
+            // The next PDF opens the same way.
+            if edge_of(edge) == Edge::Top {
+                s.place.toolbar = s.bars.pinned(Edge::Top);
+            }
+        });
         sync_bars(&ui);
     });
 
     let w = ui.as_weak();
     ui.on_escape(move || {
         let ui = w.unwrap();
-        let any_bar = with_state(|s| {
-            [Edge::Top, Edge::Start, Edge::End]
-                .iter()
-                .any(|&e| s.bars.visible(e) || s.bars.pinned(e))
-        });
         // Esc is pressed a lot while writing: Save stays where it is.
-        if any_bar && !word::is_open() && !deck::is_open() {
-            with_state(|s| s.bars.escape());
+        let editor = word::is_open() || deck::is_open();
+        if !editor && with_state(|s| s.bars.escape()) {
             sync_bars(&ui);
         } else if ui.window().is_fullscreen() {
-            ui.window().set_fullscreen(false);
+            fill_screen(&ui, false);
         }
     });
 
     let w = ui.as_weak();
     ui.on_toggle_fullscreen(move || {
         let ui = w.unwrap();
-        let full = ui.window().is_fullscreen();
-        ui.window().set_fullscreen(!full);
+        fill_screen(&ui, !ui.window().is_fullscreen());
     });
 
     let w = ui.as_weak();
@@ -520,7 +552,13 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_view_resized(move |_| {
         let ui = w.unwrap();
-        relayout(&ui);
+        if word::is_open() || deck::is_open() || sheet::is_open() {
+            relayout(&ui);
+        } else {
+            // The lines being read stay in view.
+            let (x, y) = (ui.get_view_width() / 2.0, ui.get_view_height() / 3.0);
+            reader::hold_place(&ui, x, y, relayout);
+        }
     });
 
     let w = ui.as_weak();
@@ -994,6 +1032,19 @@ fn show_tools(ui: &AppWindow, query: &str) {
     ui.set_tools(ModelRc::new(VecModel::from(items)));
 }
 
+/// F11: the page alone on the whole screen, and back with the bars there were.
+fn fill_screen(ui: &AppWindow, on: bool) {
+    ui.window().set_fullscreen(on);
+    with_state(|s| {
+        if on {
+            s.bars_before = Some(std::mem::take(&mut s.bars));
+        } else if let Some(bars) = s.bars_before.take() {
+            s.bars = bars;
+        }
+    });
+    sync_bars(ui);
+}
+
 fn sync_bars(ui: &AppWindow) {
     let bars = with_state(|s| s.bars);
     ui.set_top_visible(bars.visible(Edge::Top));
@@ -1024,6 +1075,7 @@ pub(crate) fn show_home(ui: &AppWindow) {
     word::close(ui);
     sheet::close(ui);
     deck::close(ui);
+    reader::reset(ui, false);
     ui.set_viewing(false);
     ui.set_message(SharedString::new());
     sync_bars(ui);
@@ -1047,6 +1099,7 @@ pub(crate) fn open(ui: &AppWindow, path: PathBuf) {
 /// Shows `path` in the tab in view, read from the file.
 pub(crate) fn open_in_view(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
+    reader::reset(ui, false);
     sheet::close(ui);
     deck::close(ui);
     word::close(ui);
@@ -1070,11 +1123,13 @@ pub(crate) fn open_in_view(ui: &AppWindow, path: PathBuf) {
         return;
     }
     markdown::close(ui);
+    let password = password::of_pdf(&path);
     with_state(|s| {
         s.generation += 1;
         let _ = s.jobs.send(Job::Open {
             generation: s.generation,
             path: path.clone(),
+            password,
         });
         s.file = Some(path);
     });
@@ -1105,26 +1160,24 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                 s.asked = vec![0; s.sizes.len()];
                 s.current = s.current.min(s.sizes.len().saturating_sub(1));
             });
+            reader::reset(ui, true);
             relayout(ui);
         }
         Err(e) => {
             let locked = std::fs::read(&path).is_ok_and(|b| hc_pdf::secure::is_protected(&b));
-            let text = match (language(), locked) {
-                (Language::English, true) => format!(
-                    "{} has a password. Use Unlock PDF in All Tools to make an open copy.",
-                    file_name(&path)
-                ),
-                (Language::Arabic, true) => format!(
-                    "{} محمي بكلمة مرور. استخدم «فتح قفل PDF» في كل الأدوات لعمل نسخة مفتوحة.",
-                    file_name(&path)
-                ),
-                (Language::English, false) => format!("Could not open {}: {e}", file_name(&path)),
-                (Language::Arabic, false) => format!("تعذّر فتح {}: {e}", file_name(&path)),
-            };
-            ui.set_message(crate::errors::told(text));
             with_state(|s| s.file = None);
             tabs::failed(ui);
             ui.set_viewing(false);
+            if locked {
+                let wrong = password::forget(&path);
+                password::ask(ui, &path, wrong);
+                return;
+            }
+            let text = match language() {
+                Language::English => format!("Could not open {}: {e}", file_name(&path)),
+                Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
+            };
+            ui.set_message(crate::errors::told(text));
         }
         Ok(found) => {
             let name = found
@@ -1132,6 +1185,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(|| file_name(&path));
             ui.set_file_name(name.into());
+            let bars = window::bars();
             with_state(|s| {
                 s.note_opened(&path);
                 s.sizes = found.sizes;
@@ -1139,10 +1193,14 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                 s.asked = vec![0; s.sizes.len()];
                 s.current = 0;
                 s.scroll = 0.0;
-                s.bars = Bars::default();
+                s.bars = bars;
             });
             save_settings();
             sync_bars(ui);
+            reader::reset(ui, true);
+            if !markdown::is_markdown(&path) {
+                reader::read_contents(ui, generation, path.clone());
+            }
             ui.set_scroll_y(0.0);
             ui.set_viewing(true);
             // Back in a tab: its zoom and page.
@@ -1173,37 +1231,17 @@ pub(crate) fn file_name(path: &Path) -> String {
 }
 
 /// Called on the interface thread when a page has been drawn.
-fn rendered(
-    ui: &AppWindow,
-    generation: u64,
-    page: usize,
-    width: u32,
-    pixels: SharedPixelBuffer<Rgba8Pixel>,
-    picture: Option<bool>,
-) {
-    let here = with_state(|s| {
-        if generation != s.generation {
-            return false;
-        }
-        if let Some(picture) = picture {
-            if s.picture.len() <= page {
-                s.picture.resize(page + 1, false);
-            }
-            s.picture[page] = picture;
-        }
-        if s.asked.get(page) != Some(&width) {
-            return false;
+fn rendered(generation: u64, page: usize, width: u32, pixels: SharedPixelBuffer<Rgba8Pixel>) {
+    with_state(|s| {
+        if generation != s.generation || s.asked.get(page) != Some(&width) {
+            return;
         }
         if let Some(mut item) = s.pages.row_data(page) {
             item.image = Image::from_rgba8(pixels);
             item.loaded = true;
             s.pages.set_row_data(page, item);
         }
-        picture.is_some() && page == s.current
     });
-    if here {
-        update_page_label(ui);
-    }
 }
 
 /// Logical width every page is shown at, for the current window and zoom.
@@ -1302,6 +1340,16 @@ fn refresh_view(ui: &AppWindow) {
         // Ask for the nearest pages last: the PDF thread draws newest first.
         let mut wanted: Vec<usize> = (from..=to).collect();
         wanted.sort_by_key(|&p| std::cmp::Reverse(p.abs_diff(s.current)));
+        // Letters are read after the drawing, nearest page first.
+        let mut near = wanted.clone();
+        near.reverse();
+        for page in s.reading.missing(&near) {
+            let _ = s.jobs.send(Job::Read {
+                generation: s.generation,
+                page,
+            });
+        }
+        s.reading.keep_near(s.current);
         for page in wanted {
             let item = s.pages.row_data(page).expect("page in range");
             let px = (item.w * scale).round() as u32;
@@ -1371,13 +1419,18 @@ fn set_zoom(ui: &AppWindow, step: impl Fn(f32) -> f32) {
         sheet::set_zoom(ui, step);
         return;
     }
-    // Keep the current page in view across the zoom.
-    let current = with_state(|s| {
-        s.zoom = step(s.zoom);
-        s.current
+    // What is in the middle of the view stays there.
+    let (x, y) = (ui.get_view_width() / 2.0, ui.get_view_height() / 2.0);
+    zoom_at(ui, x, y, step);
+}
+
+/// Zooms the pages in view and keeps the point `(x, y)` of the view, under
+/// the mouse or between two fingers, where it is.
+fn zoom_at(ui: &AppWindow, x: f32, y: f32, step: impl Fn(f32) -> f32) {
+    reader::hold_place(ui, x, y, |ui| {
+        with_state(|s| s.zoom = zoom::clamp(step(s.zoom)));
+        relayout(ui);
     });
-    relayout(ui);
-    go_to(ui, current);
 }
 
 /// The PDF thread: owns the open document, opens files and draws pages,
@@ -1386,13 +1439,15 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
     let mut doc: Option<hc_pdf::Document> = None;
     let mut generation = 0;
     let mut queue: Vec<(usize, u32)> = Vec::new();
-    // Pages of a PDF file not yet looked at for being a scan: that is done
-    // when a page is first drawn, so long files open quickly.
-    let mut unlooked = std::collections::HashSet::new();
+    // Pages whose letters are wanted, text to copy, and what is being found:
+    // the search, its text and the next page (from 1).
+    let mut unread = std::collections::VecDeque::new();
+    let mut copies = Vec::new();
+    let mut finding: Option<(u64, String, usize)> = None;
     loop {
         // Take everything waiting; block only when there is nothing to do.
         let mut jobs = Vec::new();
-        if queue.is_empty() {
+        if queue.is_empty() && unread.is_empty() && copies.is_empty() && finding.is_none() {
             match inbox.recv() {
                 Ok(job) => jobs.push(job),
                 Err(_) => return,
@@ -1410,26 +1465,31 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                 Job::Open {
                     generation: g,
                     path,
+                    password,
                 } => {
                     generation = g;
                     queue.clear();
+                    unread.clear();
+                    copies.clear();
+                    finding = None;
                     doc = None;
-                    let result = hc_pdf::Document::open(&path)
-                        .map_err(|e| e.to_string())
-                        .and_then(|d| {
-                            let sizes = (1..=d.page_count())
-                                .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
-                                .collect::<Result<Vec<_>, _>>()
-                                .map_err(|e| e.to_string())?;
-                            let title = d.title();
-                            doc = Some(d);
-                            unlooked = (0..sizes.len()).collect();
-                            Ok(Opened {
-                                sizes,
-                                title,
-                                refresh: false,
-                            })
-                        });
+                    let file = match &password {
+                        Some(p) => hc_pdf::Document::open_with_password(&path, p),
+                        None => hc_pdf::Document::open(&path),
+                    };
+                    let result = file.map_err(|e| e.to_string()).and_then(|d| {
+                        let sizes = (1..=d.page_count())
+                            .map(|p| d.page_size(p).map(|s| (s.width, s.height)))
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|e| e.to_string())?;
+                        let title = d.title();
+                        doc = Some(d);
+                        Ok(Opened {
+                            sizes,
+                            title,
+                            refresh: false,
+                        })
+                    });
                     let _ = ui.upgrade_in_event_loop(move |ui| opened(&ui, g, result));
                 }
                 Job::Typeset {
@@ -1440,7 +1500,9 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                 } => {
                     generation = g;
                     queue.clear();
-                    unlooked.clear();
+                    unread.clear();
+                    copies.clear();
+                    finding = None;
                     let laid = hc_office::convert::markdown_to_pdf(&text, base.as_deref())
                         .map_err(|e| e.to_string());
                     let result = laid.and_then(|d| {
@@ -1467,9 +1529,71 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                         queue.push((page, width));
                     }
                 }
+                Job::Read {
+                    generation: g,
+                    page,
+                } => {
+                    if g == generation {
+                        unread.push_back(page);
+                    }
+                }
+                Job::Copy {
+                    generation: g,
+                    from,
+                    to,
+                } => {
+                    if g == generation {
+                        copies.push((from, to));
+                    }
+                }
+                Job::Find {
+                    generation: g,
+                    search,
+                    what,
+                } => {
+                    if g == generation {
+                        finding = (!what.trim().is_empty()).then_some((search, what, 1));
+                    }
+                }
             }
         }
-        let (Some(d), Some((page, width))) = (doc.as_ref(), queue.pop()) else {
+        let Some(d) = doc.as_ref() else {
+            queue.clear();
+            unread.clear();
+            copies.clear();
+            finding = None;
+            continue;
+        };
+        // Drawing comes first, then what the person waits for, one page at a
+        // time, so that scrolling stays quick while a long file is searched.
+        let Some((page, width)) = queue.pop() else {
+            if let Some((from, to)) = copies.pop() {
+                let text = reader::text_between(d, from, to);
+                let _ = ui.upgrade_in_event_loop(move |ui| reader::copied(&ui, &text));
+            } else if let Some(page) = unread.pop_front() {
+                let g = generation;
+                let read = reader::PageRead {
+                    letters: d.letters(page + 1).unwrap_or_default(),
+                    links: d.links(page + 1).unwrap_or_default(),
+                    scan: d.is_scan(page + 1).unwrap_or(false),
+                };
+                let _ = ui.upgrade_in_event_loop(move |ui| reader::page_read(&ui, g, page, read));
+            } else if let Some((search, what, mut page)) = finding.take() {
+                let began = std::time::Instant::now();
+                let mut more = Vec::new();
+                while page <= d.page_count() && began.elapsed().as_millis() < 60 {
+                    more.extend(d.find(page, &what).unwrap_or_default());
+                    page += 1;
+                }
+                let done = page > d.page_count();
+                if !done {
+                    finding = Some((search, what, page));
+                }
+                if done || !more.is_empty() {
+                    let _ =
+                        ui.upgrade_in_event_loop(move |ui| reader::found(&ui, search, more, done));
+                }
+            }
             continue;
         };
         match d.render(page + 1, width) {
@@ -1480,12 +1604,7 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                     bitmap.height,
                 );
                 let g = generation;
-                let picture = unlooked
-                    .remove(&page)
-                    .then(|| hc_ocr::source::is_picture_page(d, page + 1));
-                let _ = ui.upgrade_in_event_loop(move |ui| {
-                    rendered(&ui, g, page, width, pixels, picture)
-                });
+                let _ = ui.upgrade_in_event_loop(move |_| rendered(g, page, width, pixels));
             }
             Err(e) => eprintln!("page {}: {e}", page + 1),
         }
