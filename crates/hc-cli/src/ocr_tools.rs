@@ -390,10 +390,12 @@ mod tests {
         assert_eq!(b.tabs().len(), 2);
         b.go_to(0);
         assert!(!b.view().rtl);
-        assert_eq!(b.shown(2, 0), "Potassium");
+        // The tables of unchecked pages say so.
+        assert!(b.shown(0, 0).starts_with("Numbers not checked"));
+        assert_eq!(b.shown(4, 0), "Potassium");
         b.go_to(1);
         assert!(b.view().rtl);
-        assert_eq!(b.shown(2, 0), "البوتاسيوم");
+        assert_eq!(b.shown(4, 0), "البوتاسيوم");
 
         run(&s(&["text", &p("scan.pdf"), &p("scan.md")])).unwrap();
         let md = std::fs::read_to_string(p("scan.md")).unwrap();

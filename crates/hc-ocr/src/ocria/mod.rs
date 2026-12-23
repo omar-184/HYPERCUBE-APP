@@ -27,6 +27,7 @@ mod img;
 mod page;
 pub(crate) mod pool;
 mod rec;
+pub mod signs;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -980,6 +981,10 @@ impl OcriaEngine {
                     out[i] = res;
                 }
             }
+        }
+        // (added for this app) signs the Arabic reader has no letters for
+        if let Some(rtl) = GROUPS.iter().position(|g| *g == "rtl") {
+            signs::look_again(&crops, &mut out, self.rec_for(rtl), self.rec_for(0))?;
         }
         // every line, not only Latin-routed ones: lines re-read by the page's Latin recognizer keep
         // their routed group, and the world recognizer writes Latin lines with lookalikes

@@ -5,7 +5,8 @@ use std::path::Path;
 
 use hc_pdf::Document;
 
-use crate::layout::{Page, Table};
+use crate::layout::Page;
+use crate::numbers::numbers;
 use crate::source::{hidden_lines, not_checked_note};
 
 /// What to write.
@@ -66,39 +67,77 @@ pub fn text(pages: &[(usize, &Page)], md: bool, checked: bool) -> String {
     parts.join("\n\n") + "\n"
 }
 
+/// Said above a table in Excel, whose doubtful cells are filled.
+fn excel_note(page: &Page) -> String {
+    if page.rtl {
+        "الأرقام لم تُراجع. الخلايا الصفراء هي ما شكّ فيه القارئ."
+    } else {
+        "Numbers not checked. Yellow cells are the ones the reader doubted."
+    }
+    .to_string()
+}
+
 /// The pages' tables as an Excel workbook, one sheet each; Arabic tables
-/// on right-to-left sheets. `None` when no table was found.
-pub fn xlsx(pages: &[(usize, &Page)]) -> Result<Option<Vec<u8>>, String> {
-    let tables: Vec<(usize, &Table)> = pages
-        .iter()
-        .flat_map(|(n, p)| p.tables().map(move |t| (*n, t)))
-        .collect();
-    if tables.is_empty() {
+/// on right-to-left sheets. Unless `checked`, a table with numbers says
+/// above it that nobody checked them, and the cells the number check
+/// flags are yellow. `None` when no table was found.
+pub fn xlsx(pages: &[(usize, &Page)], checked: bool) -> Result<Option<Vec<u8>>, String> {
+    let many = pages.len() > 1;
+    let mut sheets = Vec::new();
+    let mut doubtful: Vec<Vec<(u32, u32)>> = Vec::new();
+    for (n, page) in pages {
+        let numbers = numbers(page);
+        for t in page.tables() {
+            let i = sheets.len() + 1;
+            // Numbers become numbers, codes and the rest stay as written.
+            let mut rows: Vec<Vec<String>> = (t.rows.iter())
+                .map(|row| row.iter().map(|cell| cell.text.clone()).collect())
+                .collect();
+            let mut marked = Vec::new();
+            let mut any = false;
+            for (r, row) in t.rows.iter().enumerate() {
+                for (c, cell) in row.iter().enumerate() {
+                    let mut own = numbers.iter().filter(|n| cell.lines.contains(&n.line));
+                    any |= own.clone().next().is_some();
+                    if own.any(|n| !n.flags.is_empty()) {
+                        // Below the note and an empty row.
+                        marked.push((r as u32 + 2, c as u32));
+                    }
+                }
+            }
+            if checked || !any {
+                marked.clear();
+            } else {
+                rows.splice(0..0, [vec![excel_note(page)], Vec::new()]);
+            }
+            doubtful.push(marked);
+            sheets.push(hc_office::book::Table {
+                name: if many {
+                    format!("Page {n} table {i}")
+                } else {
+                    format!("Table {i}")
+                },
+                rtl: t.rtl,
+                rows,
+            });
+        }
+    }
+    if sheets.is_empty() {
         return Ok(None);
     }
-    let name = |i: usize, page: usize| {
-        if pages.len() > 1 {
-            format!("Page {page} table {}", i + 1)
-        } else {
-            format!("Table {}", i + 1)
+    let mut book = hc_office::book::Book::from_tables(&sheets);
+    let yellow = [("color".to_string(), "FFEB9C".to_string())];
+    for (i, cells) in doubtful.iter().enumerate() {
+        book.go_to(i);
+        for &(r, c) in cells {
+            book.pick(r, c);
+            book.use_tool("home.fillColor", &yellow)
+                .map_err(|e| e.to_string())?;
         }
-    };
-    let sheets: Vec<hc_office::book::Table> = tables
-        .iter()
-        .enumerate()
-        .map(|(i, (page, t))| hc_office::book::Table {
-            name: name(i, *page),
-            rtl: t.rtl,
-            // Numbers become numbers, codes and the rest stay as written.
-            rows: t
-                .rows
-                .iter()
-                .map(|row| row.iter().map(|cell| cell.text.clone()).collect())
-                .collect(),
-        })
-        .collect();
-    hc_office::book::Book::from_tables(&sheets)
-        .to_bytes("tables.xlsx")
+        book.pick(0, 0);
+    }
+    book.go_to(0);
+    book.to_bytes("tables.xlsx")
         .map(Some)
         .map_err(|e| e.to_string())
 }
@@ -111,7 +150,7 @@ pub fn bytes(pages: &[(usize, &Page)], format: Format, checked: bool) -> Result<
         Format::Word => hc_office::docx::Docx::blank()
             .with_markdown(&text(pages, true, checked), None)
             .map_err(|e| e.to_string()),
-        Format::Excel => xlsx(pages)?.ok_or_else(|| "no tables found".to_string()),
+        Format::Excel => xlsx(pages, checked)?.ok_or_else(|| "no tables found".to_string()),
     }
 }
 

@@ -91,6 +91,27 @@ fn recall(truth: &str, text: &str) -> f64 {
     want.iter().filter(|w| got.contains(*w)).count() as f64 / want.len() as f64
 }
 
+/// The signs the Arabic reader has no letters for: half a tablet must not
+/// become a tablet, and what cannot be read has to say so.
+fn signs_in_arabic_lines(engine: &Ocria) {
+    let img = image::open(data().join("pages/arabic-signs.png"))
+        .unwrap()
+        .to_rgb8();
+    let page = hc_ocr::read_picture(engine, img.as_raw(), img.width(), img.height()).unwrap();
+    let text = page.text();
+    let half = text.contains("1/2 قرص") || text.contains("½ قرص");
+    assert!(half, "{text}");
+    for part in ["≤ 5", "≥ 10", "120/80", "± ", "× 10⁹/L"] {
+        assert!(text.contains(part), "{part} is not in {text}");
+    }
+    // Arrows are not read; the numbers beside them are flagged.
+    for n in hc_ocr::numbers(&page) {
+        if ["5.6", "128"].contains(&n.text.as_str()) {
+            assert!(!n.flags.is_empty(), "{n:?}");
+        }
+    }
+}
+
 #[test]
 fn spike_pass_marks() {
     let Some(dir) = std::env::var_os("HC_OCR_MODELS") else {
@@ -110,6 +131,7 @@ fn spike_pass_marks() {
         eprintln!("{model}");
     }
     let engine = Ocria::load(&Models::in_dir(dir), 0).expect("models load");
+    signs_in_arabic_lines(&engine);
     let mut report = Vec::new();
     for doc in DOCS {
         let truth = std::fs::read_to_string(data().join(format!("truth/{doc}.txt"))).unwrap();

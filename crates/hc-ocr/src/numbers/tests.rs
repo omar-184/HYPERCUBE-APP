@@ -211,3 +211,56 @@ fn fixes_go_back_into_the_page() {
     let again = numbers(&fixed);
     assert!(again.iter().all(|n| n.flags.is_empty()), "{again:?}");
 }
+
+#[test]
+fn signs_and_units_that_went_wrong_are_flagged() {
+    let one = |text: &str| {
+        let p = Page::build(
+            vec![line(text, [100., 100., 900., 140.], 0.99)],
+            1000.,
+            300.,
+        );
+        numbers(&p)
+    };
+    assert_eq!(
+        flags_of(&one("K 5.6.1 today"), "5.6.1"),
+        [Flag::DecimalShift]
+    );
+    assert!(flags_of(&one("Seen 12.3.2026 again"), "12.3.2026").is_empty());
+    assert_eq!(flags_of(&one("WBC 4.5 10/L"), "10/L"), [Flag::UnitGarbled]);
+    assert_eq!(
+        flags_of(&one("الصفائح 250 1/109"), "1/109"),
+        [Flag::UnitGarbled]
+    );
+    assert_eq!(
+        flags_of(&one("الجرعة 10 وu يوميا"), "10"),
+        [Flag::UnitGarbled]
+    );
+    assert_eq!(
+        flags_of(&one("الجرعة 19ر يوميا"), "19ر"),
+        [Flag::UnitGarbled]
+    );
+    assert!(flags_of(&one("فيتامين ب12 منخفض"), "ب12").is_empty());
+    assert_eq!(flags_of(&one("Na J 128 today"), "128"), [Flag::SignLost]);
+    assert_eq!(
+        flags_of(&one("البوتاسيوم [?] 5.6"), "5.6"),
+        [Flag::SignLost]
+    );
+    // A lost half has no number beside it: the sign itself is listed.
+    assert_eq!(flags_of(&one("[?] قرص مرتين"), "[?]"), [Flag::SignLost]);
+}
+
+#[test]
+fn a_row_without_its_result_is_flagged() {
+    let mut rows = table(&[
+        &["Test", "Result", "Range"],
+        &["Haemoglobin", "13.8", "13.0 - 17.0"],
+        &["Potassium", "5.3", "3.5 - 5.1"],
+        &["Sodium", "140", "135 - 145"],
+    ])
+    .lines;
+    rows.retain(|l| l.text != "140");
+    let n = numbers(&Page::build(rows, 1400., 600.));
+    assert_eq!(flags_of(&n, "135"), [Flag::EmptyCell]);
+    assert!(flags_of(&n, "5.3").is_empty());
+}

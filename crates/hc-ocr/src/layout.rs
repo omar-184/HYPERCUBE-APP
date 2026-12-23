@@ -11,7 +11,7 @@
 
 use hc_core::flow::{Block, Span};
 
-use crate::engine::Line;
+use crate::engine::{Line, Word};
 
 /// A page read by OCR.
 #[derive(Debug, Clone, PartialEq)]
@@ -90,6 +90,68 @@ impl Placed {
     }
 }
 
+/// The lines measured along the page's text, which is turned by `turn`.
+fn place(lines: &[Line], turn: f32) -> Vec<Placed> {
+    // u runs along the text direction (cos t, -sin t) in picture
+    // coordinates (y grows down); v runs across it, downwards.
+    let (s, c) = turn.to_radians().sin_cos();
+    lines
+        .iter()
+        .enumerate()
+        .map(|(index, l)| {
+            let (mut u0, mut u1, mut v0, mut v1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+            for [x, y] in l.quad {
+                let u = x * c - y * s;
+                let v = x * s + y * c;
+                u0 = u0.min(u);
+                u1 = u1.max(u);
+                v0 = v0.min(v);
+                v1 = v1.max(v);
+            }
+            Placed {
+                index,
+                u0,
+                u1,
+                v0,
+                v1,
+            }
+        })
+        .collect()
+}
+
+/// A box measured along the page's text.
+fn along([x0, y0, x1, y1]: [f32; 4], turn: f32) -> Placed {
+    let (s, c) = turn.to_radians().sin_cos();
+    let middle = (y0 + y1) / 2.0;
+    let (u0, u1) = (x0 * c - middle * s, x1 * c - middle * s);
+    Placed {
+        index: 0,
+        u0,
+        u1,
+        v0: y0,
+        v1: y1,
+    }
+}
+
+/// The part of `line` that `words` are.
+fn part_of(line: &Line, words: Vec<Word>) -> Line {
+    let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for w in &words {
+        b[0] = b[0].min(w.bbox[0]);
+        b[1] = b[1].min(w.bbox[1]);
+        b[2] = b[2].max(w.bbox[2]);
+        b[3] = b[3].max(w.bbox[3]);
+    }
+    let text: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+    Line {
+        text: text.join(" "),
+        quad: [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]],
+        bbox: b,
+        score: line.score,
+        words,
+    }
+}
+
 /// How big a line's letters are: the geometric mean of its height and its
 /// width per character. Height alone misleads (Arabic lines are tall for
 /// their size because of their descenders; digits are short).
@@ -160,35 +222,20 @@ const TABLE_ROWS: usize = 3;
 const CELL_CHARS: usize = 40;
 
 impl Page {
-    /// Group a picture's lines into a page.
+    /// Group a picture's lines into a page. A line that runs over the
+    /// border of two table columns is split there first.
     pub fn build(lines: Vec<Line>, width: f32, height: f32) -> Self {
+        let page = Self::grouped(lines, width, height);
+        match page.split_at_columns() {
+            Some(lines) => Self::grouped(lines, width, height),
+            None => page,
+        }
+    }
+
+    fn grouped(lines: Vec<Line>, width: f32, height: f32) -> Self {
         let rtl = mostly_rtl(lines.iter().map(|l| l.text.as_str()));
         let turn = text_angle(&lines);
-        // u runs along the text direction (cos t, -sin t) in picture
-        // coordinates (y grows down); v runs across it, downwards.
-        let (s, c) = turn.to_radians().sin_cos();
-        let placed: Vec<Placed> = lines
-            .iter()
-            .enumerate()
-            .map(|(index, l)| {
-                let (mut u0, mut u1, mut v0, mut v1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-                for [x, y] in l.quad {
-                    let u = x * c - y * s;
-                    let v = x * s + y * c;
-                    u0 = u0.min(u);
-                    u1 = u1.max(u);
-                    v0 = v0.min(v);
-                    v1 = v1.max(v);
-                }
-                Placed {
-                    index,
-                    u0,
-                    u1,
-                    v0,
-                    v1,
-                }
-            })
-            .collect();
+        let placed = place(&lines, turn);
         let usual_size = median(placed.iter().map(|p| size_of(p, &lines)).collect()).unwrap_or(1.0);
         let rows = rows_of(placed, rtl);
         let usual = median(rows.iter().map(Row::h).collect()).unwrap_or(1.0);
@@ -200,6 +247,92 @@ impl Page {
             turn,
             lines,
             blocks,
+        }
+    }
+
+    /// The lines with those that run over the border of two table columns
+    /// split there ("Haemoglobin 9.8" is a test and its result). None when
+    /// there is nothing to split.
+    fn split_at_columns(&self) -> Option<Vec<Line>> {
+        // Word boxes are only measured on upright pages.
+        if self.turn.abs() >= 10.0 {
+            return None;
+        }
+        let rows = rows_of(place(&self.lines, self.turn), self.rtl);
+        let usual = median(rows.iter().map(Row::h).collect()).unwrap_or(1.0);
+        let mut pieces: Vec<Vec<Line>> = self.lines.iter().map(|l| vec![l.clone()]).collect();
+        let near = |a: &Row, b: &Row| b.v0 - a.v1 < TABLE_ROW_GAP * usual;
+        for run in rows.chunk_by(near) {
+            self.split_run(run, usual, &mut pieces);
+        }
+        let split = pieces.iter().any(|p| p.len() > 1);
+        split.then(|| pieces.into_iter().flatten().collect())
+    }
+
+    /// Splits the lines of close rows that may be one table.
+    fn split_run(&self, run: &[Row], usual: f32, pieces: &mut [Vec<Line>]) {
+        // The columns, from the fullest rows that are not alone in that.
+        let count = |n: usize| run.iter().filter(|r| r.cells.len() == n).count();
+        let most = run.iter().map(|r| r.cells.len()).max().unwrap_or(0);
+        let Some(full) = (2..=most).rev().find(|&n| count(n) >= 2) else {
+            return;
+        };
+        let model: Vec<&Row> = run.iter().filter(|r| r.cells.len() == full).collect();
+        let cols = columns_of(&model, self.rtl, 0.3 * usual);
+        let text = |p: &Placed| self.lines[p.index].text.as_str();
+        let long = model.iter().flat_map(|r| &r.cells);
+        let long = median(long.map(|p| text(p).chars().count() as f32).collect());
+        if cols.len() != full || long.unwrap_or(0.0) > CELL_CHARS as f32 {
+            return;
+        }
+        let digits = |t: &str| t.chars().any(char::is_numeric);
+        // Columns that mostly hold numbers.
+        let numeric: Vec<bool> = (0..full)
+            .map(|c| model.iter().filter(|r| digits(text(&r.cells[c]))).count() * 2 > model.len())
+            .collect();
+        let whole = |r: &Row| r.cells.len() == full;
+        let first = run.iter().position(whole).unwrap_or(0);
+        let last = run.iter().rposition(whole).unwrap_or(0);
+        for (at, row) in run.iter().enumerate() {
+            if row.cells.len() >= full {
+                continue;
+            }
+            // One line above the table is its title and one below it a
+            // note, not rows.
+            if !(first..=last).contains(&at) && row.cells.len() < 2 {
+                continue;
+            }
+            let taken: Vec<Option<usize>> = row.cells.iter().map(|p| column_of(p, &cols)).collect();
+            for (k, p) in row.cells.iter().enumerate() {
+                let line = &self.lines[p.index];
+                let same = line.words.len() == line.text.split_whitespace().count();
+                let Some(mut now) = taken[k].filter(|_| same && line.words.len() > 1) else {
+                    continue;
+                };
+                let free = |c: usize| (0..taken.len()).all(|o| o == k || taken[o] != Some(c));
+                let mut out: Vec<Vec<Word>> = vec![Vec::new()];
+                for (w, word) in line.words.iter().enumerate() {
+                    let c = column_of(&along(word.bbox, self.turn), &cols);
+                    if w == 0 {
+                        now = c.unwrap_or(now);
+                    } else if let Some(c) = c
+                        && c > now
+                        && free(c)
+                        // A long name may reach over a column of numbers.
+                        && (at <= first || !numeric[c] || digits(&word.text))
+                    {
+                        now = c;
+                        out.push(Vec::new());
+                    }
+                    if let Some(last) = out.last_mut() {
+                        last.push(word.clone());
+                    }
+                }
+                if out.len() > 1 {
+                    let part = |words: Vec<Word>| part_of(line, words);
+                    pieces[p.index] = out.into_iter().map(part).collect();
+                }
+            }
         }
     }
 
@@ -416,6 +549,28 @@ fn row_text(r: &Row, lines: &[Line]) -> String {
 /// Column bands from the cells of `rows`: overlapping spans along the text
 /// merge into one column. Returned in reading order.
 fn columns_of(rows: &[&Row], rtl: bool, slack: f32) -> Vec<(f32, f32)> {
+    // Rows that agree cell by cell say it best, even when a long header
+    // stands close to the next one.
+    let count = rows.first().map_or(0, |r| r.cells.len());
+    if rows.len() > 1 && rows.iter().all(|r| r.cells.len() == count) {
+        let bands: Vec<(f32, f32)> = (0..count)
+            .map(|k| {
+                rows.iter().fold((f32::MAX, f32::MIN), |(a, b), r| {
+                    (a.min(r.cells[k].u0), b.max(r.cells[k].u1))
+                })
+            })
+            .collect();
+        let apart = |w: &[(f32, f32)]| {
+            if rtl {
+                w[1].1 <= w[0].0
+            } else {
+                w[0].1 <= w[1].0
+            }
+        };
+        if bands.windows(2).all(apart) {
+            return bands;
+        }
+    }
     let mut spans: Vec<(f32, f32)> = rows
         .iter()
         .flat_map(|r| r.cells.iter().map(|p| (p.u0, p.u1)))

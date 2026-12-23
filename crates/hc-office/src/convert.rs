@@ -129,6 +129,16 @@ pub fn pdf_to_docx(doc: &Document, pages: &[usize]) -> crate::Result<Vec<u8>> {
     Docx::blank().with_markdown_and(&md, None, given)
 }
 
+/// Whether most letters of `texts` are written right to left.
+fn mostly_arabic<'a>(texts: impl Iterator<Item = &'a String>) -> bool {
+    let (mut arabic, mut all) = (0, 0);
+    for c in texts.flat_map(|t| t.chars()).filter(|c| c.is_alphabetic()) {
+        all += 1;
+        arabic += usize::from(matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFEFC));
+    }
+    arabic * 2 > all
+}
+
 /// The text of PDF pages as a workbook, one sheet per page named by
 /// `sheet_name(page)`: each line a row, pieces split at wide gaps in
 /// their own columns (see [`Document::table`]). Numbers become numbers;
@@ -146,7 +156,8 @@ pub fn pdf_to_xlsx(
             .map_err(|e| crate::OfficeError(e.to_string()))?;
         tables.push(Table {
             name: sheet_name(page),
-            rtl: false,
+            // An Arabic page makes a sheet that begins at the right.
+            rtl: mostly_arabic(rows.iter().flatten()),
             rows,
         });
     }

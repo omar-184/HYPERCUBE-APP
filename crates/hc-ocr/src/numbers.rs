@@ -7,7 +7,8 @@
 //! high scores. So a good score never counts as checked.
 
 use crate::engine::Line;
-use crate::layout::{Page, PageBlock, Table, mostly_rtl};
+use crate::layout::{Cell, Page, PageBlock, Table, is_rtl_char, mostly_rtl};
+use crate::ocria::signs::UNREAD;
 
 /// Why a number is listed first for checking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -24,6 +25,11 @@ pub enum Flag {
     /// A unit split from its number or garbled (`1049/L`, `5 m4`, mixed
     /// digit systems).
     UnitGarbled,
+    /// A sign beside the number was seen and could not be read (`[?]`), or
+    /// was read as a letter that arrows are taken for (`K † 5.6`).
+    SignLost,
+    /// Another cell of its table row, in a column of results, is empty.
+    EmptyCell,
     /// The engine itself was unsure.
     LowScore,
 }
@@ -36,6 +42,8 @@ impl Flag {
             Flag::OutOfScale => "out-of-scale",
             Flag::DecimalShift => "decimal",
             Flag::UnitGarbled => "unit",
+            Flag::SignLost => "sign",
+            Flag::EmptyCell => "empty-cell",
             Flag::LowScore => "low-score",
         }
     }
@@ -173,6 +181,10 @@ fn tokens(text: &str) -> Vec<Token> {
             i += 1;
         }
         let raw: String = chars[start..i].iter().collect();
+        if raw == UNREAD {
+            push(&mut out, &raw, start);
+            continue;
+        }
         // strip wrapping punctuation, keeping a dot that follows a digit
         // in a bare token (`0.` is a lost digit, not the end of a sentence,
         // when it stands alone in a cell; prose dots are dropped below)
@@ -239,6 +251,24 @@ fn mixed_digits(t: &str) -> bool {
     latin && arabic
 }
 
+/// Letters of two scripts in one word (`وu`), or an Arabic letter glued to
+/// digits (`19ر`): what is left of a unit. A vitamin (`ب12`) is neither.
+fn mixed_scripts(t: &str) -> bool {
+    let rtl = |c: char| c.is_alphabetic() && is_rtl_char(c);
+    let latin = t.chars().any(|c| c.is_alphabetic() && !rtl(c));
+    let arabic = t.chars().filter(|&c| rtl(c)).count();
+    let glued = digit(t.chars().next().unwrap_or(' ')).is_some()
+        && arabic == 1
+        && t.chars().all(|c| rtl(c) || digit(c).is_some());
+    (latin && arabic > 0) || glued
+}
+
+/// A sign that could not be read, or a lone letter where an arrow is
+/// likely (`Na J 128`).
+fn lost_sign(t: &str) -> bool {
+    t == UNREAD || matches!(t, "†" | "‡" | "J" | "V" | "T" | "|")
+}
+
 /// Flag rules that need only the line itself.
 fn line_flags(toks: &mut [Token], whole_cell: bool) {
     let n = toks.len();
@@ -265,8 +295,37 @@ fn line_flags(toks: &mut [Token], whole_cell: bool) {
     }
     for i in 0..n {
         let t = toks[i].text.clone();
+        // What stands beside a number tells on the number.
+        let beside = if lost_sign(&t) {
+            Some(Flag::SignLost)
+        } else if mixed_scripts(&t) {
+            Some(Flag::UnitGarbled)
+        } else {
+            None
+        };
+        if let Some(flag) = beside {
+            for j in [i.wrapping_sub(1), i, i + 1] {
+                if j < n && (toks[j].has_digit || t == UNREAD && j == i) {
+                    toks[j].has_digit = true;
+                    toks[j].flags.push(flag);
+                }
+            }
+        }
         if !toks[i].has_digit {
             continue;
+        }
+        // `5.6.1`: a sign read as a digit, or two numbers run together
+        let dots = t.split(['.', '\u{066B}']).filter(|p| !p.is_empty());
+        let last = dots.clone().next_back().map_or(0, |p| p.chars().count());
+        if dots.count() == 3 && last != 4 && t.chars().all(|c| digit(c).is_some() || c == '.') {
+            toks[i].flags.push(Flag::DecimalShift);
+        }
+        // `10/L`, `1/109`: 10⁹ lost its power
+        if matches!(
+            t.as_str(),
+            "10/L" | "10/ل" | "1/109" | "L/109" | "1/1012" | "L/1012"
+        ) {
+            toks[i].flags.push(Flag::UnitGarbled);
         }
         if mixed_digits(&t) {
             toks[i].flags.push(Flag::UnitGarbled);
@@ -399,6 +458,26 @@ pub fn numbers(page: &Page) -> Vec<Number> {
 /// Rules that compare a number with its own row and column.
 fn table_flags(tables: &[&Table], per_line: &mut [Vec<Token>]) {
     for t in tables {
+        // an empty cell in a column of numbers: its result may have been
+        // read into another cell, or not at all
+        for c in 0..t.columns() {
+            let counts = |row: &[Cell]| {
+                (row[c].lines.iter())
+                    .any(|&l| (per_line[l].iter()).any(|t| matches!(t.kind, Kind::Value(_))))
+            };
+            let body = t.rows.iter().skip(1);
+            let full = body.clone().filter(|r| counts(r)).count();
+            if full * 2 <= body.clone().count() {
+                continue;
+            }
+            for row in body.filter(|r| r[c].text.trim().is_empty()) {
+                for &l in row.iter().flat_map(|cell| &cell.lines) {
+                    for tok in per_line[l].iter_mut().filter(|t| t.has_digit) {
+                        tok.flags.push(Flag::EmptyCell);
+                    }
+                }
+            }
+        }
         // each row's range, if one cell holds `a - b`
         for row in &t.rows {
             let mut range = None;
