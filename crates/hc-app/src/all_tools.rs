@@ -352,7 +352,7 @@ fn hint(id: &str, lang: Language) -> &'static str {
             "الشكل الحر والمنحنى: انقر لكل نقطة ثم انقر نقرًا مزدوجًا أو اضغط Enter أو انقر النقطة الأولى. الخربشة: ارسم دفعة واحدة.",
         ),
         "draw.eyedropper" => (
-            "It takes a colour from the slide for the shape or words you picked.",
+            "It takes a color from the slide for the shape or words you picked.",
             "تأخذ لونًا من الشريحة للشكل أو الكلمات التي حددتها.",
         ),
         "file.encrypt" => (

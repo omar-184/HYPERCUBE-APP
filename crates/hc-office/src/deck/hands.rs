@@ -189,7 +189,7 @@ impl Deck {
                 let marker = said(given, "tool") == Some("highlighter");
                 let color = match said(given, "color") {
                     Some(c) => Rgba::from_hex(c.trim_start_matches('#'))
-                        .ok_or_else(|| OfficeError("color must be a colour, RRGGBB".into()))?,
+                        .ok_or_else(|| OfficeError("color must be a color, RRGGBB".into()))?,
                     None if marker => Rgba::rgb(255, 230, 0),
                     None => Rgba::BLACK,
                 };
@@ -234,7 +234,7 @@ impl Deck {
             DROPPER => {
                 let sel = &self.state().selection;
                 if sel.shapes.is_empty() && sel.text.is_none() {
-                    return Err(OfficeError("first pick what gets the colour".into()));
+                    return Err(OfficeError("first pick what gets the color".into()));
                 }
                 self.dropper = Some(match said(given, "use") {
                     None | Some("fill") => Paint::Fill,

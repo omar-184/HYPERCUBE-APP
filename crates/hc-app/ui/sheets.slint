@@ -1,0 +1,129 @@
+// The one sheet every question, tool and form uses, so none of them is cut
+// on a small screen: `Sheet` is the card, `SheetBody` its content, which
+// scrolls when there is more than fits, and `ButtonRow` the buttons, which
+// wrap and always stay in view under the content.
+
+import { Theme } from "theme.slint";
+
+// Buttons (or other small things) side by side from the start of the
+// reading direction, or from its end, that go on to the next line when the
+// screen is narrow. Write them in reading order: the row mirrors by itself.
+export component WrapRow inherits FlexboxLayout {
+    in property <bool> at-end;
+    spacing: 8px;
+    flex-direction: Theme.rtl ? row-reverse : row;
+    alignment: root.at-end ? end : start;
+    cross-axis-alignment: center;
+}
+
+// The buttons of a sheet; the main one is the last.
+export component ButtonRow inherits WrapRow {
+    at-end: true;
+    vertical-stretch: 0;
+}
+
+// A thin line beside something that scrolls: how much there is, and where
+// one is in it.
+export component MoreLine inherits Rectangle {
+    // The Flickable's own content-y and content-height.
+    in property <length> at;
+    in property <length> total;
+    y: 0;
+    width: 3px;
+    Rectangle {
+        y: -root.at / root.total * root.height;
+        height: max(24px, root.height * root.height / root.total);
+        border-radius: 1.5px;
+        background: Theme.label2;
+        opacity: 0.6;
+    }
+}
+
+// What scrolls in a sheet. A thin line shows that there is more.
+export component SheetBody inherits Rectangle {
+    in property <length> spacing: 10px;
+    // Off while a finger draws in the sheet.
+    in property <bool> scrolls: true;
+    preferred-height: col.preferred-height;
+    min-height: min(60px, col.preferred-height);
+    vertical-stretch: 1;
+    clip: true;
+    flick := Flickable {
+        interactive: root.scrolls && self.content-height > self.height;
+        content-width: self.width;
+        content-height: max(self.height, col.preferred-height);
+        // Shorter content (another tab, a closed row) stays in view.
+        changed content-height => {
+            self.content-y = clamp(self.content-y, self.height - self.content-height, 0px);
+        }
+        col := VerticalLayout {
+            y: 0;
+            width: flick.width - (root.more ? 8px : 0px);
+            x: Theme.rtl && root.more ? 8px : 0px;
+            height: self.preferred-height;
+            spacing: root.spacing;
+            @children
+        }
+    }
+    // Room for the line; set once the first layout is known, because the
+    // content's height depends on its width.
+    property <bool> more;
+    function measure() { root.more = col.preferred-height > root.height + 1px; }
+    changed height => { root.measure(); }
+    property <length> content: col.preferred-height;
+    changed content => { root.measure(); }
+    init => { root.measure(); }
+    if root.more: MoreLine {
+        x: Theme.rtl ? 0px : parent.width - self.width;
+        height: parent.height;
+        at: flick.content-y;
+        total: flick.content-height;
+    }
+}
+
+// The card in the middle of a dimmed window.
+export component Sheet inherits Rectangle {
+    in property <string> title;
+    // Small words at the end of the title's line.
+    in property <string> note;
+    in property <length> wide: 520px;
+    // The screen is short: a phone held sideways.
+    out property <bool> short: self.height < 500px;
+    // A press outside the card.
+    callback dismissed;
+    background: Theme.scrim;
+    TouchArea { clicked => { root.dismissed(); } }
+    Rectangle {
+        width: min(parent.width - 24px, root.wide);
+        height: min(parent.height - (root.short ? 16px : 48px), card.preferred-height);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 18px;
+        background: Theme.bg;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #00000066;
+        TouchArea { }
+        card := VerticalLayout {
+            padding: root.short ? 12px : 20px;
+            spacing: root.short ? 8px : 12px;
+            WrapRow {
+                alignment: space-between;
+                vertical-stretch: 0;
+                Text {
+                    text: root.title;
+                    font-size: root.short ? 18px : 22px;
+                    font-weight: 700;
+                    color: Theme.label;
+                    wrap: word-wrap;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                if root.note != "": Text {
+                    text: root.note;
+                    font-size: Theme.subhead;
+                    color: Theme.label2;
+                }
+            }
+            @children
+        }
+    }
+}

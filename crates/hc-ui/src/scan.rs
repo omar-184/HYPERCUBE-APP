@@ -436,7 +436,7 @@ pub fn filter_label(f: Filter, lang: Language) -> &'static str {
     match (f, lang) {
         (Filter::Original, Language::English) => "Original",
         (Filter::Original, Language::Arabic) => "الأصل",
-        (Filter::AutoColour, Language::English) => "Auto colour",
+        (Filter::AutoColour, Language::English) => "Auto color",
         (Filter::AutoColour, Language::Arabic) => "ألوان تلقائية",
         (Filter::Clean, Language::English) => "Clean",
         (Filter::Clean, Language::Arabic) => "نظيف",
@@ -444,7 +444,7 @@ pub fn filter_label(f: Filter, lang: Language) -> &'static str {
         (Filter::Brighter, Language::Arabic) => "أفتح",
         (Filter::NoShadow, Language::English) => "No shadow",
         (Filter::NoShadow, Language::Arabic) => "بلا ظل",
-        (Filter::Grey, Language::English) => "Grey",
+        (Filter::Grey, Language::English) => "Gray",
         (Filter::Grey, Language::Arabic) => "رمادي",
         (Filter::BlackWhite, Language::English) => "Black & white",
         (Filter::BlackWhite, Language::Arabic) => "أبيض وأسود",

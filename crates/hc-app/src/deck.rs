@@ -630,7 +630,7 @@ const ARRANGE: &[(&str, &str, &str)] = &[
         "Line up left sides",
         "محاذاة الجوانب اليسرى",
     ),
-    ("line-up:center", "Line up centres", "محاذاة المراكز"),
+    ("line-up:center", "Line up centers", "محاذاة المراكز"),
     (
         "line-up:right",
         "Line up right sides",
@@ -873,7 +873,7 @@ fn menu_items(kind: &str) -> (Vec<WordItem>, Vec<WordItem>) {
             colors("fill")
         }
         "background" => {
-            more = none("background", "As in the theme", "كما في النسق");
+            more = none("background", "As in the theme", "كما في السمة");
             colors("background")
         }
         "line" => {

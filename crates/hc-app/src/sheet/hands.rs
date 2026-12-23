@@ -90,7 +90,7 @@ impl Tool {
                         let n = u32::from_str_radix(hex, 16)
                             .ok()
                             .filter(|_| hex.len() == 6)
-                            .ok_or_else(|| OfficeError("color must be a colour, RRGGBB".into()))?;
+                            .ok_or_else(|| OfficeError("color must be a color, RRGGBB".into()))?;
                         [(n >> 16) as u8, (n >> 8) as u8, n as u8]
                     }
                 },

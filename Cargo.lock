@@ -3598,6 +3598,7 @@ dependencies = [
  "hc-pdf",
  "hc-platform",
  "hc-ui",
+ "i-slint-backend-testing",
  "image",
  "jni 0.22.5",
  "log",

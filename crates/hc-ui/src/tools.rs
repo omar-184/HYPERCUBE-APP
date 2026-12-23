@@ -121,7 +121,7 @@ pub const TOOLS: &[Tool] = &[
         2,
     ),
     t("sort", "Sort Pages", "ترتيب الصفحات", Group::Pages, 2),
-    t("crop", "Crop PDF", "قص PDF", Group::Pages, 2),
+    t("crop", "Crop PDF", "اقتصاص PDF", Group::Pages, 2),
     t(
         "n-up",
         "Pages per Sheet",

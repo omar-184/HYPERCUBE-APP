@@ -50,6 +50,10 @@ log = "0.4"
 [target.'cfg(target_os = "linux")'.dependencies]
 fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
 
+# The tests lay the window out at phone sizes without a screen.
+[dev-dependencies]
+i-slint-backend-testing = { version = "1.19", features = ["renderer-software"] }
+
 [build-dependencies]
 slint-build = "1.19"
 # The program icon and version inside hypercube.exe (used on Windows only).

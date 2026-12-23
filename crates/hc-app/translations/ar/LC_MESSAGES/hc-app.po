@@ -14,9 +14,6 @@ msgstr "PDF أو Word أو Excel أو PowerPoint. انقر هنا أو اضغط 
 msgid "Fit width"
 msgstr "ملاءمة العرض"
 
-msgid "Greyed tools arrive in later beta milestones."
-msgstr "الأدوات الرمادية تصل في مراحل تجريبية لاحقة."
-
 msgid "Home"
 msgstr "الرئيسية"
 
@@ -59,8 +56,8 @@ msgstr "الإصدار"
 msgid "Open a file"
 msgstr "افتح ملفًا"
 
-msgid "Page tools (merge, split, rotate, crop and more) work on this file from All Tools. Editing, office and OCR tools are coming in the next betas."
-msgstr "أدوات الصفحات (الدمج والتقسيم والتدوير والقص وغيرها) تعمل على هذا الملف من كل الأدوات. أدوات التحرير والمكتب والتعرّف على النص قادمة في الإصدارات التجريبية التالية."
+msgid "Merge, split, rotate, crop, sign, read text and more: every tool for this file is in All Tools."
+msgstr "الدمج والتقسيم والتدوير والاقتصاص والتوقيع والتعرّف على النص وغيرها: كل أدوات هذا الملف في كل الأدوات."
 
 msgid "Pages"
 msgstr "الصفحات"
@@ -120,7 +117,7 @@ msgid "Interleave front and back scans"
 msgstr "دمج مسح الوجه والظهر بالتناوب"
 
 msgid "Margins to cut in mm: top, right, bottom, left"
-msgstr "الهوامش المراد قصها بالملم: أعلى، يمين، أسفل، يسار"
+msgstr "الهوامش المراد اقتصاصها بالملم: أعلى، يمين، أسفل، يسار"
 
 msgid "Move down"
 msgstr "تحريك لأسفل"
@@ -204,13 +201,13 @@ msgid "Keywords"
 msgstr "الكلمات المفتاحية"
 
 msgid "Owner password, to change the file later (optional)"
-msgstr "كلمة سر المالك لتعديل الملف لاحقاً (اختيارية)"
+msgstr "كلمة مرور المالك لتعديل الملف لاحقاً (اختيارية)"
 
 msgid "Page size"
 msgstr "حجم الصفحة"
 
 msgid "Password to open the file"
-msgstr "كلمة السر لفتح الملف"
+msgstr "كلمة المرور لفتح الملف"
 
 msgid "Pictures, one per page, in this order"
 msgstr "الصور، صورة في كل صفحة، بهذا الترتيب"
@@ -231,7 +228,7 @@ msgid "Subject"
 msgstr "الموضوع"
 
 msgid "The file's password"
-msgstr "كلمة سر الملف"
+msgstr "كلمة مرور الملف"
 
 msgid "Title"
 msgstr "العنوان"
@@ -413,6 +410,12 @@ msgstr "تصدير"
 msgid "Show all"
 msgstr "إظهار الكل"
 
+msgid "Show all ({})"
+msgstr "إظهار الكل ({})"
+
+msgid "Show fewer"
+msgstr "إظهار أقل"
+
 msgid "New slide"
 msgstr "شريحة جديدة"
 
@@ -498,11 +501,11 @@ msgstr "إضافة صور"
 msgid "Add photos of the pages you want to scan."
 msgstr "أضف صور الصفحات التي تريد مسحها."
 
-msgid "Coloured ink"
+msgid "Colored ink"
 msgstr "الحبر الملوّن"
 
 msgid "Crop"
-msgstr "قصّ"
+msgstr "اقتصاص"
 
 msgid "Delete"
 msgstr "حذف"
@@ -559,7 +562,7 @@ msgid "Erase marks"
 msgstr "محو العلامات"
 
 msgid "ID card: front and back on one A4 page, real size"
-msgstr "بطاقة هوية: الوجهان على صفحة A4 واحدة بالحجم الحقيقي"
+msgstr "بطاقة هوية: الوجهان على A4 بالحجم الحقيقي"
 
 msgid "Screenshot"
 msgstr "لقطة شاشة"
@@ -636,7 +639,7 @@ msgstr "المسح من ماسحة ضوئية"
 msgid "Every sheet in the feeder (not the glass)"
 msgstr "كل الأوراق في وحدة التغذية (وليس الزجاج)"
 
-msgid "Grey (smaller files)"
+msgid "Gray (smaller files)"
 msgstr "رمادي (ملفات أصغر)"
 
 msgid "Paste"
@@ -717,7 +720,7 @@ msgstr "تحته خط"
 msgid "Strikethrough"
 msgstr "يتوسطه خط"
 
-msgid "Text colour"
+msgid "Text color"
 msgstr "لون النص"
 
 msgid "Highlight"
@@ -729,7 +732,7 @@ msgstr "إزالة التنسيق"
 msgid "Align left"
 msgstr "محاذاة لليسار"
 
-msgid "Centre"
+msgid "Center"
 msgstr "توسيط"
 
 msgid "Align right"
@@ -786,7 +789,7 @@ msgstr "ترتيب"
 msgid "Background"
 msgstr "الخلفية"
 
-msgid "Fill colour"
+msgid "Fill color"
 msgstr "لون التعبئة"
 
 msgid "Outline"
@@ -811,7 +814,7 @@ msgid "Text box"
 msgstr "مربع نص"
 
 msgid "Theme"
-msgstr "النسق"
+msgstr "السمة"
 
 msgid "All tools"
 msgstr "كل الأدوات"

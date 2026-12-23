@@ -31,6 +31,8 @@ mod clip;
 mod deck;
 mod dialog;
 mod files;
+#[cfg(test)]
+mod fits;
 mod keys;
 mod languages;
 mod markdown;
@@ -1114,7 +1116,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                     file_name(&path)
                 ),
                 (Language::Arabic, true) => format!(
-                    "{} محمي بكلمة سر. استخدم «فتح قفل PDF» في كل الأدوات لعمل نسخة مفتوحة.",
+                    "{} محمي بكلمة مرور. استخدم «فتح قفل PDF» في كل الأدوات لعمل نسخة مفتوحة.",
                     file_name(&path)
                 ),
                 (Language::English, false) => format!("Could not open {}: {e}", file_name(&path)),

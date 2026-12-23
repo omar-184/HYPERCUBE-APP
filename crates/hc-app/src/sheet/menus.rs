@@ -196,7 +196,7 @@ const TAB: Named = &[
     ("sheet-copy", "Make a copy", "إنشاء نسخة"),
     ("sheet-before", "Move towards the first", "نقل نحو الأولى"),
     ("sheet-after", "Move towards the last", "نقل نحو الأخيرة"),
-    ("ask:sheet.tabColor", "Tab colour", "لون علامة التبويب"),
+    ("ask:sheet.tabColor", "Tab color", "لون علامة التبويب"),
     ("rtl", "Change the direction", "تغيير الاتجاه"),
     ("run:sheet.hide", "Hide", "إخفاء"),
     (
@@ -236,7 +236,7 @@ const CHART: Named = &[
         "إضافة إلى المخطط",
     ),
     ("ask:chart.selectData", "Its data", "بيانات المخطط"),
-    ("ask:chart.changeColors", "Colours", "الألوان"),
+    ("ask:chart.changeColors", "Colors", "الألوان"),
     (
         "run:chart.switchRowColumn",
         "Swap rows and columns",
@@ -283,9 +283,9 @@ fn colors(what: &str, lang: Language) -> (Vec<WordItem>, Vec<WordItem>) {
         Language::Arabic => arabic,
     };
     let other = match (what, lang) {
-        ("fill", Language::English) => ("ask:home.fillColor", "Other colour"),
+        ("fill", Language::English) => ("ask:home.fillColor", "Other color"),
         ("fill", Language::Arabic) => ("ask:home.fillColor", "لون آخر"),
-        (_, Language::English) => ("ask:home.fontColor", "Other colour"),
+        (_, Language::English) => ("ask:home.fontColor", "Other color"),
         (_, Language::Arabic) => ("ask:home.fontColor", "لون آخر"),
     };
     let more = vec![

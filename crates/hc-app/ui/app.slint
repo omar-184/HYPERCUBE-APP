@@ -7,6 +7,7 @@
 
 import { LineEdit, ScrollView, ListView, Palette, ComboBox, CheckBox, TextEdit } from "std-widgets.slint";
 import { Theme, Icon, IconButton, TextButton, Group, SectionHeader } from "theme.slint";
+import { Sheet, SheetBody, ButtonRow, WrapRow, MoreLine } from "sheets.slint";
 import { SettingsSheet } from "settings.slint";
 import { ToolsPanel, ToolsBridge } from "tools.slint";
 import { AskBox, AskBridge } from "ask.slint";
@@ -449,92 +450,46 @@ component TabList inherits Rectangle {
 }
 
 // "Save changes?" before a tab with unsaved changes closes.
-component AskClose inherits Rectangle {
+component AskClose inherits Sheet {
     in property <string> name;
+    // 0 save, 1 do not save, 2 cancel.
     callback answer(int);
-    background: Theme.scrim;
-    TouchArea { }
-    Rectangle {
-        width: min(parent.width - 32px, 420px);
-        height: col.preferred-height;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        border-radius: 18px;
-        background: Theme.bg;
-        drop-shadow-blur: 40px;
-        drop-shadow-color: #00000066;
-        col := VerticalLayout {
-            padding: 20px;
-            spacing: 12px;
-            Text {
-                text: @tr("Save changes to {}?", root.name);
-                font-size: 18px;
-                font-weight: 700;
-                color: Theme.label;
-                wrap: word-wrap;
-                horizontal-alignment: Theme.rtl ? right : left;
-            }
-            Text {
-                text: @tr("If you close it without saving, the changes are lost.");
-                font-size: Theme.subhead;
-                color: Theme.label2;
-                wrap: word-wrap;
-                horizontal-alignment: Theme.rtl ? right : left;
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: Theme.rtl ? start : end;
-                if Theme.rtl: TextButton { text: @tr("Save"); filled: true; clicked => { root.answer(0); } }
-                if Theme.rtl: TextButton { text: @tr("Don't save"); clicked => { root.answer(1); } }
-                TextButton { text: @tr("Cancel"); clicked => { root.answer(2); } }
-                if !Theme.rtl: TextButton { text: @tr("Don't save"); clicked => { root.answer(1); } }
-                if !Theme.rtl: TextButton { text: @tr("Save"); filled: true; clicked => { root.answer(0); } }
-            }
+    title: @tr("Save changes to {}?", root.name);
+    wide: 440px;
+    SheetBody {
+        Text {
+            text: @tr("If you close it without saving, the changes are lost.");
+            font-size: Theme.subhead;
+            color: Theme.label2;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
         }
+    }
+    ButtonRow {
+        TextButton { text: @tr("Cancel"); clicked => { root.answer(2); } }
+        TextButton { text: @tr("Don't save"); clicked => { root.answer(1); } }
+        TextButton { text: @tr("Save"); filled: true; clicked => { root.answer(0); } }
     }
 }
 
 // Closing the window while files have unsaved changes.
-component AskQuit inherits Rectangle {
+component AskQuit inherits Sheet {
     in property <string> names;
     callback answer(bool);
-    background: Theme.scrim;
-    TouchArea { }
-    Rectangle {
-        width: min(parent.width - 32px, 440px);
-        height: col.preferred-height;
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        border-radius: 18px;
-        background: Theme.bg;
-        drop-shadow-blur: 40px;
-        drop-shadow-color: #00000066;
-        col := VerticalLayout {
-            padding: 20px;
-            spacing: 12px;
-            Text {
-                text: @tr("Close Hypercube without saving?");
-                font-size: 18px;
-                font-weight: 700;
-                color: Theme.label;
-                wrap: word-wrap;
-                horizontal-alignment: Theme.rtl ? right : left;
-            }
-            Text {
-                text: @tr("These files have changes that are not saved: {}", root.names);
-                font-size: Theme.subhead;
-                color: Theme.label2;
-                wrap: word-wrap;
-                horizontal-alignment: Theme.rtl ? right : left;
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: Theme.rtl ? start : end;
-                if Theme.rtl: TextButton { text: @tr("Close without saving"); clicked => { root.answer(true); } }
-                TextButton { text: @tr("Go back and save"); filled: true; clicked => { root.answer(false); } }
-                if !Theme.rtl: TextButton { text: @tr("Close without saving"); clicked => { root.answer(true); } }
-            }
+    title: @tr("Close Hypercube without saving?");
+    wide: 440px;
+    SheetBody {
+        Text {
+            text: @tr("These files have changes that are not saved: {}", root.names);
+            font-size: Theme.subhead;
+            color: Theme.label2;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
         }
+    }
+    ButtonRow {
+        TextButton { text: @tr("Close without saving"); clicked => { root.answer(true); } }
+        TextButton { text: @tr("Go back and save"); filled: true; clicked => { root.answer(false); } }
     }
 }
 
@@ -562,6 +517,10 @@ component Home inherits Rectangle {
     ];
     // Short screens: the Open box is smaller.
     property <bool> short: self.height < 760px;
+    // Room for the buttons in the corner.
+    property <length> bar: 56px;
+    // More than three open files: all of them, or the first three.
+    property <bool> all-tabs;
     callback open-file;
     callback open-recent(int);
     callback show-tools;
@@ -599,116 +558,126 @@ component Home inherits Rectangle {
         }
     }
 
-    VerticalLayout {
-        width: min(parent.width - 48px, 560px);
-        x: (parent.width - self.width) / 2;
-        alignment: center;
-        spacing: 0;
-        HorizontalLayout {
-            alignment: center;
-            spacing: 12px;
-            Rectangle {
-                width: 44px;
-                height: 44px;
-                border-radius: 10px;
-                background: Theme.accent;
-                Icon {
-                    width: 26px;
-                    height: 26px;
-                    tint: white;
-                    commands: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5";
-                }
-            }
-            Text {
-                text: "Hypercube";
-                font-size: 28px;
-                font-weight: 700;
-                color: Theme.label;
-                vertical-alignment: center;
-            }
+    page := Flickable {
+        y: root.bar;
+        height: parent.height - root.bar;
+        content-width: self.width;
+        content-height: max(self.height, column.preferred-height + 24px);
+        interactive: self.content-height > self.height;
+        changed content-height => {
+            self.content-y = clamp(self.content-y, self.height - self.content-height, 0px);
         }
-        Rectangle { height: 28px; }
-        if UpdateBridge.newer != "": UpdateNote { }
-        if UpdateBridge.newer != "": Rectangle { height: 16px; }
-        open := Rectangle {
-            height: max(root.short ? 120px : 170px, open-col.preferred-height + 20px);
-            border-radius: 16px;
-            background: open-ta.has-hover ? Theme.accent-tint : Theme.surface;
-            border-width: 1.5px;
-            border-color: open-ta.has-hover ? Theme.accent : Theme.separator;
-            accessible-role: button;
-            accessible-label: @tr("Open a file");
-            accessible-action-default => { root.open-file(); }
-            open-col := VerticalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
+        column := VerticalLayout {
+            width: min(parent.width - 48px, 560px);
+            x: (parent.width - self.width) / 2;
+            // In the middle of the window when everything fits.
+            y: max(0px, min((page.height - self.height) / 2 - root.bar / 2, page.height - self.height));
+            height: self.preferred-height;
+            spacing: 0;
+            HorizontalLayout {
                 alignment: center;
-                spacing: 6px;
-                HorizontalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 56px;
-                        height: 56px;
-                        border-radius: 16px;
-                        background: Theme.accent-tint;
-                        Icon {
-                            width: 30px;
-                            height: 30px;
-                            commands: "M4 8V5a1 1 0 0 1 1-1h3 M16 4h3a1 1 0 0 1 1 1v3 M20 16v3a1 1 0 0 1-1 1h-3 M8 20H5a1 1 0 0 1-1-1v-3 M8 12h8";
-                        }
+                spacing: 12px;
+                Rectangle {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 10px;
+                    background: Theme.accent;
+                    Icon {
+                        width: 26px;
+                        height: 26px;
+                        tint: white;
+                        commands: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5";
                     }
                 }
                 Text {
-                    text: @tr("Open a file");
-                    font-size: Theme.body;
-                    font-weight: 600;
+                    text: "Hypercube";
+                    font-size: 28px;
+                    font-weight: 700;
                     color: Theme.label;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: @tr("PDF, Word, Excel or PowerPoint. Click here or press Ctrl+O");
-                    font-size: Theme.subhead;
-                    color: Theme.label2;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
+                    vertical-alignment: center;
                 }
             }
-            open-ta := TouchArea {
-                clicked => { root.open-file(); }
-                mouse-cursor: pointer;
+            Rectangle { height: 28px; }
+            if UpdateBridge.newer != "": UpdateNote { }
+            if UpdateBridge.newer != "": Rectangle { height: 16px; }
+            open := Rectangle {
+                height: max(root.short ? 120px : 170px, open-col.preferred-height + 20px);
+                border-radius: 16px;
+                background: open-ta.has-hover ? Theme.accent-tint : Theme.surface;
+                border-width: 1.5px;
+                border-color: open-ta.has-hover ? Theme.accent : Theme.separator;
+                accessible-role: button;
+                accessible-label: @tr("Open a file");
+                accessible-action-default => { root.open-file(); }
+                open-col := VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    alignment: center;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 56px;
+                            height: 56px;
+                            border-radius: 16px;
+                            background: Theme.accent-tint;
+                            Icon {
+                                width: 30px;
+                                height: 30px;
+                                commands: "M4 8V5a1 1 0 0 1 1-1h3 M16 4h3a1 1 0 0 1 1 1v3 M20 16v3a1 1 0 0 1-1 1h-3 M8 20H5a1 1 0 0 1-1-1v-3 M8 12h8";
+                            }
+                        }
+                    }
+                    Text {
+                        text: @tr("Open a file");
+                        font-size: Theme.body;
+                        font-weight: 600;
+                        color: Theme.label;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: @tr("PDF, Word, Excel or PowerPoint. Click here or press Ctrl+O");
+                        font-size: Theme.subhead;
+                        color: Theme.label2;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                open-ta := TouchArea {
+                    clicked => { root.open-file(); }
+                    mouse-cursor: pointer;
+                }
             }
-        }
-        if root.message != "": Text {
-            text: root.message;
-            color: Theme.red-text;
-            font-size: Theme.subhead;
-            wrap: word-wrap;
-            horizontal-alignment: center;
-        }
-        Rectangle { height: root.short ? 14px : 22px; }
-        SectionHeader {
-            text: @tr("NEW");
-            height: 24px;
-        }
-        HorizontalLayout {
-            spacing: root.width < 400px ? 4px : 8px;
-            height: 76px;
-            for k in Theme.rtl ? root.kinds-rtl : root.kinds: NewTile {
-                item: k;
-                clicked => { root.new-file(k.id); }
+            if root.message != "": Text {
+                text: root.message;
+                color: Theme.red-text;
+                font-size: Theme.subhead;
+                wrap: word-wrap;
+                horizontal-alignment: center;
             }
-        }
-        if root.tabs.length > 0: Rectangle { height: root.short ? 14px : 22px; }
-        if root.tabs.length > 0: SectionHeader {
-            text: @tr("OPEN");
-            height: 24px;
-        }
-        if root.tabs.length > 0: Group {
-            height: min(root.tabs.length, 4) * 52px;
-            Flickable {
-                content-height: root.tabs.length * 52px;
+            Rectangle { height: root.short ? 14px : 22px; }
+            SectionHeader {
+                text: @tr("NEW");
+                height: 24px;
+            }
+            HorizontalLayout {
+                spacing: root.width < 400px ? 4px : 8px;
+                height: 76px;
+                for k in Theme.rtl ? root.kinds-rtl : root.kinds: NewTile {
+                    item: k;
+                    clicked => { root.new-file(k.id); }
+                }
+            }
+            if root.tabs.length > 0: Rectangle { height: root.short ? 14px : 22px; }
+            if root.tabs.length > 0: SectionHeader {
+                text: @tr("OPEN");
+                height: 24px;
+            }
+            if root.tabs.length > 0: Group {
+                height: min(root.tabs.length, root.all-tabs ? root.tabs.length : 3) * 52px;
                 for t[i] in root.tabs: OpenRow {
                     y: i * 52px;
+                    visible: root.all-tabs || i < 3;
                     width: parent.width;
                     item: t;
                     first: i == 0;
@@ -716,39 +685,52 @@ component Home inherits Rectangle {
                     close => { root.tab-close(i); }
                 }
             }
-        }
-        Rectangle { height: root.short ? 14px : 22px; }
-        if root.recent.length > 0: SectionHeader {
-            text: @tr("RECENT");
-            height: 24px;
-        }
-        if root.recent.length > 0: Group {
-            height: min(root.recent.length, root.short || root.tabs.length > 0 ? 3 : 5) * 60px;
-            for r[i] in root.recent: RecentRow {
-                y: i * 60px;
-                visible: i < (root.short || root.tabs.length > 0 ? 3 : 5);
-                item: r;
-                first: i == 0;
-                clicked => { root.open-recent(i); }
+            if root.tabs.length > 3: WrapRow {
+                TextButton {
+                    text: root.all-tabs ? @tr("Show fewer") : @tr("Show all ({})", root.tabs.length);
+                    clicked => { root.all-tabs = !root.all-tabs; }
+                }
+            }
+            Rectangle { height: root.short ? 14px : 22px; }
+            if root.recent.length > 0: SectionHeader {
+                text: @tr("RECENT");
+                height: 24px;
+            }
+            if root.recent.length > 0: Group {
+                height: min(root.recent.length, root.short || root.tabs.length > 0 ? 3 : 5) * 60px;
+                for r[i] in root.recent: RecentRow {
+                    y: i * 60px;
+                    visible: i < (root.short || root.tabs.length > 0 ? 3 : 5);
+                    item: r;
+                    first: i == 0;
+                    clicked => { root.open-recent(i); }
+                }
+            }
+            Rectangle { height: 16px; }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                if Theme.rtl: TextButton {
+                    text: @tr("All Tools");
+                    clicked => { root.show-tools(); }
+                }
+                TextButton {
+                    text: @tr("Scan photos");
+                    clicked => { ScanBridge.action("start"); }
+                }
+                if !Theme.rtl: TextButton {
+                    text: @tr("All Tools");
+                    clicked => { root.show-tools(); }
+                }
             }
         }
-        Rectangle { height: 16px; }
-        HorizontalLayout {
-            alignment: center;
-            spacing: 8px;
-            if Theme.rtl: TextButton {
-                text: @tr("All Tools");
-                clicked => { root.show-tools(); }
-            }
-            TextButton {
-                text: @tr("Scan photos");
-                clicked => { ScanBridge.action("start"); }
-            }
-            if !Theme.rtl: TextButton {
-                text: @tr("All Tools");
-                clicked => { root.show-tools(); }
-            }
-        }
+    }
+    if page.content-height > page.height + 1px: MoreLine {
+        x: Theme.rtl ? 4px : parent.width - self.width - 4px;
+        y: page.y;
+        height: page.height;
+        at: page.content-y;
+        total: page.content-height;
     }
 }
 
@@ -873,12 +855,6 @@ component ToolsSheet inherits Rectangle {
                     clicked => { root.pick(t.id); }
                 }
             }
-            Text {
-                text: @tr("Greyed tools arrive in later beta milestones.");
-                font-size: Theme.footnote;
-                color: Theme.label2;
-                horizontal-alignment: center;
-            }
         }
     }
     public function focus-search() {
@@ -919,8 +895,7 @@ export global OcrBridge {
 }
 
 // One tool's options, its source file and the button that runs it.
-component ToolForm inherits Rectangle {
-    in property <string> title;
+component ToolForm inherits Sheet {
     in property <string> source;
     in property <bool> busy;
     in property <string> status;
@@ -1001,7 +976,7 @@ component ToolForm inherits Rectangle {
     callback remove-file(int);
     callback move-file(int, int);
     callback open-result;
-    background: Theme.scrim;
+    dismissed => { if (!root.busy) { root.close(); } }
     // Esc closes the sheet from any of its fields.
     form-keys := FocusScope {
         key-pressed(event) => {
@@ -1013,294 +988,260 @@ component ToolForm inherits Rectangle {
         }
     }
     init => { form-keys.focus(); }
-    TouchArea {
-        clicked => { if (!root.busy) { root.close(); } }
-    }
-    Rectangle {
-        width: min(parent.width - 32px, 520px);
-        height: min(parent.height - 48px, layout.preferred-height);
-        border-radius: 18px;
-        background: Theme.bg;
-        drop-shadow-blur: 40px;
-        drop-shadow-color: #00000066;
-        TouchArea { }
-        layout := VerticalLayout {
-            padding: 20px;
-            spacing: 10px;
+    SheetBody {
+        if !root.show-files: Text {
+            text: root.source;
+            font-size: Theme.subhead;
+            color: Theme.label2;
+            overflow: elide;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        if root.show-files: FieldLabel { text: @tr("Files, joined in this order"); }
+        if root.show-pictures: FieldLabel { text: @tr("Pictures, one per page, in this order"); }
+        if root.show-files || root.show-pictures: Group {
+            height: max(1, root.files.length) * 44px;
+            for f[i] in root.files: Rectangle {
+                y: i * 44px;
+                height: 44px;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 6px;
+                    spacing: 2px;
+                    Text {
+                        text: (i + 1) + ".  " + f;
+                        color: Theme.label;
+                        font-size: Theme.subhead;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    IconButton { y: 2px; icon: "M12 19V5 M6 11l6-6 6 6"; label: @tr("Move up"); clicked => { root.move-file(i, i - 1); } }
+                    IconButton { y: 2px; icon: "M12 5v14 M6 13l6 6 6-6"; label: @tr("Move down"); clicked => { root.move-file(i, i + 1); } }
+                    IconButton { y: 2px; icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Remove"); clicked => { root.remove-file(i); } }
+                }
+            }
+        }
+        if root.show-files || root.show-pictures: HorizontalLayout {
+            alignment: Theme.rtl ? end : start;
+            TextButton {
+                text: root.show-pictures ? @tr("Add pictures") : @tr("Add PDF files");
+                clicked => { root.add-file(); }
+            }
+        }
+        if root.show-picture-paper: FieldLabel { text: @tr("Page size"); }
+        if root.show-picture-paper: ComboBox {
+            model: [@tr("Same as each picture"), "A4", "Letter"];
+            current-index <=> root.picture-paper;
+        }
+        if root.show-text: FieldLabel { text: @tr("Watermark text"); }
+        if root.show-text: LineEdit {
+            text <=> root.text;
+            placeholder-text: "CONFIDENTIAL";
+            horizontal-alignment: left;
+        }
+        if root.show-password: FieldLabel { text: root.show-owner ? @tr("Password to open the file") : @tr("The file's password"); }
+        if root.show-password: LineEdit {
+            input-type: InputType.password;
+            text <=> root.password;
+            horizontal-alignment: left;
+        }
+        if root.show-owner: FieldLabel { text: @tr("Owner password, to change the file later (optional)"); }
+        if root.show-owner: LineEdit {
+            input-type: InputType.password;
+            text <=> root.owner-password;
+            horizontal-alignment: left;
+        }
+        if root.show-allow: CheckBox { text: @tr("Allow printing"); checked <=> root.allow-print; }
+        if root.show-allow: CheckBox { text: @tr("Allow copying text"); checked <=> root.allow-copy; }
+        if root.show-position: FieldLabel { text: @tr("Place"); }
+        if root.show-position: ComboBox {
+            model: [@tr("Bottom, middle"), @tr("Bottom, right"), @tr("Bottom, left"), @tr("Top, middle"), @tr("Top, right"), @tr("Top, left")];
+            current-index <=> root.position;
+        }
+        if root.show-number-style: FieldLabel { text: @tr("Style"); }
+        if root.show-number-style: ComboBox {
+            model: ["1", "1 / 12", "- 1 -"];
+            current-index <=> root.number-style;
+        }
+        if root.show-meta: FieldLabel { text: @tr("Title"); }
+        if root.show-meta: LineEdit { text <=> root.meta-title; horizontal-alignment: Theme.rtl ? right : left; }
+        if root.show-meta: FieldLabel { text: @tr("Author"); }
+        if root.show-meta: LineEdit { text <=> root.meta-author; horizontal-alignment: Theme.rtl ? right : left; }
+        if root.show-meta: FieldLabel { text: @tr("Subject"); }
+        if root.show-meta: LineEdit { text <=> root.meta-subject; horizontal-alignment: Theme.rtl ? right : left; }
+        if root.show-meta: FieldLabel { text: @tr("Keywords"); }
+        if root.show-meta: LineEdit { text <=> root.meta-keywords; horizontal-alignment: Theme.rtl ? right : left; }
+        if root.show-dpi: FieldLabel { text: @tr("Sharpness"); }
+        if root.show-dpi: ComboBox {
+            model: [@tr("72 dpi (screen)"), @tr("150 dpi"), @tr("300 dpi (print)")];
+            current-index <=> root.dpi;
+        }
+        if root.show-image-format: FieldLabel { text: @tr("Format"); }
+        if root.show-image-format: ComboBox {
+            model: ["PNG", "JPG"];
+            current-index <=> root.image-format;
+        }
+        if root.show-bookmarks: FieldLabel { text: @tr("One bookmark per line: page number, then title. Indent two spaces to put it under the one above."); }
+        if root.show-bookmarks: TextEdit {
+            text <=> root.bookmarks;
+            height: 180px;
+            font-size: Theme.subhead;
+            wrap: no-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        if root.show-prefs: FieldLabel { text: @tr("When the file is opened in other PDF readers"); }
+        if root.show-prefs: FieldLabel { text: @tr("Open on page (empty = first)"); }
+        if root.show-prefs: LineEdit { text <=> root.open-page; placeholder-text: "1"; horizontal-alignment: left; }
+        if root.show-prefs: FieldLabel { text: @tr("Page layout"); }
+        if root.show-prefs: ComboBox {
+            model: [@tr("Reader's default"), @tr("One page at a time"), @tr("Continuous"), @tr("Two pages side by side"), @tr("Two pages, continuous")];
+            current-index <=> root.page-layout;
+        }
+        if root.show-prefs: FieldLabel { text: @tr("Beside the pages"); }
+        if root.show-prefs: ComboBox {
+            model: [@tr("Reader's default"), @tr("Nothing"), @tr("Bookmarks"), @tr("Page thumbnails"), @tr("Full screen")];
+            current-index <=> root.panel;
+        }
+        if root.show-prefs: CheckBox { text: @tr("Fit the window to the page"); checked <=> root.fit-window; }
+        if root.show-prefs: CheckBox { text: @tr("Hide the reader's toolbar and menus"); checked <=> root.hide-bars; }
+        if root.show-prefs: CheckBox { text: @tr("Show the title, not the file name"); checked <=> root.show-title; }
+        if root.show-prefs: CheckBox { text: @tr("Pages read right to left"); checked <=> root.right-to-left; }
+        if root.show-strength: FieldLabel { text: @tr("Compression"); }
+        if root.show-strength: ComboBox {
+            model: [@tr("Lossless (looks exactly the same)"), @tr("Balanced (pictures 150 dpi)"), @tr("Strong (pictures 100 dpi)")];
+            current-index <=> root.strength;
+        }
+        if root.show-other: FieldLabel {
+            text: root.other-is-compare ? @tr("Compare with") : @tr("PDF to lay over the pages (its first page is used)");
+        }
+        if root.show-other: HorizontalLayout {
+            spacing: 8px;
+            alignment: Theme.rtl ? end : start;
+            if !Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
             Text {
-                text: root.title;
-                font-size: 22px;
-                font-weight: 700;
-                color: Theme.label;
-                horizontal-alignment: Theme.rtl ? right : left;
-            }
-            if !root.show-files: Text {
-                text: root.source;
+                text: root.other-name == "" ? @tr("No file chosen") : root.other-name;
+                color: root.other-name == "" ? Theme.label2 : Theme.label;
                 font-size: Theme.subhead;
-                color: Theme.label2;
+                vertical-alignment: center;
                 overflow: elide;
-                horizontal-alignment: Theme.rtl ? right : left;
             }
-            if root.show-files: FieldLabel { text: @tr("Files, joined in this order"); }
-            if root.show-pictures: FieldLabel { text: @tr("Pictures, one per page, in this order"); }
-            if root.show-files || root.show-pictures: Group {
-                height: max(1, root.files.length) * 44px;
-                for f[i] in root.files: Rectangle {
-                    y: i * 44px;
-                    height: 44px;
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 6px;
-                        spacing: 2px;
-                        Text {
-                            text: (i + 1) + ".  " + f;
-                            color: Theme.label;
-                            font-size: Theme.subhead;
-                            overflow: elide;
-                            vertical-alignment: center;
-                            horizontal-alignment: Theme.rtl ? right : left;
-                        }
-                        IconButton { y: 2px; icon: "M12 19V5 M6 11l6-6 6 6"; label: @tr("Move up"); clicked => { root.move-file(i, i - 1); } }
-                        IconButton { y: 2px; icon: "M12 5v14 M6 13l6 6 6-6"; label: @tr("Move down"); clicked => { root.move-file(i, i + 1); } }
-                        IconButton { y: 2px; icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Remove"); clicked => { root.remove-file(i); } }
-                    }
-                }
-            }
-            if root.show-files || root.show-pictures: HorizontalLayout {
-                alignment: Theme.rtl ? end : start;
-                TextButton {
-                    text: root.show-pictures ? @tr("Add pictures") : @tr("Add PDF files");
-                    clicked => { root.add-file(); }
-                }
-            }
-            if root.show-picture-paper: FieldLabel { text: @tr("Page size"); }
-            if root.show-picture-paper: ComboBox {
-                model: [@tr("Same as each picture"), "A4", "Letter"];
-                current-index <=> root.picture-paper;
-            }
-            if root.show-text: FieldLabel { text: @tr("Watermark text"); }
-            if root.show-text: LineEdit {
-                text <=> root.text;
-                placeholder-text: "CONFIDENTIAL";
-                horizontal-alignment: left;
-            }
-            if root.show-password: FieldLabel { text: root.show-owner ? @tr("Password to open the file") : @tr("The file's password"); }
-            if root.show-password: LineEdit {
-                input-type: InputType.password;
-                text <=> root.password;
-                horizontal-alignment: left;
-            }
-            if root.show-owner: FieldLabel { text: @tr("Owner password, to change the file later (optional)"); }
-            if root.show-owner: LineEdit {
-                input-type: InputType.password;
-                text <=> root.owner-password;
-                horizontal-alignment: left;
-            }
-            if root.show-allow: CheckBox { text: @tr("Allow printing"); checked <=> root.allow-print; }
-            if root.show-allow: CheckBox { text: @tr("Allow copying text"); checked <=> root.allow-copy; }
-            if root.show-position: FieldLabel { text: @tr("Place"); }
-            if root.show-position: ComboBox {
-                model: [@tr("Bottom, middle"), @tr("Bottom, right"), @tr("Bottom, left"), @tr("Top, middle"), @tr("Top, right"), @tr("Top, left")];
-                current-index <=> root.position;
-            }
-            if root.show-number-style: FieldLabel { text: @tr("Style"); }
-            if root.show-number-style: ComboBox {
-                model: ["1", "1 / 12", "- 1 -"];
-                current-index <=> root.number-style;
-            }
-            if root.show-meta: FieldLabel { text: @tr("Title"); }
-            if root.show-meta: LineEdit { text <=> root.meta-title; horizontal-alignment: Theme.rtl ? right : left; }
-            if root.show-meta: FieldLabel { text: @tr("Author"); }
-            if root.show-meta: LineEdit { text <=> root.meta-author; horizontal-alignment: Theme.rtl ? right : left; }
-            if root.show-meta: FieldLabel { text: @tr("Subject"); }
-            if root.show-meta: LineEdit { text <=> root.meta-subject; horizontal-alignment: Theme.rtl ? right : left; }
-            if root.show-meta: FieldLabel { text: @tr("Keywords"); }
-            if root.show-meta: LineEdit { text <=> root.meta-keywords; horizontal-alignment: Theme.rtl ? right : left; }
-            if root.show-dpi: FieldLabel { text: @tr("Sharpness"); }
-            if root.show-dpi: ComboBox {
-                model: [@tr("72 dpi (screen)"), @tr("150 dpi"), @tr("300 dpi (print)")];
-                current-index <=> root.dpi;
-            }
-            if root.show-image-format: FieldLabel { text: @tr("Format"); }
-            if root.show-image-format: ComboBox {
-                model: ["PNG", "JPG"];
-                current-index <=> root.image-format;
-            }
-            if root.show-bookmarks: FieldLabel { text: @tr("One bookmark per line: page number, then title. Indent two spaces to put it under the one above."); }
-            if root.show-bookmarks: TextEdit {
-                text <=> root.bookmarks;
-                height: 180px;
-                font-size: Theme.subhead;
-                wrap: no-wrap;
-                horizontal-alignment: Theme.rtl ? right : left;
-            }
-            if root.show-prefs: FieldLabel { text: @tr("When the file is opened in other PDF readers"); }
-            if root.show-prefs: FieldLabel { text: @tr("Open on page (empty = first)"); }
-            if root.show-prefs: LineEdit { text <=> root.open-page; placeholder-text: "1"; horizontal-alignment: left; }
-            if root.show-prefs: FieldLabel { text: @tr("Page layout"); }
-            if root.show-prefs: ComboBox {
-                model: [@tr("Reader's default"), @tr("One page at a time"), @tr("Continuous"), @tr("Two pages side by side"), @tr("Two pages, continuous")];
-                current-index <=> root.page-layout;
-            }
-            if root.show-prefs: FieldLabel { text: @tr("Beside the pages"); }
-            if root.show-prefs: ComboBox {
-                model: [@tr("Reader's default"), @tr("Nothing"), @tr("Bookmarks"), @tr("Page thumbnails"), @tr("Full screen")];
-                current-index <=> root.panel;
-            }
-            if root.show-prefs: CheckBox { text: @tr("Fit the window to the page"); checked <=> root.fit-window; }
-            if root.show-prefs: CheckBox { text: @tr("Hide the reader's toolbar and menus"); checked <=> root.hide-bars; }
-            if root.show-prefs: CheckBox { text: @tr("Show the title, not the file name"); checked <=> root.show-title; }
-            if root.show-prefs: CheckBox { text: @tr("Pages read right to left"); checked <=> root.right-to-left; }
-            if root.show-strength: FieldLabel { text: @tr("Compression"); }
-            if root.show-strength: ComboBox {
-                model: [@tr("Lossless (looks exactly the same)"), @tr("Balanced (pictures 150 dpi)"), @tr("Strong (pictures 100 dpi)")];
-                current-index <=> root.strength;
-            }
-            if root.show-other: FieldLabel {
-                text: root.other-is-compare ? @tr("Compare with") : @tr("PDF to lay over the pages (its first page is used)");
-            }
-            if root.show-other: HorizontalLayout {
-                spacing: 8px;
-                alignment: Theme.rtl ? end : start;
-                if !Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
-                Text {
-                    text: root.other-name == "" ? @tr("No file chosen") : root.other-name;
-                    color: root.other-name == "" ? Theme.label2 : Theme.label;
-                    font-size: Theme.subhead;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
-            }
-            if root.show-form-values && root.form-rows.length == 0: Text {
-                text: @tr("This file has no form fields. Use Create Fillable Form to add some.");
-                color: Theme.label2;
-                font-size: Theme.subhead;
-                wrap: word-wrap;
-                horizontal-alignment: Theme.rtl ? right : left;
-            }
-            if root.show-form-values && root.form-rows.length > 0: ScrollView {
-                height: min(root.form-rows.length * 70px, 380px);
-                VerticalLayout {
+            if Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
+        }
+        if root.show-form-values && root.form-rows.length == 0: Text {
+            text: @tr("This file has no form fields. Use Create Fillable Form to add some.");
+            color: Theme.label2;
+            font-size: Theme.subhead;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        if root.show-form-values && root.form-rows.length > 0: VerticalLayout {
+            VerticalLayout {
+                spacing: 4px;
+                for row[i] in root.form-rows: VerticalLayout {
                     spacing: 4px;
-                    for row[i] in root.form-rows: VerticalLayout {
-                        spacing: 4px;
-                        padding-bottom: 6px;
-                        if row.kind != 1: FieldLabel { text: row.name; }
-                        if row.kind == 0: LineEdit {
-                            text: row.value;
+                    padding-bottom: 6px;
+                    if row.kind != 1: FieldLabel { text: row.name; }
+                    if row.kind == 0: LineEdit {
+                        text: row.value;
+                        enabled: !row.read-only;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                        edited(t) => { root.form-row-text(i, t); }
+                    }
+                    if row.kind == 1: HorizontalLayout {
+                        alignment: Theme.rtl ? end : start;
+                        CheckBox {
+                            text: row.name;
+                            checked: row.checked;
                             enabled: !row.read-only;
-                            horizontal-alignment: Theme.rtl ? right : left;
-                            edited(t) => { root.form-row-text(i, t); }
+                            toggled => { root.form-row-check(i, self.checked); }
                         }
-                        if row.kind == 1: HorizontalLayout {
-                            alignment: Theme.rtl ? end : start;
-                            CheckBox {
-                                text: row.name;
-                                checked: row.checked;
-                                enabled: !row.read-only;
-                                toggled => { root.form-row-check(i, self.checked); }
-                            }
-                        }
-                        if row.kind == 2: ComboBox {
-                            model: row.options;
-                            current-value: row.value;
-                            enabled: !row.read-only;
-                            selected(v) => { root.form-row-text(i, v); }
-                        }
+                    }
+                    if row.kind == 2: ComboBox {
+                        model: row.options;
+                        current-value: row.value;
+                        enabled: !row.read-only;
+                        selected(v) => { root.form-row-text(i, v); }
                     }
                 }
             }
-            if root.show-stamp-place: FieldLabel { text: @tr("Put it"); }
-            if root.show-stamp-place: ComboBox {
-                model: [@tr("On top of the pages (a stamp)"), @tr("Underneath the pages (a letterhead)")];
-                current-index: root.under ? 1 : 0;
-                selected => { root.under = self.current-index == 1; }
-            }
-            if root.show-ocr-output: FieldLabel { text: @tr("Save the text as"); }
-            if root.show-ocr-output: ComboBox {
-                model: [@tr("Searchable PDF (looks the same)"), @tr("Text (.txt)"), @tr("Markdown (.md)"), @tr("Word (.docx)"), @tr("Tables to Excel (.xlsx)")];
-                current-index <=> root.ocr-output;
-            }
-            if root.show-text-format: FieldLabel { text: @tr("Convert to"); }
-            if root.show-text-format: ComboBox {
-                model: [@tr("Plain text (.txt)"), @tr("Markdown (.md), headings guessed"), @tr("Word (.docx)"), @tr("Excel (.xlsx), a sheet per page")];
-                current-index <=> root.text-format;
-            }
-            if root.show-degrees: FieldLabel { text: @tr("Turn"); }
-            if root.show-degrees: ComboBox {
-                model: [@tr("90° clockwise"), @tr("180°"), @tr("90° counterclockwise")];
-                current-index <=> root.degrees;
-            }
-            if root.show-sort: FieldLabel { text: @tr("New order"); }
-            if root.show-sort: ComboBox {
-                model: [@tr("Reverse (last page first)"), @tr("Odd pages, then even pages"), @tr("Interleave front and back scans")];
-                current-index <=> root.sort;
-            }
-            if root.show-per-sheet: FieldLabel { text: @tr("Pages per sheet"); }
-            if root.show-per-sheet: ComboBox {
-                model: ["2", "4", "6", "9", "16"];
-                current-index <=> root.per-sheet;
-            }
-            if root.show-paper: FieldLabel { text: @tr("Paper size"); }
-            if root.show-paper: ComboBox {
-                model: ["A4", "A3", "A5", "Letter", "Legal"];
-                current-index <=> root.paper;
-            }
-            if root.show-margins: FieldLabel { text: @tr("Margins to cut in mm: top, right, bottom, left"); }
-            if root.show-margins: LineEdit {
-                text <=> root.margins;
-                horizontal-alignment: left;
-            }
-            if root.show-split: FieldLabel { text: @tr("Split"); }
-            if root.show-split: ComboBox {
-                model: [@tr("Every page into its own file"), @tr("Every N pages"), @tr("By page lists, separated by ;")];
-                current-index <=> root.split-mode;
-            }
-            if root.show-split && root.split-mode > 0: LineEdit {
-                placeholder-text: root.split-mode == 1 ? "2" : "1-3; 4-9; 10-";
-                text <=> root.split-text;
-                horizontal-alignment: left;
-            }
-            if root.show-pages: FieldLabel {
-                text: root.pages-optional ? @tr("Pages (empty = every page), for example 1-3, 5, 8-") : @tr("Pages, for example 1-3, 5, 8-");
-            }
-            if root.show-pages: LineEdit {
-                text <=> root.pages;
-                placeholder-text: "1-3, 5, 8-";
-                horizontal-alignment: left;
-            }
-            if root.status != "": Text {
-                text: root.status;
-                wrap: word-wrap;
-                font-size: Theme.subhead;
-                color: root.failed ? Theme.red-text : Theme.label2;
-                horizontal-alignment: Theme.rtl ? right : left;
-            }
-            if root.has-result && OcrBridge.can-check: HorizontalLayout {
-                alignment: Theme.rtl ? end : start;
-                TextButton { text: @tr("Check numbers"); clicked => { OcrBridge.action("check"); } }
-            }
-            Rectangle { height: 4px; }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: Theme.rtl ? start : end;
-                if Theme.rtl: TextButton {
-                    text: root.busy ? @tr("Working…") : @tr("Save as a copy");
-                    filled: true;
-                    enabled: !root.busy;
-                    clicked => { root.run(); }
-                }
-                if root.busy && OcrBridge.stoppable: TextButton { text: @tr("Stop"); clicked => { OcrBridge.action("stop"); } }
-                if root.has-result: TextButton { text: @tr("Open result"); clicked => { root.open-result(); } }
-                TextButton { text: @tr("Close"); enabled: !root.busy; clicked => { root.close(); } }
-                if !Theme.rtl: TextButton {
-                    text: root.busy ? @tr("Working…") : @tr("Save as a copy");
-                    filled: true;
-                    enabled: !root.busy;
-                    clicked => { root.run(); }
-                }
-            }
+        }
+        if root.show-stamp-place: FieldLabel { text: @tr("Put it"); }
+        if root.show-stamp-place: ComboBox {
+            model: [@tr("On top of the pages (a stamp)"), @tr("Underneath the pages (a letterhead)")];
+            current-index: root.under ? 1 : 0;
+            selected => { root.under = self.current-index == 1; }
+        }
+        if root.show-ocr-output: FieldLabel { text: @tr("Save the text as"); }
+        if root.show-ocr-output: ComboBox {
+            model: [@tr("Searchable PDF (looks the same)"), @tr("Text (.txt)"), @tr("Markdown (.md)"), @tr("Word (.docx)"), @tr("Tables to Excel (.xlsx)")];
+            current-index <=> root.ocr-output;
+        }
+        if root.show-text-format: FieldLabel { text: @tr("Convert to"); }
+        if root.show-text-format: ComboBox {
+            model: [@tr("Plain text (.txt)"), @tr("Markdown (.md), headings guessed"), @tr("Word (.docx)"), @tr("Excel (.xlsx), a sheet per page")];
+            current-index <=> root.text-format;
+        }
+        if root.show-degrees: FieldLabel { text: @tr("Turn"); }
+        if root.show-degrees: ComboBox {
+            model: [@tr("90° clockwise"), @tr("180°"), @tr("90° counterclockwise")];
+            current-index <=> root.degrees;
+        }
+        if root.show-sort: FieldLabel { text: @tr("New order"); }
+        if root.show-sort: ComboBox {
+            model: [@tr("Reverse (last page first)"), @tr("Odd pages, then even pages"), @tr("Interleave front and back scans")];
+            current-index <=> root.sort;
+        }
+        if root.show-per-sheet: FieldLabel { text: @tr("Pages per sheet"); }
+        if root.show-per-sheet: ComboBox {
+            model: ["2", "4", "6", "9", "16"];
+            current-index <=> root.per-sheet;
+        }
+        if root.show-paper: FieldLabel { text: @tr("Paper size"); }
+        if root.show-paper: ComboBox {
+            model: ["A4", "A3", "A5", "Letter", "Legal"];
+            current-index <=> root.paper;
+        }
+        if root.show-margins: FieldLabel { text: @tr("Margins to cut in mm: top, right, bottom, left"); }
+        if root.show-margins: LineEdit {
+            text <=> root.margins;
+            horizontal-alignment: left;
+        }
+        if root.show-split: FieldLabel { text: @tr("Split"); }
+        if root.show-split: ComboBox {
+            model: [@tr("Every page into its own file"), @tr("Every N pages"), @tr("By page lists, separated by ;")];
+            current-index <=> root.split-mode;
+        }
+        if root.show-split && root.split-mode > 0: LineEdit {
+            placeholder-text: root.split-mode == 1 ? "2" : "1-3; 4-9; 10-";
+            text <=> root.split-text;
+            horizontal-alignment: left;
+        }
+        if root.show-pages: FieldLabel {
+            text: root.pages-optional ? @tr("Pages (empty = every page), for example 1-3, 5, 8-") : @tr("Pages, for example 1-3, 5, 8-");
+        }
+        if root.show-pages: LineEdit {
+            text <=> root.pages;
+            placeholder-text: "1-3, 5, 8-";
+            horizontal-alignment: left;
+        }
+        if root.status != "": Text {
+            text: root.status;
+            wrap: word-wrap;
+            font-size: Theme.subhead;
+            color: root.failed ? Theme.red-text : Theme.label2;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+    }
+    ButtonRow {
+        if root.has-result && OcrBridge.can-check: TextButton { text: @tr("Check numbers"); clicked => { OcrBridge.action("check"); } }
+        if root.busy && OcrBridge.stoppable: TextButton { text: @tr("Stop"); clicked => { OcrBridge.action("stop"); } }
+        if root.has-result: TextButton { text: @tr("Open result"); clicked => { root.open-result(); } }
+        TextButton { text: @tr("Close"); enabled: !root.busy; clicked => { root.close(); } }
+        TextButton {
+            text: root.busy ? @tr("Working…") : @tr("Save as a copy");
+            filled: true;
+            enabled: !root.busy;
+            clicked => { root.run(); }
         }
     }
 }
@@ -1340,24 +1281,21 @@ component MarkBar inherits Rectangle {
             wrap: word-wrap;
             horizontal-alignment: Theme.rtl ? right : left;
         }
-        HorizontalLayout {
+        WrapRow {
             spacing: 6px;
-            alignment: Theme.rtl ? end : start;
-            // Right to left, the first kind sits at the right.
             for k[i] in root.kinds: Rectangle {
-                property <int> real: Theme.rtl ? root.kinds.length - 1 - i : i;
                 height: 36px;
                 min-width: kt.preferred-width + 24px;
                 border-radius: 10px;
-                background: real == root.kind ? Theme.accent : kta.has-hover ? Theme.fill4 : Theme.fill3;
+                background: i == root.kind ? Theme.accent : kta.has-hover ? Theme.fill4 : Theme.fill3;
                 kt := Text {
-                    text: root.kinds[real];
-                    color: real == root.kind ? white : Theme.label;
+                    text: k;
+                    color: i == root.kind ? white : Theme.label;
                     font-size: Theme.subhead;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
-                kta := TouchArea { clicked => { root.kind = real; } mouse-cursor: pointer; }
+                kta := TouchArea { clicked => { root.kind = i; } mouse-cursor: pointer; }
             }
         }
         if root.note: LineEdit {
@@ -1365,18 +1303,10 @@ component MarkBar inherits Rectangle {
             placeholder-text: root.prompt;
             horizontal-alignment: Theme.rtl ? right : left;
         }
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: Theme.rtl ? start : end;
-            if Theme.rtl && root.saves: TextButton {
-                text: root.busy ? @tr("Working…") : root.in-place ? @tr("Add to the page") : @tr("Save as a copy");
-                filled: true;
-                enabled: !root.busy && root.count > 0;
-                clicked => { root.apply(); }
-            }
+        ButtonRow {
             if root.saves: TextButton { text: @tr("Undo"); enabled: !root.busy && root.count > 0; clicked => { root.undo(); } }
             TextButton { text: root.saves ? @tr("Cancel") : @tr("Done"); enabled: !root.busy; clicked => { root.cancel(); } }
-            if !Theme.rtl && root.saves: TextButton {
+            if root.saves: TextButton {
                 text: root.busy ? @tr("Working…") : root.in-place ? @tr("Add to the page") : @tr("Save as a copy");
                 filled: true;
                 enabled: !root.busy && root.count > 0;
@@ -1387,7 +1317,7 @@ component MarkBar inherits Rectangle {
 }
 
 // Making a signature: draw it, type it, or pick a picture.
-component SignSheet inherits Rectangle {
+component SignSheet inherits Sheet {
     in-out property <int> tab;
     in property <string> pad-path;
     in-out property <string> typed;
@@ -1399,7 +1329,9 @@ component SignSheet inherits Rectangle {
     callback pick-picture;
     callback place;
     callback close;
-    background: Theme.scrim;
+    title: @tr("Sign PDF");
+    wide: 560px;
+    dismissed => { root.close(); }
     sign-keys := FocusScope {
         key-pressed(event) => {
             if ((event.text == Key.Escape || event.text == Key.Back)) { root.close(); return accept; }
@@ -1407,118 +1339,88 @@ component SignSheet inherits Rectangle {
         }
     }
     init => { sign-keys.focus(); }
-    TouchArea { clicked => { root.close(); } }
-    Rectangle {
-        width: min(parent.width - 32px, 560px);
-        height: min(parent.height - 48px, col.preferred-height);
-        border-radius: 18px;
-        background: Theme.bg;
-        drop-shadow-blur: 40px;
-        drop-shadow-color: #00000066;
-        TouchArea { }
-        col := VerticalLayout {
-            padding: 20px;
-            spacing: 10px;
-            Text {
-                text: @tr("Sign PDF");
-                font-size: 22px;
-                font-weight: 700;
-                color: Theme.label;
-                horizontal-alignment: Theme.rtl ? right : left;
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                alignment: Theme.rtl ? end : start;
-                for t[i] in [@tr("Draw"), @tr("Type"), @tr("Picture")]: Rectangle {
-                    property <int> real: Theme.rtl ? 2 - i : i;
-                    property <[string]> names: [@tr("Draw"), @tr("Type"), @tr("Picture")];
-                    height: 36px;
-                    min-width: tt.preferred-width + 28px;
-                    border-radius: 10px;
-                    background: real == root.tab ? Theme.accent : tta.has-hover ? Theme.fill4 : Theme.fill3;
-                    tt := Text {
-                        text: names[real];
-                        color: real == root.tab ? white : Theme.label;
-                        font-size: Theme.subhead;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    tta := TouchArea { clicked => { root.tab = real; } mouse-cursor: pointer; }
-                }
-            }
-            if root.tab == 0: FieldLabel { text: @tr("Sign inside the box with the mouse, a pen or a finger."); }
-            if root.tab == 0: Rectangle {
-                height: 170px;
-                border-radius: 12px;
-                background: #ffffff;
-                border-width: 1px;
-                border-color: Theme.separator;
-                Path {
-                    width: parent.width;
-                    height: parent.height;
-                    viewbox-width: 1000;
-                    viewbox-height: 1000 * self.height / self.width;
-                    commands: root.pad-path;
-                    stroke: #0a143c;
-                    stroke-width: 2.5px;
-                    fill: transparent;
-                    stroke-line-cap: round;
-                    stroke-line-join: round;
-                }
-                pad := TouchArea {
-                    mouse-cursor: crosshair;
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down) {
-                            root.pad-down(self.mouse-x / self.width, self.mouse-y / self.height, self.width / self.height);
-                        }
-                    }
-                    moved => {
-                        if (self.pressed) {
-                            root.pad-move(
-                                clamp(self.mouse-x / self.width, 0, 1),
-                                clamp(self.mouse-y / self.height, 0, 1));
-                        }
-                    }
-                }
-            }
-            if root.tab == 0: HorizontalLayout {
-                alignment: Theme.rtl ? end : start;
-                TextButton { text: @tr("Clear"); clicked => { root.pad-clear(); } }
-            }
-            if root.tab == 1: FieldLabel { text: @tr("Your name"); }
-            if root.tab == 1: LineEdit {
-                text <=> root.typed;
-                horizontal-alignment: left;
-            }
-            if root.tab == 2: FieldLabel { text: @tr("A picture of your signature or stamp (PNG with a clear background works best)"); }
-            if root.tab == 2: HorizontalLayout {
-                spacing: 8px;
-                alignment: Theme.rtl ? end : start;
-                if !Theme.rtl: TextButton { text: @tr("Choose picture…"); clicked => { root.pick-picture(); } }
-                Text {
-                    text: root.picture-name == "" ? @tr("No picture chosen") : root.picture-name;
-                    color: Theme.label2;
-                    font-size: Theme.subhead;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if Theme.rtl: TextButton { text: @tr("Choose picture…"); clicked => { root.pick-picture(); } }
-            }
-            if root.status != "": Text {
-                text: root.status;
-                color: Theme.red-text;
+    WrapRow {
+        spacing: 6px;
+        for t[i] in [@tr("Draw"), @tr("Type"), @tr("Picture")]: Rectangle {
+            height: 36px;
+            min-width: tt.preferred-width + 28px;
+            border-radius: 10px;
+            background: i == root.tab ? Theme.accent : tta.has-hover ? Theme.fill4 : Theme.fill3;
+            tt := Text {
+                text: t;
+                color: i == root.tab ? white : Theme.label;
                 font-size: Theme.subhead;
-                wrap: word-wrap;
-                horizontal-alignment: Theme.rtl ? right : left;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: Theme.rtl ? start : end;
-                if Theme.rtl: TextButton { text: @tr("Place on the page"); filled: true; clicked => { root.place(); } }
-                TextButton { text: @tr("Close"); clicked => { root.close(); } }
-                if !Theme.rtl: TextButton { text: @tr("Place on the page"); filled: true; clicked => { root.place(); } }
+            tta := TouchArea { clicked => { root.tab = i; } mouse-cursor: pointer; }
+        }
+    }
+    SheetBody {
+        // A finger on the signature box draws.
+        scrolls: root.tab != 0;
+        if root.tab == 0: FieldLabel { text: @tr("Sign inside the box with the mouse, a pen or a finger."); }
+        if root.tab == 0: Rectangle {
+            height: root.short ? 110px : 170px;
+            border-radius: 12px;
+            background: #ffffff;
+            border-width: 1px;
+            border-color: Theme.separator;
+            Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: 1000;
+                viewbox-height: 1000 * self.height / self.width;
+                commands: root.pad-path;
+                stroke: #0a143c;
+                stroke-width: 2.5px;
+                fill: transparent;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+            }
+            pad := TouchArea {
+                mouse-cursor: crosshair;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        root.pad-down(self.mouse-x / self.width, self.mouse-y / self.height, self.width / self.height);
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        root.pad-move(
+                            clamp(self.mouse-x / self.width, 0, 1),
+                            clamp(self.mouse-y / self.height, 0, 1));
+                    }
+                }
             }
         }
+        if root.tab == 1: FieldLabel { text: @tr("Your name"); }
+        if root.tab == 1: LineEdit {
+            text <=> root.typed;
+            horizontal-alignment: left;
+        }
+        if root.tab == 2: FieldLabel { text: @tr("A picture of your signature or stamp (PNG with a clear background works best)"); }
+        if root.tab == 2: WrapRow {
+            TextButton { text: @tr("Choose picture…"); clicked => { root.pick-picture(); } }
+            Text {
+                text: root.picture-name == "" ? @tr("No picture chosen") : root.picture-name;
+                color: Theme.label2;
+                font-size: Theme.subhead;
+                wrap: word-wrap;
+            }
+        }
+        if root.status != "": Text {
+            text: root.status;
+            color: Theme.red-text;
+            font-size: Theme.subhead;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+    }
+    ButtonRow {
+        if root.tab == 0: TextButton { text: @tr("Clear"); clicked => { root.pad-clear(); } }
+        TextButton { text: @tr("Close"); clicked => { root.close(); } }
+        TextButton { text: @tr("Place on the page"); filled: true; clicked => { root.place(); } }
     }
 }
 
@@ -2339,12 +2241,12 @@ component WordView inherits Rectangle {
         { id: "italic", letter: "I", label: @tr("Italic") },
         { id: "underline", letter: "U", label: @tr("Underline") },
         { id: "strike", letter: "S", label: @tr("Strikethrough") },
-        { id: "color", letter: "A", label: @tr("Text colour") },
+        { id: "color", letter: "A", label: @tr("Text color") },
         { id: "highlight", icon: "M4 21h16 M8 17v-4l8-9 4 3.5-8 9.500z M8 13l4 3.500", label: @tr("Highlight") },
         { id: "clear-format", icon: "M4 7V4h13v3 M10.500 4L8 17 M14 14l6 6 M20 14l-6 6", label: @tr("Clear formatting") },
         { id: "|" },
         { id: "left", icon: "M4 6h16 M4 10h10 M4 14h16 M4 18h10", label: @tr("Align left") },
-        { id: "center", icon: "M4 6h16 M7 10h10 M4 14h16 M7 18h10", label: @tr("Centre") },
+        { id: "center", icon: "M4 6h16 M7 10h10 M4 14h16 M7 18h10", label: @tr("Center") },
         { id: "right", icon: "M4 6h16 M10 10h10 M4 14h16 M10 18h10", label: @tr("Align right") },
         { id: "justify", icon: "M4 6h16 M4 10h16 M4 14h16 M4 18h16", label: @tr("Align both sides") },
         { id: "ltr", icon: "M11 3v10 M15 3v10 M17 3H10a3 3 0 0 0 0 6h1 M4 18h16 M17 15l3 3-3 3", label: @tr("Left to right") },
@@ -2959,16 +2861,16 @@ component DeckView inherits Rectangle {
         { id: "bold", letter: "B", label: @tr("Bold") },
         { id: "italic", letter: "I", label: @tr("Italic") },
         { id: "underline", letter: "U", label: @tr("Underline") },
-        { id: "color", letter: "A", label: @tr("Text colour") },
+        { id: "color", letter: "A", label: @tr("Text color") },
         { id: "|" },
         { id: "left", icon: "M4 6h16 M4 10h10 M4 14h16 M4 18h10", label: @tr("Align left") },
-        { id: "center", icon: "M4 6h16 M7 10h10 M4 14h16 M7 18h10", label: @tr("Centre") },
+        { id: "center", icon: "M4 6h16 M7 10h10 M4 14h16 M7 18h10", label: @tr("Center") },
         { id: "right", icon: "M4 6h16 M10 10h10 M4 14h16 M10 18h10", label: @tr("Align right") },
         { id: "bullets", icon: "M9 6h11 M9 12h11 M9 18h11 M4.500 6h0.100 M4.500 12h0.100 M4.500 18h0.100", label: @tr("Bullets") },
         { id: "numbers", icon: "M10 6h10 M10 12h10 M10 18h10 M4 4.500l1.500-1v5 M4 15.500a1.300 1.300 0 0 1 2.400 0.800c0 1-2.400 2-2.400 3.200h2.600", label: @tr("Numbered list") },
         { id: "paragraph", icon: "M11 6h9 M11 12h9 M11 18h9 M5 4v16 M3 6l2-2 2 2 M3 18l2 2 2-2", label: @tr("Paragraph") },
         { id: "|" },
-        { id: "fill", icon: "M10 4l8 8-7 7-7-7z M20 15c1.300 2 1.300 4 0 4s-1.300-2 0-4z", label: @tr("Fill colour") },
+        { id: "fill", icon: "M10 4l8 8-7 7-7-7z M20 15c1.300 2 1.300 4 0 4s-1.300-2 0-4z", label: @tr("Fill color") },
         { id: "line", icon: "M4 20h16 M7 15l9-10 3 2.700-9 9-3.600 0.900z", label: @tr("Outline") },
         { id: "arrange", icon: "M4 4h10v10H4z M10 14v6h10V10h-6", label: @tr("Arrange") },
         { id: "|" },
@@ -3497,12 +3399,12 @@ component SheetView inherits Rectangle {
         { id: "italic", letter: "I", label: @tr("Italic") },
         { id: "underline", letter: "U", label: @tr("Underline") },
         { id: "strike", letter: "S", label: @tr("Strike through") },
-        { id: "color", letter: "A", label: @tr("Text colour") },
-        { id: "fill", icon: "M10 4l8 8-7 7-7-7z M20 15c1.300 2 1.300 4 0 4s-1.300-2 0-4z", label: @tr("Fill colour") },
+        { id: "color", letter: "A", label: @tr("Text color") },
+        { id: "fill", icon: "M10 4l8 8-7 7-7-7z M20 15c1.300 2 1.300 4 0 4s-1.300-2 0-4z", label: @tr("Fill color") },
         { id: "borders", icon: "M4 4h16v16H4z M4 12h16 M12 4v16", label: @tr("Borders") },
         { id: "|" },
         { id: "left", icon: "M4 6h16 M4 10h10 M4 14h16 M4 18h10", label: @tr("Align left") },
-        { id: "center", icon: "M4 6h16 M7 10h10 M4 14h16 M7 18h10", label: @tr("Centre") },
+        { id: "center", icon: "M4 6h16 M7 10h10 M4 14h16 M7 18h10", label: @tr("Center") },
         { id: "right", icon: "M4 6h16 M10 10h10 M4 14h16 M10 18h10", label: @tr("Align right") },
         { id: "place", icon: "M4 4h16 M4 20h16 M12 7v10 M9 10l3-3 3 3 M9 14l3 3 3-3", label: @tr("Place in the cell") },
         { id: "wrap", icon: "M4 6h16 M4 12h13a3 3 0 0 1 0 6h-4 M15 15.500l-2.500 2.500 2.500 2.500 M4 18h5", label: @tr("Wrap text") },
@@ -4554,7 +4456,7 @@ component Viewer inherits Rectangle {
                 }
             }
             Text {
-                text: @tr("Page tools (merge, split, rotate, crop and more) work on this file from All Tools. Editing, office and OCR tools are coming in the next betas.");
+                text: @tr("Merge, split, rotate, crop, sign, read text and more: every tool for this file is in All Tools.");
                 wrap: word-wrap;
                 color: Theme.label2;
                 font-size: Theme.footnote;
@@ -4764,77 +4666,48 @@ component Viewer inherits Rectangle {
 
     // A page with no text: offer to read it.
     if OcrBridge.picture-page && !root.markdown && !SheetBridge.open && !DeckBridge.open && !WordBridge.open: Rectangle {
-        width: min(parent.width - 24px, pill.preferred-width);
-        height: 52px;
+        width: min(parent.width - 24px, 560px);
+        height: pill.preferred-height;
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - 24px;
-        border-radius: 26px;
+        border-radius: 22px;
         background: Theme.sheet;
         drop-shadow-blur: 24px;
         drop-shadow-color: #00000040;
-        // Laid out by hand for right-to-left: Slint does not mirror rows.
-        pill := HorizontalLayout {
-            padding-left: Theme.rtl ? 6px : 18px;
-            padding-right: Theme.rtl ? 18px : 6px;
-            spacing: 6px;
-            alignment: center;
-            if Theme.rtl: IconButton { y: 4px; icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Not now"); clicked => { OcrBridge.action("dismiss"); } }
-            if Theme.rtl: TextButton { y: 4px; text: @tr("Read text"); filled: true; clicked => { OcrBridge.action("read-page"); } }
-            Text {
-                text: @tr("This page is a picture. Read its text?");
-                color: Theme.label;
-                font-size: Theme.subhead;
-                vertical-alignment: center;
-                overflow: elide;
+        pill := VerticalLayout {
+            padding: 6px;
+            padding-left: 18px;
+            padding-right: 18px;
+            WrapRow {
+                alignment: center;
+                Text {
+                    text: @tr("This page is a picture. Read its text?");
+                    color: Theme.label;
+                    font-size: Theme.subhead;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                TextButton { text: @tr("Not now"); clicked => { OcrBridge.action("dismiss"); } }
+                TextButton { text: @tr("Read text"); filled: true; clicked => { OcrBridge.action("read-page"); } }
             }
-            if !Theme.rtl: TextButton { y: 4px; text: @tr("Read text"); filled: true; clicked => { OcrBridge.action("read-page"); } }
-            if !Theme.rtl: IconButton { y: 4px; icon: "M6 6l12 12 M18 6L6 18"; label: @tr("Not now"); clicked => { OcrBridge.action("dismiss"); } }
         }
     }
 }
 
 // Check the numbers OCR read, one at a time, against the picture.
 component NumberCheck inherits Rectangle {
-    background: Theme.scrim;
     init => { value-edit.focus(); }
-    TouchArea { }
     // Holds the whole card, so Esc closes it from any field.
     FocusScope {
         key-pressed(event) => {
             if ((event.text == Key.Escape || event.text == Key.Back)) { OcrBridge.action("close"); return accept; }
             reject
         }
-        Rectangle {
-            width: min(parent.width - 32px, 640px);
-            height: min(parent.height - 48px, col.preferred-height);
-            border-radius: 18px;
-            background: Theme.bg;
-            drop-shadow-blur: 40px;
-            drop-shadow-color: #00000066;
-            TouchArea { }
-            col := VerticalLayout {
-                padding: 20px;
-                spacing: 10px;
-                // Title at the start, place at the end, in either direction.
-                Rectangle {
-                    height: title-text.preferred-height;
-                    title-text := Text {
-                        width: parent.width;
-                        text: @tr("Check numbers");
-                        font-size: 22px;
-                        font-weight: 700;
-                        color: Theme.label;
-                        horizontal-alignment: Theme.rtl ? right : left;
-                    }
-                    Text {
-                        width: parent.width;
-                        text: OcrBridge.place;
-                        font-size: Theme.subhead;
-                        color: Theme.label2;
-                        vertical-alignment: center;
-                        horizontal-alignment: Theme.rtl ? left : right;
-                    }
-                }
+        card := Sheet {
+            title: @tr("Check numbers");
+            note: OcrBridge.place;
+            wide: 640px;
+            SheetBody {
                 Text {
                     text: OcrBridge.counts;
                     font-size: Theme.footnote;
@@ -4848,7 +4721,7 @@ component NumberCheck inherits Rectangle {
                     horizontal-alignment: Theme.rtl ? right : left;
                 }
                 if OcrBridge.read != "": Rectangle {
-                    height: min(220px, max(60px, self.width * OcrBridge.crop.height / max(1, OcrBridge.crop.width)));
+                    height: min(card.short ? 90px : 220px, max(60px, self.width * OcrBridge.crop.height / max(1, OcrBridge.crop.width)));
                     border-radius: 10px;
                     background: Theme.paper;
                     clip: true;
@@ -4877,21 +4750,6 @@ component NumberCheck inherits Rectangle {
                     visible: OcrBridge.read != "";
                     text: OcrBridge.state == 2 ? @tr("Fixed; OCR read: ") + OcrBridge.read : OcrBridge.state == 1 ? @tr("Confirmed") : @tr("Fix it if the picture shows something else, then press Enter");
                 }
-                value-edit := LineEdit {
-                    visible: OcrBridge.read != "";
-                    text <=> OcrBridge.value;
-                    horizontal-alignment: left;
-                    font-size: 20px;
-                    accepted => { OcrBridge.accept(self.text); }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: Theme.rtl ? end : start;
-                    TextButton {
-                        text: OcrBridge.flagged-only ? @tr("Show all numbers") : @tr("Show flagged only");
-                        clicked => { OcrBridge.action(OcrBridge.flagged-only ? "all" : "flagged-only"); }
-                    }
-                }
                 if OcrBridge.status != "": Text {
                     text: OcrBridge.status;
                     wrap: word-wrap;
@@ -4899,29 +4757,36 @@ component NumberCheck inherits Rectangle {
                     color: Theme.label2;
                     horizontal-alignment: Theme.rtl ? right : left;
                 }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: Theme.rtl ? start : end;
-                    // Mirrored by hand for right-to-left: Confirm sits at the end.
-                    if Theme.rtl: TextButton {
-                        text: @tr("Confirm");
-                        filled: true;
-                        enabled: OcrBridge.read != "";
-                        clicked => { OcrBridge.accept(OcrBridge.value); value-edit.focus(); }
-                    }
-                    if Theme.rtl: TextButton { text: @tr("Close"); clicked => { OcrBridge.action("close"); } }
-                    if Theme.rtl: TextButton { text: @tr("Save checked copy"); clicked => { OcrBridge.action("save"); } }
-                    if Theme.rtl: TextButton { text: @tr("Next"); clicked => { OcrBridge.action("next"); value-edit.focus(); } }
-                    TextButton { text: @tr("Previous"); clicked => { OcrBridge.action("prev"); value-edit.focus(); } }
-                    if !Theme.rtl: TextButton { text: @tr("Next"); clicked => { OcrBridge.action("next"); value-edit.focus(); } }
-                    if !Theme.rtl: TextButton { text: @tr("Save checked copy"); clicked => { OcrBridge.action("save"); } }
-                    if !Theme.rtl: TextButton { text: @tr("Close"); clicked => { OcrBridge.action("close"); } }
-                    if !Theme.rtl: TextButton {
-                        text: @tr("Confirm");
-                        filled: true;
-                        enabled: OcrBridge.read != "";
-                        clicked => { OcrBridge.accept(OcrBridge.value); value-edit.focus(); }
-                    }
+            }
+            // The number stays in view beside Previous and Next, also over
+            // a screen keyboard.
+            HorizontalLayout {
+                spacing: 6px;
+                if Theme.rtl: IconButton { y: 2px; icon: "M15 5l-7 7 7 7"; label: @tr("Next"); clicked => { OcrBridge.action("next"); value-edit.focus(); } }
+                if !Theme.rtl: IconButton { y: 2px; icon: "M15 5l-7 7 7 7"; label: @tr("Previous"); clicked => { OcrBridge.action("prev"); value-edit.focus(); } }
+                value-edit := LineEdit {
+                    height: 44px;
+                    enabled: OcrBridge.read != "";
+                    text <=> OcrBridge.value;
+                    horizontal-alignment: left;
+                    font-size: 20px;
+                    accepted => { OcrBridge.accept(self.text); }
+                }
+                if Theme.rtl: IconButton { y: 2px; icon: "M9 5l7 7-7 7"; label: @tr("Previous"); clicked => { OcrBridge.action("prev"); value-edit.focus(); } }
+                if !Theme.rtl: IconButton { y: 2px; icon: "M9 5l7 7-7 7"; label: @tr("Next"); clicked => { OcrBridge.action("next"); value-edit.focus(); } }
+            }
+            ButtonRow {
+                TextButton {
+                    text: OcrBridge.flagged-only ? @tr("Show all numbers") : @tr("Show flagged only");
+                    clicked => { OcrBridge.action(OcrBridge.flagged-only ? "all" : "flagged-only"); }
+                }
+                TextButton { text: @tr("Save checked copy"); clicked => { OcrBridge.action("save"); } }
+                TextButton { text: @tr("Close"); clicked => { OcrBridge.action("close"); } }
+                TextButton {
+                    text: @tr("Confirm");
+                    filled: true;
+                    enabled: OcrBridge.read != "";
+                    clicked => { OcrBridge.accept(OcrBridge.value); value-edit.focus(); }
                 }
             }
         }
@@ -5009,6 +4874,25 @@ export global ScanBridge {
     callback pick-look(int);
 }
 
+// Shows at the edges of a sideways row that there is more to pull in.
+component ScrollHint inherits Rectangle {
+    // The Flickable's own content-x and content-width.
+    in property <length> row-x;
+    in property <length> row-w;
+    if root.row-x < -2px: Rectangle {
+        x: 0;
+        width: 28px;
+        background: @linear-gradient(90deg, Theme.bar 20%, Theme.bar.with-alpha(0) 100%);
+        Icon { x: 0; width: 16px; height: 16px; tint: Theme.label2; commands: "M15 5l-7 7 7 7"; }
+    }
+    if root.row-x + root.row-w > root.width + 2px: Rectangle {
+        x: parent.width - self.width;
+        width: 28px;
+        background: @linear-gradient(270deg, Theme.bar 20%, Theme.bar.with-alpha(0) 100%);
+        Icon { x: parent.width - self.width; width: 16px; height: 16px; tint: Theme.label2; commands: "M9 5l7 7-7 7"; }
+    }
+}
+
 // A labelled button in the Scan screen's tool row.
 component ScanTool inherits Rectangle {
     in property <string> icon;
@@ -5090,7 +4974,15 @@ component ScanView inherits Rectangle {
     property <bool> no-strip: self.narrow && ScanBridge.thumbs.length == 0;
     property <length> strip: self.no-strip ? 0px : self.narrow ? 100px : 132px;
     property <length> top: 52px;
-    property <length> bottom: 156px;
+    // Narrower than all the tools with the helpers beside them: the helpers
+    // get their own row above the tools.
+    // (A phone held sideways has no height to spare for that.)
+    property <bool> stacked: self.width - self.strip < 1200px && self.height >= 500px;
+    // On a phone held upright the tools take the whole width.
+    property <length> tools-from: self.narrow ? 0px : self.strip;
+    property <bool> helping: ScanBridge.cropping || (ScanBridge.erasing && ScanBridge.erased > 0) || (!ScanBridge.erasing && ScanBridge.thumbs.length > 1);
+    property <length> helper-row: self.stacked && self.helping ? 48px : 0px;
+    property <length> bottom: 156px + self.helper-row;
     // Which handle is held: 0-3 corners, 4-7 edges (top, right, bottom,
     // left); -1 none.
     property <int> held: -1;
@@ -5157,9 +5049,10 @@ component ScanView inherits Rectangle {
         x: Theme.rtl ? parent.width - root.strip : 0;
         y: root.top;
         width: root.strip;
-        height: parent.height - root.top;
+        height: parent.height - root.top - (root.narrow ? root.bottom : 0px);
         background: Theme.bg;
         Flickable {
+            y: 0;
             height: parent.height - 20px - 44px * (1 + (ScanBridge.can-screenshot ? 1 : 0) + (ScanBridge.has-camera ? 1 : 0) + (ScanBridge.can-scan ? 1 : 0) + (ScanBridge.paste-button ? 1 : 0));
             content-height: ScanBridge.thumbs.length * 166px + 12px;
             for t[i] in ScanBridge.thumbs: Rectangle {
@@ -5502,9 +5395,9 @@ component ScanView inherits Rectangle {
 
     // Tools and looks at the bottom.
     if ScanBridge.thumbs.length > 0: tools := Rectangle {
-        x: Theme.rtl ? 0 : root.strip;
+        x: Theme.rtl ? 0 : root.tools-from;
         y: parent.height - root.bottom;
-        width: parent.width - root.strip;
+        width: parent.width - root.tools-from;
         height: root.bottom;
         background: Theme.bar;
         property <[string]> icons: [
@@ -5527,7 +5420,7 @@ component ScanView inherits Rectangle {
             @tr("Earlier"),
             @tr("Later"),
             @tr("Delete"),
-            @tr("Coloured ink"),
+            @tr("Colored ink"),
             @tr("Faint marks"),
             ScanBridge.erasing ? @tr("Done") : @tr("Erase marks"),
             @tr("Curved page"),
@@ -5543,13 +5436,14 @@ component ScanView inherits Rectangle {
         // used to sit on top of the tools).
         tool-row := Flickable {
             x: Theme.rtl ? parent.width - self.width : 0;
-            y: 4px;
+            y: 4px + root.helper-row;
             height: 58px;
-            width: parent.width - helpers.preferred-width - (helpers.preferred-width > 0 ? 20px : 0);
+            width: root.stacked ? parent.width : parent.width - helpers.preferred-width - (helpers.preferred-width > 0 ? 20px : 0);
             content-width: max(self.width, (ScanBridge.cropping ? 4 : tools.count) * 78px + 16px);
-            init => {
-                if (Theme.rtl) { self.content-x = self.width - self.content-width; }
-            }
+            function to-start() { self.content-x = Theme.rtl ? self.width - self.content-width : 0px; }
+            init => { self.to-start(); }
+            changed width => { self.to-start(); }
+            changed content-width => { self.to-start(); }
             HorizontalLayout {
                 width: tool-row.content-width;
                 padding-left: 8px;
@@ -5567,14 +5461,18 @@ component ScanView inherits Rectangle {
                 }
             }
         }
+        ScrollHint { row-x: tool-row.content-x; row-w: tool-row.content-width; x: tool-row.x; y: tool-row.y; width: tool-row.width; height: tool-row.height; }
         // The looks, each shown on this page.
-        Flickable {
-            y: 66px;
+        look-row := Flickable {
+            y: 66px + root.helper-row;
             height: 86px;
-            content-width: ScanBridge.looks.length * 84px + 16px;
+            content-width: max(self.width, ScanBridge.looks.length * 84px + 16px);
+            function to-start() { self.content-x = Theme.rtl ? self.width - self.content-width : 0px; }
+            init => { self.to-start(); }
+            changed width => { self.to-start(); }
+            changed content-width => { self.to-start(); }
             for l[i] in ScanBridge.looks: Rectangle {
-                property <int> k: Theme.rtl ? ScanBridge.looks.length - 1 - i : i;
-                x: Theme.rtl ? parent.width - (i + 1) * 84px - 8px : 8px + i * 84px;
+                x: Theme.rtl ? look-row.content-width - (i + 1) * 84px - 2px : 8px + i * 84px;
                 width: 78px;
                 height: 82px;
                 border-radius: 8px;
@@ -5604,19 +5502,20 @@ component ScanView inherits Rectangle {
                 }
             }
         }
+        ScrollHint { row-x: look-row.content-x; row-w: look-row.content-width; x: look-row.x; y: look-row.y; width: look-row.width; height: look-row.height; }
         // Crop helpers, erase Undo and "Use on every page" sit at the end
-        // edge, next to the tools.
+        // edge next to the tools, or above them.
         helpers := HorizontalLayout {
-            x: Theme.rtl ? 12px : parent.width - self.preferred-width - 12px;
-            y: 11px;
+            x: root.stacked ? (parent.width - self.width) / 2 : Theme.rtl ? 12px : parent.width - self.preferred-width - 12px;
+            y: root.stacked ? 4px : 11px;
             width: self.preferred-width;
             height: 44px;
-            spacing: 8px;
-            if ScanBridge.cropping && Theme.rtl && ScanBridge.thumbs.length > 1: TextButton { text: @tr("All pages"); clicked => { ScanBridge.action("corners-all"); } }
-            if ScanBridge.cropping && Theme.rtl: TextButton { text: @tr("Whole photo"); clicked => { ScanBridge.action("whole"); } }
-            if ScanBridge.cropping: TextButton { text: @tr("Find the page"); clicked => { ScanBridge.action("auto"); } }
-            if ScanBridge.cropping && !Theme.rtl: TextButton { text: @tr("Whole photo"); clicked => { ScanBridge.action("whole"); } }
-            if ScanBridge.cropping && !Theme.rtl && ScanBridge.thumbs.length > 1: TextButton { text: @tr("All pages"); clicked => { ScanBridge.action("corners-all"); } }
+            spacing: root.stacked ? 2px : 8px;
+            if ScanBridge.cropping && Theme.rtl && ScanBridge.thumbs.length > 1: TextButton { compact: root.stacked; text: @tr("All pages"); clicked => { ScanBridge.action("corners-all"); } }
+            if ScanBridge.cropping && Theme.rtl: TextButton { compact: root.stacked; text: @tr("Whole photo"); clicked => { ScanBridge.action("whole"); } }
+            if ScanBridge.cropping: TextButton { compact: root.stacked; text: @tr("Find the page"); clicked => { ScanBridge.action("auto"); } }
+            if ScanBridge.cropping && !Theme.rtl: TextButton { compact: root.stacked; text: @tr("Whole photo"); clicked => { ScanBridge.action("whole"); } }
+            if ScanBridge.cropping && !Theme.rtl && ScanBridge.thumbs.length > 1: TextButton { compact: root.stacked; text: @tr("All pages"); clicked => { ScanBridge.action("corners-all"); } }
             if ScanBridge.erasing && ScanBridge.erased > 0: TextButton {
                 text: @tr("Undo");
                 clicked => { ScanBridge.action("erase-undo"); }
@@ -5648,141 +5547,100 @@ component ScanView inherits Rectangle {
         }
     }
 
-    if ScanBridge.save-open: Rectangle {
-        background: Theme.scrim;
-        TouchArea { clicked => { if (!ScanBridge.saving) { ScanBridge.save-open = false; } } }
-        Rectangle {
-            width: min(parent.width - 32px, 460px);
-            height: save-col.preferred-height;
-            border-radius: 18px;
-            background: Theme.bg;
-            drop-shadow-blur: 40px;
-            drop-shadow-color: #00000066;
-            TouchArea { }
-            save-col := VerticalLayout {
-                padding: 20px;
-                spacing: 12px;
-                Text {
-                    text: @tr("Save the scan");
-                    font-size: 22px;
-                    font-weight: 700;
-                    color: Theme.label;
-                    horizontal-alignment: Theme.rtl ? right : left;
-                }
-                Text {
-                    text: ScanBridge.thumbs.length == 1 ? @tr("1 page") : @tr("Pages: {}", ScanBridge.thumbs.length);
-                    font-size: Theme.subhead;
-                    color: Theme.label2;
-                    horizontal-alignment: Theme.rtl ? right : left;
-                }
-                HorizontalLayout {
-                    alignment: Theme.rtl ? end : start;
-                    CheckBox {
-                        text: @tr("Make searchable (read the text with OCR)");
-                        checked <=> ScanBridge.searchable;
-                        enabled: !ScanBridge.saving;
-                    }
-                }
-                HorizontalLayout {
-                    alignment: Theme.rtl ? end : start;
-                    CheckBox {
-                        text: @tr("ID card: front and back on one A4 page, real size");
-                        checked <=> ScanBridge.id-card;
-                        enabled: !ScanBridge.saving && ScanBridge.thumbs.length > 1;
-                    }
-                }
-                if ScanBridge.status != "": Text {
-                    text: ScanBridge.status;
-                    font-size: Theme.subhead;
-                    color: Theme.label2;
-                    wrap: word-wrap;
-                    horizontal-alignment: Theme.rtl ? right : left;
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: Theme.rtl ? start : end;
-                    if Theme.rtl: TextButton { text: ScanBridge.saving ? @tr("Working…") : @tr("Save as PDF"); filled: true; enabled: !ScanBridge.saving; clicked => { ScanBridge.action("save-pdf"); } }
-                    if Theme.rtl: TextButton { text: @tr("Save as pictures"); enabled: !ScanBridge.saving; clicked => { ScanBridge.action("save-pictures"); } }
-                    TextButton { text: @tr("Close"); enabled: !ScanBridge.saving; clicked => { ScanBridge.save-open = false; } }
-                    if !Theme.rtl: TextButton { text: @tr("Save as pictures"); enabled: !ScanBridge.saving; clicked => { ScanBridge.action("save-pictures"); } }
-                    if !Theme.rtl: TextButton { text: ScanBridge.saving ? @tr("Working…") : @tr("Save as PDF"); filled: true; enabled: !ScanBridge.saving; clicked => { ScanBridge.action("save-pdf"); } }
+    if ScanBridge.save-open: Sheet {
+        title: @tr("Save the scan");
+        wide: 460px;
+        dismissed => { if (!ScanBridge.saving) { ScanBridge.save-open = false; } }
+        SheetBody {
+            Text {
+                text: ScanBridge.thumbs.length == 1 ? @tr("1 page") : @tr("Pages: {}", ScanBridge.thumbs.length);
+                font-size: Theme.subhead;
+                color: Theme.label2;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            HorizontalLayout {
+                alignment: Theme.rtl ? end : start;
+                CheckBox {
+                    text: @tr("Make searchable (read the text with OCR)");
+                    checked <=> ScanBridge.searchable;
+                    enabled: !ScanBridge.saving;
                 }
             }
+            HorizontalLayout {
+                alignment: Theme.rtl ? end : start;
+                CheckBox {
+                    text: @tr("ID card: front and back on one A4 page, real size");
+                    checked <=> ScanBridge.id-card;
+                    enabled: !ScanBridge.saving && ScanBridge.thumbs.length > 1;
+                }
+            }
+            if ScanBridge.status != "": Text {
+                text: ScanBridge.status;
+                font-size: Theme.subhead;
+                color: Theme.label2;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+        }
+        ButtonRow {
+            TextButton { text: @tr("Close"); enabled: !ScanBridge.saving; clicked => { ScanBridge.save-open = false; } }
+            TextButton { text: @tr("Save as pictures"); enabled: !ScanBridge.saving; clicked => { ScanBridge.action("save-pictures"); } }
+            TextButton { text: ScanBridge.saving ? @tr("Working…") : @tr("Save as PDF"); filled: true; enabled: !ScanBridge.saving; clicked => { ScanBridge.action("save-pdf"); } }
         }
     }
     // The scanner sheet: pick a scanner, glass or feeder, colour or grey.
-    if ScanBridge.scanner-open: Rectangle {
-        background: Theme.scrim;
-        TouchArea { clicked => { if (!ScanBridge.scanner-busy) { ScanBridge.scanner-open = false; } } }
-        Rectangle {
-            width: min(parent.width - 32px, 460px);
-            height: scanner-col.preferred-height;
-            border-radius: 18px;
-            background: Theme.bg;
-            drop-shadow-blur: 40px;
-            drop-shadow-color: #00000066;
-            TouchArea { }
-            scanner-col := VerticalLayout {
-                padding: 20px;
-                spacing: 12px;
+    if ScanBridge.scanner-open: Sheet {
+        title: @tr("Scan from a scanner");
+        wide: 460px;
+        dismissed => { if (!ScanBridge.scanner-busy) { ScanBridge.scanner-open = false; } }
+        SheetBody {
+            for name[i] in ScanBridge.scanners: Rectangle {
+                height: 44px;
+                border-radius: 10px;
+                background: i == ScanBridge.scanner-pick ? Theme.fill4 : transparent;
                 Text {
-                    text: @tr("Scan from a scanner");
-                    font-size: 22px;
-                    font-weight: 700;
-                    color: Theme.label;
+                    x: 12px;
+                    width: parent.width - 24px;
+                    text: (i == ScanBridge.scanner-pick ? "✓  " : "") + name;
+                    font-size: Theme.body;
+                    color: i == ScanBridge.scanner-pick ? Theme.accent : Theme.label;
+                    vertical-alignment: center;
                     horizontal-alignment: Theme.rtl ? right : left;
+                    overflow: elide;
                 }
-                for name[i] in ScanBridge.scanners: Rectangle {
-                    height: 44px;
-                    border-radius: 10px;
-                    background: i == ScanBridge.scanner-pick ? Theme.fill4 : transparent;
-                    Text {
-                        x: 12px;
-                        width: parent.width - 24px;
-                        text: (i == ScanBridge.scanner-pick ? "✓  " : "") + name;
-                        font-size: Theme.body;
-                        color: i == ScanBridge.scanner-pick ? Theme.accent : Theme.label;
-                        vertical-alignment: center;
-                        horizontal-alignment: Theme.rtl ? right : left;
-                        overflow: elide;
-                    }
-                    TouchArea {
-                        enabled: !ScanBridge.scanner-busy;
-                        clicked => { ScanBridge.scanner-pick = i; }
-                        mouse-cursor: pointer;
-                    }
-                }
-                if ScanBridge.scanners.length > 0: HorizontalLayout {
-                    alignment: Theme.rtl ? end : start;
-                    CheckBox {
-                        text: @tr("Every sheet in the feeder (not the glass)");
-                        checked <=> ScanBridge.scanner-feeder;
-                        enabled: !ScanBridge.scanner-busy;
-                    }
-                }
-                if ScanBridge.scanners.length > 0: HorizontalLayout {
-                    alignment: Theme.rtl ? end : start;
-                    CheckBox {
-                        text: @tr("Grey (smaller files)");
-                        checked <=> ScanBridge.scanner-grey;
-                        enabled: !ScanBridge.scanner-busy;
-                    }
-                }
-                if ScanBridge.scanner-note != "": Text {
-                    text: ScanBridge.scanner-note;
-                    font-size: Theme.subhead;
-                    color: Theme.label2;
-                    wrap: word-wrap;
-                    horizontal-alignment: Theme.rtl ? right : left;
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: Theme.rtl ? start : end;
-                    if Theme.rtl: TextButton { text: ScanBridge.scanner-busy ? @tr("Working…") : @tr("Scan"); filled: true; enabled: !ScanBridge.scanner-busy && ScanBridge.scanners.length > 0; clicked => { ScanBridge.action("scanner-go"); } }
-                    TextButton { text: @tr("Close"); enabled: !ScanBridge.scanner-busy; clicked => { ScanBridge.scanner-open = false; } }
-                    if !Theme.rtl: TextButton { text: ScanBridge.scanner-busy ? @tr("Working…") : @tr("Scan"); filled: true; enabled: !ScanBridge.scanner-busy && ScanBridge.scanners.length > 0; clicked => { ScanBridge.action("scanner-go"); } }
+                TouchArea {
+                    enabled: !ScanBridge.scanner-busy;
+                    clicked => { ScanBridge.scanner-pick = i; }
+                    mouse-cursor: pointer;
                 }
             }
+            if ScanBridge.scanners.length > 0: HorizontalLayout {
+                alignment: Theme.rtl ? end : start;
+                CheckBox {
+                    text: @tr("Every sheet in the feeder (not the glass)");
+                    checked <=> ScanBridge.scanner-feeder;
+                    enabled: !ScanBridge.scanner-busy;
+                }
+            }
+            if ScanBridge.scanners.length > 0: HorizontalLayout {
+                alignment: Theme.rtl ? end : start;
+                CheckBox {
+                    text: @tr("Gray (smaller files)");
+                    checked <=> ScanBridge.scanner-grey;
+                    enabled: !ScanBridge.scanner-busy;
+                }
+            }
+            if ScanBridge.scanner-note != "": Text {
+                text: ScanBridge.scanner-note;
+                font-size: Theme.subhead;
+                color: Theme.label2;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+        }
+        ButtonRow {
+            TextButton { text: @tr("Close"); enabled: !ScanBridge.scanner-busy; clicked => { ScanBridge.scanner-open = false; } }
+            TextButton { text: ScanBridge.scanner-busy ? @tr("Working…") : @tr("Scan"); filled: true; enabled: !ScanBridge.scanner-busy && ScanBridge.scanners.length > 0; clicked => { ScanBridge.action("scanner-go"); } }
         }
     }
     // The camera, over everything: the live picture with the page outline,

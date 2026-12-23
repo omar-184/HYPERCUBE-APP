@@ -1,0 +1,426 @@
+//! Every sheet and button row must fit on a phone, upright and sideways, in
+//! both languages: no button may be cut or lie off the screen.
+
+use i_slint_backend_testing::{ElementHandle, ElementQuery, TestingBackend, TestingBackendOptions};
+use slint::{
+    ComponentHandle, Image, ModelRc, PhysicalSize, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    VecModel,
+};
+
+use crate::ui::{
+    AppWindow, AskBridge, FormRow, OcrBridge, PasswordBridge, RecentItem, ScanBridge, ScanLook,
+    ScanThumb, TabItem, Theme,
+};
+
+/// Small and usual phones upright and sideways, a tablet, a small laptop.
+const SIZES: [(u32, u32); 6] = [
+    (360, 640),
+    (390, 844),
+    (640, 360),
+    (844, 390),
+    (800, 1280),
+    (1366, 768),
+];
+
+fn list<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items.into_iter().collect::<Vec<T>>()))
+}
+
+fn texts(items: &[&str]) -> ModelRc<SharedString> {
+    list(items.iter().map(|&s| s.into()))
+}
+
+fn picture(width: u32, height: u32) -> Image {
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
+    buffer
+        .make_mut_slice()
+        .fill(Rgba8Pixel::new(230, 230, 225, 255));
+    Image::from_rgba8(buffer)
+}
+
+/// Runs `check` on a fresh window at every size, in English and Arabic.
+fn everywhere(name: &str, open: fn(&AppWindow), check: impl Fn(&AppWindow, &str)) {
+    let backend = TestingBackend::new(TestingBackendOptions {
+        mock_time: true,
+        renderer_name: Some("software".into()),
+        ..Default::default()
+    });
+    // Each test has its own thread, and each thread its own windows.
+    let _ = slint::platform::set_platform(Box::new(backend));
+    for arabic in [false, true] {
+        for (w, h) in SIZES {
+            let ui = AppWindow::new().unwrap();
+            slint::select_bundled_translation(if arabic { "ar" } else { "" }).unwrap();
+            ui.global::<Theme>().set_rtl(arabic);
+            ui.set_touch(w.min(h) < 768);
+            ui.window().set_size(PhysicalSize::new(w, h));
+            ui.show().unwrap();
+            open(&ui);
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(300));
+            let place = format!(
+                "{name} {w}x{h} {}",
+                if arabic { "Arabic" } else { "English" }
+            );
+            if let Some(dir) = std::env::var_os("HC_SHOTS") {
+                let shot = ui.window().take_snapshot().unwrap();
+                image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec())
+                    .unwrap()
+                    .save(std::path::Path::new(&dir).join(format!("{place}.png")))
+                    .unwrap();
+            }
+            check(&ui, &place);
+            ui.hide().unwrap();
+        }
+    }
+}
+
+fn inside(e: &ElementHandle, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+    let (p, s) = (e.absolute_position(), e.size());
+    p.x >= x0 - 0.5 && p.y >= y0 - 0.5 && p.x + s.width <= x1 + 0.5 && p.y + s.height <= y1 + 0.5
+}
+
+/// The parts of a kind in `on` (a sheet, a screen): all wholly in the
+/// window and none on another.
+fn all_in_view(ui: &AppWindow, place: &str, on: &str, kind: &str, at_least: usize) {
+    let size = ui.window().size();
+    let on = ElementQuery::from_root(ui)
+        .match_descendants()
+        .match_inherits(on)
+        .find_first()
+        .unwrap_or_else(|| panic!("{place}: no {on}"));
+    let found = on
+        .query_descendants()
+        .match_descendants()
+        .match_inherits(kind)
+        .find_all();
+    assert!(
+        found.len() >= at_least,
+        "{place}: {} of {kind}",
+        found.len()
+    );
+    for (i, e) in found.iter().enumerate() {
+        assert!(
+            inside(e, 0.0, 0.0, size.width as f32, size.height as f32),
+            "{place}: {:?} is cut: {:?} {:?}",
+            e.accessible_label(),
+            e.absolute_position(),
+            e.size()
+        );
+        let (p, s) = (e.absolute_position(), e.size());
+        for other in &found[i + 1..] {
+            let (q, r) = (other.absolute_position(), other.size());
+            // The same part can be listed twice.
+            let same = p == q && s == r;
+            let apart = p.x + s.width <= q.x + 0.5
+                || q.x + r.width <= p.x + 0.5
+                || p.y + s.height <= q.y + 0.5
+                || q.y + r.height <= p.y + 0.5;
+            assert!(
+                same || apart,
+                "{place}: {:?} lies on {:?}",
+                e.accessible_label(),
+                other.accessible_label()
+            );
+        }
+    }
+}
+
+/// The content of a sheet keeps room to be read and scrolled.
+fn body_in_view(ui: &AppWindow, place: &str) {
+    let size = ui.window().size();
+    let body = ElementHandle::find_by_element_type_name(ui, "SheetBody")
+        .next()
+        .unwrap_or_else(|| panic!("{place}: no content"));
+    assert!(body.size().height >= 15.0, "{place}: {:?}", body.size());
+    assert!(
+        inside(&body, 0.0, 0.0, size.width as f32, size.height as f32),
+        "{place}: the content is cut"
+    );
+}
+
+fn form(ui: &AppWindow, fields: &[usize]) {
+    let mut shown = vec![false; 40];
+    for &f in fields {
+        shown[f] = true;
+    }
+    ui.set_form_title("Viewer Preferences".into());
+    ui.set_form_source("A long name of a file.pdf".into());
+    ui.set_form_fields(list(shown));
+    ui.set_form_has_result(true);
+    ui.set_form_status("Saved as A long name of a file (changed).pdf in Documents.".into());
+    ui.set_form_rows(list((0..12).map(|i| FormRow {
+        name: format!("Field {i}").into(),
+        kind: i % 3,
+        value: "x".into(),
+        checked: false,
+        options: texts(&["x", "y"]),
+        read_only: false,
+    })));
+    ui.set_form_open(true);
+}
+
+#[test]
+fn tool_forms_keep_their_buttons_in_view() {
+    everywhere(
+        "form",
+        |ui| {
+            form(ui, &(0..40).collect::<Vec<_>>());
+            ui.global::<OcrBridge>().set_can_check(true);
+        },
+        |ui, place| {
+            body_in_view(ui, place);
+            let row = ElementHandle::find_by_element_type_name(ui, "ButtonRow").next();
+            let row = row.expect("the buttons");
+            let size = ui.window().size();
+            assert!(
+                inside(&row, 0.0, 0.0, size.width as f32, size.height as f32),
+                "{place}: the buttons are cut"
+            );
+        },
+    );
+}
+
+#[test]
+fn the_number_check_can_be_used() {
+    everywhere(
+        "numbers",
+        |ui| {
+            let b = ui.global::<OcrBridge>();
+            b.set_crop(picture(600, 120));
+            b.set_read("2.5".into());
+            b.set_value("2.5".into());
+            b.set_context("Give 2.5 mg twice a day".into());
+            b.set_page_label("Page 1".into());
+            b.set_flags("The decimal point is not clear".into());
+            b.set_place("1 of 24".into());
+            b.set_counts("24 numbers, 3 flagged, 0 checked".into());
+            b.set_status("Saved.".into());
+            b.set_check_open(true);
+        },
+        |ui, place| {
+            all_in_view(ui, place, "Sheet", "TextButton", 4);
+            all_in_view(ui, place, "Sheet", "LineEdit", 1);
+            body_in_view(ui, place);
+        },
+    );
+}
+
+#[test]
+fn the_signature_sheet_fits() {
+    everywhere(
+        "sign",
+        |ui| ui.set_sign_open(true),
+        |ui, place| {
+            all_in_view(ui, place, "Sheet", "TextButton", 3);
+            body_in_view(ui, place);
+        },
+    );
+}
+
+#[test]
+fn questions_fit() {
+    everywhere(
+        "ask",
+        |ui| {
+            let b = ui.global::<AskBridge>();
+            b.set_title("Parts of this file could not be read".into());
+            b.set_text("Saving can lose them. ".repeat(12).into());
+            b.set_answers(texts(&[
+                "Do not save",
+                "Save as another file",
+                "Save anyway",
+            ]));
+        },
+        |ui, place| {
+            all_in_view(ui, place, "Sheet", "TextButton", 3);
+            body_in_view(ui, place);
+        },
+    );
+    everywhere(
+        "password",
+        |ui| {
+            let b = ui.global::<PasswordBridge>();
+            b.set_name("A rather long name of a locked file.pdf".into());
+            b.set_wrong(true);
+        },
+        |ui, place| all_in_view(ui, place, "Sheet", "LineEdit", 1),
+    );
+    everywhere(
+        "close",
+        |ui| {
+            ui.set_ask_close_name("A rather long name of a file.docx".into());
+            ui.set_ask_close(0);
+        },
+        |ui, place| {
+            let row = ElementHandle::find_by_element_type_name(ui, "ButtonRow").next();
+            assert!(row.is_some(), "{place}");
+            body_in_view(ui, place);
+        },
+    );
+}
+
+#[test]
+fn every_kind_of_mark_can_be_pressed() {
+    everywhere(
+        "marks",
+        |ui| {
+            ui.set_mark_kinds(texts(&[
+                "Highlight",
+                "Underline",
+                "Strike out",
+                "Box",
+                "Ink",
+                "Note",
+            ]));
+            ui.set_mark_takes_text(list([false, false, false, false, false, true]));
+            ui.set_mark_prompts(texts(&["", "", "", "", "", "The note"]));
+            ui.set_mark_title("Drag over the page to mark it.".into());
+            ui.set_viewing(true);
+            ui.set_mark_mode(true);
+        },
+        |ui, place| {
+            let bar = ElementHandle::find_by_element_type_name(ui, "MarkBar").next();
+            let bar = bar.unwrap_or_else(|| panic!("{place}: no bar"));
+            let (p, s) = (bar.absolute_position(), bar.size());
+            let row = ElementHandle::find_by_element_type_name(ui, "WrapRow").next();
+            let row = row.unwrap_or_else(|| panic!("{place}: no kinds"));
+            let mut kinds = 0;
+            row.visit_descendants(|e| {
+                if e.size().height == 36.0 {
+                    kinds += 1;
+                    assert!(
+                        inside(&e, p.x, p.y, p.x + s.width, p.y + s.height),
+                        "{place}: a kind is cut: {:?} {:?}",
+                        e.absolute_position(),
+                        e.size()
+                    );
+                }
+                std::ops::ControlFlow::<()>::Continue(())
+            });
+            assert!(kinds >= 6, "{place}: {kinds} kinds");
+        },
+    );
+}
+
+fn scan(ui: &AppWindow) {
+    let b = ui.global::<ScanBridge>();
+    let page = picture(300, 400);
+    b.set_thumbs(list((0..2).map(|_| ScanThumb {
+        picture: page.clone(),
+        ready: true,
+    })));
+    b.set_looks(list((0..8).map(|i| ScanLook {
+        picture: page.clone(),
+        label: format!("Look {i}").into(),
+    })));
+    b.set_photo(page.clone());
+    b.set_result(page);
+    b.set_place("1 / 2".into());
+    b.set_can_handwriting(true);
+    b.set_open(true);
+}
+
+/// The tools of the scan screen in view, by their labels.
+fn tools_in_view(ui: &AppWindow) -> Vec<String> {
+    let size = ui.window().size();
+    ElementHandle::find_by_element_type_name(ui, "ScanTool")
+        .filter(|e| inside(e, 0.0, 0.0, size.width as f32, size.height as f32))
+        .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
+        .collect()
+}
+
+#[test]
+fn the_scan_tools_can_be_reached() {
+    everywhere("scan", scan, |ui, place| {
+        let tools = tools_in_view(ui);
+        assert!(tools.len() >= 2, "{place}: {tools:?}");
+        let first = if place.ends_with("Arabic") {
+            "اقتصاص"
+        } else {
+            "Crop"
+        };
+        assert!(
+            tools.iter().any(|t| t.starts_with(first)),
+            "{place}: {tools:?}"
+        );
+    });
+    everywhere(
+        "crop",
+        |ui| {
+            scan(ui);
+            ui.global::<ScanBridge>().set_cropping(true);
+        },
+        |ui, place| {
+            all_in_view(ui, place, "ScanView", "TextButton", 3);
+            let tools = tools_in_view(ui);
+            let done = if place.ends_with("Arabic") {
+                "تم"
+            } else {
+                "Done"
+            };
+            assert!(tools.iter().any(|t| t == done), "{place}: {tools:?}");
+        },
+    );
+    everywhere(
+        "save scan",
+        |ui| {
+            scan(ui);
+            ui.global::<ScanBridge>().set_save_open(true);
+        },
+        |ui, place| {
+            let row = ElementHandle::find_by_element_type_name(ui, "ButtonRow").next();
+            let row = row.unwrap_or_else(|| panic!("{place}: no buttons"));
+            let size = ui.window().size();
+            assert!(
+                inside(&row, 0.0, 0.0, size.width as f32, size.height as f32),
+                "{place}: the buttons are cut"
+            );
+            body_in_view(ui, place);
+        },
+    );
+}
+
+#[test]
+fn home_shows_its_name_and_scrolls_to_the_rest() {
+    everywhere(
+        "home",
+        |ui| {
+            ui.set_tabs(list((0..5).map(|i| TabItem {
+                name: format!("File {i}.docx").into(),
+                unsaved: i == 1,
+            })));
+            ui.set_recent(list((0..8).map(|i| RecentItem {
+                name: format!("Recent {i}.pdf").into(),
+                folder: "Documents".into(),
+            })));
+        },
+        |ui, place| {
+            let name = ElementHandle::find_by_accessible_label(ui, "Hypercube").next();
+            let name = name.unwrap_or_else(|| panic!("{place}: no name"));
+            assert!(
+                name.absolute_position().y >= 0.0,
+                "{place}: the name is cut"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_picture_page_asks_in_full() {
+    everywhere(
+        "picture page",
+        |ui| {
+            ui.set_viewing(true);
+            ui.global::<OcrBridge>().set_picture_page(true);
+        },
+        |ui, place| {
+            let row = ElementHandle::find_by_element_type_name(ui, "WrapRow").next();
+            let row = row.unwrap_or_else(|| panic!("{place}: no question"));
+            let size = ui.window().size();
+            assert!(
+                inside(&row, 0.0, 0.0, size.width as f32, size.height as f32),
+                "{place}: the question is cut"
+            );
+        },
+    );
+}
