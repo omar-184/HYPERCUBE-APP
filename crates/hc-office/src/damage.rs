@@ -69,6 +69,9 @@ fn part_of(name: &str) -> Option<Lost> {
 /// The damaged and missing parts of a .docx, .xlsx, .xlsm or .pptx file.
 /// Other files (old ones, locked ones, text) give an empty list.
 pub fn find(bytes: &[u8]) -> Vec<Lost> {
+    if crate::package::check_size(bytes).is_err() {
+        return Vec::new();
+    }
     let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(bytes)) else {
         return Vec::new();
     };

@@ -64,6 +64,22 @@
           <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".png" Value="" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".jpg" Value="" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".jpeg" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".docm" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".dotx" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".rtf" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".odt" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".txt" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".xlsm" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".xltx" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".xlsb" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".ods" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".tsv" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".pptm" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".ppsx" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".webp" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".tif" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".tiff" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\Applications\hypercube.exe\SupportedTypes" Name=".bmp" Value="" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Classes\.docx\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Classes\.doc\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
@@ -77,6 +93,22 @@
           <RegistryValue Root="HKLM" Key="Software\Classes\.png\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Classes\.jpg\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Classes\.jpeg\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.docm\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.dotx\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.rtf\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.odt\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.txt\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.xlsm\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.xltx\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.xlsb\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.ods\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.tsv\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.pptm\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.ppsx\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.webp\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.tif\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.tiff\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Classes\.bmp\OpenWithProgids" Name="Hypercube.File" Value="" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities" Name="ApplicationName" Value="Hypercube" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities" Name="ApplicationDescription" Value="PDF, OCR, scanning and Office files, offline." Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities" Name="ApplicationIcon" Value="[INSTALLFOLDER]hypercube.exe,0" Type="string" />
@@ -93,6 +125,22 @@
           <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".png" Value="Hypercube.File" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".jpg" Value="Hypercube.File" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".jpeg" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".docm" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".dotx" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".rtf" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".odt" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".txt" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".xlsm" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".xltx" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".xlsb" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".ods" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".tsv" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".pptm" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".ppsx" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".webp" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".tif" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".tiff" Value="Hypercube.File" Type="string" />
+          <RegistryValue Root="HKLM" Key="Software\Hypercube\Capabilities\FileAssociations" Name=".bmp" Value="Hypercube.File" Type="string" />
           <RegistryValue Root="HKLM" Key="Software\RegisteredApplications" Name="Hypercube" Value="Software\Hypercube\Capabilities" Type="string" />
         </Component>
         <!-- PDFium, the OCR models and runtime, licences -->

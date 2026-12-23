@@ -65,6 +65,8 @@ CXXSTDLIB=c++_shared \
 RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-lc++_shared" \
   cargo ndk --target "$abi" --platform 29 --output-dir "$app/jniLibs" --link-libcxx-shared \
   build -p hc-android --release --locked
+# pdfium-render also comes out as a library of its own, which nothing opens
+rm -f "$libs"/libpdfium_render*.so
 # ... and that NDK's runtime itself, next to the app
 case "$abi" in arm64-v8a) triple=aarch64-linux-android ;; x86_64) triple=x86_64-linux-android ;; esac
 cp "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/"

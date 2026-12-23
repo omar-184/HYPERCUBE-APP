@@ -353,6 +353,7 @@ impl Deck {
             Vec::new()
         };
         let bytes = if locked { &opened } else { bytes };
+        crate::package::check_size(bytes)?;
         let (mut doc, _) = file::open_checked(name, bytes).map_err(|e| {
             let text = e.to_string();
             // Only a .ppt comes here locked.

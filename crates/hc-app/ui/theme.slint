@@ -5,6 +5,8 @@
 export global Theme {
     in-out property <bool> dark;
     in-out property <bool> rtl;
+    // Used with fingers, without a keyboard.
+    in-out property <bool> touch;
     out property <color> bg: dark ? #000000 : #f2f2f7;
     out property <color> surface: dark ? #1c1c1e : #ffffff;
     out property <color> sheet: dark ? #2c2c2e : #ffffff;
@@ -46,6 +48,27 @@ export component Icon inherits Path {
     stroke-line-join: round;
 }
 
+// Lets a button be reached with the Tab key and pressed with Enter or
+// Space. The line around it shows only then, not after a press.
+component ButtonKeys inherits FocusScope {
+    in property <length> round;
+    in property <bool> ring;
+    callback press;
+    focus-on-click: false;
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.press();
+            return accept;
+        }
+        reject
+    }
+    if root.has-focus || root.ring: Rectangle {
+        border-radius: root.round;
+        border-width: 2px;
+        border-color: Theme.label;
+    }
+}
+
 export component IconButton inherits Rectangle {
     in property <string> icon;
     in property <string> label;
@@ -69,6 +92,10 @@ export component IconButton inherits Rectangle {
         clicked => { root.clicked(); }
         mouse-cursor: pointer;
     }
+    ButtonKeys {
+        round: root.border-radius;
+        press => { root.clicked(); }
+    }
 }
 
 export component TextButton inherits Rectangle {
@@ -77,11 +104,15 @@ export component TextButton inherits Rectangle {
     in property <bool> enabled: true;
     // Smaller text and padding, for narrow phone screens.
     in property <bool> compact;
+    // The line of the answer that Enter gives (see ask.slint), where the
+    // buttons do not take the keys themselves.
+    in property <bool> ring;
+    in property <bool> takes-keys: true;
     callback clicked;
     height: 44px;
     min-width: txt.preferred-width + (compact ? 12px : 32px);
     border-radius: filled ? 14px : 10px;
-    background: !enabled ? Theme.fill3 : filled ? (ta.pressed ? Theme.accent.darker(15%) : Theme.accent) : ta.has-hover ? Theme.fill4 : transparent;
+    background: !enabled ? (filled ? Theme.fill3 : transparent) : filled ? (ta.pressed ? Theme.accent.darker(15%) : Theme.accent) : ta.has-hover ? Theme.fill4 : transparent;
     accessible-role: button;
     accessible-label: text;
     accessible-action-default => { root.clicked(); }
@@ -97,6 +128,12 @@ export component TextButton inherits Rectangle {
         enabled: root.enabled;
         clicked => { root.clicked(); }
         mouse-cursor: pointer;
+    }
+    ButtonKeys {
+        enabled: root.enabled && root.takes-keys;
+        ring: root.ring;
+        round: root.border-radius;
+        press => { root.clicked(); }
     }
 }
 

@@ -10,7 +10,7 @@ import { Theme, Icon, IconButton, TextButton, Tick, Group, SectionHeader } from 
 import { Sheet, SheetBody, ButtonRow, WrapRow, MoreLine } from "sheets.slint";
 import { SettingsSheet } from "settings.slint";
 import { ToolsPanel, ToolsBridge } from "tools.slint";
-import { AskBox, AskBridge } from "ask.slint";
+import { Question, AskBox, AskBridge } from "ask.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
 import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
@@ -455,47 +455,25 @@ component TabList inherits Rectangle {
 }
 
 // "Save changes?" before a tab with unsaved changes closes.
-component AskClose inherits Sheet {
+component AskClose inherits Question {
     in property <string> name;
     // 0 save, 1 do not save, 2 cancel.
-    callback answer(int);
+    callback chose(int);
     title: @tr("Save changes to {}?", root.name);
-    wide: 440px;
-    SheetBody {
-        Text {
-            text: @tr("If you close it without saving, the changes are lost.");
-            font-size: Theme.subhead;
-            color: Theme.label2;
-            wrap: word-wrap;
-            horizontal-alignment: Theme.rtl ? right : left;
-        }
-    }
-    ButtonRow {
-        TextButton { text: @tr("Cancel"); clicked => { root.answer(2); } }
-        TextButton { text: @tr("Don't save"); clicked => { root.answer(1); } }
-        TextButton { text: @tr("Save"); filled: true; clicked => { root.answer(0); } }
-    }
+    text: @tr("If you close it without saving, the changes are lost.");
+    answers: [@tr("Cancel"), @tr("Don't save"), @tr("Save")];
+    answer(i) => { root.chose(2 - i); }
 }
 
 // Closing the window while files have unsaved changes.
-component AskQuit inherits Sheet {
+component AskQuit inherits Question {
     in property <string> names;
-    callback answer(bool);
+    callback chose(bool);
     title: @tr("Close Hypercube without saving?");
-    wide: 440px;
-    SheetBody {
-        Text {
-            text: @tr("These files have changes that are not saved: {}", root.names);
-            font-size: Theme.subhead;
-            color: Theme.label2;
-            wrap: word-wrap;
-            horizontal-alignment: Theme.rtl ? right : left;
-        }
-    }
-    ButtonRow {
-        TextButton { text: @tr("Close without saving"); clicked => { root.answer(true); } }
-        TextButton { text: @tr("Go back and save"); filled: true; clicked => { root.answer(false); } }
-    }
+    text: @tr("These files have changes that are not saved: {}", root.names);
+    answers: [@tr("Close without saving"), @tr("Go back and save")];
+    escape: 1;
+    answer(i) => { root.chose(i == 0); }
 }
 
 component Home inherits Rectangle {
@@ -635,7 +613,7 @@ component Home inherits Rectangle {
                             Icon {
                                 width: 30px;
                                 height: 30px;
-                                commands: "M4 8V5a1 1 0 0 1 1-1h3 M16 4h3a1 1 0 0 1 1 1v3 M20 16v3a1 1 0 0 1-1 1h-3 M8 20H5a1 1 0 0 1-1-1v-3 M8 12h8";
+                                commands: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
                             }
                         }
                     }
@@ -647,7 +625,7 @@ component Home inherits Rectangle {
                         horizontal-alignment: center;
                     }
                     Text {
-                        text: @tr("PDF, Word, Excel or PowerPoint. Click here or press Ctrl+O");
+                        text: Theme.touch ? @tr("PDF, Word, Excel or PowerPoint. Tap here") : @tr("PDF, Word, Excel or PowerPoint. Click here or press Ctrl+O");
                         font-size: Theme.subhead;
                         color: Theme.label2;
                         horizontal-alignment: center;
@@ -848,7 +826,7 @@ component ToolsSheet inherits Rectangle {
                     vertical-alignment: center;
                 }
                 search := LineEdit {
-                    placeholder-text: @tr("Search tools (Ctrl+K)");
+                    placeholder-text: Theme.touch ? @tr("Search tools") : @tr("Search tools (Ctrl+K)");
                     text <=> root.query;
                     edited(t) => { root.search(t); }
                     // Enter opens the first tool that works.
@@ -929,6 +907,7 @@ export global OcrBridge {
 
 // One tool's options, its source file and the button that runs it.
 component ToolForm inherits Sheet {
+    takes-keys: true;
     // 0 to 1; 0 shows nothing.
     in property <float> progress;
     in property <bool> can-show;
@@ -1010,6 +989,7 @@ component ToolForm inherits Sheet {
     in-out property <int> degrees: 0;
     in-out property <int> sort: 0;
     in-out property <int> per-sheet: 1;
+    in-out property <bool> from-right;
     in-out property <int> paper: 0;
     in-out property <string> margins: "10, 10, 10, 10";
     in-out property <int> split-mode: 0;
@@ -1259,6 +1239,7 @@ component ToolForm inherits Sheet {
             model: ["2", "4", "6", "9", "16"];
             current-index <=> root.per-sheet;
         }
+        if root.show-per-sheet: Tick { text: @tr("The first page sits on the right"); checked <=> root.from-right; }
         if root.show-paper: FieldLabel { text: @tr("Paper size"); }
         if root.show-paper: ComboBox {
             model: ["A4", "A3", "A5", "Letter", "Legal"];
@@ -1510,14 +1491,23 @@ component MdEditor inherits Rectangle {
     callback edited;
     callback save;
     callback toggle;
-    property <[string]> kinds: ["bold", "italic", "link", "h1", "h2", "h3", "h0", "table", "picture"];
-    property <[string]> labels: ["B", "I", @tr("Link"), "H1", "H2", "H3", @tr("Text"), @tr("Table"), @tr("Picture")];
+    // Undo and Redo can be pressed.
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    property <[string]> kinds: ["undo", "redo", "bold", "italic", "link", "h1", "h2", "h3", "h0", "table", "picture"];
+    property <[string]> labels: [@tr("Undo"), @tr("Redo"), "B", "I", @tr("Link"), "H1", "H2", "H3", @tr("Text"), @tr("Table"), @tr("Picture")];
     background: Theme.surface;
     public function focus-input() { input.focus(); }
 
-    bar := HorizontalLayout {
+    Flickable {
         y: 0;
         height: 48px;
+        content-width: max(self.width, bar.preferred-width);
+        // On a phone the bar is wider than the screen, and starts on the
+        // side the reading does.
+        content-x: Theme.rtl ? self.width - self.content-width : 0px;
+        interactive: self.content-width > self.width;
+    bar := HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
         spacing: 2px;
@@ -1526,8 +1516,10 @@ component MdEditor inherits Rectangle {
         for _[i] in root.kinds.length: TextButton {
             property <int> k: Theme.rtl ? root.kinds.length - 1 - i : i;
             text: root.labels[self.k];
+            enabled: self.k == 0 ? root.can-undo : self.k == 1 ? root.can-redo : true;
             clicked => { root.format(root.kinds[self.k]); input.focus(); }
         }
+    }
     }
     Rectangle {
         y: 48px;
@@ -1539,6 +1531,8 @@ component MdEditor inherits Rectangle {
         height: parent.height - 49px;
         capture-key-pressed(event) => {
             if (event.modifiers.control) {
+                if (event.text == "y" || event.text == "Y" || (event.modifiers.shift && (event.text == "z" || event.text == "Z"))) { root.format("redo"); return accept; }
+                if (event.text == "z" || event.text == "Z") { root.format("undo"); return accept; }
                 if (event.text == "b" || event.text == "B") { root.format("bold"); return accept; }
                 if (event.text == "i" || event.text == "I") { root.format("italic"); return accept; }
                 if (event.text == "k" || event.text == "K") { root.format("link"); return accept; }
@@ -4246,6 +4240,8 @@ component Viewer inherits Rectangle {
     callback export-doc;
     callback md-format(string);
     callback md-edited;
+    in property <bool> md-can-undo;
+    in property <bool> md-can-redo;
     public function focus-editor() { editor.focus-input(); }
     property <bool> side: root.editing && root.width >= 1000px;
     in-out property <length> scroll-y <=> list.content-y;
@@ -4421,6 +4417,8 @@ component Viewer inherits Rectangle {
         x: Theme.rtl ? parent.width - end-dock - self.width : start-dock;
         text <=> root.md-text;
         rtl-text: root.md-rtl;
+        can-undo: root.md-can-undo;
+        can-redo: root.md-can-redo;
         format(k) => { root.md-format(k); }
         edited => { root.md-edited(); }
         save => { root.save-doc(); }
@@ -5326,7 +5324,7 @@ component ScanView inherits Rectangle {
                 wrap: word-wrap;
             }
             Text {
-                text: @tr("Pictures or PDF pages. Each photo becomes a flat, clean page. You can also drop or paste them here.");
+                text: Theme.touch ? @tr("Pictures or PDF pages. Each photo becomes a flat, clean page.") : @tr("Pictures or PDF pages. Each photo becomes a flat, clean page. You can also drop or paste them here.");
                 font-size: Theme.subhead;
                 color: Theme.label2;
                 horizontal-alignment: center;
@@ -5961,6 +5959,7 @@ export component AppWindow inherits Window {
     in-out property <int> form-degrees;
     in-out property <int> form-sort;
     in-out property <int> form-per-sheet: 1;
+    in-out property <bool> form-from-right;
     in-out property <int> form-paper;
     in-out property <string> form-margins: "10, 10, 10, 10";
     in-out property <int> form-split-mode;
@@ -6053,6 +6052,8 @@ export component AppWindow inherits Window {
     callback md-export;
     callback md-format(string);
     callback md-edited;
+    in property <bool> md-can-undo;
+    in property <bool> md-can-redo;
     changed md-editing => {
         if (self.md-editing) { viewer.focus-editor(); } else { keys.focus(); }
     }
@@ -6302,6 +6303,8 @@ export component AppWindow inherits Window {
             export-doc => { root.md-export(); }
             md-format(k) => { root.md-format(k); }
             md-edited => { root.md-edited(); }
+            md-can-undo: root.md-can-undo;
+            md-can-redo: root.md-can-redo;
         }
         if root.mark-mode && root.viewing: MarkBar {
             width: min(parent.width - 24px, 760px);
@@ -6426,6 +6429,7 @@ export component AppWindow inherits Window {
             degrees <=> root.form-degrees;
             sort <=> root.form-sort;
             per-sheet <=> root.form-per-sheet;
+            from-right <=> root.form-from-right;
             paper <=> root.form-paper;
             margins <=> root.form-margins;
             split-mode <=> root.form-split-mode;
@@ -6458,7 +6462,7 @@ export component AppWindow inherits Window {
         }
         if root.quit-open: AskQuit {
             names: root.quit-names;
-            answer(c) => { root.quit-answer(c); root.page-keys(); }
+            chose(c) => { root.quit-answer(c); root.page-keys(); }
         }
         if PasswordBridge.name != "": AskPassword {
             done => { root.page-keys(); }
@@ -6473,7 +6477,7 @@ export component AppWindow inherits Window {
         }
         if root.ask-close >= 0: AskClose {
             name: root.ask-close-name;
-            answer(a) => { root.ask-close-answer(a); root.page-keys(); }
+            chose(a) => { root.ask-close-answer(a); root.page-keys(); }
         }
     }
     init => {

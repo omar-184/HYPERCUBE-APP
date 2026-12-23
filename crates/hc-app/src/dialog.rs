@@ -16,6 +16,9 @@ use hc_ui::Language;
 pub struct FileDialog {
     #[cfg(not(target_os = "android"))]
     inner: rfd::FileDialog,
+    /// The endings a saved file may have, the usual one first.
+    #[cfg(not(target_os = "android"))]
+    endings: Vec<String>,
     #[cfg(target_os = "android")]
     extensions: Vec<String>,
     #[cfg(target_os = "android")]
@@ -56,6 +59,30 @@ fn shown<T>(dialog: rfd::FileDialog, show: impl FnOnce(rfd::FileDialog) -> T) ->
     show(dialog)
 }
 
+/// `path` with the first of `endings`, unless it has one of them. The
+/// dialog asked about replacing the name as typed only, so a file that has
+/// the full name already is never replaced.
+#[cfg(not(target_os = "android"))]
+fn with_ending(path: PathBuf, endings: &[String]) -> PathBuf {
+    let has = |p: &Path| {
+        p.extension()
+            .is_some_and(|e| endings.contains(&e.to_string_lossy().to_lowercase()))
+    };
+    let (Some(first), Some(name)) = (endings.first(), path.file_name()) else {
+        return path;
+    };
+    if has(&path) {
+        return path;
+    }
+    let mut name = name.to_os_string();
+    name.push(format!(".{first}"));
+    let full = path.with_file_name(name);
+    match (full.exists(), full.parent(), full.file_name()) {
+        (true, Some(dir), Some(name)) => free_name(dir, &name.to_string_lossy()),
+        _ => full,
+    }
+}
+
 /// The name of a kind of file in the language of the app.
 #[cfg(not(target_os = "android"))]
 fn kind(name: &str, lang: Language) -> &str {
@@ -71,39 +98,45 @@ impl FileDialog {
     pub fn new() -> Self {
         FileDialog {
             inner: rfd::FileDialog::new(),
+            endings: Vec::new(),
         }
     }
 
-    pub fn add_filter(self, name: &str, extensions: &[&str]) -> Self {
-        FileDialog {
-            // Linux tells `.pdf` and `.PDF` apart.
-            inner: self
-                .inner
-                .add_filter(kind(name, crate::language()), &both_cases(extensions)),
-        }
+    pub fn add_filter(mut self, name: &str, extensions: &[&str]) -> Self {
+        self.endings
+            .extend(extensions.iter().map(|e| e.to_lowercase()));
+        // Linux tells `.pdf` and `.PDF` apart.
+        self.inner = self
+            .inner
+            .add_filter(kind(name, crate::language()), &both_cases(extensions));
+        self
     }
 
-    pub fn set_directory(self, dir: &Path) -> Self {
-        FileDialog {
-            inner: self.inner.set_directory(dir),
-        }
+    pub fn set_directory(mut self, dir: &Path) -> Self {
+        self.inner = self.inner.set_directory(dir);
+        self
     }
 
-    pub fn set_file_name(self, name: impl Into<String>) -> Self {
-        FileDialog {
-            inner: self.inner.set_file_name(name),
+    pub fn set_file_name(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        // The suggested name's own ending is the usual one.
+        if let Some(e) = Path::new(&name).extension() {
+            self.endings.insert(0, e.to_string_lossy().to_lowercase());
         }
+        self.inner = self.inner.set_file_name(name);
+        self
     }
 
-    pub fn set_title(self, title: &str) -> Self {
-        FileDialog {
-            inner: self.inner.set_title(title),
-        }
+    pub fn set_title(mut self, title: &str) -> Self {
+        self.inner = self.inner.set_title(title);
+        self
     }
 
-    /// Where to save; `None` when cancelled.
+    /// Where to save; `None` when cancelled. A name typed without an ending
+    /// gets one (Windows does that itself, Linux does not).
     pub fn save_file(self) -> Option<PathBuf> {
-        shown(self.inner, |d| d.save_file())
+        let endings = self.endings;
+        shown(self.inner, |d| d.save_file()).map(|p| with_ending(p, &endings))
     }
 
     /// A folder to save into; `None` when cancelled.

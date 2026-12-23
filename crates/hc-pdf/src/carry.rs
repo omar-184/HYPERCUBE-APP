@@ -1062,7 +1062,7 @@ mod tests {
     #[test]
     fn sheets_of_pages_show_the_answers() {
         let filled = Document::from_bytes(sample()).unwrap();
-        let two = filled.pages_per_sheet(2, crate::pages::Paper::A4.size());
+        let two = filled.pages_per_sheet(2, crate::pages::Paper::A4.size(), false);
         let two = two.unwrap();
         let bytes = two.to_bytes().unwrap();
         let on: Vec<usize> = titles(&bytes).iter().map(|b| b.2).collect();

@@ -45,8 +45,10 @@ fn bookmarks_round_trip_and_can_be_removed() {
         Document::from_bytes(marked.clone()).unwrap().page_count(),
         4
     );
-    // Replacing keeps only the new list; past the end opens the last page.
-    let again = set_bookmarks(&marked, &parse_bookmarks("9 End").unwrap()).unwrap();
+    // Replacing keeps only the new list; there is no page past the end.
+    let past = set_bookmarks(&marked, &parse_bookmarks("9 End").unwrap()).unwrap_err();
+    assert!(past.to_string().contains("page 9"), "{past}");
+    let again = set_bookmarks(&marked, &parse_bookmarks("4 End").unwrap()).unwrap();
     let read = bookmarks(&again).unwrap();
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].page, 4);
@@ -55,6 +57,54 @@ fn bookmarks_round_trip_and_can_be_removed() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn bookmarks_that_go_elsewhere_stay_as_they_were() {
+    use lopdf::{Object, dictionary};
+    let list = parse_bookmarks("1 Here\n0 Web\n3 Place\n2\n").unwrap();
+    let made = set_bookmarks(&a4(4).to_bytes().unwrap(), &list).unwrap();
+    // One goes to a web page, one to the middle of its page.
+    let mut doc = lopdf::Document::load_mem(&made).unwrap();
+    let page = doc.get_pages()[&3];
+    let named = |doc: &lopdf::Document, name: &[u8]| {
+        let found = doc.objects.iter().find(|(_, o)| {
+            o.as_dict().is_ok_and(|d| {
+                d.get(b"Title")
+                    .is_ok_and(|t| t.as_str().is_ok_and(|t| t == name))
+            })
+        });
+        *found.unwrap().0
+    };
+    let web = named(&doc, b"Web");
+    let item = doc.get_dictionary_mut(web).unwrap();
+    item.set(
+        "A",
+        dictionary! { "S" => "URI", "URI" => Object::string_literal("https://example.org") },
+    );
+    let place = named(&doc, b"Place");
+    let item = doc.get_dictionary_mut(place).unwrap();
+    item.set(
+        "Dest",
+        vec![page.into(), "XYZ".into(), 0.into(), 400.into(), 0.into()],
+    );
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+
+    let text = format_bookmarks(&bookmarks(&bytes).unwrap());
+    assert_eq!(text, "1 Here\n0 Web\n3 Place\n2 \n");
+    // A new one comes first, and the web one gets another name.
+    let list = parse_bookmarks(&format!("4 New\n{}", text.replace("Web", "Site"))).unwrap();
+    let out = set_bookmarks(&bytes, &list).unwrap();
+    assert_eq!(bookmarks(&out).unwrap(), list);
+    let doc = lopdf::Document::load_mem(&out).unwrap();
+    let site = doc.get_dictionary(named(&doc, b"Site")).unwrap();
+    assert!(site.get(b"Dest").is_err());
+    let action = site.get(b"A").unwrap().as_dict().unwrap();
+    assert!(action.get(b"URI").is_ok());
+    let place = doc.get_dictionary(named(&doc, b"Place")).unwrap();
+    let dest = place.get(b"Dest").unwrap().as_array().unwrap();
+    assert_eq!(dest[3], Object::Integer(400));
 }
 
 #[test]

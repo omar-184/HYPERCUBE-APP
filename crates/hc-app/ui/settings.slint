@@ -182,6 +182,12 @@ export component SettingsSheet inherits Rectangle {
         border-color: Theme.separator;
         clip: true;
         TouchArea { }
+        // Tab goes along these buttons, not those behind.
+        FocusScope {
+            width: 0px;
+            focus-on-tab-navigation: false;
+            init => { self.focus(); }
+        }
         Text {
             x: 20px;
             y: 12px;

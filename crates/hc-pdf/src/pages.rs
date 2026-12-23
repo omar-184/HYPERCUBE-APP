@@ -286,8 +286,14 @@ impl Document {
     }
 
     /// Puts `per_sheet` pages (2, 4, 6, 9 or 16) on each sheet of `paper`.
-    /// 2 and 6 use the paper on its side.
-    pub fn pages_per_sheet(&self, per_sheet: u8, paper: PageSize) -> Result<Document> {
+    /// 2 and 6 use the paper on its side. `from_right`: the first page of
+    /// each row sits on the right, as in Arabic books.
+    pub fn pages_per_sheet(
+        &self,
+        per_sheet: u8,
+        paper: PageSize,
+        from_right: bool,
+    ) -> Result<Document> {
         let (rows, cols, sideways) = match per_sheet {
             2 => (1, 2, true),
             4 => (2, 2, false),
@@ -301,7 +307,7 @@ impl Document {
             }
         };
         let paper = if sideways { paper.landscape() } else { paper };
-        self.tile(rows, cols, paper)
+        self.tile(rows, cols, paper, from_right)
     }
 
     /// Puts every page on paper of a new size, scaled to fit and centred.
@@ -351,9 +357,21 @@ impl Document {
         }
     }
 
-    fn tile(&self, rows: u8, cols: u8, paper: PageSize) -> Result<Document> {
+    fn tile(&self, rows: u8, cols: u8, paper: PageSize, from_right: bool) -> Result<Document> {
         let source = self.to_bytes()?;
-        let mut flat = self.select(&(1..=self.page_count()).collect::<Vec<_>>())?;
+        let mut pages: Vec<usize> = (1..=self.page_count()).collect();
+        let mut gaps = 0;
+        let row = usize::from(cols);
+        if from_right {
+            pages.chunks_mut(row).for_each(<[usize]>::reverse);
+            // A last row that is not full starts at the right edge too.
+            gaps = (row - pages.len() % row) % row;
+        }
+        let full = pages.len() / row * row;
+        let mut flat = self.select(&pages)?;
+        for _ in 0..gaps {
+            flat.insert_blank(full, paper)?;
+        }
         // PDFium puts only a page's own drawing on the sheet: what is
         // written in fields and notes becomes part of that first.
         for i in 0..flat.doc.pages().len() {
@@ -550,12 +568,25 @@ mod tests {
     fn pages_per_sheet_and_resize() {
         let d = sized(&[595.0; 5]);
         let a4 = Paper::A4.size();
-        let four = d.pages_per_sheet(4, a4).unwrap();
+        let four = d.pages_per_sheet(4, a4, false).unwrap();
         assert_eq!(four.page_count(), 2);
-        let two = d.pages_per_sheet(2, a4).unwrap();
+        // Three pages, from the right: 2 1 | _ 3.
+        let mut three = Document::blank(&[a4, a4, a4]).unwrap();
+        three
+            .number_pages(&[1, 2, 3], crate::edit::Numbering::default())
+            .unwrap();
+        let right = three.pages_per_sheet(2, a4, true).unwrap();
+        assert_eq!(right.page_count(), 2);
+        let (first, last) = (right.page_text(1).unwrap(), right.page_text(2).unwrap());
+        assert!(
+            first.find('2').unwrap() < first.find('1').unwrap(),
+            "{first}"
+        );
+        assert!(last.contains('3'), "{last}");
+        let two = d.pages_per_sheet(2, a4, false).unwrap();
         assert_eq!(two.page_count(), 3);
         assert!(two.page_size(1).unwrap().width > two.page_size(1).unwrap().height);
-        assert!(d.pages_per_sheet(3, a4).is_err());
+        assert!(d.pages_per_sheet(3, a4, false).is_err());
         let letter = d.resize(Paper::Letter.size()).unwrap();
         assert_eq!(letter.page_count(), 5);
         assert_eq!(

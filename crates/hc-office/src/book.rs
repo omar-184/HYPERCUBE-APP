@@ -228,6 +228,7 @@ impl Book {
         {
             return Err(OfficeError(crate::DAMAGED.into()));
         }
+        crate::package::check_size(bytes)?;
         let locked = craft_offcrypto::is_encrypted(bytes);
         let (wb, _) = io::open_bytes_with_password(name, bytes, password).map_err(|e| {
             let text = e.to_string();

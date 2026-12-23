@@ -89,6 +89,9 @@ export component Sheet inherits Rectangle {
     in property <length> wide: 520px;
     // The screen is short: a phone held sideways.
     out property <bool> short: self.height < 500px;
+    // It takes the keys as it opens, so Tab goes along its own buttons
+    // (sheets with a field to type in give them to that field instead).
+    in property <bool> takes-keys;
     // A press outside the card.
     callback dismissed;
     background: Theme.scrim;
@@ -103,6 +106,11 @@ export component Sheet inherits Rectangle {
         drop-shadow-blur: 40px;
         drop-shadow-color: #00000066;
         TouchArea { }
+        if root.takes-keys: FocusScope {
+            width: 0px;
+            focus-on-tab-navigation: false;
+            init => { self.focus(); }
+        }
         card := VerticalLayout {
             padding: root.short ? 12px : 20px;
             spacing: root.short ? 8px : 12px;

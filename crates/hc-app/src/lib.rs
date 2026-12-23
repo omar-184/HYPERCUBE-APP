@@ -523,6 +523,7 @@ fn wire(ui: &AppWindow) {
     let touch = cfg!(target_os = "android")
         || std::env::var_os("HYPERCUBE_TOUCH").is_some_and(|v| v == "1");
     ui.set_touch(touch);
+    ui.global::<Theme>().set_touch(touch);
     let w = ui.as_weak();
     ui.on_pinched(move |scale, x, y| {
         if scale.is_finite() && (scale - 1.0).abs() > 0.05 {
@@ -614,7 +615,11 @@ fn wire(ui: &AppWindow) {
         } else {
             // The lines being read stay in view.
             let (x, y) = (ui.get_view_width() / 2.0, ui.get_view_height() / 3.0);
+            let top = ui.get_scroll_y() > -1.0;
             reader::hold_place(&ui, x, y, relayout);
+            if top {
+                ui.set_scroll_y(0.0);
+            }
         }
     });
 
@@ -811,60 +816,111 @@ fn show_form(ui: &AppWindow, tool: &'static tools::Tool, source: Option<PathBuf>
     ui.set_form_about(about(tool.id).map_or("", |a| a.text(lang)).into());
     ui.set_form_tool_id(tool.id.into());
     ui.set_form_source(source.as_deref().map(file_name).unwrap_or_default().into());
+    ui.set_form_from_right(lang.is_rtl());
     // Never carry a password from one sheet to the next.
     ui.set_form_password(SharedString::new());
     ui.set_form_owner_password(SharedString::new());
-    if tool.id == "metadata" {
-        let fields = source
-            .as_deref()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| hc_pdf::secure::metadata(&b).ok())
-            .unwrap_or_default();
-        let get = |k: &str| -> SharedString {
-            fields
-                .iter()
-                .find(|(f, _)| f == k)
-                .map(|(_, v)| v.as_str().into())
-                .unwrap_or_default()
-        };
-        ui.set_form_meta_title(get("Title"));
-        ui.set_form_meta_author(get("Author"));
-        ui.set_form_meta_subject(get("Subject"));
-        ui.set_form_meta_keywords(get("Keywords"));
-    }
-    let raw = || source.as_deref().and_then(|p| std::fs::read(p).ok());
-    if tool.id == "bookmarks" {
-        let text = raw()
-            .and_then(|b| hc_pdf::structure::bookmarks(&b).ok())
-            .map(|list| hc_pdf::structure::format_bookmarks(&list))
-            .unwrap_or_default();
-        ui.set_form_bookmarks(text.into());
-    }
-    if tool.id == "viewer-prefs" {
-        let mut o = run_tool::Options::default();
-        if let Some(p) = raw().and_then(|b| hc_pdf::structure::viewer_prefs(&b).ok()) {
-            run_tool::read_prefs(&p, &mut o);
-        }
-        ui.set_form_open_page(o.open_page.into());
-        ui.set_form_layout(o.layout as i32);
-        ui.set_form_panel(o.panel as i32);
-        ui.set_form_fit_window(o.fit_window);
-        ui.set_form_hide_bars(o.hide_bars);
-        ui.set_form_show_title(o.show_title);
-        ui.set_form_right_to_left(o.right_to_left);
-    }
-    if tool.id == "fill-form" {
-        let found = raw()
-            .and_then(|b| hc_pdf::forms::fields(&b).ok())
-            .unwrap_or_default();
-        show_form_rows(ui, &found);
-    }
     ui.set_form_status(SharedString::new());
     ui.set_form_failed(false);
     ui.set_form_has_result(false);
     ui.set_form_busy(false);
     show_form_files(ui);
     ui.set_form_open(true);
+    read_for_form(ui, tool.id, source);
+}
+
+/// What a tool's sheet shows of its file.
+enum Shown {
+    Metadata(Vec<(String, String)>),
+    Bookmarks(String),
+    Prefs(Box<run_tool::Options>),
+    Fields(Vec<hc_pdf::forms::Field>),
+}
+
+/// Reads what the sheet shows of the file, away from the screen's thread:
+/// a big file takes a moment.
+fn read_for_form(ui: &AppWindow, tool: &'static str, source: Option<PathBuf>) {
+    if !["metadata", "bookmarks", "viewer-prefs", "fill-form"].contains(&tool) {
+        return;
+    }
+    // Nothing of the last file, also when this one cannot be read.
+    show_in_form(ui, blank_for(tool));
+    let Some(source) = source else { return };
+    ui.set_form_busy(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let read = std::fs::read(&source).map_err(|e| e.to_string());
+        let found = read.and_then(|b| read_for(tool, &b));
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let same =
+                with_state(|s| s.form_tool == tool && s.form_source.as_ref() == Some(&source));
+            if !same || !ui.get_form_open() {
+                return;
+            }
+            ui.set_form_busy(false);
+            match found {
+                Ok(found) => show_in_form(&ui, found),
+                Err(e) => {
+                    ui.set_form_failed(true);
+                    ui.set_form_status(crate::errors::told(e));
+                }
+            }
+        });
+    });
+}
+
+fn blank_for(tool: &str) -> Shown {
+    match tool {
+        "metadata" => Shown::Metadata(Vec::new()),
+        "bookmarks" => Shown::Bookmarks(String::new()),
+        "fill-form" => Shown::Fields(Vec::new()),
+        _ => Shown::Prefs(Box::default()),
+    }
+}
+
+fn read_for(tool: &str, bytes: &[u8]) -> Result<Shown, String> {
+    use hc_pdf::structure;
+    match tool {
+        "metadata" => hc_pdf::secure::metadata(bytes).map(Shown::Metadata),
+        "bookmarks" => structure::bookmarks(bytes)
+            .map(|list| Shown::Bookmarks(structure::format_bookmarks(&list))),
+        "fill-form" => hc_pdf::forms::fields(bytes).map(Shown::Fields),
+        _ => structure::viewer_prefs(bytes).map(|p| {
+            let mut o = run_tool::Options::default();
+            run_tool::read_prefs(&p, &mut o);
+            Shown::Prefs(Box::new(o))
+        }),
+    }
+    .map_err(|e| e.to_string())
+}
+
+fn show_in_form(ui: &AppWindow, shown: Shown) {
+    match shown {
+        Shown::Metadata(fields) => {
+            let get = |k: &str| -> SharedString {
+                fields
+                    .iter()
+                    .find(|(f, _)| f == k)
+                    .map(|(_, v)| v.as_str().into())
+                    .unwrap_or_default()
+            };
+            ui.set_form_meta_title(get("Title"));
+            ui.set_form_meta_author(get("Author"));
+            ui.set_form_meta_subject(get("Subject"));
+            ui.set_form_meta_keywords(get("Keywords"));
+        }
+        Shown::Bookmarks(text) => ui.set_form_bookmarks(text.into()),
+        Shown::Prefs(o) => {
+            ui.set_form_open_page(o.open_page.into());
+            ui.set_form_layout(o.layout as i32);
+            ui.set_form_panel(o.panel as i32);
+            ui.set_form_fit_window(o.fit_window);
+            ui.set_form_hide_bars(o.hide_bars);
+            ui.set_form_show_title(o.show_title);
+            ui.set_form_right_to_left(o.right_to_left);
+        }
+        Shown::Fields(found) => show_form_rows(ui, &found),
+    }
 }
 
 /// Lists a file's fields on the Fill In a Form sheet.
@@ -937,6 +993,7 @@ fn run_form(ui: &AppWindow) {
         degrees: ui.get_form_degrees().max(0) as usize,
         sort: ui.get_form_sort().max(0) as usize,
         per_sheet: ui.get_form_per_sheet().max(0) as usize,
+        from_right: ui.get_form_from_right(),
         paper: ui.get_form_paper().max(0) as usize,
         margins: ui.get_form_margins().into(),
         split_mode: ui.get_form_split_mode().max(0) as usize,

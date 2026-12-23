@@ -953,3 +953,12 @@ msgstr "كلمتا المرور غير متطابقتين."
 
 msgid "Keep the password somewhere safe. If it is lost, nobody can open the file again, not even Hypercube."
 msgstr "احفظ كلمة المرور في مكان آمن. إذا ضاعت فلن يستطيع أحد فتح الملف مرة أخرى، ولا حتى Hypercube."
+
+msgid "PDF, Word, Excel or PowerPoint. Tap here"
+msgstr "‏PDF أو Word أو Excel أو PowerPoint. اضغط هنا"
+
+msgid "Pictures or PDF pages. Each photo becomes a flat, clean page."
+msgstr "صور أو صفحات PDF. تتحول كل صورة إلى صفحة مسطحة نظيفة."
+
+msgid "The first page sits on the right"
+msgstr "الصفحة الأولى على اليمين"

@@ -34,6 +34,7 @@ fn reads_rtl(text: &str) -> bool {
 #[derive(Default)]
 pub struct MdState {
     pub saved: String,
+    undo: hc_ui::undo::Undo,
     /// The width the pages were laid out to, on a narrow screen.
     narrow: Option<f32>,
     /// Edits not saved yet, kept per file for this session so leaving a
@@ -78,6 +79,8 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_md_rtl(reads_rtl(&text));
     ui.set_md_text(text.clone().into());
     ui.invoke_md_select(0, 0);
+    with_state(|s| s.md.undo.open(&text));
+    show_steps(ui);
     let narrow = narrow(ui);
     with_state(|s| {
         s.generation += 1;
@@ -163,6 +166,28 @@ fn refresh(ui: &AppWindow) {
     });
 }
 
+/// Which of Undo and Redo can be pressed.
+fn show_steps(ui: &AppWindow) {
+    let (back, forward) = with_state(|s| (s.md.undo.can_undo(), s.md.undo.can_redo()));
+    ui.set_md_can_undo(back);
+    ui.set_md_can_redo(forward);
+}
+
+/// One step back or forward in the text.
+fn step(ui: &AppWindow, back: bool) {
+    let Some((text, caret)) = with_state(|s| {
+        let u = &mut s.md.undo;
+        let to = if back { u.undo() } else { u.redo() };
+        to.map(|(text, caret)| (text.to_string(), caret))
+    }) else {
+        return;
+    };
+    ui.set_md_text(text.into());
+    let caret = i32::try_from(caret).unwrap_or(0);
+    ui.invoke_md_select(caret, caret);
+    ui.invoke_md_edited();
+}
+
 fn mark_unsaved(ui: &AppWindow) {
     let text = ui.get_md_text().to_string();
     let unsaved = with_state(|s| {
@@ -222,7 +247,11 @@ pub fn wire(ui: &AppWindow) {
     ui.on_md_edited(move || {
         let ui = w.unwrap();
         mark_unsaved(&ui);
-        ui.set_md_rtl(reads_rtl(&ui.get_md_text()));
+        let text = ui.get_md_text();
+        ui.set_md_rtl(reads_rtl(&text));
+        let caret = usize::try_from(ui.get_md_cursor()).unwrap_or(0);
+        with_state(|s| s.md.undo.changed(&text, caret, std::time::Instant::now()));
+        show_steps(&ui);
         // The pages beside the editor follow shortly after typing stops.
         let w = ui.as_weak();
         t.start(
@@ -241,6 +270,10 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_md_format(move |kind| {
         let ui = w.unwrap();
+        if kind == "undo" || kind == "redo" {
+            step(&ui, kind == "undo");
+            return;
+        }
         if kind == "picture" {
             let w = ui.as_weak();
             crate::dialog::FileDialog::new()

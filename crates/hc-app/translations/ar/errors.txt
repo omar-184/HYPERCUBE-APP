@@ -154,6 +154,7 @@ damaged file: {} = ملف تالف: {}
 damaged part {}: {} = جزء تالف {}: {}
 Hypercube cannot print on this system yet = لا يستطيع Hypercube الطباعة على هذا النظام بعد
 The file is damaged, or it is of another kind than its name says. = الملف تالف، أو أنه من نوع غير ما يدل عليه اسمه.
+This file unpacks to far more than any real document. It was not opened. = يتضخم هذا الملف عند فتحه أكثر بكثير من أي مستند حقيقي، لذلك لم يُفتح.
 # What the system says, by the number at its end.
 (os error not-found) = لم يُعثر على الملف أو المجلد
 (os error denied) = لا يُسمح بالوصول إلى الملف أو المجلد

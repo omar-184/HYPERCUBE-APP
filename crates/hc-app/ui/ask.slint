@@ -11,12 +11,22 @@ export global AskBridge {
     callback answer(int);
 }
 
-export component AskBox inherits Rectangle {
-    // The window's keys may go back to it.
-    callback done;
-    function answer(i: int) {
-        AskBridge.answer(i);
-        if (AskBridge.text == "") { root.done(); }
+// A question in the middle of the window. Tab and the arrows go along the
+// answers, Enter gives the one with the ring, Escape the one that changes
+// nothing.
+export component Question inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <[string]> answers;
+    // The answer Escape gives.
+    in property <int> escape;
+    property <int> chosen: root.answers.length - 1;
+    // The ring shows once the keys are used.
+    property <bool> moved;
+    callback answer(int);
+    function step(by: int) {
+        root.moved = true;
+        root.chosen = Math.mod(root.chosen + by + root.answers.length, root.answers.length);
     }
     TouchArea { }
     keys := FocusScope {
@@ -24,22 +34,30 @@ export component AskBox inherits Rectangle {
         // A file that is just opening takes the keys for itself: without
         // this, Enter would go to the file behind the question.
         changed has-focus => {
-            if (!self.has-focus && AskBridge.text != "") { self.focus(); }
+            if (!self.has-focus && root.text != "") { self.focus(); }
         }
         key-pressed(event) => {
             if (event.text == Key.Escape || event.text == Key.Back) {
-                root.answer(0);
-            } else if (event.text == Key.Return) {
-                root.answer(AskBridge.answers.length - 1);
+                root.answer(root.escape);
+            } else if (event.text == Key.Return || event.text == " ") {
+                root.answer(root.chosen);
+            } else if (event.text == Key.Tab) {
+                root.step(1);
+            } else if (event.text == Key.Backtab) {
+                root.step(-1);
+            } else if (event.text == Key.RightArrow) {
+                root.step(Theme.rtl ? -1 : 1);
+            } else if (event.text == Key.LeftArrow) {
+                root.step(Theme.rtl ? 1 : -1);
             }
             accept
         }
         Sheet {
-            title: AskBridge.title;
+            title: root.title;
             wide: 460px;
             SheetBody {
                 Text {
-                    text: AskBridge.text;
+                    text: root.text;
                     font-size: Theme.subhead;
                     color: Theme.label;
                     wrap: word-wrap;
@@ -47,12 +65,26 @@ export component AskBox inherits Rectangle {
                 }
             }
             ButtonRow {
-                for a[i] in AskBridge.answers: TextButton {
+                for a[i] in root.answers: TextButton {
                     text: a;
-                    filled: i == AskBridge.answers.length - 1;
+                    takes-keys: false;
+                    ring: root.moved && i == root.chosen;
+                    filled: i == root.answers.length - 1;
                     clicked => { root.answer(i); }
                 }
             }
         }
+    }
+}
+
+export component AskBox inherits Question {
+    // The window's keys may go back to it.
+    callback done;
+    title: AskBridge.title;
+    text: AskBridge.text;
+    answers: AskBridge.answers;
+    answer(i) => {
+        AskBridge.answer(i);
+        if (AskBridge.text == "") { root.done(); }
     }
 }

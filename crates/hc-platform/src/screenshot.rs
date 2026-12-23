@@ -55,13 +55,13 @@ mod system {
 
     pub fn screen() -> Result<RgbImage, ScreenshotError> {
         let monitors = Monitor::all().map_err(failed)?;
-        let m = monitors
-            .iter()
-            .find(|m| m.is_primary().unwrap_or(false))
-            .or(monitors.first())
-            .ok_or_else(|| failed("no screen found"))?;
-        let img = m.capture_image().map_err(failed)?;
-        Ok(DynamicImage::ImageRgba8(img).to_rgb8())
+        let mut shots = Vec::new();
+        for m in &monitors {
+            let img = m.capture_image().map_err(failed)?;
+            let at = (m.x().map_err(failed)?, m.y().map_err(failed)?);
+            shots.push((at, DynamicImage::ImageRgba8(img).to_rgb8()));
+        }
+        super::side_by_side(shots).ok_or_else(|| failed("no screen found"))
     }
 
     fn open() -> Result<Vec<Window>, ScreenshotError> {
@@ -119,7 +119,35 @@ mod system {
     }
 }
 
-/// The main screen as it looks now.
+/// A screen's picture and where its corner stands.
+#[cfg(any(windows, test))]
+type Shot = ((i32, i32), RgbImage);
+
+/// Pictures of several screens as one, each where it stands (`x`, `y`,
+/// which may be below zero) beside the others.
+#[cfg(any(windows, test))]
+fn side_by_side(mut shots: Vec<Shot>) -> Option<RgbImage> {
+    if shots.len() < 2 {
+        return shots.pop().map(|s| s.1);
+    }
+    let left = shots.iter().map(|s| s.0.0).min()?;
+    let top = shots.iter().map(|s| s.0.1).min()?;
+    let place = |(x, y): (i32, i32)| (i64::from(x - left), i64::from(y - top));
+    let size = |far: &dyn Fn(&Shot) -> i64| {
+        let most = shots.iter().map(far).max().unwrap_or(0);
+        u32::try_from(most).unwrap_or(0)
+    };
+    let w = size(&|(at, i)| place(*at).0 + i64::from(i.width()));
+    let h = size(&|(at, i)| place(*at).1 + i64::from(i.height()));
+    let mut all = RgbImage::new(w, h);
+    for (at, shot) in &shots {
+        let (x, y) = place(*at);
+        image::imageops::replace(&mut all, shot, x, y);
+    }
+    Some(all)
+}
+
+/// All screens as they look now, as one picture.
 pub fn screen() -> Result<RgbImage, ScreenshotError> {
     system::screen()
 }
@@ -138,6 +166,23 @@ pub fn window(name: &str) -> Result<RgbImage, ScreenshotError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screens_stand_beside_each_other() {
+        let shot = |w, h, c| RgbImage::from_pixel(w, h, image::Rgb([c; 3]));
+        assert_eq!(side_by_side(vec![]), None);
+        assert_eq!(
+            side_by_side(vec![((5, 5), shot(3, 2, 9))]).unwrap().width(),
+            3
+        );
+        // The second one stands left of the main one, a little lower.
+        let all = side_by_side(vec![((0, 0), shot(4, 3, 100)), ((-2, 1), shot(2, 3, 200))]);
+        let all = all.unwrap();
+        assert_eq!(all.dimensions(), (6, 4));
+        assert_eq!(all.get_pixel(0, 1).0, [200; 3]);
+        assert_eq!(all.get_pixel(0, 0).0, [0; 3]);
+        assert_eq!(all.get_pixel(5, 0).0, [100; 3]);
+    }
 
     #[test]
     #[cfg(windows)]

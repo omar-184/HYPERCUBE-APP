@@ -431,6 +431,7 @@ impl Word {
     /// is missing or wrong.
     pub fn open_with(name: &str, bytes: &[u8], password: Option<&str>) -> Result<Self> {
         fonts();
+        crate::package::check_size(bytes)?;
         let (doc, locked) = io::open_bytes_with(name, bytes, password).map_err(|e| {
             if io::needs_password(&e) {
                 OfficeError(NEEDS_PASSWORD.into())

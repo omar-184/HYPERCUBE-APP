@@ -320,14 +320,35 @@ pub fn start(
     std::thread::spawn(move || {
         let w = weak.clone();
         let report = move |text: String| {
-            let _ = w.upgrade_in_event_loop(move |ui| ui.set_form_status(text.into()));
+            let _ = w.upgrade_in_event_loop(move |ui| {
+                if in_sheet(&ui) {
+                    ui.set_form_status(text.into());
+                }
+            });
         };
         let result = work(source, kind, pages, folder, lang, &report);
         let _ = weak.upgrade_in_event_loop(move |ui| finished(&ui, result, lang));
     });
 }
 
+/// Whether the sheet that is open is still that of this tool.
+fn in_sheet(ui: &AppWindow) -> bool {
+    ui.get_form_open() && with_state(|s| s.form_tool == "ocr")
+}
+
 fn finished(ui: &AppWindow, result: Result<(Run, bool), String>, lang: Language) {
+    if !in_sheet(ui) {
+        // Another tool's sheet, or none: Home and the page tell it.
+        let text = match result {
+            Ok((run, _)) => match lang {
+                Language::English => format!("Saved as {}", file_name(&run.output)),
+                Language::Arabic => format!("حُفظ باسم {}", file_name(&run.output)),
+            },
+            Err(e) => crate::errors::in_words(&e, lang),
+        };
+        ui.set_message(text.into());
+        return;
+    }
     ui.set_form_busy(false);
     match result {
         Ok((run, stopped)) => {

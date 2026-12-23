@@ -21,6 +21,7 @@ pub mod stage;
 pub mod tabs;
 pub mod tool_words;
 pub mod tools;
+pub mod undo;
 pub mod zoom;
 
 /// This component's description, shown by `hc doctor`.

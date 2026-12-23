@@ -30,6 +30,8 @@ pub struct Options {
     pub sort: usize,
     /// Index into 2, 4, 6, 9, 16.
     pub per_sheet: usize,
+    /// The pages on a sheet run from right to left.
+    pub from_right: bool,
     /// Index into A4, A3, A5, Letter, Legal.
     pub paper: usize,
     /// "top, right, bottom, left" in mm.
@@ -411,7 +413,11 @@ fn run_files(
             doc
         }
         "n-up" => doc
-            .pages_per_sheet(PER_SHEET[o.per_sheet.min(4)], PAPERS[o.paper.min(4)].size())
+            .pages_per_sheet(
+                PER_SHEET[o.per_sheet.min(4)],
+                PAPERS[o.paper.min(4)].size(),
+                o.from_right,
+            )
             .map_err(err)?,
         "page-size" => doc.resize(PAPERS[o.paper.min(4)].size()).map_err(err)?,
         "page-numbers" => {
