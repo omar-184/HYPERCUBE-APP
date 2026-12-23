@@ -17,8 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [same, norestartmanager, older]
-        n: [1, 2, 3, 4, 5, 6]
+        way: [same, norestartmanager]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     env:
       EXTRA: ${{ matrix.way == 'norestartmanager' && 'MSIRESTARTMANAGERCONTROL=Disable' || '' }}
       GH_TOKEN: ${{ github.token }}
@@ -34,28 +34,62 @@ jobs:
           Get-PSDrive C, D -ErrorAction SilentlyContinue | Format-Table Name, Free
           Get-CimInstance Win32_OperatingSystem | Format-List FreePhysicalMemory, TotalVisibleMemorySize
       - name: 1 install
+        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA").ExitCode'
+      - name: 1 use
         run: |
-          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA /l*v install.log"
-          "exit $($p.ExitCode)"; Get-Content install.log | Select-String "RESTART MANAGER|Reboot|RestartManager" | Select-Object -First 20
-      - name: 2 doctor
-        run: '& "$env:ProgramFiles\Hypercube\hc.exe" doctor'
-      - name: 3 doctor in a window
-        run: '(Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode'
-      - name: 4 OCR
-        run: '& "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md'
+          & "$env:ProgramFiles\Hypercube\hc.exe" doctor
+          (Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode
+          & "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
+      - name: 1 uninstall
+        run: |
+          (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v u.log").ExitCode
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-RestartManager'; StartTime=(Get-Date).AddMinutes(-1)} -ErrorAction SilentlyContinue | ForEach-Object { "RM $($_.Id) $($_.Message)" }
+          Get-Content u.log | Select-String "in use|being held|Info 16|Note: 1: 1[67]" | ForEach-Object { "USE $_" }
+      - name: 2 install
+        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA").ExitCode'
+      - name: 2 use
+        run: |
+          & "$env:ProgramFiles\Hypercube\hc.exe" doctor
+          (Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode
+          & "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
+      - name: 2 uninstall
+        run: |
+          (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v u.log").ExitCode
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-RestartManager'; StartTime=(Get-Date).AddMinutes(-1)} -ErrorAction SilentlyContinue | ForEach-Object { "RM $($_.Id) $($_.Message)" }
+          Get-Content u.log | Select-String "in use|being held|Info 16|Note: 1: 1[67]" | ForEach-Object { "USE $_" }
+      - name: 3 install
+        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA").ExitCode'
+      - name: 3 use
+        run: |
+          & "$env:ProgramFiles\Hypercube\hc.exe" doctor
+          (Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode
+          & "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
+      - name: 3 uninstall
+        run: |
+          (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v u.log").ExitCode
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-RestartManager'; StartTime=(Get-Date).AddMinutes(-1)} -ErrorAction SilentlyContinue | ForEach-Object { "RM $($_.Id) $($_.Message)" }
+          Get-Content u.log | Select-String "in use|being held|Info 16|Note: 1: 1[67]" | ForEach-Object { "USE $_" }
+      - name: 4 install
+        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA").ExitCode'
+      - name: 4 use
+        run: |
+          & "$env:ProgramFiles\Hypercube\hc.exe" doctor
+          (Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode
+          & "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
+      - name: 4 uninstall
+        run: |
+          (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v u.log").ExitCode
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-RestartManager'; StartTime=(Get-Date).AddMinutes(-1)} -ErrorAction SilentlyContinue | ForEach-Object { "RM $($_.Id) $($_.Message)" }
+          Get-Content u.log | Select-String "in use|being held|Info 16|Note: 1: 1[67]" | ForEach-Object { "USE $_" }
+      - name: 5 install
+        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA").ExitCode'
+      - name: 5 use
+        run: |
+          & "$env:ProgramFiles\Hypercube\hc.exe" doctor
+          (Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode
+          & "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
       - name: 5 uninstall
         run: |
-          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v uninstall.log"
-          "exit $($p.ExitCode)"; Get-Content uninstall.log | Select-String "RESTART MANAGER|Reboot|RestartManager" | Select-Object -First 20
-      - name: 6 install again
-        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA DESKTOPSHORTCUT=1").ExitCode'
-      - name: 7 open the app for 20 seconds
-        run: |
-          $p = Start-Process "$env:ProgramFiles\Hypercube\hypercube.exe" -PassThru
-          Start-Sleep 20
-          "still open: $(-not $p.HasExited)"; if (-not $p.HasExited) { $p | Stop-Process -Force }
-      - name: 8 uninstall again
-        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA").ExitCode'
-      - name: 9 what Windows wrote down
-        if: always()
-        run: Get-WinEvent -FilterHashtable @{LogName='System','Application'; Level=1,2,3; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue | Select-Object -First 40 TimeCreated, ProviderName, Message | Format-List
+          (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v u.log").ExitCode
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-RestartManager'; StartTime=(Get-Date).AddMinutes(-1)} -ErrorAction SilentlyContinue | ForEach-Object { "RM $($_.Id) $($_.Message)" }
+          Get-Content u.log | Select-String "in use|being held|Info 16|Note: 1: 1[67]" | ForEach-Object { "USE $_" }
