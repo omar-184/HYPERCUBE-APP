@@ -1085,7 +1085,7 @@ pub(crate) fn show_home(ui: &AppWindow) {
 /// Opens a file in its own tab (or the tab already showing it).
 pub(crate) fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_message(SharedString::new());
-    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let path = hc_core::files::real(path);
     // Pictures go to the Scan screen.
     if hc_ui::scan::is_picture(&path) {
         scan::open_with(ui, vec![path]);

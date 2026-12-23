@@ -78,7 +78,11 @@ impl Settings {
                 "outside" => s.outside = value.trim() == "on",
                 "spelling" => s.spelling = value.trim() == "on",
                 "recent" if s.recent.len() < MAX_RECENT && !value.is_empty() => {
-                    s.recent.push(PathBuf::from(value))
+                    // Earlier versions kept Windows' long form.
+                    let file = hc_core::files::plain(Path::new(value));
+                    if !s.recent.contains(&file) {
+                        s.recent.push(file);
+                    }
                 }
                 _ => {}
             }

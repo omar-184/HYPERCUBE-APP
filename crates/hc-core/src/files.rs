@@ -5,6 +5,54 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+/// The one path a file is known by: whole, links followed, and on Windows
+/// written the way people write it (`C:\a.pdf`, not `\\?\C:\a.pdf`), so
+/// that a file is recognized however it was opened. A file that is not there
+/// keeps the path it was given.
+pub fn real(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    match fs::canonicalize(path) {
+        Ok(real) => plain(&real),
+        Err(_) => plain(path),
+    }
+}
+
+/// A Windows path without the `\\?\` in front, unless it needs that: a very
+/// long path, or a name Windows would otherwise read as something else.
+pub fn plain(path: &Path) -> PathBuf {
+    let short = path.to_str().and_then(short);
+    short.map_or_else(|| path.to_path_buf(), PathBuf::from)
+}
+
+fn short(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    let (short, names) = if let Some(share) = rest.strip_prefix(r"UNC\") {
+        (format!(r"\\{share}"), share)
+    } else {
+        let mut start = rest.chars();
+        let drive = start.next()?.is_ascii_alphabetic() && start.as_str().starts_with(r":\");
+        if !drive {
+            return None;
+        }
+        (rest.to_string(), &rest[3..])
+    };
+    let odd = |name: &str| {
+        let stem = name.split('.').next().unwrap_or_default().trim_end();
+        let device = ["CON", "PRN", "AUX", "NUL"]
+            .iter()
+            .any(|d| stem.eq_ignore_ascii_case(d))
+            || stem.len() == 4
+                && stem.is_char_boundary(3)
+                && ["COM", "LPT"]
+                    .iter()
+                    .any(|d| stem[..3].eq_ignore_ascii_case(d))
+                && stem.ends_with(|c: char| c.is_ascii_digit());
+        device || name.ends_with(['.', ' ']) || name.contains('/')
+    };
+    let fits = short.encode_utf16().count() < 248;
+    (fits && !names.split('\\').any(odd)).then_some(short)
+}
+
 /// Writes `data` as the file `path`. The data goes to a new file in the
 /// same folder first, which takes the old one's place only when it is
 /// whole and on the disk. If anything stops the save (a full disk, a
@@ -251,5 +299,40 @@ mod tests {
             0o600
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn windows_paths_look_the_way_people_write_them() {
+        let is = |long: &str, want: &str| {
+            assert_eq!(plain(Path::new(long)), Path::new(want), "{long}");
+        };
+        is(r"\\?\C:\Users\Mona\a.pdf", r"C:\Users\Mona\a.pdf");
+        is(r"\\?\UNC\ward\files\تقرير.docx", r"\\ward\files\تقرير.docx");
+        is(r"C:\a.pdf", r"C:\a.pdf");
+        is("/home/a.pdf", "/home/a.pdf");
+        // These mean something else, or nothing, without it.
+        for keep in [
+            r"\\?\C:\nul.txt",
+            r"\\?\C:\a\com1",
+            r"\\?\C:\dots.",
+            r"\\?\Volume{1}\a",
+        ] {
+            is(keep, keep);
+        }
+        let long = format!(r"\\?\C:\{}\a.pdf", "x".repeat(250));
+        is(&long, &long);
+    }
+
+    #[test]
+    fn a_file_has_one_path() {
+        let dir = std::env::temp_dir().join(format!("hc-real-{}", std::process::id()));
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("a.txt"), "a").unwrap();
+        let round = dir.join("sub").join("..").join("a.txt");
+        assert_eq!(real(&round), real(dir.join("a.txt")));
+        assert!(!real(&round).to_string_lossy().contains("?"));
+        let missing = dir.join("none.txt");
+        assert_eq!(real(&missing), missing);
+        fs::remove_dir_all(&dir).ok();
     }
 }

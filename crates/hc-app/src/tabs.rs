@@ -191,7 +191,7 @@ pub fn failed(ui: &AppWindow) {
 /// read again.
 #[cfg(target_os = "android")]
 pub fn close_unchanged(ui: &AppWindow, path: &Path) {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = hc_core::files::real(path);
     let in_view = ui.get_md_unsaved();
     let found = with_state(|s| {
         let i = s.tabs.find(&path)?;
@@ -335,6 +335,7 @@ pub fn save_office(
         return None;
     }
     done();
+    let out = hc_core::files::real(&out);
     with_state(|s| {
         s.file = Some(out.clone());
         s.settings.opened(&out);
@@ -575,6 +576,7 @@ pub fn bytes_of(ui: &AppWindow, path: &Path) -> Option<(String, Vec<u8>)> {
 /// A new file changed by a tool now lives at `to`: its tab and the view
 /// follow it (it is still new).
 pub fn moved(from: &Path, to: &Path) {
+    let to = &hc_core::files::real(to);
     with_state(|s| {
         if let Some(i) = s.tabs.find(from)
             && let Some(t) = s.tabs.get_mut(i)
@@ -589,6 +591,8 @@ pub fn moved(from: &Path, to: &Path) {
 
 /// After the first Save of a new file: the tab is now that file.
 pub fn saved_as(ui: &AppWindow, from: &Path, to: &Path) {
+    // Opened again, it is found in its tab.
+    let to = &hc_core::files::real(to);
     let was_fresh = with_state(|s| {
         let i = s.tabs.find(from)?;
         let t = s.tabs.get_mut(i)?;
@@ -626,7 +630,7 @@ fn save_new_pdf(ui: &AppWindow) -> bool {
     match std::fs::copy(&path, &out) {
         Ok(_) => {
             saved_as(ui, &path, &out);
-            with_state(|s| s.file = Some(out.clone()));
+            with_state(|s| s.file = Some(hc_core::files::real(&out)));
             ui.set_file_name(file_name(&out).into());
             ui.set_md_unsaved(false);
             show_tabs(ui);

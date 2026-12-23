@@ -975,24 +975,29 @@ fn write_scan(
     say: &dyn Fn(String),
 ) -> Result<Option<PathBuf>, String> {
     let total = pages.len();
-    let mut done_pages = Vec::new();
-    for (i, (path, settings)) in pages.iter().enumerate() {
-        say(match lang {
-            Language::English => format!("Page {} of {total}…", i + 1),
-            Language::Arabic => format!("صفحة {} من {total}…", i + 1),
-        });
-        let photo = hc_imaging::open(path).map_err(|e| e.to_string())?;
-        done_pages.push(hc_imaging::scan(&photo, settings));
-    }
-    // ID cards: each two pages (front, back) on one A4 page.
-    if id_card {
-        done_pages = done_pages
-            .chunks(2)
-            .map(|pair| hc_imaging::layout::id_card(&pair[0].page, pair.get(1).map(|b| &b.page)))
-            .collect();
-    }
     let mut out = Vec::new();
-    for (i, done) in done_pages.into_iter().enumerate() {
+    let mut files: Vec<PathBuf> = Vec::new();
+    // One page (or the two sides of a card) at a time: only its small, saved
+    // form is kept, or a phone runs out of memory on a long scan.
+    let each = if id_card { 2 } else { 1 };
+    for (at, sheet) in pages.chunks(each).enumerate() {
+        let mut sides = Vec::new();
+        for (i, (path, settings)) in sheet.iter().enumerate() {
+            let page = at * each + i + 1;
+            say(match lang {
+                Language::English => format!("Page {page} of {total}…"),
+                Language::Arabic => format!("صفحة {page} من {total}…"),
+            });
+            let photo = hc_imaging::open(path).map_err(|e| e.to_string());
+            let photo = photo.inspect_err(|_| remove(&files))?;
+            sides.push(hc_imaging::scan(&photo, settings));
+        }
+        // ID cards: each two pages (front, back) on one A4 page.
+        let done = if id_card {
+            hc_imaging::layout::id_card(&sides[0].page, sides.get(1).map(|b| &b.page))
+        } else {
+            sides.remove(0)
+        };
         if pictures {
             let ext = if matches!(done.page, Page::Bits(_)) {
                 "png"
@@ -1000,11 +1005,13 @@ fn write_scan(
                 "jpg"
             };
             let name = match lang {
-                Language::English => format!("Scan {:02}.{ext}", i + 1),
-                Language::Arabic => format!("مسح {:02}.{ext}", i + 1),
+                Language::English => format!("Scan {:02}.{ext}", at + 1),
+                Language::Arabic => format!("مسح {:02}.{ext}", at + 1),
             };
             let file = unused(&target.join(name));
-            done.page.save(&file).map_err(|e| e.to_string())?;
+            files.push(file.clone());
+            let saved = done.page.save(&file).map_err(|e| e.to_string());
+            saved.inspect_err(|_| remove(&files))?;
         } else {
             out.push(pdf_page(&done));
         }
@@ -1027,6 +1034,14 @@ fn write_scan(
     };
     hc_core::files::write(&target, bytes).map_err(|e| e.to_string())?;
     Ok(Some(target))
+}
+
+/// Takes away the pictures of a scan that could not be finished: saved again,
+/// they would be there twice.
+fn remove(files: &[PathBuf]) {
+    for file in files {
+        std::fs::remove_file(file).ok();
+    }
 }
 
 /// `path`, or `path (2)` and so on when it exists.

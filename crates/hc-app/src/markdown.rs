@@ -288,7 +288,7 @@ pub fn save(ui: &AppWindow) -> bool {
         Ok(()) => {
             crate::tabs::saved_as(ui, &path, &out);
             if out != path {
-                with_state(|s| s.file = Some(out.clone()));
+                with_state(|s| s.file = Some(hc_core::files::real(&out)));
                 crate::save_settings();
                 ui.set_file_name(file_name(&out).into());
             }
