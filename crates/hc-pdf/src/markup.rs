@@ -357,7 +357,8 @@ impl Document {
         // `objects_mut` hands out the document's own lifetime, which
         // copying into another document needs; nothing is changed.
         let mut source = stamp.page(stamp_page)?;
-        for &n in pages {
+        for (i, &n) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             let mut page = self.page(n)?;
             let frame = Frame::of(&page)?;
             let mut obj = source
@@ -787,7 +788,8 @@ impl Document {
     /// The comments on the given pages.
     pub fn comments(&self, pages: &[usize]) -> Result<Vec<Found>> {
         let mut out = Vec::new();
-        for &n in pages {
+        for (i, &n) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             let page = self.page(n)?;
             for a in page.annotations().iter() {
                 let kind = format!("{:?}", a.annotation_type());
@@ -970,6 +972,7 @@ pub fn compare(a: &Document, b: &Document) -> Result<(Document, Comparison)> {
         text: Vec::new(),
     };
     for n in 1..=pages {
+        crate::step(n - 1, pages)?;
         let draw = |d: &Document| -> Result<Option<Bitmap>> {
             if n <= d.page_count() {
                 d.render(n, COMPARE_WIDTH).map(Some)

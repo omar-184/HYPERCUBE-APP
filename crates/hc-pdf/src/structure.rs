@@ -615,7 +615,9 @@ pub fn compress(bytes: &[u8], strength: Strength) -> Result<(Vec<u8>, CompressRe
         let longest = largest_page_side(&doc).unwrap_or(842.0);
         let max_px = (longest / 72.0 * dpi).round().max(256.0) as u32;
         let ids: Vec<ObjectId> = doc.objects.keys().copied().collect();
-        for id in ids {
+        let all = ids.len();
+        for (i, id) in ids.into_iter().enumerate() {
+            crate::step(i, all)?;
             if let Some(Object::Stream(stream)) = doc.objects.get_mut(&id)
                 && shrink_picture(stream, quality, max_px)
             {

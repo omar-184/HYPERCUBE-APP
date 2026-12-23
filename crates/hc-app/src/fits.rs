@@ -147,6 +147,7 @@ fn form(ui: &AppWindow, fields: &[usize]) {
     ui.set_form_source("A long name of a file.pdf".into());
     ui.set_form_fields(list(shown));
     ui.set_form_has_result(true);
+    ui.set_can_show_folder(true);
     ui.set_form_status("Saved as A long name of a file (changed).pdf in Documents.".into());
     ui.set_form_rows(list((0..12).map(|i| FormRow {
         name: format!("Field {i}").into(),

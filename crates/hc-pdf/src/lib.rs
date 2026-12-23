@@ -66,6 +66,8 @@ pub enum PdfError {
     Render(String),
     /// The request cannot be done as asked; the text says why, for people.
     Invalid(String),
+    /// The person stopped the job.
+    Stopped,
 }
 
 impl std::fmt::Display for PdfError {
@@ -78,11 +80,17 @@ impl std::fmt::Display for PdfError {
             }
             PdfError::Render(s) => write!(f, "PDFium failed: {s}"),
             PdfError::Invalid(s) => f.write_str(s),
+            PdfError::Stopped => f.write_str("stopped"),
         }
     }
 }
 
 impl std::error::Error for PdfError {}
+
+/// `done` of `total` pages are finished; fails when the job should stop.
+pub(crate) fn step(done: usize, total: usize) -> Result<()> {
+    hc_core::job::step(done, total).map_err(|_| PdfError::Stopped)
+}
 
 /// The letters of a text without spaces, to compare text read back from
 /// a page (PDFium may add or drop spaces between Arabic words).

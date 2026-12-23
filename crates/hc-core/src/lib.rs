@@ -9,6 +9,7 @@ pub mod claim;
 pub mod digits;
 pub mod files;
 pub mod flow;
+pub mod job;
 
 use std::fmt;
 use std::sync::Arc;

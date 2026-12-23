@@ -348,6 +348,26 @@ pub(crate) fn missing_note(doc: &hc_pdf::Document) -> String {
     )
 }
 
+/// Says how far a slow command is, to a person at a terminal (Ctrl+C stops
+/// it).
+fn tell() -> impl Fn(hc_core::Progress) -> bool {
+    use std::io::IsTerminal;
+    let person = std::io::stderr().is_terminal();
+    let began = std::time::Instant::now();
+    let told = std::cell::Cell::new(began);
+    move |p| {
+        if person
+            && let Some(total @ 2..) = p.total
+            && began.elapsed().as_secs() >= 1
+            && told.get().elapsed().as_millis() > 200
+        {
+            told.set(std::time::Instant::now());
+            eprint!("\r{} of {total}   \r", p.done + 1);
+        }
+        true
+    }
+}
+
 fn main() -> ExitCode {
     // started only to put a downloaded update in place
     if let Some(code) = hc_platform::update::finish_if_asked() {
@@ -360,7 +380,7 @@ fn main() -> ExitCode {
         hc_office::languages::use_folder(&dir);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
+    match hc_core::job::watched(tell(), || run(&args)) {
         Ok(text) => {
             print!("{text}");
             ExitCode::SUCCESS

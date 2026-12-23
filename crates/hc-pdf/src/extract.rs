@@ -307,7 +307,8 @@ impl Document {
     pub fn save_images(&self, pages: &[usize], folder: &Path, stem: &str) -> Result<Vec<PathBuf>> {
         std::fs::create_dir_all(folder).map_err(|e| PdfError::Render(e.to_string()))?;
         let mut written = Vec::new();
-        for &n in pages {
+        for (i, &n) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             let page = self.page(n)?;
             let mut count = 0;
             for object in page.objects().iter() {
@@ -449,7 +450,8 @@ impl Document {
     /// The text of the given pages, pages separated by a form feed.
     pub fn text(&self, pages: &[usize]) -> Result<String> {
         let mut out = Vec::new();
-        for &n in pages {
+        for (i, &n) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             out.push(self.page_text(n)?);
         }
         Ok(out.join("\n\u{000C}\n"))
@@ -653,7 +655,8 @@ impl Document {
     /// tables as tables.
     pub fn to_markdown(&self, pages: &[usize]) -> Result<String> {
         let mut all = Vec::new();
-        for &n in pages {
+        for (i, &n) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             all.push(self.read(n)?);
         }
         Ok(markdown(&all))
@@ -664,7 +667,8 @@ impl Document {
     pub fn to_markdown_with_pictures(&self, pages: &[usize]) -> Result<(String, Vec<Picture>)> {
         let mut all = Vec::new();
         let mut pictures = Vec::new();
-        for &n in pages {
+        for (i, &n) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             let mut read = self.read(n)?;
             let page = self.page(n)?;
             let height = page.height().value;

@@ -138,6 +138,8 @@ struct State {
     form_source: Option<PathBuf>,
     form_files: Vec<PathBuf>,
     form_results: Vec<PathBuf>,
+    /// Stops the tool that is running.
+    form_job: hc_core::CancelToken,
     form_other: Option<PathBuf>,
     /// Fill In a Form: each field's name, kind and (value now, value read).
     form_rows: Vec<(String, hc_pdf::forms::FieldKind, String, String)>,
@@ -269,6 +271,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
             form_source: None,
             form_files: Vec::new(),
             form_results: Vec::new(),
+            form_job: hc_core::CancelToken::new(),
             form_other: None,
             form_rows: Vec::new(),
             md: markdown::MdState::default(),
@@ -671,6 +674,22 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_form_run(move || run_form(&w.unwrap()));
 
+    ui.on_form_stop(|| {
+        with_state(|s| s.form_job.cancel());
+        ocr::stop();
+    });
+    ui.set_can_show_folder(!cfg!(target_os = "android"));
+    let w = ui.as_weak();
+    ui.on_form_show_result(move || {
+        let ui = w.unwrap();
+        let first = with_state(|s| s.form_results.first().cloned());
+        if let Some(path) = first
+            && let Err(e) = hc_platform::folder::show(&path)
+        {
+            ui.set_form_status(crate::errors::told(e.to_string()));
+        }
+    });
+
     let w = ui.as_weak();
     ui.on_form_open_result(move || {
         let ui = w.unwrap();
@@ -848,6 +867,16 @@ fn show_form_files(ui: &AppWindow) {
 
 /// Runs the open sheet's tool on its own thread.
 fn run_form(ui: &AppWindow) {
+    let anchor = with_state(|s| {
+        s.form_source
+            .clone()
+            .or_else(|| s.form_files.first().cloned())
+    });
+    let folder = match anchor.as_deref().map(files::results_folder) {
+        Some(Err(())) => return,
+        Some(Ok(folder)) => folder,
+        None => None,
+    };
     let options = run_tool::Options {
         pages: ui.get_form_pages().into(),
         degrees: ui.get_form_degrees().max(0) as usize,
@@ -892,6 +921,7 @@ fn run_form(ui: &AppWindow) {
                 .map(|(name, _, now, _)| (name.clone(), now.clone()))
                 .collect()
         }),
+        folder,
     };
     let (tool, source, files) =
         with_state(|s| (s.form_tool, s.form_source.clone(), s.form_files.clone()));
@@ -901,6 +931,7 @@ fn run_form(ui: &AppWindow) {
             source,
             ui.get_form_ocr_output().max(0) as usize,
             options.pages,
+            options.folder,
         );
         return;
     }
@@ -909,11 +940,18 @@ fn run_form(ui: &AppWindow) {
     ui.set_form_failed(false);
     ui.set_form_has_result(false);
     ui.set_form_status(SharedString::new());
+    ui.set_form_progress(0.0);
     let weak = ui.as_weak();
+    let token = hc_core::CancelToken::new();
+    with_state(|s| s.form_job = token.clone());
     std::thread::spawn(move || {
-        let result = run_tool::run_with_note(tool, source.as_deref(), &files, &options, lang);
+        let watch = progress_watch(weak.clone(), token.clone(), lang);
+        let result = hc_core::job::watched(watch, || {
+            run_tool::run_with_note(tool, source.as_deref(), &files, &options, lang)
+        });
         let _ = weak.upgrade_in_event_loop(move |ui| {
             ui.set_form_busy(false);
+            ui.set_form_progress(0.0);
             match result {
                 Ok((written, note)) => {
                     let names: Vec<String> = written.iter().map(|p| file_name(p)).collect();
@@ -943,6 +981,13 @@ fn run_form(ui: &AppWindow) {
                     ui.set_form_has_result(true);
                     with_state(|s| s.form_results = written);
                 }
+                Err(_) if token.is_cancelled() => ui.set_form_status(
+                    match lang {
+                        Language::English => "Stopped. Nothing was saved.",
+                        Language::Arabic => "توقف. لم يُحفظ شيء.",
+                    }
+                    .into(),
+                ),
                 Err(e) => {
                     ui.set_form_failed(true);
                     ui.set_form_status(crate::errors::told(e));
@@ -950,6 +995,32 @@ fn run_form(ui: &AppWindow) {
             }
         });
     });
+}
+
+/// Shows a job's progress on the tool's sheet, and stops the job with
+/// `token`.
+fn progress_watch(
+    ui: slint::Weak<AppWindow>,
+    token: hc_core::CancelToken,
+    lang: Language,
+) -> impl Fn(hc_core::Progress) -> bool {
+    // Quick jobs show nothing; slow ones a few times a second.
+    let told = std::cell::Cell::new(std::time::Instant::now());
+    move |p| {
+        if let (Some(total @ 2..), true) = (p.total, told.get().elapsed().as_millis() > 200) {
+            told.set(std::time::Instant::now());
+            let (at, part) = (p.done + 1, p.done as f32 / total as f32);
+            let text = match lang {
+                Language::English => format!("{at} of {total}…"),
+                Language::Arabic => format!("{at} من {total}…"),
+            };
+            let _ = ui.upgrade_in_event_loop(move |ui| {
+                ui.set_form_progress(part);
+                ui.set_form_status(text.into());
+            });
+        }
+        !token.is_cancelled()
+    }
 }
 
 fn edge_of(index: i32) -> Edge {

@@ -13,6 +13,7 @@
 use hc_core::{ComponentInfo, Readiness};
 
 pub mod camera;
+pub mod folder;
 pub mod print;
 pub mod region;
 pub mod scanner;

@@ -336,6 +336,7 @@ impl Document {
         let font = self.doc.fonts_mut().helvetica();
         let total = n.start + pages.len() - 1;
         for (i, &page) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             let mut p = self.page_mut(page)?;
             // Written once at the end: rebuilding the page after every small
             // step took minutes on long files.
@@ -384,7 +385,8 @@ impl Document {
         let font = self.doc.fonts_mut().helvetica_bold();
         let alpha = (mark.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
         let [r, g, b] = mark.color;
-        for &page in pages {
+        for (i, &page) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             let mut p = self.page(page)?;
             p.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
             let frame = Frame::of(&p)?;
@@ -406,7 +408,8 @@ impl Document {
     /// Merges form fields and comments into the page content, so they can
     /// no longer be changed and print the same everywhere.
     pub fn flatten(&mut self, pages: &[usize]) -> Result<()> {
-        for &page in pages {
+        for (i, &page) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             self.page_mut(page)?.flatten().map_err(engine)?;
         }
         Ok(())
@@ -421,7 +424,8 @@ impl Document {
             return Err(PdfError::Render("no pictures given".into()));
         }
         let mut doc = pdfium()?.create_new_pdf().map_err(engine)?;
-        for file in files {
+        for (i, file) in files.iter().enumerate() {
+            crate::step(i, files.len())?;
             let img = std::fs::read(file)
                 .map_err(|e| e.to_string())
                 .and_then(|data| upright(&data).map_err(|e| e.to_string()))

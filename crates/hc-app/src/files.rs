@@ -33,6 +33,30 @@ fn take_drop(ui: &AppWindow) {
     open_files(ui, &files);
 }
 
+/// Where the results made from `source` go: `Ok(None)` is beside it. When
+/// they could not stay there (a read-only folder, a file opened out of a
+/// mail) the person picks a folder; `Err` when they do not.
+pub(crate) fn results_folder(source: &Path) -> Result<Option<PathBuf>, ()> {
+    let Some(dir) = source.parent() else {
+        return Ok(None);
+    };
+    #[cfg(target_os = "android")]
+    {
+        // Copies of what other apps sent are cleared away one day.
+        let documents = crate::android::documents();
+        Ok(documents.filter(|d| dir.starts_with(d.join("Opened"))))
+    }
+    #[cfg(not(target_os = "android"))]
+    if hc_core::files::keeps(dir) {
+        Ok(None)
+    } else {
+        crate::dialog::FileDialog::new()
+            .pick_folder()
+            .map(Some)
+            .ok_or(())
+    }
+}
+
 /// Opens files given to the app all at once (dropped on the window, or
 /// sent to it on a phone): pictures go to the Scan screen, else the first
 /// other file opens.

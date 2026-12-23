@@ -150,7 +150,8 @@ pub fn pdf_to_xlsx(
 ) -> crate::Result<Vec<u8>> {
     use crate::book::{Book, Table};
     let mut tables = Vec::new();
-    for &page in pages {
+    for (i, &page) in pages.iter().enumerate() {
+        hc_core::job::step(i, pages.len()).map_err(|e| crate::OfficeError(e.to_string()))?;
         let rows = doc
             .table(page)
             .map_err(|e| crate::OfficeError(e.to_string()))?;

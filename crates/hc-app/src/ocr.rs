@@ -185,6 +185,7 @@ fn work(
     source: PathBuf,
     kind: Output,
     pages_text: String,
+    folder: Option<PathBuf>,
     lang: Language,
     report: &dyn Fn(String),
 ) -> Result<(Run, bool), String> {
@@ -243,9 +244,13 @@ fn work(
             Language::Arabic => "لم يُعثر على أي نص.".into(),
         });
     }
+    let named = match (folder, source.file_name()) {
+        (Some(folder), Some(name)) => folder.join(name),
+        _ => source.clone(),
+    };
     let output = match kind {
-        Output::Searchable => copy_path_as(&source, suffix("ocr", lang), Some("pdf")),
-        Output::File(f) => copy_path_as(&source, suffix("ocr-text", lang), Some(f.ext())),
+        Output::Searchable => copy_path_as(&named, suffix("ocr", lang), Some("pdf")),
+        Output::File(f) => copy_path_as(&named, suffix("ocr-text", lang), Some(f.ext())),
     };
     let mut pages = Vec::new();
     let mut numbers = Vec::new();
@@ -284,8 +289,20 @@ fn work(
     Ok((run, stopped))
 }
 
-/// Start the Read Text tool from its sheet.
-pub fn start(ui: &AppWindow, source: Option<PathBuf>, output: usize, pages: String) {
+/// Stops reading after the page being read.
+pub fn stop() {
+    STOP.store(true, Ordering::Relaxed);
+}
+
+/// Start the Read Text tool from its sheet; the result goes beside the
+/// source, or into `folder`.
+pub fn start(
+    ui: &AppWindow,
+    source: Option<PathBuf>,
+    output: usize,
+    pages: String,
+    folder: Option<PathBuf>,
+) {
     let lang = language();
     let Some(source) = source else {
         ui.set_form_failed(true);
@@ -298,7 +315,6 @@ pub fn start(ui: &AppWindow, source: Option<PathBuf>, output: usize, pages: Stri
     ui.set_form_has_result(false);
     ui.set_form_status(SharedString::new());
     ui.global::<OcrBridge>().set_can_check(false);
-    ui.global::<OcrBridge>().set_stoppable(true);
     let kind = Output::from_index(output);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -306,14 +322,13 @@ pub fn start(ui: &AppWindow, source: Option<PathBuf>, output: usize, pages: Stri
         let report = move |text: String| {
             let _ = w.upgrade_in_event_loop(move |ui| ui.set_form_status(text.into()));
         };
-        let result = work(source, kind, pages, lang, &report);
+        let result = work(source, kind, pages, folder, lang, &report);
         let _ = weak.upgrade_in_event_loop(move |ui| finished(&ui, result, lang));
     });
 }
 
 fn finished(ui: &AppWindow, result: Result<(Run, bool), String>, lang: Language) {
     ui.set_form_busy(false);
-    ui.global::<OcrBridge>().set_stoppable(false);
     match result {
         Ok((run, stopped)) => {
             let name = file_name(&run.output);
@@ -538,7 +553,7 @@ pub fn wire(ui: &AppWindow) {
     ui.global::<OcrBridge>().on_action(move |what| {
         let ui = w.unwrap();
         match what.as_str() {
-            "stop" => STOP.store(true, Ordering::Relaxed),
+            "stop" => stop(),
             "check" => {
                 ui.global::<OcrBridge>().set_status(SharedString::new());
                 ui.global::<OcrBridge>().set_check_open(true);

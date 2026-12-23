@@ -53,6 +53,32 @@ fn short(path: &str) -> Option<String> {
     (fits && !names.split('\\').any(odd)).then_some(short)
 }
 
+/// Whether a new file in `folder` can be written and will still be there
+/// tomorrow: not in a folder that is read only, and not where a mail
+/// program or the system puts what it later throws away.
+pub fn keeps(folder: &Path) -> bool {
+    let folder = real(folder);
+    let passing = ["INetCache", "Content.Outlook", "Temporary Internet Files"];
+    let passes = folder.starts_with(real(std::env::temp_dir()))
+        || (folder.components()).any(|c| {
+            passing
+                .iter()
+                .any(|p| c.as_os_str().eq_ignore_ascii_case(p))
+        });
+    !passes && writable(&folder)
+}
+
+fn writable(folder: &Path) -> bool {
+    match new_beside(&folder.join("try")) {
+        Ok((part, file)) => {
+            drop(file);
+            fs::remove_file(part).ok();
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// Writes `data` as the file `path`. The data goes to a new file in the
 /// same folder first, which takes the old one's place only when it is
 /// whole and on the disk. If anything stops the save (a full disk, a
@@ -321,6 +347,15 @@ mod tests {
         }
         let long = format!(r"\\?\C:\{}\a.pdf", "x".repeat(250));
         is(&long, &long);
+    }
+
+    #[test]
+    fn results_do_not_go_where_they_get_lost() {
+        let mail = Path::new("/home/a/INetCache/Content.Outlook/X1");
+        assert!(!keeps(mail) && !keeps(&std::env::temp_dir()));
+        assert!(!keeps(Path::new("/no/such/folder")));
+        assert!(keeps(Path::new(env!("CARGO_MANIFEST_DIR"))));
+        assert!(writable(&std::env::temp_dir()));
     }
 
     #[test]

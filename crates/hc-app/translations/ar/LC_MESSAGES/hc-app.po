@@ -923,3 +923,6 @@ msgstr "المحتويات"
 
 msgid "Select all"
 msgstr "تحديد الكل"
+
+msgid "Show in folder"
+msgstr "إظهار في المجلد"

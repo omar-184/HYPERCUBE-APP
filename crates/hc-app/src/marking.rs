@@ -303,10 +303,29 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_mark_cancel(move || {
         let ui = w.unwrap();
-        if let Some(file) = with_state(|s| s.file.clone()) {
-            forget(&file);
+        let count = here(|s| s.marks.list().len()).unwrap_or(0);
+        if count == 0 || !ui.get_mark_saves() {
+            drop_marks(&ui);
+            return;
         }
-        resume(&ui);
+        // Esc and Back are pressed by accident, and there is no way back.
+        let (title, text, answers) = match language() {
+            Language::English => (
+                "Leave without saving?",
+                format!("What you put on the pages is lost ({count})."),
+                ["Keep going", "Leave"],
+            ),
+            Language::Arabic => (
+                "الخروج دون حفظ؟",
+                format!("سيضيع ما وضعته على الصفحات ({count})."),
+                ["متابعة", "خروج"],
+            ),
+        };
+        crate::ask::ask(&ui, title, &text, &answers, |ui, answer| {
+            if answer == 1 {
+                drop_marks(ui);
+            }
+        });
     });
 
     let w = ui.as_weak();
@@ -399,6 +418,14 @@ pub fn wire(ui: &AppWindow) {
     });
 }
 
+/// Leaves marking and forgets the marks.
+fn drop_marks(ui: &AppWindow) {
+    if let Some(file) = with_state(|s| s.file.clone()) {
+        forget(&file);
+    }
+    resume(ui);
+}
+
 /// Writes the marked copy on a worker thread, then opens it.
 fn apply(ui: &AppWindow) {
     let Some(source) = with_state(|s| s.file.clone()) else {
@@ -415,6 +442,14 @@ fn apply(ui: &AppWindow) {
     // A new PDF, not saved anywhere yet, changes in place: Save puts it
     // where the person picks.
     let fresh = crate::tabs::is_fresh(&source);
+    let folder = if fresh {
+        None
+    } else {
+        match crate::files::results_folder(&source) {
+            Ok(folder) => folder,
+            Err(()) => return,
+        }
+    };
     ui.set_mark_busy(true);
     ui.set_mark_status(SharedString::new());
     let weak = ui.as_weak();
@@ -480,7 +515,11 @@ fn apply(ui: &AppWindow) {
                 std::fs::create_dir_all(&next).map_err(|e| e.to_string())?;
                 next.join(name)
             } else {
-                copy_path(&source, suffix(tool, lang))
+                let named = match (&folder, source.file_name()) {
+                    (Some(folder), Some(name)) => folder.join(name),
+                    _ => source.clone(),
+                };
+                copy_path(&named, suffix(tool, lang))
             };
             if fields.is_empty() {
                 doc.save(&out).map_err(|e| e.to_string())?;

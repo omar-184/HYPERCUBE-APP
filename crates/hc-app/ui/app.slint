@@ -875,7 +875,6 @@ component FieldLabel inherits Text {
 // number check view.
 export global OcrBridge {
     in property <bool> picture-page;
-    in property <bool> stoppable;
     in property <bool> can-check;
     in property <bool> check-open;
     in property <image> crop;
@@ -897,6 +896,11 @@ export global OcrBridge {
 
 // One tool's options, its source file and the button that runs it.
 component ToolForm inherits Sheet {
+    // 0 to 1; 0 shows nothing.
+    in property <float> progress;
+    in property <bool> can-show;
+    callback stop;
+    callback show-result;
     in property <string> source;
     in property <bool> busy;
     in property <string> status;
@@ -1232,10 +1236,22 @@ component ToolForm inherits Sheet {
             color: root.failed ? Theme.red-text : Theme.label2;
             horizontal-alignment: Theme.rtl ? right : left;
         }
+        if root.busy && root.progress > 0: Rectangle {
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.fill4;
+            clip: true;
+            Rectangle {
+                x: Theme.rtl ? parent.width - self.width : 0;
+                width: parent.width * root.progress;
+                background: Theme.accent;
+            }
+        }
     }
     ButtonRow {
         if root.has-result && OcrBridge.can-check: TextButton { text: @tr("Check numbers"); clicked => { OcrBridge.action("check"); } }
-        if root.busy && OcrBridge.stoppable: TextButton { text: @tr("Stop"); clicked => { OcrBridge.action("stop"); } }
+        if root.busy: TextButton { text: @tr("Stop"); clicked => { root.stop(); } }
+        if root.has-result && root.can-show: TextButton { text: @tr("Show in folder"); clicked => { root.show-result(); } }
         if root.has-result: TextButton { text: @tr("Open result"); clicked => { root.open-result(); } }
         TextButton { text: @tr("Close"); enabled: !root.busy; clicked => { root.close(); } }
         TextButton {
@@ -5852,6 +5868,10 @@ export component AppWindow inherits Window {
     in property <string> form-title;
     in property <string> form-source;
     in property <bool> form-busy;
+    in property <float> form-progress;
+    in property <bool> can-show-folder;
+    callback form-stop;
+    callback form-show-result;
     in property <string> form-status;
     in property <bool> form-failed;
     in property <bool> form-has-result;
@@ -6249,6 +6269,10 @@ export component AppWindow inherits Window {
             title: root.form-title;
             source: root.form-source;
             busy: root.form-busy;
+            progress: root.form-progress;
+            can-show: root.can-show-folder;
+            stop => { root.form-stop(); }
+            show-result => { root.form-show-result(); }
             status: root.form-status;
             failed: root.form-failed;
             has-result: root.form-has-result;
