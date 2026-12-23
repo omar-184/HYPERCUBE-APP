@@ -215,7 +215,7 @@ const REFUSED: [&str; 12] = [
     "insert.button",
     "mailings.finish",
     "mailings.printDocuments",
-    "font.remove",
+    "fonts.",
     "review.addToDictionary",
 ];
 

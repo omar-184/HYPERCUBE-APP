@@ -332,6 +332,7 @@ pub(crate) fn fonts() {
         for data in crate::word::own_fonts() {
             FontDb::global().add_font(data.0);
         }
+        crate::fonts::load_for_slides();
     });
 }
 
@@ -922,6 +923,7 @@ impl Deck {
                 tools::DECK_LEFT_OUT,
             );
             all.extend(crate::languages::tools());
+            all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
             all
         })
@@ -931,6 +933,9 @@ impl Deck {
     pub fn tool_off(&self, id: &str) -> Option<String> {
         if crate::languages::is_tool(id) {
             return crate::languages::tool_off(id);
+        }
+        if crate::fonts::is_tool(id) {
+            return crate::fonts::tool_off(id);
         }
         self.s
             .commands()
@@ -946,6 +951,7 @@ impl Deck {
     pub fn choices(&mut self, id: &str, key: &str) -> Vec<String> {
         let (list, name) = match (id, key) {
             ("languages.remove", _) => return crate::languages::choices(id),
+            ("fonts.remove", _) => return crate::fonts::choices(id),
             ("transition.set", "kind") => ("transition.list", "id"),
             ("animation.set" | "animation.add", "effect") => ("animation.list", "id"),
             ("picture.style", "style") => ("picture.styles", "id"),
@@ -1032,6 +1038,9 @@ impl Deck {
         }
         if crate::languages::is_tool(id) {
             return crate::languages::use_tool(id, given);
+        }
+        if crate::fonts::is_tool(id) {
+            return crate::fonts::use_tool(id, given);
         }
         if id == "review.spelling" {
             crate::languages::for_slides(self.languages());

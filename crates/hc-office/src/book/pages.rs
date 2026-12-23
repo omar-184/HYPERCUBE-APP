@@ -62,7 +62,7 @@ pub struct Paper {
     pub rows: Vec<(u32, u32)>,
     /// The columns on each page across, first and last.
     pub cols: Vec<(u32, u32)>,
-    grid: PageGrid,
+    pub(super) grid: PageGrid,
 }
 
 impl Paper {

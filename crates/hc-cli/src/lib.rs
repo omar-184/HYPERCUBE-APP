@@ -18,6 +18,7 @@ mod all_tools;
 mod clean_tools;
 mod edit_tools;
 mod excel_tools;
+mod font_tools;
 mod form_tools;
 mod language_tools;
 mod legacy_tools;
@@ -65,7 +66,7 @@ Usage:
                  system|en|ar, dates system|day-first|month-first (what 3/4
                  means), name YOUR-NAME (on comments and changes in Office
                  files), updates on|off, zotero on|off, languages on|off
-                 (dictionary downloads), outside on|off (other programs
+                 (dictionaries, fonts), outside on|off (other programs
                  may change the open file); close the app first
   hc clean recent
                  Empty the list of recent files; the files stay
@@ -339,7 +340,7 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             new_tools::HELP,
             page_tools::HELP,
             edit_tools::HELP,
@@ -357,6 +358,7 @@ fn run(args: &[String]) -> Result<String, String> {
             ocr_tools::HELP,
             scan_tools::HELP,
             language_tools::HELP,
+            font_tools::HELP,
             mcp_tools::HELP
         )),
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
@@ -379,6 +381,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some("ocr") => ocr_tools::run(&args[1..]),
         Some("mcp") => mcp_tools::run(&args[1..]),
         Some("languages") => language_tools::run(&args[1..]),
+        Some("fonts") => font_tools::run(&args[1..]),
         Some("scan") => scan_tools::run(&args[1..]),
         Some("office") => office_tools::run(&args[1..]),
         Some("convert") => office_tools::convert(&args[1..])
@@ -453,6 +456,9 @@ pub fn main(args: impl Iterator<Item = String>) -> ExitCode {
     hc_office::author::set(&settings.name);
     if let Some(dir) = language_tools::folder() {
         hc_office::languages::use_folder(&dir);
+    }
+    if let Some(app) = language_tools::app_folder() {
+        hc_office::fonts::use_folder(&hc_ui::settings::fonts_folder(&app));
     }
     let args: Vec<String> = args.collect();
     match hc_core::job::watched(tell(), || run(&args)) {

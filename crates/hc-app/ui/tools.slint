@@ -28,6 +28,20 @@ export struct ToolAsk {
     hint: string,
 }
 
+// A step of the macro being debugged.
+export struct ToolStep {
+    path: string,
+    label: string,
+    // How many steps it is inside.
+    depth: int,
+    // It is done next.
+    next: bool,
+    // The macro stops before it.
+    stop: bool,
+    // It is switched off, and passed over.
+    off: bool,
+}
+
 export global ToolsBridge {
     in-out property <bool> open;
     in-out property <[string]> tabs;
@@ -40,6 +54,14 @@ export global ToolsBridge {
     // What the last tool answered, or why it could not be used.
     in-out property <string> answer;
     in-out property <bool> failed;
+    // The macro being debugged: its steps take the place of the list.
+    in-out property <string> debugged;
+    in-out property <[ToolStep]> steps;
+    in-out property <int> step-at;
+    in-out property <string> changed-cells;
+    // "step", "on", "keep" or "undo".
+    callback debug(string);
+    callback stop-before(string);
     callback toggle();
     callback close();
     callback show-tab(int);
@@ -124,6 +146,83 @@ component AskField inherits VerticalLayout {
     }
 }
 
+// The macro being debugged, step by step.
+component DebugView inherits VerticalLayout {
+    spacing: 8px;
+    Text {
+        text: @tr("Tap a step to stop before it.");
+        color: Theme.label2;
+        font-size: Theme.footnote;
+        wrap: word-wrap;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+    list := ListView {
+        vertical-stretch: 1;
+        property <int> at: ToolsBridge.step-at;
+        // The next step stays in view.
+        changed at => {
+            if (self.at * 40px + self.content-y < 0px || (self.at + 1) * 40px + self.content-y > self.visible-height) {
+                self.content-y = -clamp((self.at - 1) * 40px, 0px, max(0px, self.content-height - self.visible-height));
+            }
+        }
+        for s in ToolsBridge.steps: Rectangle {
+            property <length> inset: 26px + min(s.depth, 6) * 14px;
+            height: 40px;
+            border-radius: 7px;
+            background: s.next ? Theme.accent-tint : step-ta.has-hover ? Theme.fill4 : transparent;
+            accessible-role: checkbox;
+            accessible-label: s.path + " " + s.label;
+            accessible-checkable: true;
+            accessible-checked: s.stop;
+            accessible-action-default => { ToolsBridge.stop-before(s.path); }
+            Rectangle {
+                x: Theme.rtl ? parent.width - self.width - 7px : 7px;
+                width: 11px;
+                height: 11px;
+                border-radius: 5.5px;
+                border-width: 1px;
+                border-color: s.stop ? Theme.red-text : Theme.separator;
+                background: s.stop ? Theme.red-text : transparent;
+            }
+            Text {
+                x: Theme.rtl ? 6px : parent.inset;
+                width: parent.width - parent.inset - 6px;
+                height: parent.height;
+                text: s.label;
+                color: s.off ? Theme.label3 : s.next ? Theme.link : Theme.label;
+                font-size: Theme.footnote;
+                font-weight: s.next ? 600 : 400;
+                overflow: elide;
+                wrap: word-wrap;
+                vertical-alignment: center;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            step-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { ToolsBridge.stop-before(s.path); }
+            }
+        }
+    }
+    if ToolsBridge.changed-cells != "": Text {
+        text: @tr("Changed so far: {}", ToolsBridge.changed-cells);
+        color: Theme.label2;
+        font-size: Theme.caption;
+        overflow: elide;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+    for row in [0, 1]: HorizontalLayout {
+        spacing: 8px;
+        for n in Theme.rtl ? [1, 0] : [0, 1]: TextButton {
+            height: 40px;
+            compact: true;
+            horizontal-stretch: 1;
+            filled: row == 0 && n == 0;
+            text: row == 0 ? (n == 0 ? @tr("One step") : @tr("Go on")) : (n == 0 ? @tr("End and keep") : @tr("End and undo"));
+            clicked => { ToolsBridge.debug(row == 0 ? (n == 0 ? "step" : "on") : (n == 0 ? "keep" : "undo")); }
+        }
+    }
+}
+
 export component ToolsPanel inherits Rectangle {
     background: Theme.surface;
     // Presses here do not reach the page under it.
@@ -159,7 +258,7 @@ export component ToolsPanel inherits Rectangle {
                     x: ToolsBridge.tool != "" ? 42px : Theme.rtl ? 42px : 4px;
                     width: parent.width - (ToolsBridge.tool != "" ? 84px : 46px);
                     height: parent.height;
-                    text: ToolsBridge.tool != "" ? ToolsBridge.tool : @tr("All tools");
+                    text: ToolsBridge.tool != "" ? ToolsBridge.tool : ToolsBridge.debugged != "" ? @tr("Macro: {}", ToolsBridge.debugged) : @tr("All tools");
                     color: Theme.label;
                     font-size: Theme.body;
                     font-weight: 700;
@@ -174,14 +273,15 @@ export component ToolsPanel inherits Rectangle {
                     clicked => { ToolsBridge.close(); }
                 }
             }
-            if ToolsBridge.tool == "": LineEdit {
+            if ToolsBridge.tool == "" && ToolsBridge.debugged != "": DebugView { vertical-stretch: 1; }
+            if ToolsBridge.tool == "" && ToolsBridge.debugged == "": LineEdit {
                 height: 34px;
                 placeholder-text: @tr("Search tools");
                 text: ToolsBridge.query;
                 horizontal-alignment: Theme.rtl ? right : left;
                 edited(t) => { ToolsBridge.query = t; ToolsBridge.search(t); }
             }
-            if ToolsBridge.tool == "" && ToolsBridge.query == "": ComboBox {
+            if ToolsBridge.tool == "" && ToolsBridge.query == "" && ToolsBridge.debugged == "": ComboBox {
                 height: 34px;
                 model: ToolsBridge.tabs;
                 current-index: ToolsBridge.tab;
@@ -209,7 +309,7 @@ export component ToolsPanel inherits Rectangle {
                     }
                 }
             }
-            if ToolsBridge.tool == "": ListView {
+            if ToolsBridge.tool == "" && ToolsBridge.debugged == "": ListView {
                 vertical-stretch: 1;
                 for l in ToolsBridge.lines: Rectangle {
                     height: l.head ? 30px : 36px;

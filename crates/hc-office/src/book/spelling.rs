@@ -15,6 +15,7 @@ use crate::{OfficeError, Result};
 const NEXT: &str = "review.spelling";
 const ADD: &str = "review.addToDictionary";
 const CHANGE: &str = "review.changeSpelling";
+const WORDS: &str = "review.thesaurus";
 
 /// Leaves out of the forms of the tools for words, notes and pages what
 /// need not be asked.
@@ -40,7 +41,7 @@ pub(super) fn simplify(all: &mut [Tool]) {
                     }
                 }
             }
-            ADD => tool.asks.iter_mut().for_each(|a| a.needed = false),
+            ADD | WORDS => tool.asks.iter_mut().for_each(|a| a.needed = false),
             _ => {}
         }
     }
@@ -91,6 +92,7 @@ impl Book {
                 Some(to) => self.change_word(given("word"), &to, told["all"] == json!(true)),
                 None => Err(OfficeError("say what the word should be".into())),
             },
+            WORDS => self.like(given("word")),
             _ => return None,
         })
     }
@@ -112,6 +114,32 @@ impl Book {
             .and_then(|i| text(self.sheet(), super::at(row, col))?.get(i.start..i.end))
             .map(String::from)
             .ok_or_else(|| OfficeError("this cell has no unknown word".into()))
+    }
+
+    /// Words like this one, or like the first in the cell in view: a line
+    /// of those that mean the same, a line of those that start alike.
+    fn like(&self, word: Option<String>) -> Result<String> {
+        let (row, col) = self.cell();
+        let word = word
+            .or_else(|| {
+                let text = text(self.sheet(), super::at(row, col))?;
+                let (from, to) = *craft_proof::words(text).first()?;
+                text.get(from..to).map(String::from)
+            })
+            .ok_or_else(|| OfficeError("this cell has no words".into()))?;
+        let word = word.to_lowercase();
+        let lines: Vec<String> = [
+            ("Same meaning", crate::word::synonyms(&word)),
+            ("Starts alike", alike(&word)),
+        ]
+        .into_iter()
+        .filter(|(_, words)| !words.is_empty())
+        .map(|(what, words)| format!("{what}: {}", words.join(", ")))
+        .collect();
+        if lines.is_empty() {
+            return Err(OfficeError(format!("{word}: no words like it are known")));
+        }
+        Ok(lines.join("\n"))
     }
 
     /// Goes to the next cell with an unknown word, row by row after the
@@ -196,6 +224,52 @@ impl Book {
     }
 }
 
+/// What an English word may end with: every one or two letters, and the
+/// longer endings that make one word of another.
+fn endings() -> impl Iterator<Item = String> {
+    const LONG: &str = "able ably ability al ally ance ances ant ate ated ates ation ations ator ed ence \
+        ences ent ently er ers est ful fully ial ially ian ians ible ibly ic ical ically ied ier ies iest \
+        ily iness ing ings ion ions ious ish ism ist ists ity ive ively ize ized izes less ly ment ments \
+        nce nces ncies ncy ness ntly ous ously sion sions some tic tical tically ting tion tions tive ure ures";
+    let one = 'a'..='z';
+    let two = one
+        .clone()
+        .flat_map(|a| ('a'..='z').map(move |b| format!("{a}{b}")));
+    std::iter::once(String::new())
+        .chain(one.map(String::from))
+        .chain(two)
+        .chain(LONG.split_whitespace().map(String::from))
+}
+
+/// The most words [`alike`] gives.
+const MOST: usize = 20;
+
+/// The words of the dictionary that start as this one does, as the engine
+/// means it: all but the last two letters, and not much longer.
+fn alike(word: &str) -> Vec<String> {
+    let long = word.chars().count();
+    if long < 3 {
+        return Vec::new();
+    }
+    let start: String = word.chars().take((long - 2).max(3)).collect();
+    let fits = |w: &str| w != word && w.starts_with(&start) && w.chars().count() <= long + 4;
+    let mut found: Vec<String> = match word.chars().find_map(|c| by_script(c, "en")) {
+        // The English list can be asked for a word, not read through.
+        None => endings()
+            .map(|end| format!("{start}{end}"))
+            .filter(|w| fits(w) && craft_proof::is_correct(w))
+            .collect(),
+        Some(language) => crate::languages::stems(language, &start)
+            .into_iter()
+            .filter(|w| fits(w))
+            .collect(),
+    };
+    found.sort();
+    found.dedup();
+    found.truncate(MOST);
+    found
+}
+
 /// The text with a whole word changed: the first one, or each. None when it
 /// is not there.
 fn swap(text: &str, word: &str, to: &str, all: bool) -> Option<String> {
@@ -266,6 +340,23 @@ mod tests {
         assert_eq!(b.use_tool(NEXT, &[]).unwrap(), "No more words to look at");
         b.act("undo").unwrap();
         assert_eq!(b.shown(0, 0), "The patient recieved it");
+    }
+
+    #[test]
+    fn finds_words_like_one() {
+        let mut b = Book::blank(false);
+        b.enter("Important diagnosis").unwrap();
+        b.pick(0, 0);
+        let said = b.use_tool(WORDS, &[]).unwrap();
+        let lines: Vec<&str> = said.lines().collect();
+        assert!(lines[0].starts_with("Same meaning: significant"), "{said}");
+        assert!(lines[1].contains("importance"), "{said}");
+        let of = |b: &mut Book, w: &str| b.use_tool(WORDS, &[("word".into(), w.into())]);
+        let said = of(&mut b, "diagnosis").unwrap();
+        assert!(said.starts_with("Starts alike: ") && said.contains("diagnose"));
+        assert!(of(&mut b, "zxqhy").is_err());
+        b.pick(3, 3);
+        assert!(b.use_tool(WORDS, &[]).is_err());
     }
 
     #[test]

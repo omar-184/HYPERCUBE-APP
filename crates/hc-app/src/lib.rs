@@ -261,6 +261,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     if let Some(app) = settings_path.as_deref().and_then(Path::parent) {
         hc_core::raw::keep_in(app.join("errors.log"));
         hc_office::languages::use_folder(&hc_ui::settings::languages_folder(app));
+        hc_office::fonts::use_folder(&hc_ui::settings::fonts_folder(app));
     }
     let settings = settings_path
         .as_deref()

@@ -39,6 +39,8 @@ craft-proof.workspace = true
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
+# The list of fonts.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 [dev-dependencies]

@@ -10,8 +10,11 @@
 
 mod careful;
 mod cells;
+mod debug;
 mod draw;
 mod pages;
+mod python;
+mod ruler;
 mod spelling;
 
 use std::sync::{Arc, OnceLock};
@@ -31,9 +34,11 @@ mod typed;
 pub use crate::tools::grid::FORMATS;
 pub use careful::{FilterValue, Lost};
 pub use cells::{Border, Line, Shown, Side, Upright};
+pub use debug::{Go, Run, Stand, Step};
 pub use draw::{Note, Object};
 pub use pages::{Page, Paging, Paper, Words};
 pub use plain::Table;
+pub use ruler::Margin;
 pub use script::{Area, cell_name, col_name, parse_cell};
 pub use typed::{month_first, set_month_first};
 
@@ -174,6 +179,8 @@ pub struct Book {
     /// The text last copied here, which the engine pastes with its formulas
     /// and looks.
     copied: Option<String>,
+    /// The macro being debugged.
+    debug: Option<debug::Run>,
 }
 
 /// What a tool wants typed in the cell in view, before the person goes on.
@@ -277,6 +284,7 @@ impl Book {
             password: None,
             csv_bom: None,
             copied: None,
+            debug: None,
         };
         book.mark_saved();
         book
@@ -306,6 +314,9 @@ impl Book {
     /// .xlsm, .xltx, .xltm, .csv, .tsv, .html, .json. A file with a
     /// password is locked with it again, and refused where that cannot be.
     pub fn to_bytes(&self, name: &str) -> Result<Vec<u8>> {
+        if self.is_debugging() {
+            return Err(OfficeError(debug::BUSY.into()));
+        }
         if self.password.is_some() && !can_lock(name) {
             return Err(OfficeError(
                 "This kind of file cannot hold a password. Save it as .xlsx or .xlsm, \
@@ -582,6 +593,9 @@ impl Book {
 
     /// What was typed in a cell of this sheet.
     pub fn typed(&self, row: u32, col: u32) -> String {
+        if let Some(python) = self.python_formula(row, col) {
+            return python;
+        }
         display::edit_text(self.wb(), self.sheet(), at(row, col))
     }
 
@@ -619,6 +633,9 @@ impl Book {
         text: &str,
         told: impl Fn(&str) -> (&'static str, Value),
     ) -> Result<()> {
+        if let Some(done) = self.enter_python(text) {
+            return done;
+        }
         let text = &*typed::commas(text);
         let (r, c) = self.cell();
         let wb = self.wb();
@@ -973,9 +990,19 @@ impl Book {
                 tools::grid::LEFT_OUT,
             );
             spelling::simplify(&mut all);
+            python::place(&mut all);
+            debug::place(&mut all);
+            all.extend(debug::tools());
+            all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
             all
         })
+    }
+
+    /// Whether a tool goes on with a macro that is being debugged: the app has
+    /// buttons for these beside the macro's steps.
+    pub fn is_debug_step(id: &str) -> bool {
+        debug::goes_on(id)
     }
 
     /// Whether a tool is used on the sheet itself: the pen, the eraser and
@@ -986,6 +1013,15 @@ impl Book {
 
     /// Why a tool cannot be used right now, if it cannot.
     pub fn tool_off(&self, id: &str) -> Option<String> {
+        if let Some(why) = self.debug_off(id) {
+            return why;
+        }
+        if crate::fonts::is_tool(id) {
+            return crate::fonts::tool_off(id);
+        }
+        if id == ruler::RULER && self.paging() != Paging::Paper {
+            return Some(ruler::NO_PAPER.into());
+        }
         self.s
             .commands()
             .into_iter()
@@ -1000,6 +1036,12 @@ impl Book {
     /// What can be given for one of a tool's asks, where the workbook has a
     /// list of it: sheets, tables, names, charts, macros. Empty for any text.
     pub fn choices(&mut self, id: &str, key: &str) -> Vec<String> {
+        if let Some(steps) = self.debug_choices(id) {
+            return steps;
+        }
+        if crate::fonts::is_tool(id) {
+            return crate::fonts::choices(id);
+        }
         let wb = self.wb();
         let s = self.sheet();
         match (id, key) {
@@ -1045,11 +1087,20 @@ impl Book {
     /// people to read; empty when there is nothing to say.
     pub fn use_tool(&mut self, id: &str, given: &[(String, String)]) -> Result<String> {
         let tool = tools::find(Self::tools(), id)?;
+        if crate::fonts::is_tool(id) {
+            return crate::fonts::use_tool(id, given);
+        }
         let mut params = tools::params(tool, given)?;
         if let Some(done) = self.check_words(id, &params) {
             return done;
         }
         self.complete(id, &mut params);
+        if let Some(done) = self.use_python(id, &params) {
+            return done;
+        }
+        if let Some(done) = self.use_debugger(id, given, &params) {
+            return done;
+        }
         let before = self.revision();
         let answer = self.run(id, params).map_err(tools::plainly)?;
         Ok(tools::tell(&answer, self.revision() != before))

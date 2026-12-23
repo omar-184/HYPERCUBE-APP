@@ -400,6 +400,7 @@ fn fonts() {
     ONCE.call_once(|| {
         FontDb::global().add_document_fonts(own_fonts());
     });
+    crate::fonts::load();
 }
 
 pub(crate) fn base64(data: &[u8]) -> String {
@@ -880,6 +881,7 @@ impl Word {
             }
             all.extend(zotero::tools());
             all.extend(crate::languages::tools());
+            all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
             all
         })
@@ -889,6 +891,9 @@ impl Word {
     pub fn tool_off(&self, id: &str) -> Option<String> {
         if crate::languages::is_tool(id) {
             return crate::languages::tool_off(id);
+        }
+        if crate::fonts::is_tool(id) {
+            return crate::fonts::tool_off(id);
         }
         let all = wordcraft_engine::cmd::registry();
         all.get(id)
@@ -909,6 +914,7 @@ impl Word {
         };
         match (id, key) {
             ("languages.remove", _) => crate::languages::choices(id),
+            ("fonts.remove", _) => crate::fonts::choices(id),
             ("design.theme" | "design.themeColors", "name") => self
                 .run("design.themes", json!({}))
                 .map(|v| part(v, "name"))
@@ -967,10 +973,6 @@ impl Word {
                 .map(|v| part(v["parts"].clone(), "name"))
                 .unwrap_or_default(),
             ("tools.macros", "run" | "delete") => self.s.macros.keys().cloned().collect(),
-            ("font.remove", "family") => self
-                .run("font.list", json!({}))
-                .map(|v| ids(&v, "family"))
-                .unwrap_or_default(),
             (id, "style" | "basedOn" | "next")
                 if id.starts_with("styles.") || id == "para.style" =>
             {
@@ -1009,6 +1011,12 @@ impl Word {
         if crate::languages::is_tool(id) {
             let told = crate::languages::use_tool(id, given)?;
             self.check_again();
+            return Ok(told);
+        }
+        if crate::fonts::is_tool(id) {
+            let told = crate::fonts::use_tool(id, given)?;
+            // Text already set in it is drawn with it now.
+            self.s.relayout();
             return Ok(told);
         }
         match id {
@@ -1242,6 +1250,16 @@ impl Word {
     pub fn words(&self) -> usize {
         self.s.word_count()
     }
+}
+
+/// The words that mean the same as this one, in Word's own short list of
+/// English ones.
+pub(crate) fn synonyms(word: &str) -> Vec<String> {
+    Session::new(Document::default())
+        .run("review.thesaurus", &json!({ "word": word }))
+        .ok()
+        .and_then(|v| serde_json::from_value(v["synonyms"].clone()).ok())
+        .unwrap_or_default()
 }
 
 /// The names of the fonts text can be set in, A to Z.

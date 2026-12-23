@@ -23,7 +23,8 @@ hc-imaging.workspace = true
 hc-platform.workspace = true
 image = { version = "0.25", default-features = false }
 hc-ocr.workspace = true
-slint = "1.19"
+# The fonts a person adds are given to the window too, for Excel's cells.
+slint = { version = "1.19", features = ["unstable-fontique-012"] }
 dirs = "6"
 # The secret that programs outside must know.
 getrandom = "0.4"

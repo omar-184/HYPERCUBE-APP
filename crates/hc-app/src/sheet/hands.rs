@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use hc_office::OfficeError;
-use hc_office::book::{Area, Book};
+use hc_office::book::{Area, Book, Margin};
 use slint::ComponentHandle;
 
 use super::{
@@ -161,6 +161,12 @@ pub enum Held {
     },
     Ink(Vec<[f32; 2]>),
     Rub,
+    /// The end of a margin on a ruler, on one page: its size now, in inches.
+    Margin {
+        which: Margin,
+        page: usize,
+        now: f32,
+    },
 }
 
 impl Held {

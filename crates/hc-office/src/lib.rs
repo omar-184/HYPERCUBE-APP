@@ -7,6 +7,7 @@ pub mod convert;
 pub mod damage;
 pub mod deck;
 pub mod docx;
+pub mod fonts;
 pub mod kinds;
 pub mod languages;
 pub mod legacy;

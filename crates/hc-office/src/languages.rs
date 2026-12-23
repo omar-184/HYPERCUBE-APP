@@ -191,7 +191,11 @@ pub(crate) fn tools() -> Vec<Tool> {
         }]
     };
     [
-        (SWITCH, "Dictionary Downloads On or Off", Vec::new()),
+        (
+            SWITCH,
+            "Dictionary and Font Downloads On or Off",
+            Vec::new(),
+        ),
         (
             GET,
             "Download a Dictionary",
@@ -275,6 +279,17 @@ fn for_text(packs: &[&'static Pack], tag: &str) -> Option<&'static Pack> {
         }
         tag = tag.rsplit_once('-')?.0;
     }
+}
+
+/// The words of a language's dictionary that start so; none when it was not
+/// added.
+pub(crate) fn stems(language: &str, start: &str) -> Vec<String> {
+    let Ok(dir) = folder().map(|d| d.join(language)) else {
+        return Vec::new();
+    };
+    craft_proof::hunspell::load(&dir.join("spelling.aff"), &dir.join("spelling.dic"))
+        .map(|d| d.stems_with_prefix(start).map(String::from).collect())
+        .unwrap_or_default()
 }
 
 /// Gives PowerPoint's own spelling check the dictionaries for these
@@ -369,7 +384,7 @@ fn fail(e: impl std::fmt::Display) -> OfficeError {
     OfficeError(e.to_string())
 }
 
-fn checksum(data: &[u8]) -> String {
+pub(crate) fn checksum(data: &[u8]) -> String {
     let sum = Sha256::digest(data);
     sum.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -590,6 +605,9 @@ mod tests {
         for_slides(["ar-EG".to_string(), "fr-FR".to_string()]);
         let known = deckcraft_engine::spell::dictionary("ar-EG").unwrap();
         assert!(known.check("كتاب") && !known.check("كتااب"));
+
+        assert_eq!(stems("ar", "المر"), ["المريض"]);
+        assert!(stems("de", "a").is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -447,6 +447,7 @@ pub(crate) const FORMS: &[(&str, &str)] = &[
     ),
     // View and pages.
     ("view.gridlines", "{on?: bool}"),
+    ("view.ruler", "{on?: bool}"),
     ("view.headings", "{on?: bool}"),
     ("view.showZeros", "{on?: bool}"),
     ("view.showOutlineSymbols", "{on?: bool}"),
@@ -510,6 +511,12 @@ pub(crate) const FORMS: &[(&str, &str)] = &[
         "macro.run",
         "{name: text, inputs?: text = B2:D9, output?: text = F2, onConflict?: fail|overwrite|shiftDown|shiftRight, approve?: bool}",
     ),
+    (
+        "macro.debug",
+        "{name: text, inputs?: text = B2:D9, output?: text = F2, onConflict?: fail|overwrite|shiftDown|shiftRight, approve?: bool}",
+    ),
+    ("python.set", "{code: lines, output?: value|object}"),
+    ("python.output", "{mode?: value|object}"),
     (
         "macro.check",
         "{name: text, inputs?: text = B2:D9, output?: text = F2}",
@@ -582,13 +589,6 @@ pub(crate) const LEFT_OUT: LeftOut = &[
     ("macro.get", Why::Program),
     ("macro.save", Why::Program),
     ("pivot.fields", Why::Program),
-    ("macro.debug", Why::Later),
-    ("view.ruler", Why::Later),
-    // The engine's is a list of words that start alike, from the
-    // computer's own list, which Windows and Android do not have.
-    ("review.thesaurus", Why::Later),
-    // The app has no Python to run the code with.
-    ("python.*", Why::Later),
 ];
 
 /// The names of the cell styles every workbook has.

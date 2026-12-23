@@ -156,6 +156,16 @@ jobs:
           wix extension add -g WixToolset.UI.wixext/5.0.2
           wix build installer/hypercube.wxs -ext WixToolset.UI.wixext -arch x64 -d "SourceDir=$(cygpath -w "$PWD/$HC_OUT")" -d "Version=$HC_VERSION" -o "$HC_OUT.msi"
           scripts/check-size.sh "$HC_OUT.msi" 70
+      - name: Keep Restart Manager out of the installer checks
+        # Windows Installer asks Restart Manager which programs use the files.
+        # On GitHub's machines that often cuts the machine off, and the whole
+        # job is lost: 13 of 16 trial machines with it, none of 16 without.
+        # The policy is for this machine only; the installer is not changed.
+        shell: pwsh
+        run: |
+          $key = "HKLM:\Software\Policies\Microsoft\Windows\Installer"
+          New-Item $key -Force | Out-Null
+          New-ItemProperty $key -Name DisableAutomaticApplicationShutdown -Value 1 -PropertyType DWord -Force | Out-Null
       - name: Install, check and uninstall it
         shell: pwsh
         run: |

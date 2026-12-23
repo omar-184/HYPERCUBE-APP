@@ -772,8 +772,6 @@ pub enum Why {
     Pointer,
     /// For programs that drive the engine, or for its own window.
     Program,
-    /// Needs a screen of its own that is not built yet.
-    Later,
 }
 
 /// The commands kept out of the tools: an id, or the start of several with
@@ -801,6 +799,13 @@ pub(crate) fn offered(all: impl Iterator<Item = Raw>, left_out: LeftOut) -> Vec<
 /// An engine's words for what went wrong, without its names for things.
 pub(crate) fn plainly(e: OfficeError) -> OfficeError {
     let text = e.0;
+    // A macro that came with the file is not run without a yes.
+    let asks = text
+        .strip_prefix("approve: ")
+        .and_then(|t| t.strip_suffix(" (run again with `approve: true`)"));
+    if let Some(asks) = asks {
+        return OfficeError(format!("{asks} Choose Yes under Approve to allow it"));
+    }
     let short = text
         .strip_prefix("bad parameters: ")
         .or_else(|| {
@@ -946,6 +951,9 @@ pub(crate) const WORD_LEFT_OUT: LeftOut = &[
     ("format.fontDialog", Why::OwnWay),
     ("para.dialog", Why::OwnWay),
     ("font.loadSystem", Why::OwnWay),
+    // As fonts.file and fonts.remove, which PowerPoint shares.
+    ("font.add", Why::OwnWay),
+    ("font.remove", Why::OwnWay),
     ("select.range", Why::Pointer),
     ("select.dragUnit", Why::Pointer),
     ("select.column", Why::Pointer),
@@ -2265,6 +2273,8 @@ pub(crate) mod tests {
                         matches!(a.key.as_str(), "id" | "ids") || tool.id == "chart.shapeOutline"
                     })
             })
+            // The debugger's own tools say these.
+            .filter(|n| !(tool.id == "macro.debug" && matches!(n.as_str(), "action" | "step")))
             // Our own spelling check corrects the cell in view.
             .filter(|n| !(tool.id == "review.changeSpelling" && n == "cell"))
             // `2–8,760` is a number, not a name.

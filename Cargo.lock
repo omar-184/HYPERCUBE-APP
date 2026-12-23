@@ -3737,6 +3737,7 @@ dependencies = [
  "deckcraft-engine",
  "deckcraft-fonts",
  "deckcraft-text",
+ "flate2",
  "gridcraft-chart",
  "gridcraft-core",
  "gridcraft-engine",
