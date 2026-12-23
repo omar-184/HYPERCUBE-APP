@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use hc_core::digits;
 use hc_pdf::Document;
-use hc_pdf::edit::{NumberFormat, Numbering, Position, Watermark};
+use hc_pdf::edit::{NumberFormat, Numbering, PictureMark, Position, Watermark};
 use hc_pdf::extract::repair;
 use hc_pdf::markup::compare;
 use hc_pdf::pages::{Margins, Paper};
@@ -83,8 +83,10 @@ pub struct Options {
     pub strength: usize,
     /// 0: plain text, 1: Markdown.
     pub text_format: usize,
-    /// The stamp (overlay) or the second file (compare).
+    /// The stamp (overlay), the watermark's picture or the second file (compare).
     pub other: Option<PathBuf>,
+    /// The watermark is the picture in `other`, not text.
+    pub mark_picture: bool,
     /// Overlay underneath the pages instead of on top.
     pub under: bool,
     /// Form fields to fill: (full name, value), changed ones only.
@@ -165,7 +167,7 @@ fn page_list(text: &str, count: usize, empty_means_all: bool) -> Result<Vec<usiz
     ranges::parse(text, count)
 }
 
-fn margins(text: &str) -> Result<Margins, String> {
+pub(crate) fn margins(text: &str) -> Result<Margins, String> {
     let v: Vec<f32> = digits::western(text)
         .split([',', ';', ' '])
         .filter(|s| !s.trim().is_empty())
@@ -400,7 +402,11 @@ fn run_files(
         "remove-pages" => doc
             .remove(&page_list(&o.pages, count, false)?)
             .map_err(err)?,
-        "extract-pages" | "organize" => doc
+        "organize" => {
+            let pages = hc_pdf::ranges::parse_turned(&o.pages, count)?;
+            doc.arrange(&pages).map_err(err)?
+        }
+        "extract-pages" => doc
             .select(&page_list(&o.pages, count, false)?)
             .map_err(err)?,
         "sort" => {
@@ -445,11 +451,17 @@ fn run_files(
         }
         "watermark" => {
             let pages = page_list(&o.pages, count, true)?;
-            let mark = Watermark {
-                text: o.text.trim().to_string(),
-                ..Watermark::default()
-            };
-            doc.watermark(&pages, &mark).map_err(err)?;
+            if o.mark_picture {
+                let picture = o.other.as_deref().ok_or("choose a picture first")?;
+                doc.watermark_picture(&pages, picture, PictureMark::default())
+                    .map_err(err)?;
+            } else {
+                let mark = Watermark {
+                    text: o.text.trim().to_string(),
+                    ..Watermark::default()
+                };
+                doc.watermark(&pages, &mark).map_err(err)?;
+            }
             doc
         }
         "flatten" => {

@@ -18,7 +18,8 @@ Page tools (PAGES is a list like \"1-3, 5, 8-\" or \"last-1\"; nothing overwrite
                                       Turn pages 90, 180 or 270 (negative: other way)
   hc pdf remove IN OUT PAGES          Delete pages
   hc pdf extract IN OUT PAGES         Copy pages to a new file
-  hc pdf organize IN OUT PAGES        New page order, e.g. \"3,1,2,4-\"
+  hc pdf organize IN OUT PAGES        New page order, e.g. \"3,1,2,4-\"; \"5r90\"
+                                      also turns page 5 a quarter right
   hc pdf sort IN OUT reverse|odd-even|interleave
   hc pdf crop IN OUT TOP,RIGHT,BOTTOM,LEFT [PAGES]
                                       Crop margins in mm
@@ -145,7 +146,17 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
             doc.rotate(&pages, degrees).map_err(|e| format!("{e}\n"))?;
             save(&doc, out, &[input])
         })(),
-        [tool @ ("remove" | "extract" | "organize"), input, out, list] => (|| {
+        ["organize", input, out, list] => (|| {
+            let doc = open(input)?;
+            let pages =
+                ranges::parse_turned(list, doc.page_count()).map_err(|e| format!("{e}\n"))?;
+            save(
+                &doc.arrange(&pages).map_err(|e| format!("{e}\n"))?,
+                out,
+                &[input],
+            )
+        })(),
+        [tool @ ("remove" | "extract"), input, out, list] => (|| {
             let doc = open(input)?;
             let pages = ranges::parse(list, doc.page_count()).map_err(|e| format!("{e}\n"))?;
             let result = if tool == "remove" {
@@ -249,6 +260,9 @@ mod tests {
 
         ok(&["extract", &input, &p("e.pdf"), "4, 1-2"]);
         assert_eq!(widths(Path::new(&p("e.pdf"))), vec![400.0, 100.0, 200.0]);
+
+        ok(&["organize", &input, &p("o.pdf"), "2, 1r90, 4"]);
+        assert_eq!(widths(Path::new(&p("o.pdf"))), vec![200.0, 500.0, 400.0]);
 
         ok(&["remove", &input, &p("r.pdf"), "2-3"]);
         assert_eq!(widths(Path::new(&p("r.pdf"))), vec![100.0, 400.0]);

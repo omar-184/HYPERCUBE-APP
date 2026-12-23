@@ -8,8 +8,8 @@ use slint::{
 };
 
 use crate::ui::{
-    AppWindow, AskBridge, ContentsItem, FormRow, OcrBridge, PageItem, PasswordBridge, ReadBridge,
-    RecentItem, ScanBridge, ScanLook, ScanThumb, TabItem, Theme,
+    AppWindow, AskBridge, ContentsItem, FormRow, OcrBridge, PageItem, PageTile, PagesBridge,
+    PasswordBridge, ReadBridge, RecentItem, ScanBridge, ScanLook, ScanThumb, TabItem, Theme,
 };
 
 /// Small and usual phones upright and sideways, a tablet, a small laptop.
@@ -177,6 +177,41 @@ fn tool_forms_keep_their_buttons_in_view() {
                 inside(&row, 0.0, 0.0, size.width as f32, size.height as f32),
                 "{place}: the buttons are cut"
             );
+        },
+    );
+}
+
+#[test]
+fn page_pictures_fit_and_can_be_moved() {
+    everywhere(
+        "organize",
+        |ui| {
+            form(ui, &[0, 28]);
+            ui.global::<PagesBridge>()
+                .set_tiles(list((1..=40).map(|page| PageTile {
+                    page,
+                    picture: picture(200, 283),
+                    ready: page < 20,
+                })));
+        },
+        |ui, place| {
+            all_in_view(ui, place, "PageGrid", "IconButton", 6);
+            body_in_view(ui, place);
+        },
+    );
+    everywhere(
+        "crop-box",
+        |ui| {
+            form(ui, &[1, 6, 30]);
+            let b = ui.global::<PagesBridge>();
+            b.set_crop_picture(picture(700, 990));
+            b.set_crop_ready(true);
+            b.set_crop_count(3);
+            b.set_cut_left(0.1);
+        },
+        |ui, place| {
+            all_in_view(ui, place, "CropBox", "IconButton", 2);
+            body_in_view(ui, place);
         },
     );
 }

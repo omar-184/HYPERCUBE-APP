@@ -45,6 +45,7 @@ mod markdown;
 mod marking;
 mod ocr;
 mod outside;
+mod pages;
 mod password;
 mod reader;
 mod recovery;
@@ -392,6 +393,7 @@ fn wire(ui: &AppWindow) {
     ask::wire(ui);
     reader::wire(ui);
     outside::wire(ui);
+    pages::wire(ui);
     password::wire(ui);
     updates::wire(ui);
     let w = ui.as_weak();
@@ -691,13 +693,17 @@ fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_form_pick_other(move || {
         let w = w.clone();
-        crate::dialog::FileDialog::new()
-            .add_filter("PDF", &["pdf", "PDF"])
-            .pick_file(move |picked| {
-                let Some(ui) = w.upgrade() else { return };
-                ui.set_form_other_name(file_name(&picked).into());
-                with_state(|s| s.form_other = Some(picked));
-            });
+        let dialog = crate::dialog::FileDialog::new();
+        if with_state(|s| s.form_tool) == "watermark" {
+            dialog.add_filter("Pictures", &ocr::PICTURES)
+        } else {
+            dialog.add_filter("PDF", &["pdf", "PDF"])
+        }
+        .pick_file(move |picked| {
+            let Some(ui) = w.upgrade() else { return };
+            ui.set_form_other_name(file_name(&picked).into());
+            with_state(|s| s.form_other = Some(picked));
+        });
     });
 
     ui.on_form_row_text(move |i, text| {
@@ -832,7 +838,10 @@ fn show_form(ui: &AppWindow, tool: &'static tools::Tool, source: Option<PathBuf>
     ui.set_form_failed(false);
     ui.set_form_has_result(false);
     ui.set_form_busy(false);
+    // A page list belongs to one file and one tool.
+    ui.set_form_pages(SharedString::new());
     show_form_files(ui);
+    pages::open(ui, tool.id, source.clone());
     ui.set_form_open(true);
     read_for_form(ui, tool.id, source);
 }
@@ -1033,6 +1042,7 @@ fn run_form(ui: &AppWindow) {
         strength: ui.get_form_strength().max(0) as usize,
         text_format: ui.get_form_text_format().max(0) as usize,
         other: with_state(|s| s.form_other.clone()),
+        mark_picture: ui.get_form_mark_kind() == 1,
         under: ui.get_form_under(),
         values: with_state(|s| {
             s.form_rows

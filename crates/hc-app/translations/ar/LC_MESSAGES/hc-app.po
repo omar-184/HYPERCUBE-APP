@@ -965,3 +965,21 @@ msgstr "الصفحة الأولى على اليمين"
 
 msgid "More tools"
 msgstr "مزيد من الأدوات"
+
+msgid "Page {}"
+msgstr "الصفحة {}"
+
+msgid "Watermark"
+msgstr "العلامة المائية"
+
+msgid "Picture (a logo)"
+msgstr "صورة (شعار)"
+
+msgid "Or write the new order: 3, 1, 5-8. r90 turns a page: 2r90"
+msgstr "أو اكتب الترتيب الجديد: 3, 1, 5-8. وr90 تدير الصفحة: 2r90"
+
+msgid "Previous page"
+msgstr "الصفحة السابقة"
+
+msgid "Next page"
+msgstr "الصفحة التالية"

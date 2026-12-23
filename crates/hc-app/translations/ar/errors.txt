@@ -2,6 +2,7 @@
 # English = Arabic. {} stands for a name, a number or another error, in the
 # same order in both.
 the watermark text is empty = نص العلامة المائية فارغ
+choose a picture first = اختر صورة أولًا
 no pictures given = لم تُحدَّد أي صورة
 no pages could be recovered = تعذّر إنقاذ أي صفحة
 not even partly readable ({}) = لا يمكن قراءة أي جزء من الملف ({})
@@ -36,6 +37,7 @@ this would remove every page = سيحذف هذا كل الصفحات
 the margins leave less than half an inch of page {} = لا تترك الهوامش إلا أقل من نصف بوصة من الصفحة {}
 {} pages per sheet is not offered (2, 4, 6, 9 or 16) = لا يمكن وضع {} صفحات في الورقة (2 أو 4 أو 6 أو 9 أو 16)
 no pages given = لم تُحدَّد أي صفحة
+"{}" is not a multiple of 90 = «{}» ليس من مضاعفات 90
 "{}" is not a page number = «{}» ليس رقم صفحة
 "{}" is not a number of pages = «{}» ليس عدد صفحات
 page {} does not exist (the document has {}) = الصفحة {} غير موجودة (عدد صفحات الملف {})

@@ -249,6 +249,30 @@ impl Document {
         Ok(())
     }
 
+    /// A copy with these pages in this order, each turned by its degrees
+    /// clockwise (see [`crate::ranges::parse_turned`]).
+    pub fn arrange(&self, pages: &[(usize, i32)]) -> Result<Document> {
+        let mut out = self.select(&pages.iter().map(|p| p.0).collect::<Vec<_>>())?;
+        for turn in [90, 180, 270] {
+            let turned: Vec<usize> = (1..=pages.len())
+                .filter(|&at| pages[at - 1].1.rem_euclid(360) == turn)
+                .collect();
+            if !turned.is_empty() {
+                out.rotate(&turned, turn)?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Shows all of a page that was cropped: margins count from there.
+    pub fn uncrop(&mut self, page: usize) -> Result<()> {
+        self.check(&[page])?;
+        let index = PdfPageIndex::try_from(page - 1).map_err(crate::told::working)?;
+        let mut p = self.doc.pages().get(index).map_err(engine)?;
+        let media = p.boundaries().media().map_err(engine)?.bounds;
+        p.boundaries_mut().set_crop(media).map_err(engine)
+    }
+
     /// The page's turn in degrees clockwise: 0, 90, 180 or 270.
     pub fn rotation(&self, page: usize) -> Result<i32> {
         Ok(match self.page(page)?.rotation().map_err(engine)? {

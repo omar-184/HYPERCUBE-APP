@@ -384,6 +384,10 @@ impl Document {
                 page.objects_mut().add_object(obj).map_err(engine)?;
             }
         }
+        drop(source);
+        if pages.len() > 1 {
+            self.keep_once()?;
+        }
         Ok(())
     }
 

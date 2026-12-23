@@ -132,6 +132,27 @@ impl Default for Watermark {
     }
 }
 
+/// Options for a picture watermark.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PictureMark {
+    /// How much of the page's width or height the picture may fill, 0 to 1.
+    pub share: f32,
+    /// 0 (invisible) to 1 (solid).
+    pub opacity: f32,
+    /// Angle in degrees, counterclockwise.
+    pub angle: f32,
+}
+
+impl Default for PictureMark {
+    fn default() -> Self {
+        PictureMark {
+            share: 0.6,
+            opacity: 0.25,
+            angle: 0.0,
+        }
+    }
+}
+
 /// Whether the built-in PDF fonts can write `text`. They cover Latin
 /// letters only; [`crate::can_write`] also counts the fonts the app carries.
 pub fn standard_font_can_write(text: &str) -> bool {
@@ -139,6 +160,47 @@ pub fn standard_font_can_write(text: &str) -> bool {
     const MORE: &str = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
     text.chars()
         .all(|c| (' '..='~').contains(&c) || ('\u{a0}'..='\u{ff}').contains(&c) || MORE.contains(c))
+}
+
+/// The longest side of a watermark picture, in pixels.
+const MARK_PIXELS: u32 = 1600;
+
+/// An empty page of `size` with the watermark picture in its middle.
+fn picture_sheet(img: &image::DynamicImage, size: PageSize, mark: PictureMark) -> Result<Document> {
+    let mut doc = pdfium()?.create_new_pdf().map_err(engine)?;
+    let mut page = doc
+        .pages_mut()
+        .create_page_at_end(PdfPagePaperSize::Custom(
+            PdfPoints::new(size.width),
+            PdfPoints::new(size.height),
+        ))
+        .map_err(engine)?;
+    let (iw, ih) = (img.width().max(1) as f32, img.height().max(1) as f32);
+    let (sin, cos) = mark.angle.to_radians().sin_cos();
+    // The turned picture's outline has to fit its share of the page.
+    let (tw, th) = (
+        iw * cos.abs() + ih * sin.abs(),
+        iw * sin.abs() + ih * cos.abs(),
+    );
+    let share = mark.share.clamp(0.02, 1.0);
+    let scale = (size.width * share / tw).min(size.height * share / th);
+    let (w, h) = (iw * scale, ih * scale);
+    let mut obj = PdfPageObject::from(
+        PdfPageImageObject::new_with_size(&doc, img, PdfPoints::new(w), PdfPoints::new(h))
+            .map_err(engine)?,
+    );
+    obj.translate(PdfPoints::new(-w / 2.0), PdfPoints::new(-h / 2.0))
+        .map_err(engine)?;
+    obj.rotate_counter_clockwise_degrees(mark.angle)
+        .map_err(engine)?;
+    obj.translate(
+        PdfPoints::new(size.width / 2.0),
+        PdfPoints::new(size.height / 2.0),
+    )
+    .map_err(engine)?;
+    page.objects_mut().add_object(obj).map_err(engine)?;
+    drop(page);
+    Ok(Document::from(doc))
 }
 
 /// Reads a picture file the way up it was taken: phones store a photo as
@@ -400,6 +462,46 @@ impl Document {
             )?;
             line.centre_at(mark.size * 0.7, mark.angle + frame.turn as f32, x, y)?;
             p.regenerate_content().map_err(engine)?;
+        }
+        Ok(())
+    }
+
+    /// Puts a picture (a logo) in the middle of every page in `pages`,
+    /// showing through.
+    pub fn watermark_picture(
+        &mut self,
+        pages: &[usize],
+        picture: &Path,
+        mark: PictureMark,
+    ) -> Result<()> {
+        let mut img = std::fs::read(picture)
+            .map_err(|e| e.to_string())
+            .and_then(|data| upright(&data).map_err(|e| e.to_string()))
+            .map_err(|e| PdfError::Open(format!("{}: {e}", picture.display())))?;
+        // A photo's full size would only make the file heavy.
+        if img.width().max(img.height()) > MARK_PIXELS {
+            img = img.thumbnail(MARK_PIXELS, MARK_PIXELS);
+        }
+        let mut img = img.to_rgba8();
+        let opacity = mark.opacity.clamp(0.0, 1.0);
+        for p in img.pixels_mut() {
+            p.0[3] = (f32::from(p.0[3]) * opacity).round() as u8;
+        }
+        let img = image::DynamicImage::ImageRgba8(img);
+        // Pages of one size share one sheet with the picture on it.
+        let mut sizes: Vec<(PageSize, Vec<usize>)> = Vec::new();
+        for &page in pages {
+            let size = self.page_size(page)?;
+            match sizes.iter_mut().find(|(s, _)| {
+                (s.width - size.width).abs() < 1.0 && (s.height - size.height).abs() < 1.0
+            }) {
+                Some((_, same)) => same.push(page),
+                None => sizes.push((size, vec![page])),
+            }
+        }
+        for (size, same) in sizes {
+            let sheet = picture_sheet(&img, size, mark)?;
+            self.overlay(&sheet, 1, &same, false)?;
         }
         Ok(())
     }

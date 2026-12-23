@@ -14,9 +14,10 @@ import { Question, AskBox, AskBridge } from "ask.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
 import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
+import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView } from "sheet.slint";
 
-export { Theme, ToolsBridge, PasswordBridge, AskBridge, SheetBridge, OutsideBridge, ReadBridge, ReadBox, ContentsItem }
+export { Theme, ToolsBridge, PasswordBridge, AskBridge, SheetBridge, OutsideBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile }
 
 export struct PageItem {
     image: image,
@@ -905,6 +906,23 @@ export global OcrBridge {
     callback accept(string);
 }
 
+// A button that picks a file, with the name of the one picked.
+component ChosenFile inherits HorizontalLayout {
+    in property <string> name;
+    callback pick;
+    spacing: 8px;
+    alignment: Theme.rtl ? end : start;
+    if !Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick(); } }
+    Text {
+        text: root.name == "" ? @tr("No file chosen") : root.name;
+        color: root.name == "" ? Theme.label2 : Theme.label;
+        font-size: Theme.subhead;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick(); } }
+}
+
 // One tool's options, its source file and the button that runs it.
 component ToolForm inherits Sheet {
     takes-keys: true;
@@ -952,6 +970,12 @@ component ToolForm inherits Sheet {
     in property <bool> show-stamp-place;
     in property <bool> show-form-values;
     in property <bool> show-ocr-output;
+    in property <bool> show-page-grid;
+    in property <bool> show-mark-kind;
+    in property <bool> show-crop-box;
+    // The watermark is a picture, not text.
+    in-out property <int> mark-kind;
+    wide: root.show-page-grid ? 760px : root.show-crop-box ? 620px : 520px;
     in-out property <int> ocr-output;
     in property <[FormRow]> form-rows;
     callback form-row-text(int, string);
@@ -1013,6 +1037,7 @@ component ToolForm inherits Sheet {
     }
     init => { form-keys.focus(); }
     SheetBody {
+        scrolls: !PagesBridge.holding;
         if !root.show-files: Text {
             text: root.source;
             font-size: Theme.subhead;
@@ -1064,8 +1089,19 @@ component ToolForm inherits Sheet {
             model: [@tr("Same as each picture"), "A4", "Letter"];
             current-index <=> root.picture-paper;
         }
-        if root.show-text: FieldLabel { text: @tr("Watermark text"); }
-        if root.show-text: LineEdit {
+        if root.show-page-grid: PageGrid { room: clamp(root.height - 420px, 152px, 330px); }
+        if root.show-crop-box: CropBox { room: clamp(root.height - 420px, 150px, 330px); }
+        if root.show-mark-kind: FieldLabel { text: @tr("Watermark"); }
+        if root.show-mark-kind: ComboBox {
+            model: [@tr("Text"), @tr("Picture (a logo)")];
+            current-index <=> root.mark-kind;
+        }
+        if root.show-mark-kind && root.mark-kind == 1: ChosenFile {
+            name: root.other-name;
+            pick => { root.pick-other(); }
+        }
+        if root.show-text && (!root.show-mark-kind || root.mark-kind == 0): FieldLabel { text: @tr("Watermark text"); }
+        if root.show-text && (!root.show-mark-kind || root.mark-kind == 0): LineEdit {
             text <=> root.text;
             placeholder-text: @tr("for example {}", "CONFIDENTIAL");
             horizontal-alignment: left;
@@ -1160,18 +1196,9 @@ component ToolForm inherits Sheet {
         if root.show-other: FieldLabel {
             text: root.other-is-compare ? @tr("Compare with") : @tr("PDF to lay over the pages (its first page is used)");
         }
-        if root.show-other: HorizontalLayout {
-            spacing: 8px;
-            alignment: Theme.rtl ? end : start;
-            if !Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
-            Text {
-                text: root.other-name == "" ? @tr("No file chosen") : root.other-name;
-                color: root.other-name == "" ? Theme.label2 : Theme.label;
-                font-size: Theme.subhead;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            if Theme.rtl: TextButton { text: @tr("Choose file…"); clicked => { root.pick-other(); } }
+        if root.show-other: ChosenFile {
+            name: root.other-name;
+            pick => { root.pick-other(); }
         }
         if root.show-form-values && root.form-rows.length == 0: Text {
             text: @tr("This file has no form fields. Use Create Fillable Form to add some.");
@@ -1248,6 +1275,7 @@ component ToolForm inherits Sheet {
         if root.show-margins: FieldLabel { text: @tr("Margins to cut in mm: top, right, bottom, left"); }
         if root.show-margins: LineEdit {
             text <=> root.margins;
+            edited(t) => { PagesBridge.typed(t); }
             horizontal-alignment: left;
         }
         if root.show-split: FieldLabel { text: @tr("Split"); }
@@ -1261,29 +1289,31 @@ component ToolForm inherits Sheet {
             horizontal-alignment: left;
         }
         if root.show-pages: FieldLabel {
-            text: root.pages-optional ? @tr("Pages (empty = every page), for example 1-3, 5, 8-") : @tr("Pages, for example 1-3, 5, 8-");
+            text: root.show-page-grid ? @tr("Or write the new order: 3, 1, 5-8. r90 turns a page: 2r90") : root.pages-optional ? @tr("Pages (empty = every page), for example 1-3, 5, 8-") : @tr("Pages, for example 1-3, 5, 8-");
         }
         if root.show-pages: LineEdit {
             text <=> root.pages;
+            edited(t) => { if (root.show-page-grid) { PagesBridge.typed(t); } }
             horizontal-alignment: left;
         }
-        if root.status != "": Text {
-            text: root.status;
-            wrap: word-wrap;
-            font-size: Theme.subhead;
-            color: root.failed ? Theme.red-text : Theme.label2;
-            horizontal-alignment: Theme.rtl ? right : left;
-        }
-        if root.busy && root.progress > 0: Rectangle {
-            height: 4px;
-            border-radius: 2px;
-            background: Theme.fill4;
-            clip: true;
-            Rectangle {
-                x: Theme.rtl ? parent.width - self.width : 0;
-                width: parent.width * root.progress;
-                background: Theme.accent;
-            }
+    }
+    // Under what scrolls, so that how it went is always seen.
+    if root.status != "": Text {
+        text: root.status;
+        wrap: word-wrap;
+        font-size: Theme.subhead;
+        color: root.failed ? Theme.red-text : Theme.label2;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+    if root.busy && root.progress > 0: Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.fill4;
+        clip: true;
+        Rectangle {
+            x: Theme.rtl ? parent.width - self.width : 0;
+            width: parent.width * root.progress;
+            background: Theme.accent;
         }
     }
     ButtonRow {
@@ -6077,6 +6107,8 @@ export component AppWindow inherits Window {
     in-out property <int> form-dpi: 1;
     in-out property <int> form-image-format;
     in-out property <int> form-ocr-output;
+    // The watermark: text or a picture.
+    in-out property <int> form-mark-kind;
     in-out property <string> form-bookmarks;
     in-out property <string> form-open-page;
     in-out property <int> form-layout;
@@ -6490,6 +6522,10 @@ export component AppWindow inherits Window {
             show-stamp-place: root.form-fields[25];
             show-form-values: root.form-fields[26];
             show-ocr-output: root.form-fields[27];
+            show-page-grid: root.form-fields[28];
+            show-mark-kind: root.form-fields[29];
+            show-crop-box: root.form-fields[30];
+            mark-kind <=> root.form-mark-kind;
             ocr-output <=> root.form-ocr-output;
             form-rows: root.form-rows;
             form-row-text(i, t) => { root.form-row-text(i, t); }
@@ -6533,11 +6569,11 @@ export component AppWindow inherits Window {
             split-mode <=> root.form-split-mode;
             split-text <=> root.form-split-text;
             run => { root.form-run(); }
-            close => { root.form-open = false; root.page-keys(); }
+            close => { root.form-open = false; PagesBridge.close(); root.page-keys(); }
             add-file => { root.form-add-file(); }
             remove-file(i) => { root.form-remove-file(i); }
             move-file(a, b) => { root.form-move-file(a, b); }
-            open-result => { root.form-open-result(); root.page-keys(); }
+            open-result => { root.form-open-result(); PagesBridge.close(); root.page-keys(); }
         }
         if OcrBridge.check-open: NumberCheck { }
         if ScanBridge.open: ScanView { }

@@ -5,6 +5,7 @@
 
 use hc_core::{ComponentInfo, Readiness};
 
+pub mod arrange;
 pub mod bars;
 pub mod checks;
 pub mod counted;

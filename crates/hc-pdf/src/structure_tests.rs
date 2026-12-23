@@ -1,7 +1,7 @@
 //! Tests that need PDFium for the [`structure`](crate::structure) and
 //! [`extract`](crate::extract) tools.
 
-use crate::edit::{Numbering, Watermark};
+use crate::edit::{Numbering, PictureMark, Watermark};
 use crate::extract::repair;
 use crate::structure::*;
 use crate::{Document, PageSize};
@@ -240,6 +240,53 @@ fn overlay_puts_a_page_on_top_or_underneath() {
     let mut under = a4(1);
     under.overlay(&stamp, 1, &[1], true).unwrap();
     assert!(ink(&reopen(&under), 1, 0.3, 0.3, 0.7, 0.7) > 0);
+}
+
+#[test]
+fn a_picture_watermark_is_in_the_middle_of_every_page() {
+    let file = std::env::temp_dir().join(format!("hc-mark-{}.png", std::process::id()));
+    let noise = image::RgbaImage::from_fn(300, 150, |x, y| {
+        let v = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)) as u8;
+        image::Rgba([v / 2, v / 3, 40, 255])
+    });
+    noise.save(&file).unwrap();
+    let marked = |count: usize| {
+        let mut d = a4(count);
+        if count > 1 {
+            d.rotate(&[2], 90).unwrap();
+        }
+        let pages: Vec<usize> = (1..=count).collect();
+        d.watermark_picture(&pages, &file, PictureMark::default())
+            .unwrap();
+        d.to_bytes().unwrap()
+    };
+    let d = Document::from_bytes(marked(2)).unwrap();
+    for page in 1..=2 {
+        assert!(ink(&d, page, 0.4, 0.45, 0.6, 0.55) > 0, "page {page}");
+        assert_eq!(ink(&d, page, 0.0, 0.0, 0.15, 0.15), 0, "page {page}");
+    }
+    // The picture is kept once, not once a page.
+    let (two, forty) = (marked(2).len(), marked(40).len());
+    assert!(forty < two * 2, "{two} bytes, then {forty}");
+    assert!(
+        a4(1)
+            .watermark_picture(
+                &[1],
+                std::path::Path::new("none.png"),
+                PictureMark::default()
+            )
+            .is_err()
+    );
+    std::fs::remove_file(&file).unwrap();
+}
+
+#[test]
+fn one_page_twice_can_be_turned_once() {
+    let mut d = a4(3);
+    d.rotate(&[3], 90).unwrap();
+    let out = reopen(&d.arrange(&[(3, 90), (1, 0), (1, 270), (3, 0)]).unwrap());
+    let turns: Vec<i32> = (1..=4).map(|p| out.rotation(p).unwrap()).collect();
+    assert_eq!(turns, [180, 0, 270, 90]);
 }
 
 #[test]
