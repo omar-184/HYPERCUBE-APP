@@ -14,8 +14,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
-  # PDFium build that matches pdfium-render's `pdfium_latest` bindings.
-  PDFIUM_RELEASE: chromium/8179
 
 jobs:
   lint:
@@ -44,17 +42,14 @@ jobs:
       - name: Install the libraries the Slint app links to
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
-      - name: Download PDFium
+      - name: Fetch PDFium (checked against its pinned checksum)
         shell: bash
         run: |
           case "$RUNNER_OS" in
-            Linux) asset=pdfium-linux-x64.tgz; lib=lib ;;
-            Windows) asset=pdfium-win-x64.tgz; lib=bin ;;
+            Linux) system=linux-x64; lib=lib ;;
+            Windows) system=win-x64; lib=bin ;;
           esac
-          # Relative paths: Windows tar reads "D:" in an absolute path as a remote host.
-          mkdir -p .pdfium
-          curl -fsSL -o .pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE/\//%2F}/$asset"
-          tar -xzf .pdfium.tgz -C .pdfium
+          scripts/fetch-pdfium.sh "$system" .pdfium
           dir="$PWD/.pdfium/$lib"
           if [ "$RUNNER_OS" = Windows ]; then dir=$(cygpath -w "$dir"); fi
           echo "HC_PDFIUM_DIR=$dir" >> "$GITHUB_ENV"
@@ -80,6 +75,8 @@ jobs:
 
   windows-beta:
     name: Windows build and installer
+    # Nothing people can download is made from code that fails its checks.
+    needs: [lint, test]
     runs-on: windows-latest
     env:
       # The C runtime goes into the programs, so they start on a PC that has
@@ -107,14 +104,14 @@ jobs:
           echo "HC_VERSION=$version" >> "$GITHUB_ENV"
           echo "HC_OUT=$out" >> "$GITHUB_ENV"
           scripts/fetch-ocr-models.sh ocr-models
-          mkdir -p "$out" .pdfium
+          scripts/fetch-pdfium.sh win-x64 .pdfium
+          mkdir -p "$out"
           cp -r ocr-models "$out/ocr-models"
-          curl -fsSL -o .pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE/\//%2F}/pdfium-win-x64.tgz"
-          tar -xzf .pdfium.tgz -C .pdfium
           cp target/release/hypercube.exe target/release/hc.exe .pdfium/bin/pdfium.dll "$out/"
           cp LICENSE "$out/LICENSE.txt"
-          cp .pdfium/LICENSE "$out/PDFIUM-LICENSE.txt"
           cp THIRD-PARTY-NOTICES.md "$out/THIRD-PARTY-NOTICES.txt"
+          mkdir "$out/licences"
+          cp licences/*.txt "$out/licences/"
           # ONNX Runtime needs Microsoft's C++ runtime. Not every PC has it, and
           # Microsoft allows shipping these files beside a program.
           vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
@@ -269,16 +266,18 @@ jobs:
 
   mac-preview:
     name: Mac preview (Apple silicon, unsigned .dmg)
+    needs: [lint, test]
+    # GitHub often has no Mac free for hours. Pull requests do not wait for
+    # one; main and version tags do.
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
-      - name: Download PDFium
+      - name: Fetch PDFium (checked against its pinned checksum)
         run: |
-          mkdir -p .pdfium
-          curl -fsSL -o .pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE/\//%2F}/pdfium-mac-arm64.tgz"
-          tar -xzf .pdfium.tgz -C .pdfium
+          scripts/fetch-pdfium.sh mac-arm64 .pdfium
           echo "HC_PDFIUM_DIR=$PWD/.pdfium/lib" >> "$GITHUB_ENV"
       - name: Cache the OCR models
         uses: actions/cache@v4
@@ -304,12 +303,19 @@ jobs:
 
   mac-release:
     name: Add the Mac preview to the release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Also runs when the Mac job failed or never got a Mac, to say so: a
+    # release without its .dmg must not look finished.
+    if: always() && startsWith(github.ref, 'refs/tags/v')
     needs: [windows-beta, mac-preview]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Stop when there is nothing to add
+        if: needs.windows-beta.result != 'success' || needs.mac-preview.result != 'success'
+        run: |
+          echo "::error::The release has no Mac file (Windows job: ${{ needs.windows-beta.result }}, Mac job: ${{ needs.mac-preview.result }}). Run the failed jobs again, or take the Mac out of the release's notes."
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           pattern: Hypercube-*-mac-arm64-preview.dmg
@@ -322,6 +328,7 @@ jobs:
 
   android:
     name: Android app (arm64 APK)
+    needs: [lint, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -446,12 +453,17 @@ jobs:
 
   android-release:
     name: Add the APK to the release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v')
     needs: [windows-beta, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Stop when there is nothing to add
+        if: needs.windows-beta.result != 'success' || needs.android.result != 'success'
+        run: |
+          echo "::error::The release has no Android file (Windows job: ${{ needs.windows-beta.result }}, Android job: ${{ needs.android.result }}). Run the failed jobs again."
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           name: Hypercube-android-arm64

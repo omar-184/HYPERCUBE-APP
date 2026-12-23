@@ -1,5 +1,8 @@
 # Beta milestone 1: the app shell
 
+> **History.** This is the plan as it was approved then, with what was built noted in it. The app
+> has moved on: see the [README](../../README.md) and the [changelog](../../CHANGELOG.md).
+
 Status: building (Omar asked on 2026-12-16 to start the real beta; review in the PR).
 
 ## What Omar asked for

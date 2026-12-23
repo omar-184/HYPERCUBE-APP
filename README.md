@@ -9,7 +9,10 @@ and [HYPER-OCR](https://github.com/omar-184/HYPER-OCR).
 > PowerPoint and Markdown. Version 0.4, with full editors for Word, Excel and PowerPoint, is being
 > built here. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
-PICTURES
+<p>
+  <img alt="Hypercube on a computer: a Word file open in its editor, with three files in tabs" src="docs/img/desktop.png" width="70%">
+  <img alt="Hypercube on a phone, in Arabic: the Home screen" src="docs/img/phone-arabic.png" width="24%">
+</p>
 
 ## Install (Windows)
 

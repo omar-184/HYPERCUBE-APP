@@ -1,0 +1,26 @@
+# Text is stored with LF; scripts keep it on Windows too, or they do not run.
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.rs text eol=lf
+*.slint text eol=lf
+# These are read into the program or compared with a checksum as they are.
+licences/*.txt text eol=lf linguist-generated
+THIRD-PARTY-NOTICES.md text eol=lf
+Cargo.lock text eol=lf linguist-generated
+vendor/** linguist-vendored
+# Test files and pictures are never changed.
+*.csv -text
+*.tsv -text
+**/tests/data/** -text
+*.png binary
+*.jpg binary
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.pptx binary
+*.onnx binary
+*.ttf binary
+*.otf binary
+*.icc binary
+*.ico binary
