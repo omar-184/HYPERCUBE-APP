@@ -927,7 +927,7 @@ fn save_image(img: &PdfPageImageObject, base: &Path) -> Result<Option<PathBuf>> 
     let Some((data, ext)) = image_file(img)? else {
         return Ok(None);
     };
-    let path = base.with_extension(ext);
+    let path = hc_core::files::unused(&base.with_extension(ext));
     hc_core::files::write(&path, data).map_err(crate::told::working)?;
     Ok(Some(path))
 }

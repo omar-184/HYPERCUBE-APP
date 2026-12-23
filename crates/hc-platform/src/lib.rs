@@ -27,7 +27,6 @@ pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-platform",
         purpose: "camera, screenshots, sharing and file access per system",
-        phase: 4,
         readiness: Readiness::Beta,
     }
 }

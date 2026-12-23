@@ -84,7 +84,10 @@ fn save(d: &Deck, out: &str, inputs: &[&str]) -> Result<String, String> {
         return Err(format!("{out}: write a .pptx file\n"));
     }
     write(out, &d.to_pptx().map_err(|e| format!("{out}: {e}\n"))?)?;
-    Ok(format!("wrote {out} ({} slides)\n", d.count()))
+    Ok(format!(
+        "wrote {out} ({})\n",
+        crate::many(d.count(), "slide")
+    ))
 }
 
 /// Runs a presentation `hc office ...` command; None when the file is not
@@ -102,8 +105,8 @@ fn info(input: &str) -> Result<String, String> {
     let (w, h) = d.size();
     let mm = |pt: f32| pt / 72.0 * 25.4;
     let mut out = format!(
-        "{input}: {} slides, {:.0} x {:.0} mm\n",
-        d.count(),
+        "{input}: {}, {:.0} x {:.0} mm\n",
+        crate::many(d.count(), "slide"),
         mm(w),
         mm(h)
     );
@@ -165,7 +168,10 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
             }
             let kept = crate::recover_tools::keep_old(input, out)?;
             write(out, &made)?;
-            Ok(format!("{said}{kept}wrote {out} ({} slides)\n", d.count()))
+            Ok(format!(
+                "{said}{kept}wrote {out} ({})\n",
+                crate::many(d.count(), "slide")
+            ))
         }
         ["text", input, n, id, text, out] => {
             let mut d = open(input)?;
@@ -236,7 +242,7 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
             let pdf = d.to_pdf().map_err(|e| format!("{input}: {e}\n"))?;
             write(out, &pdf)?;
             let pages = (0..d.count()).filter(|i| !d.hidden(*i)).count();
-            Ok(format!("wrote {out} ({pages} pages)\n"))
+            Ok(format!("wrote {out} ({})\n", crate::many(pages, "page")))
         }
         ["to-pptx", input, out] => save(&open(input)?, out, &[input]),
         _ => Err(format!("wrong arguments for `hc office`\n\n{HELP}")),

@@ -47,7 +47,10 @@ fn save(doc: &Document, out: &str, inputs: &[&str]) -> Result<String, String> {
         ));
     }
     doc.save(path).map_err(|e| format!("{out}: {e}\n"))?;
-    Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+    Ok(format!(
+        "wrote {out} ({})\n",
+        crate::many(doc.page_count(), "page")
+    ))
 }
 
 fn pages_or_all(doc: &Document, list: Option<&String>) -> Result<Vec<usize>, String> {
@@ -126,7 +129,9 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
             let docs = doc.split(&parts).map_err(|e| format!("{e}\n"))?;
             let mut msg = String::new();
             for (i, part) in docs.iter().enumerate() {
-                let out: PathBuf = Path::new(outdir).join(format!("{stem} ({}).pdf", i + 1));
+                let out: PathBuf = hc_core::files::unused(
+                    &Path::new(outdir).join(format!("{stem} ({}).pdf", i + 1)),
+                );
                 msg.push_str(&save(part, &out.to_string_lossy(), &[input])?);
             }
             Ok(msg)

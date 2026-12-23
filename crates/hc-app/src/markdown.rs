@@ -42,10 +42,15 @@ pub struct MdState {
     pub drafts: Vec<(PathBuf, String)>,
 }
 
+/// The text of a file, however it was written; it is saved as UTF-8.
+fn read(path: &std::path::Path) -> std::io::Result<String> {
+    std::fs::read(path).map(|b| hc_core::text::decode(&b).into_owned())
+}
+
 /// Opens a Markdown file: shows its text (or the unsaved draft) and asks
 /// the PDF thread to lay it out.
 pub fn open(ui: &AppWindow, path: PathBuf) {
-    let mut saved = match std::fs::read_to_string(&path) {
+    let mut saved = match read(&path) {
         Ok(t) => t,
         Err(e) => {
             let text = match language() {
@@ -64,7 +69,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
     {
         let copy = String::from_utf8_lossy(&copy).into_owned();
         with_state(|s| s.md.drafts.push((path.clone(), copy)));
-        saved = std::fs::read_to_string(&path).unwrap_or_default();
+        saved = read(&path).unwrap_or_default();
     }
     let draft = with_state(|s| {
         s.md.saved = saved.clone();

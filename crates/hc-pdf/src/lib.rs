@@ -44,7 +44,6 @@ pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-pdf",
         purpose: "open, render, search, edit and build PDF files",
-        phase: 1,
         readiness: Readiness::Beta,
     }
 }
@@ -140,6 +139,11 @@ fn pdfium() -> Result<&'static Pdfium> {
         })
         .as_ref()
         .map_err(|e| PdfError::Library(e.clone()))
+}
+
+/// Loads PDFium, or says why it cannot be loaded.
+pub fn check() -> Result<()> {
+    pdfium().map(|_| ())
 }
 
 /// Whether PDFium can be loaded on this machine.

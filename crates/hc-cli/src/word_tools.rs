@@ -37,7 +37,9 @@ fn open(path: &str) -> Result<Word, String> {
 fn open_with(path: &str, password: Option<&str>) -> Result<Word, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}\n"))?;
     if !hc_office::kinds::is_word(Path::new(path)) {
-        return Err(format!("{path}: not a Word file (.docx or .doc)\n"));
+        return Err(format!(
+            "{path}: this kind of file cannot be opened here; Word files are .docx, .doc, .docm, .dotx, .rtf, .odt and .txt\n"
+        ));
     }
     Word::open_with(path, &bytes, password).map_err(|e| format!("{path}: {e}\n"))
 }
@@ -52,7 +54,10 @@ pub fn to_pdf(input: &str, out: &str) -> Result<String, String> {
     let mut w = open(input)?;
     let pdf = w.to_pdf().map_err(|e| format!("{input}: {e}\n"))?;
     write(out, &pdf)?;
-    Ok(format!("wrote {out} ({} pages)\n", w.pages().len()))
+    Ok(format!(
+        "wrote {out} ({})\n",
+        crate::many(w.pages().len(), "page")
+    ))
 }
 
 /// Runs the commands above; `None` for other commands.
@@ -69,7 +74,11 @@ fn pages(input: &str) -> Result<String, String> {
     let mut w = open(input)?;
     let sizes = w.pages();
     let mm = |pt: f32| pt / 72.0 * 25.4;
-    let mut out = format!("{input}: {} pages, {} words\n", sizes.len(), w.words());
+    let mut out = format!(
+        "{input}: {}, {}\n",
+        crate::many(sizes.len(), "page"),
+        crate::many(w.words(), "word")
+    );
     for (i, (width, height)) in sizes.iter().enumerate() {
         out.push_str(&format!(
             "  {}: {:.0} x {:.0} mm\n",
@@ -103,7 +112,9 @@ fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
     {
-        return Err(format!("{out}: Word files are written as .docx\n"));
+        return Err(format!(
+            "{out}: Word files are written as .docx; the other kinds, such as .docm with its macros, are only read\n"
+        ));
     }
     let password = steps.first().and_then(|s| s.strip_prefix("password:"));
     let steps = &steps[usize::from(password.is_some())..];
@@ -188,10 +199,10 @@ mod tests {
         .unwrap();
         assert!(said.starts_with("review.wordCount: "), "{said}");
         let said = run(&["pages", &b]).unwrap().unwrap();
-        assert!(said.contains("1 pages"), "{said}");
+        assert!(said.contains("1 page"), "{said}");
         run(&["page", &b, "1", &p("b.png")]).unwrap().unwrap();
         assert!(image::open(p("b.png")).unwrap().width() > 1000);
-        assert!(to_pdf(&b, &p("b.pdf")).unwrap().contains("(1 pages)"));
+        assert!(to_pdf(&b, &p("b.pdf")).unwrap().contains("(1 page)"));
 
         // Copied, pasted and locked; it opens only with its password.
         let d = p("d.docx");

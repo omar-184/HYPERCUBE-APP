@@ -248,23 +248,7 @@ fn both_cases(extensions: &[&str]) -> Vec<String> {
 /// `dir/name`, or `dir/stem (2).ext` and so on when that exists.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn free_name(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
-    let p = Path::new(name);
-    let stem = p
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ext = p
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-    (2..)
-        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
-        .unwrap_or(first)
+    hc_core::files::unused(&dir.join(name))
 }
 
 #[cfg(test)]

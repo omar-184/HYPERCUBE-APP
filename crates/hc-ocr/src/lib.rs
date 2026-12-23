@@ -52,7 +52,6 @@ pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-ocr",
         purpose: "OCR for English and Arabic with layout, tables and number checks",
-        phase: 3,
         readiness: Readiness::Beta,
     }
 }

@@ -70,7 +70,9 @@ fn run_old(all: &[&str]) -> Result<String, String> {
             let blocks = hc_office::markdown::units(&md).len();
             let tables = md.lines().filter(|l| l.starts_with("| ---")).count();
             Ok(format!(
-                "{input}: Word or text file, read only here; {blocks} blocks, {tables} tables\n"
+                "{input}: Word or text file, read only here; {}, {}\n",
+                crate::many(blocks, "block"),
+                crate::many(tables, "table")
             ))
         }
         ["to-text", input, out] => {
@@ -90,9 +92,9 @@ fn run_old(all: &[&str]) -> Result<String, String> {
             let said = write(out, &pdf, input)?;
             let doc = Document::from_bytes(pdf).map_err(|e| format!("{out}: {e}\n"))?;
             Ok(format!(
-                "{} ({} pages)\n",
+                "{} ({})\n",
                 said.trim_end(),
-                doc.page_count()
+                crate::many(doc.page_count(), "page")
             ))
         }
         ["to-docx", input, out] => {
@@ -175,7 +177,7 @@ mod tests {
         );
 
         let said = convert(&doc, &p("r.pdf")).unwrap().unwrap();
-        assert!(said.contains("pages"), "{said}");
+        assert!(said.contains(" page"), "{said}");
 
         // Nothing is written in the old formats.
         assert!(convert(&doc, &p("x.doc")).is_none());

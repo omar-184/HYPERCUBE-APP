@@ -56,6 +56,58 @@ pub fn all() -> &'static [Pack] {
     })
 }
 
+/// English names of the languages, whose own names stand in the list.
+const ENGLISH: &[(&str, &str)] = &[
+    ("Afrikaans", "af"),
+    ("Arabic", "ar"),
+    ("Belarusian", "be"),
+    ("Bulgarian", "bg"),
+    ("Bosnian", "bs"),
+    ("Catalan", "ca"),
+    ("Valencian", "ca-valencia"),
+    ("Czech", "cs"),
+    ("Welsh", "cy"),
+    ("Danish", "da"),
+    ("German", "de"),
+    ("Greek", "el"),
+    ("Spanish", "es"),
+    ("Estonian", "et"),
+    ("Persian", "fa"),
+    ("Farsi", "fa"),
+    ("French", "fr"),
+    ("Irish", "ga"),
+    ("Galician", "gl"),
+    ("Hebrew", "he"),
+    ("Hindi", "hi"),
+    ("Croatian", "hr"),
+    ("Hungarian", "hu"),
+    ("Armenian", "hy"),
+    ("Indonesian", "id"),
+    ("Icelandic", "is"),
+    ("Italian", "it"),
+    ("Georgian", "ka"),
+    ("Korean", "ko"),
+    ("Lithuanian", "lt"),
+    ("Latvian", "lv"),
+    ("Macedonian", "mk"),
+    ("Norwegian", "nb"),
+    ("Dutch", "nl"),
+    ("Polish", "pl"),
+    ("Portuguese", "pt-pt"),
+    ("Brazilian Portuguese", "pt-br"),
+    ("Romanian", "ro"),
+    ("Russian", "ru"),
+    ("Slovak", "sk"),
+    ("Slovenian", "sl"),
+    ("Albanian", "sq"),
+    ("Serbian", "sr"),
+    ("Swedish", "sv"),
+    ("Swahili", "sw"),
+    ("Tamil", "ta"),
+    ("Turkish", "tr"),
+    ("Vietnamese", "vi"),
+];
+
 /// The pack of a language, by its code or its own name.
 pub fn find(language: &str) -> Result<&'static Pack> {
     let wanted = language.trim().to_lowercase().replace('_', "-");
@@ -64,6 +116,10 @@ pub fn find(language: &str) -> Result<&'static Pack> {
         .rsplit_once('(')
         .and_then(|(_, code)| code.strip_suffix(')'))
         .unwrap_or(&wanted);
+    let wanted = ENGLISH
+        .iter()
+        .find(|(name, _)| name.to_lowercase() == wanted)
+        .map_or(wanted, |(_, code)| code);
     all()
         .iter()
         .find(|p| p.locale == wanted || p.name.to_lowercase() == wanted)

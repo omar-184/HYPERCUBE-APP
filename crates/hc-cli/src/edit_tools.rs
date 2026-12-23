@@ -42,6 +42,17 @@ pub(crate) fn same_file(a: &str, b: &str) -> bool {
     )
 }
 
+/// How strongly a watermark shows, checked.
+fn opacity(n: f32) -> Result<f32, String> {
+    if n > 0.0 && n <= 1.0 {
+        Ok(n)
+    } else {
+        Err(format!(
+            "--opacity {n}: give a number above 0 (invisible) up to 1 (solid), such as 0.25\n"
+        ))
+    }
+}
+
 pub(crate) fn guard(out: &str, inputs: &[&str]) -> Result<(), String> {
     if inputs.iter().any(|i| same_file(i, out)) {
         return Err(format!(
@@ -55,7 +66,10 @@ fn save(doc: &Document, out: &str, inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
     doc.save(Path::new(out))
         .map_err(|e| format!("{out}: {e}\n"))?;
-    Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+    Ok(format!(
+        "wrote {out} ({})\n",
+        crate::many(doc.page_count(), "page")
+    ))
 }
 
 pub(crate) fn write_bytes(bytes: &[u8], out: &str, inputs: &[&str]) -> Result<String, String> {
@@ -193,7 +207,7 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
                 let mark = Watermark {
                     text: text.to_string(),
                     size: f.num("--size", d.size)?,
-                    opacity: f.num("--opacity", d.opacity)?,
+                    opacity: opacity(f.num("--opacity", d.opacity)?)?,
                     angle: f.num("--angle", d.angle)?,
                     ..d
                 };
@@ -277,7 +291,9 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
                     .unwrap_or_else(|| "page".into());
                 let mut msg = String::new();
                 for page in pages(&doc, &f)? {
-                    let out = Path::new(outdir).join(format!("{stem} ({page}).{ext}"));
+                    let out = hc_core::files::unused(
+                        &Path::new(outdir).join(format!("{stem} ({page}).{ext}")),
+                    );
                     let (w, h) = doc.page_to_image(page, dpi, &out).map_err(err)?;
                     msg.push_str(&format!("wrote {} ({w} x {h} px)\n", out.display()));
                 }
@@ -333,6 +349,17 @@ mod tests {
             "--pages",
             "2",
         ]);
+        for wrong in ["5", "0", "-1"] {
+            let said = run(&s(&[
+                "watermark",
+                &input,
+                &p("x.pdf"),
+                "A",
+                "--opacity",
+                wrong,
+            ]));
+            assert!(said.unwrap().unwrap_err().contains("above 0"));
+        }
         ok(&["flatten", &input, &p("f.pdf")]);
 
         ok(&["protect", &input, &p("locked.pdf"), "open-me", "--no-copy"]);
@@ -376,6 +403,9 @@ mod tests {
             msg.contains("in (2).jpg") && msg.contains("595 x 842"),
             "{msg}"
         );
+        // A second time keeps the first pictures.
+        let again = ok(&["to-images", &input, &p("pics"), "--jpg", "--pages", "2"]);
+        assert!(again.contains("in (2) (2).jpg"), "{again}");
         ok(&[
             "from-images",
             &p("back.pdf"),

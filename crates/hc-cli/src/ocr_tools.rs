@@ -139,7 +139,11 @@ fn write_out(pages: &[(usize, &Page)], out: &str, input: &str) -> Result<String,
     let msg = write_bytes(&bytes, out, &[input])?;
     if format == Format::Excel {
         let n: usize = pages.iter().map(|(_, p)| p.tables().count()).sum();
-        return Ok(format!("{} ({n} tables)\n", msg.trim_end()));
+        return Ok(format!(
+            "{} ({})\n",
+            msg.trim_end(),
+            crate::many(n, "table")
+        ));
     }
     Ok(msg)
 }
@@ -224,7 +228,10 @@ fn list_numbers(results: &[(usize, PageResult)], flagged_only: bool) -> String {
             ));
         }
     }
-    out.push_str(&format!("{total} numbers, {flagged} flagged\n"));
+    out.push_str(&format!(
+        "{}, {flagged} flagged\n",
+        crate::many(total, "number")
+    ));
     out
 }
 
@@ -248,8 +255,8 @@ fn searchable(input: &str, out: &str, o: &Opts) -> Result<String, String> {
     hc_core::files::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
     let skipped = results.len() - read.len();
     Ok(format!(
-        "wrote {out}: {} pages read{}\n",
-        read.len(),
+        "wrote {out}: {} read{}\n",
+        crate::many(read.len(), "page"),
         if skipped > 0 {
             format!(", {skipped} already had text")
         } else {
@@ -277,6 +284,14 @@ pub(crate) fn searchable_bytes(bytes: Vec<u8>) -> Result<(Vec<u8>, usize), Strin
             .map_err(|e| format!("{e}\n"))?;
     }
     Ok((out, read.len()))
+}
+
+/// Whether the models are here and load.
+pub(crate) fn check() -> Result<(), String> {
+    let models = Models::find().map_err(|e| e.to_string())?;
+    Ocria::load(&models, 0)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 fn info() -> String {
@@ -413,7 +428,7 @@ mod tests {
             "1",
         ]))
         .unwrap();
-        assert!(said.contains("1 pages read"), "{said}");
+        assert!(said.contains("1 page read"), "{said}");
         let again = Document::open(Path::new(&p("numbered (searchable).pdf"))).unwrap();
         let text = again.page_text(1).unwrap();
         assert!(text.contains("Potassium"), "{text}");

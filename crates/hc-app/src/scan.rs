@@ -1062,24 +1062,7 @@ fn remove(files: &[PathBuf]) {
     }
 }
 
-/// `path`, or `path (2)` and so on when it exists.
-pub(crate) fn unused(path: &Path) -> PathBuf {
-    if !path.exists() {
-        return path.to_path_buf();
-    }
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    (2..)
-        .map(|n| path.with_file_name(format!("{stem} ({n}).{ext}")))
-        .find(|p| !p.exists())
-        .unwrap_or_else(|| path.to_path_buf())
-}
+pub(crate) use hc_core::files::unused;
 
 pub(crate) fn wire(ui: &AppWindow) {
     let b = ui.global::<ScanBridge>();

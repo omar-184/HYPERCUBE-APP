@@ -19,7 +19,9 @@ Uninstall it from **Settings > Apps**.
 
 ## Updating
 
-When a newer version is out, Home says so. **Update** downloads it (checked against the size and
+On Windows and Android the app looks for a newer version as it opens, and Home says when one is
+out; on Mac and Linux, look at the
+[latest release](https://github.com/omar-184/HYPERCUBE-APP/releases/latest). **Update** downloads it (checked against the size and
 SHA-256 GitHub lists) and **Install now** puts it in place; files with unsaved changes are asked
 about first.
 
@@ -61,7 +63,7 @@ nobody has tried it by hand yet.
 ## Goals
 
 - **Offline.** No accounts, no telemetry, no cloud. Only updates go online: each time
-  the app opens it reads the latest release number from this repository (switch it off in
+  the app opens on Windows or Android it reads the latest release number from this repository (switch it off in
   Settings, the gear on the Home screen), and it downloads the new version only when you press
   Update. Three Office features that reach outside the app start switched off: citations from
   Zotero, dictionary downloads, and control by other programs such as an AI assistant.

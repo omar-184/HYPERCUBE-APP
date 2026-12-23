@@ -29,7 +29,6 @@ pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-ui",
         purpose: "interface state, settings, recent files and the tool catalogue",
-        phase: 1,
         readiness: Readiness::Beta,
     }
 }

@@ -54,7 +54,7 @@ pub fn file_to_pdf(path: &Path) -> crate::Result<Document> {
     } else if kinds::is_slides(path) {
         crate::deck::Deck::open(&name, &bytes).and_then(|d| d.to_pdf())
     } else if kinds::is_markdown(path) {
-        let text = String::from_utf8_lossy(&bytes);
+        let text = hc_core::text::decode(&bytes);
         return markdown_to_pdf(&text, path.parent()).map_err(|e| err(&e));
     } else {
         return Err(OfficeError(format!(

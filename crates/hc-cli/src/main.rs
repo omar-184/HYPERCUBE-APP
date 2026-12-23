@@ -190,6 +190,11 @@ fn components() -> Vec<ComponentInfo> {
     ]
 }
 
+/// "1 page", "3 pages".
+pub(crate) fn many(n: usize, one: &str) -> String {
+    hc_ui::counted::english(n, one, &format!("{one}s"))
+}
+
 fn doctor() -> String {
     let mut out = format!(
         "Hypercube {} on {} ({})\n\n",
@@ -198,22 +203,57 @@ fn doctor() -> String {
         std::env::consts::ARCH
     );
     out.push_str(&format!(
-        "{:<12} {:<8} {:<6} {}\n",
-        "component", "state", "phase", "purpose"
+        "{:<12} {:<8} {}\n",
+        "component", "state", "purpose"
     ));
     for c in components() {
         out.push_str(&format!(
-            "{:<12} {:<8} {:<6} {}\n",
+            "{:<12} {:<8} {}\n",
             c.name,
             c.readiness.to_string(),
-            c.phase,
             c.purpose
         ));
     }
+    let works = |ok: Result<(), String>| ok.map_or_else(|e| e, |()| "works".into());
+    out.push_str(&format!(
+        "\nPDF engine   {}\nOCR models   {}\n",
+        works(hc_pdf::check().map_err(|e| e.to_string())),
+        works(ocr_tools::check().map_err(|e| e.trim_end().to_string())),
+    ));
     out
 }
 
+/// What a file's owner asked for and this command goes past, if anything.
+fn owner_asked(args: &[String]) -> Option<String> {
+    let [cmd, file, rest @ ..] = args else {
+        return None;
+    };
+    let takes = match cmd.as_str() {
+        "text" | "images" => "copied",
+        "info" | "render" | "print" | "find" | "links" | "to-images" | "unlock" | "merge"
+        | "from-images" => return None,
+        // with no OUT these only show something
+        _ if rest.is_empty() => return None,
+        _ => "changed",
+    };
+    let limits = hc_pdf::secure::limits(&std::fs::read(file).ok()?);
+    let asked = if takes == "copied" {
+        limits.no_copy
+    } else {
+        limits.no_edit
+    };
+    asked.then(|| {
+        format!(
+            "note: the owner of {file} asks that it not be {takes}; \
+             make sure you are allowed to\n"
+        )
+    })
+}
+
 fn pdf(args: &[String]) -> Result<String, String> {
+    if let Some(note) = owner_asked(args) {
+        eprint!("{note}");
+    }
     let open = |file: &String| {
         hc_pdf::Document::open(Path::new(file)).map_err(|e| format!("{file}: {e}\n"))
     };

@@ -142,6 +142,26 @@ fn fill(
     }
 }
 
+/// `path`, or `name (2).ext`, `name (3).ext` and so on when it is taken.
+pub fn unused(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let text = |s: Option<&std::ffi::OsStr>| {
+        s.map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let stem = text(path.file_stem());
+    let ext = match text(path.extension()) {
+        ext if ext.is_empty() => ext,
+        ext => format!(".{ext}"),
+    };
+    (2..)
+        .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 /// Where [`back_up`] keeps the old version of `path`: beside it, with a
 /// name that says whose copy it is, so that it takes no other file's place.
 pub fn backup_path(path: &Path) -> PathBuf {

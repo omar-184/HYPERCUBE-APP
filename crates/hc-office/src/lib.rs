@@ -78,7 +78,6 @@ pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-office",
         purpose: "Markdown, Word, Excel, CSV and PowerPoint: read, edit, convert",
-        phase: 6,
         readiness: Readiness::Beta,
     }
 }

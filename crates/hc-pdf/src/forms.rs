@@ -151,6 +151,16 @@ fn collect(
     }
 }
 
+/// The most characters a text field takes, when it has a limit.
+fn longest(doc: &lopdf::Document, raw: &Raw) -> Option<usize> {
+    let most = raw
+        .widgets
+        .iter()
+        .chain([&raw.id])
+        .find_map(|id| inherited(doc, *id, b"MaxLen"))?;
+    usize::try_from(most.as_i64().ok()?).ok().filter(|n| *n > 0)
+}
+
 fn raw_fields(doc: &lopdf::Document) -> Vec<Raw> {
     let mut out = Vec::new();
     let Some(form) = acro_form(doc) else {
@@ -386,6 +396,11 @@ pub fn fill(bytes: &[u8], values: &[(String, String)]) -> Result<Vec<u8>> {
         }
         match kind_of(raw) {
             FieldKind::Text => {
+                if let Some(most) = longest(&doc, raw)
+                    && value.chars().count() > most
+                {
+                    return Err(refuse(format!("`{name}` takes at most {most} characters")));
+                }
                 changes.push((raw.id, b"V", pdf_text(value)));
                 if raw.ff & PASSWORD != 0 {
                     reader_draws = true;
@@ -985,6 +1000,34 @@ pub fn add_field(bytes: &[u8], name: &str, kind: &NewKind, area: Area) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_past_a_fields_limit_is_refused() {
+        let plain = crate::Document::blank(&[crate::PageSize {
+            width: 300.0,
+            height: 300.0,
+        }])
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+        let area = Area {
+            page: 1,
+            x: 0.1,
+            y: 0.1,
+            w: 0.5,
+            h: 0.1,
+        };
+        let made = add_field(&plain, "ID", &NewKind::Text(false), area).unwrap();
+        let mut doc = load(&made).unwrap();
+        let id = raw_fields(&doc)[0].id;
+        doc.get_dictionary_mut(id).unwrap().set("MaxLen", 5);
+        let mut made = Vec::new();
+        doc.save_to(&mut made).unwrap();
+        let put = |v: &str| fill(&made, &[("ID".into(), v.into())]);
+        assert!(put("12345").is_ok() && put("مريضة").is_ok());
+        let said = put("123456").unwrap_err().to_string();
+        assert!(said.contains("at most 5 characters"), "{said}");
+    }
 
     #[test]
     fn yes_and_no_in_both_languages() {

@@ -163,6 +163,7 @@ fn reach(
 
 /// Copies what a page inherits from its page tree nodes onto the page.
 fn push_inherited(doc: &mut lopdf::Document, pages: &[ObjectId]) {
+    let mut nodes = HashSet::new();
     const KEYS: [&[u8]; 4] = [b"Resources", b"MediaBox", b"CropBox", b"Rotate"];
     for &page in pages {
         for key in KEYS {
@@ -182,6 +183,7 @@ fn push_inherited(doc: &mut lopdf::Document, pages: &[ObjectId]) {
                 if guard > 64 {
                     break;
                 }
+                nodes.insert(id);
                 let Ok(d) = doc.get_dictionary(id) else { break };
                 if let Ok(v) = d.get(key) {
                     found = Some(v.clone());
@@ -193,6 +195,16 @@ fn push_inherited(doc: &mut lopdf::Document, pages: &[ObjectId]) {
                 && let Ok(d) = doc.get_dictionary_mut(page)
             {
                 d.set(key.to_vec(), v);
+            }
+        }
+    }
+    // Every page has its own now; qpdf warns of those left above.
+    for id in nodes {
+        if !pages.contains(&id)
+            && let Ok(d) = doc.get_dictionary_mut(id)
+        {
+            for key in KEYS {
+                d.remove(key);
             }
         }
     }
@@ -753,5 +765,38 @@ mod tests {
         assert_eq!(bits_for(0), 0);
         assert_eq!(bits_for(1), 1);
         assert_eq!(bits_for(255), 8);
+    }
+
+    #[test]
+    fn nothing_inherited_stays_above_the_pages() {
+        let sheet = crate::PageSize {
+            width: 200.0,
+            height: 300.0,
+        };
+        let plain = crate::Document::blank(&[sheet, sheet]).unwrap();
+        let mut doc = load(&plain.to_bytes().unwrap()).unwrap();
+        // The size stands once, on the node above the pages.
+        let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
+        let mut size = None;
+        for id in &pages {
+            size = doc.get_dictionary_mut(*id).unwrap().remove(b"MediaBox");
+        }
+        let above = doc
+            .get_dictionary(pages[0])
+            .and_then(|d| d.get(b"Parent"))
+            .and_then(Object::as_reference)
+            .unwrap();
+        let node = doc.get_dictionary_mut(above).unwrap();
+        node.set("MediaBox", size.unwrap());
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+
+        let done = load(&linearize(&bytes).unwrap()).unwrap();
+        for (_, id) in done.get_pages() {
+            let page = done.get_dictionary(id).unwrap();
+            assert!(page.has(b"MediaBox"));
+            let above = page.get(b"Parent").and_then(Object::as_reference).unwrap();
+            assert!(!done.get_dictionary(above).unwrap().has(b"MediaBox"));
+        }
     }
 }

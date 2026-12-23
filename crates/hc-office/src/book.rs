@@ -614,6 +614,7 @@ impl Book {
         text: &str,
         told: impl Fn(&str) -> (&'static str, Value),
     ) -> Result<()> {
+        let text = &*typed::commas(text);
         let (r, c) = self.cell();
         let wb = self.wb();
         let look = wb.styles.get(self.sheet().style_id(at(r, c)));

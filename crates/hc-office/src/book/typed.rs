@@ -312,9 +312,46 @@ pub(super) fn field(f: &str, order: Order) -> Option<Field> {
     Some(Field::Number(n, code))
 }
 
+/// A formula with its parts divided by commas, as the engine wants. Excel
+/// divides them with `;` where the comma is the decimal sign, and Arabic
+/// keyboards type `؛` and `،`. Texts in quotes and `{1;2}` lists stay.
+pub(super) fn commas(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.starts_with('=') || !text.contains([';', '؛', '،']) {
+        return text.into();
+    }
+    let mut quote = None;
+    let mut list = false;
+    text.chars()
+        .map(|c| {
+            match (quote, c) {
+                (Some(q), _) if q == c => quote = None,
+                (Some(_), _) => {}
+                (None, '"' | '\'') => quote = Some(c),
+                (None, '{') => list = true,
+                (None, '}') => list = false,
+                (None, ';' | '؛' | '،') if !list => return ',',
+                _ => {}
+            }
+            c
+        })
+        .collect::<String>()
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formulas_take_semicolons_between_their_parts() {
+        assert_eq!(commas("=SUM(A1;B1)"), "=SUM(A1,B1)");
+        assert_eq!(commas("=SUM(A1؛B1،C1)"), "=SUM(A1,B1,C1)");
+        assert_eq!(
+            commas("=IF(A1=\";\";{1;2};'a;b'!A1)"),
+            "=IF(A1=\";\",{1;2},'a;b'!A1)"
+        );
+        assert_eq!(commas("one; two"), "one; two");
+    }
 
     fn typed(text: &str) -> String {
         let e = read(text, false);

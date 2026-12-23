@@ -142,14 +142,16 @@ pub fn run(all: &[&str]) -> Option<Result<String, String>> {
 fn info(input: &str) -> Result<String, String> {
     let mut b = open(input)?;
     let tabs = b.tabs();
-    let mut out = format!("{input}: {} sheets\n", tabs.len());
+    let mut out = format!("{input}: {}\n", crate::many(tabs.len(), "sheet"));
     for (i, tab) in tabs.iter().enumerate() {
         b.go_to(i);
         let (rows, cols) = b.size();
         out.push_str(&format!(
-            "  {}: {rows} rows, {cols} columns, {} formulas{}{}{}\n",
+            "  {}: {}, {}, {}{}{}{}\n",
             tab.name,
-            b.formulas(),
+            crate::many(rows as usize, "row"),
+            crate::many(cols as usize, "column"),
+            crate::many(b.formulas(), "formula"),
             match b.objects().iter().filter(|o| o.kind == "chart").count() {
                 0 => String::new(),
                 1 => ", 1 chart".to_string(),
@@ -309,7 +311,10 @@ fn run_sheet(all: &[&str]) -> Result<String, String> {
             let doc = hc_pdf::Document::from_bytes(pdf).map_err(|e| format!("{input}: {e}\n"))?;
             doc.save(Path::new(out))
                 .map_err(|e| format!("{out}: {e}\n"))?;
-            Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+            Ok(format!(
+                "wrote {out} ({})\n",
+                crate::many(doc.page_count(), "page")
+            ))
         }
         ["to-text", input, out] => {
             guard(out, &[input])?;
@@ -530,11 +535,11 @@ mod tests {
         r(&["sheet", &p("f.xlsx"), "rename", "b", "Labs", &p("g.xlsx")]).unwrap();
         let info = r(&["info", &p("g.xlsx")]).unwrap();
         assert!(
-            info.contains("Labs: 4 rows, 3 columns, 1 formulas"),
+            info.contains("Labs: 4 rows, 3 columns, 1 formula"),
             "{info}"
         );
         let said = convert(&p("g.xlsx"), &p("g.pdf")).unwrap().unwrap();
-        assert!(said.contains("1 pages"), "{said}");
+        assert!(said.contains("1 page"), "{said}");
         convert(&p("g.xlsx"), &p("g.csv")).unwrap().unwrap();
         let csv = std::fs::read_to_string(p("g.csv")).unwrap();
         assert_eq!(

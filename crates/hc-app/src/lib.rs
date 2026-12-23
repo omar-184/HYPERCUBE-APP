@@ -247,10 +247,17 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         hc_core::raw::keep_in(app.join("errors.log"));
         hc_office::languages::use_folder(&hc_ui::settings::languages_folder(app));
     }
-    let settings = settings_path
-        .as_deref()
-        .map(Settings::load)
-        .unwrap_or_default();
+    let settings = match settings_path.as_deref() {
+        Some(file) if file.exists() => Settings::load(file),
+        // The first start speaks the language of the system.
+        _ => Settings {
+            language: match hc_platform::region::arabic() {
+                true => Language::Arabic,
+                false => Language::English,
+            },
+            ..Settings::default()
+        },
+    };
 
     let place = window::load(settings_path.as_deref());
     let (jobs, inbox) = channel();

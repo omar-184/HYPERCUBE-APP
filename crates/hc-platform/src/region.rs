@@ -8,6 +8,17 @@ pub fn month_first() -> bool {
         .unwrap_or_else(|| sys_locale::get_locale().is_some_and(|tag| writes_month_first(&tag)))
 }
 
+/// Whether this computer or phone speaks Arabic.
+pub fn arabic() -> bool {
+    sys_locale::get_locale().is_some_and(|tag| is_arabic(&tag))
+}
+
+fn is_arabic(tag: &str) -> bool {
+    tag.split(['-', '_', '.', '@'])
+        .next()
+        .is_some_and(|l| l.eq_ignore_ascii_case("ar"))
+}
+
 /// Whether people in a place write the month first, by a language tag such
 /// as `en-US` or `ar_EG.UTF-8`.
 fn writes_month_first(tag: &str) -> bool {
@@ -54,6 +65,12 @@ mod tests {
         for tag in ["ar-EG", "en-GB", "ar", "C", "", "fr_FR"] {
             assert!(!writes_month_first(tag), "{tag}");
         }
+    }
+
+    #[test]
+    fn arabic_is_known_by_its_tag() {
+        assert!(is_arabic("ar-EG") && is_arabic("ar") && is_arabic("ar_SA.UTF-8"));
+        assert!(!is_arabic("en-US") && !is_arabic("arn") && !is_arabic(""));
     }
 
     #[test]

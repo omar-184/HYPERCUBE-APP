@@ -569,13 +569,13 @@ fn pdf(o: &Opts) -> Result<String, String> {
     if o.searchable {
         let (b, read) = crate::ocr_tools::searchable_bytes(bytes)?;
         bytes = b;
-        msg.push_str(&format!("{read} pages read by OCR\n"));
+        msg.push_str(&format!("{} read by OCR\n", crate::many(read, "page")));
     }
     let size = bytes.len();
     write_bytes(&bytes, out, pics)?;
     Ok(format!(
-        "wrote {out} ({} pages, {})\n{msg}{notes}",
-        pages.len(),
+        "wrote {out} ({}, {})\n{msg}{notes}",
+        crate::many(pages.len(), "page"),
         human(size)
     ))
 }

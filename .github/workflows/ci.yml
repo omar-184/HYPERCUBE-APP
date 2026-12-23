@@ -152,7 +152,8 @@ jobs:
         shell: bash
         run: |
           dotnet tool install --global wix --version 5.0.2
-          wix build installer/hypercube.wxs -arch x64 -d "SourceDir=$(cygpath -w "$PWD/$HC_OUT")" -d "Version=$HC_VERSION" -o "$HC_OUT.msi"
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+          wix build installer/hypercube.wxs -ext WixToolset.UI.wixext -arch x64 -d "SourceDir=$(cygpath -w "$PWD/$HC_OUT")" -d "Version=$HC_VERSION" -o "$HC_OUT.msi"
           ls -la "$HC_OUT.msi"
       - name: Install, check and uninstall it
         shell: pwsh
@@ -166,6 +167,7 @@ jobs:
           & "$dir\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
           if ($LASTEXITCODE -ne 0) { throw "OCR from the installed folder failed" }
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Hypercube.lnk")) { throw "no Start menu entry" }
+          if (Test-Path "$env:PUBLIC\Desktop\Hypercube.lnk") { throw "a desktop shortcut nobody asked for" }
           $cmd = (Get-ItemProperty "HKLM:\Software\Classes\Hypercube.File\shell\open\command").'(default)'
           if ($cmd -notlike "*hypercube.exe*") { throw "Open with is not registered: $cmd" }
           if (-not (Get-ItemProperty "HKLM:\Software\Classes\.pdf\OpenWithProgids" -Name "Hypercube.File" -ErrorAction SilentlyContinue)) { throw ".pdf does not offer Hypercube" }
@@ -185,11 +187,12 @@ jobs:
           $src = (Resolve-Path $env:HC_OUT).Path
           $dir = (New-Item -ItemType Directory "$env:RUNNER_TEMP\update folder").FullName
           foreach ($v in "99.0.0", "99.0.1") {
-            wix build installer/hypercube.wxs -arch x64 -d "SourceDir=$src" -d "Version=$v" -o "$dir\$v.msi"
+            wix build installer/hypercube.wxs -ext WixToolset.UI.wixext -arch x64 -d "SourceDir=$src" -d "Version=$v" -o "$dir\$v.msi"
             if ($LASTEXITCODE -ne 0) { throw "could not build the newer installer" }
           }
           $msi = (Resolve-Path "$env:HC_OUT.msi").Path
-          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn"
+          # with the desktop shortcut, which the updates must keep
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn DESKTOPSHORTCUT=1"
           if ($p.ExitCode -ne 0) { throw "install failed: $($p.ExitCode)" }
           $app = "$env:ProgramFiles\Hypercube\hypercube.exe"
           function Installed { (Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object DisplayName -eq "Hypercube").DisplayVersion }
@@ -213,6 +216,7 @@ jobs:
           if (-not $running) { throw "the app did not open again" }
           if ($running.Path -ne $app) { throw "the wrong copy opened: $($running.Path)" }
           $running | Stop-Process -Force
+          if (-not (Test-Path "$env:PUBLIC\Desktop\Hypercube.lnk")) { throw "the desktop shortcut is gone after the update" }
           & "$env:ProgramFiles\Hypercube\hc.exe" doctor
           if ($LASTEXITCODE -ne 0) { throw "hc doctor failed after the update" }
           $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x `"$dir\99.0.1.msi`" /qn"

@@ -121,6 +121,26 @@ pub fn protect(bytes: &[u8], open: &str, owner: &str, allow: Allow) -> Result<Ve
     write(doc)
 }
 
+/// What the owner of a file asks its readers not to do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// Not to copy its text and pictures.
+    pub no_copy: bool,
+    /// Not to change it.
+    pub no_edit: bool,
+}
+
+/// The limits of a file that opens without a password.
+pub fn limits(bytes: &[u8]) -> Limits {
+    lopdf::Document::load_mem(bytes)
+        .ok()
+        .and_then(|doc| doc.encryption_state.as_ref().map(|s| s.permissions()))
+        .map_or_else(Limits::default, |p| Limits {
+            no_copy: !p.contains(Permissions::COPYABLE),
+            no_edit: !p.contains(Permissions::MODIFIABLE),
+        })
+}
+
 /// Removes the password, given either the open or the owner password.
 pub fn unlock(bytes: &[u8], password: &str) -> Result<Vec<u8>> {
     let mut doc =
@@ -129,6 +149,11 @@ pub fn unlock(bytes: &[u8], password: &str) -> Result<Vec<u8>> {
                 hc_core::raw::note(&format!("{e:?}"));
                 PdfError::Open("the password is wrong, or it is damaged".into())
             })?;
+    if !doc.was_encrypted() && !doc.is_encrypted() {
+        return Err(fail(
+            "the file has no password, so there is nothing to unlock",
+        ));
+    }
     if doc.trailer.get(b"Encrypt").is_ok() {
         doc.decrypt(password)
             .map_err(|_| PdfError::Open("wrong password".into()))?;
@@ -221,6 +246,13 @@ mod tests {
         let plain = sample();
         assert!(!is_protected(&plain));
         assert!(protect(&plain, "سر-123", "", Allow::default()).is_err());
+        // Nothing to unlock is said, not passed over.
+        assert!(
+            unlock(&plain, "x")
+                .unwrap_err()
+                .to_string()
+                .contains("no password")
+        );
         let locked = protect(&plain, "كلمة1سر", "owner", Allow::default()).unwrap();
         assert!(is_protected(&locked));
         assert!(Document::from_bytes(locked.clone()).is_err());

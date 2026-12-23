@@ -84,7 +84,10 @@ fn text_out(input: &str, out: &str, f: &Flags) -> Result<String, String> {
         }
         .map_err(|e| format!("{input}: {e}\n"))?;
         hc_core::files::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
-        return Ok(format!("wrote {out} ({} pages)\n", list.len()));
+        return Ok(format!(
+            "wrote {out} ({})\n",
+            crate::many(list.len(), "page")
+        ));
     }
     let markdown = f.has("--markdown")
         || Path::new(out)
@@ -98,9 +101,9 @@ fn text_out(input: &str, out: &str, f: &Flags) -> Result<String, String> {
     .map_err(err)?;
     hc_core::files::write(out, &text).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!(
-        "wrote {out} ({} pages, {} characters)\n",
-        list.len(),
-        text.chars().count()
+        "wrote {out} ({}, {})\n",
+        crate::many(list.len(), "page"),
+        crate::many(text.chars().count(), "character")
     ))
 }
 
@@ -169,7 +172,8 @@ fn run_tool(tool: &str, args: &[&str]) -> Result<String, String> {
                 _ => return usage(),
             };
             let bytes = set_bookmarks(&read(input)?, &list).map_err(err)?;
-            write_bytes(&bytes, out, &[input]).map(|s| format!("{}{} bookmarks\n", s, list.len()))
+            write_bytes(&bytes, out, &[input])
+                .map(|s| format!("{s}{}\n", crate::many(list.len(), "bookmark")))
         }
         ("find", [input, what]) => {
             let doc = open(input)?;
@@ -262,7 +266,10 @@ fn run_tool(tool: &str, args: &[&str]) -> Result<String, String> {
             let files = doc
                 .save_images(&list, Path::new(folder), &stem)
                 .map_err(err)?;
-            Ok(format!("saved {} pictures in {folder}\n", files.len()))
+            Ok(format!(
+                "saved {} in {folder}\n",
+                crate::many(files.len(), "picture")
+            ))
         }
         ("text", [input, out]) => text_out(input, out, &f),
         ("web-optimize", [input, out]) => {

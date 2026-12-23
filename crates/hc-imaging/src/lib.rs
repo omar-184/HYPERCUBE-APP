@@ -33,7 +33,6 @@ pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-imaging",
         purpose: "scan geometry, deskew, rotation, filters and image conversion",
-        phase: 4,
         readiness: Readiness::Beta,
     }
 }
