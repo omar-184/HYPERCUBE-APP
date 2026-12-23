@@ -779,10 +779,8 @@ mod tests {
     }
 
     /// A folder of this test's own, removed at the end.
-    #[cfg(not(windows))]
     struct Folder(PathBuf);
 
-    #[cfg(not(windows))]
     impl Folder {
         fn new(name: &str) -> Folder {
             let dir = std::env::temp_dir().join(format!("hc-update-{name}-{}", std::process::id()));
@@ -791,7 +789,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(windows))]
     impl Drop for Folder {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
