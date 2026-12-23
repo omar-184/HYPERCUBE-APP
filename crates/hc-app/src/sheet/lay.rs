@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
-use hc_office::book::{Area, Book, COLS, Line, Object, ROWS, Shown, Side, Upright};
+use hc_office::book::{Area, Book, COLS, Line, Object, Paging, Paper, ROWS, Shown, Side, Upright};
 use hc_office::word::Picture;
-use hc_ui::grid::Grid;
+use hc_ui::Language;
+use hc_ui::grid::{Gaps, Grid};
 use slint::{Color, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use super::SheetState;
-use crate::ui::{SheetCell, SheetHead, SheetLine, SheetPart, SheetPicture};
+use crate::ui::{SheetCell, SheetHead, SheetLine, SheetPart, SheetPicture, SheetWords};
 
 /// Rows and columns shown past the used ones, to type into.
 const EXTRA_ROWS: u32 = 60;
@@ -38,8 +39,9 @@ fn model<T: Clone + 'static>(all: Vec<T>) -> ModelRc<T> {
 }
 
 /// The grid of the sheet in view at a zoom: what is used and some more, and
-/// at least enough to fill a view.
-pub fn grid(book: &Book, zoom: f32, view: (f32, f32)) -> Grid {
+/// at least enough to fill a view. With the paper it lies on, when it is
+/// shown on pages.
+pub fn grid(book: &Book, zoom: f32, view: (f32, f32)) -> (Grid, Option<Paper>) {
     let (rows, cols) = book.size();
     let (r, c) = book.cell();
     let mut widths = Vec::new();
@@ -64,7 +66,41 @@ pub fn grid(book: &Book, zoom: f32, view: (f32, f32)) -> Grid {
         tall += h;
         heights.push(h);
     }
-    Grid::new(&widths, &heights, book.view().rtl)
+    let rtl = book.view().rtl;
+    if book.paging() == Paging::Paper {
+        let (rows, cols) = (heights.len() as u32, widths.len() as u32);
+        // Enough for the last page to be a whole one.
+        if let Some(mut paper) = book.paper(rows + 200, cols + 40) {
+            let down = fit(&mut paper.rows, rows);
+            let across = fit(&mut paper.cols, cols);
+            let widths: Vec<f32> = (0..across).map(|c| book.width(c) * zoom).collect();
+            let heights: Vec<f32> = (0..down).map(|r| book.height(r) * zoom).collect();
+            let gaps = |pages: &[(u32, u32)], size: f32, margin: f32| Gaps {
+                starts: pages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let page = paper.gap + i as f32 * (size + paper.gap);
+                        (p.0 as usize, (page + margin) * zoom)
+                    })
+                    .collect(),
+                end: (paper.gap + pages.len() as f32 * (size + paper.gap)) * zoom,
+            };
+            let cols = gaps(&paper.cols, paper.size.0, paper.margins[0]);
+            let rows = gaps(&paper.rows, paper.size.1, paper.margins[2]);
+            let grid = Grid::with_gaps(&widths, &heights, rtl, &cols, &rows);
+            return (grid, Some(paper));
+        }
+    }
+    (Grid::new(&widths, &heights, rtl), None)
+}
+
+/// Keeps the pages that hold the first lines, and says how many lines those
+/// pages have.
+fn fit(pages: &mut Vec<(u32, u32)>, least: u32) -> u32 {
+    let n = pages.partition_point(|p| p.1 + 1 < least) + 1;
+    pages.truncate(n);
+    pages.last().map_or(0, |p| p.1 + 1)
 }
 
 /// A block on the grid, cut to the rows and columns there are.
@@ -76,9 +112,10 @@ pub fn area(g: &Grid, a: Area) -> (f32, f32, f32, f32) {
 
 /// A box told from the sheet's start at 100 %, on the grid.
 pub fn from_start(g: &Grid, zoom: f32, [x, y, w, h]: [f32; 4]) -> (f32, f32, f32, f32) {
-    let (x, w) = (x * zoom, w * zoom);
+    let (x, y) = g.shown(x * zoom, y * zoom);
+    let (w, h) = (w * zoom, h * zoom);
     let x = if g.rtl { g.width() - x - w } else { x };
-    (x, y * zoom, w, h * zoom)
+    (x, y, w, h)
 }
 
 fn cell(g: &Grid, zoom: f32, s: Shown) -> SheetCell {
@@ -145,8 +182,35 @@ fn cell(g: &Grid, zoom: f32, s: Shown) -> SheetCell {
     }
 }
 
-/// The lines between cells of a part.
+/// Lines that follow each other, cut where a page ends.
+fn runs(all: &Range<usize>, span: impl Fn(usize) -> (f32, f32)) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut from = all.start;
+    for i in all.clone().skip(1) {
+        let ((a, long), (b, wide)) = (span(i - 1), span(i));
+        // After the one before, or before it from right to left.
+        if (a + long - b).abs() > 0.5 && (b + wide - a).abs() > 0.5 {
+            out.push(from..i);
+            from = i;
+        }
+    }
+    out.push(from..all.end);
+    out
+}
+
+/// The lines between cells of a part, on each page by themselves.
 fn lines(g: &Grid, rows: &Range<usize>, cols: &Range<usize>) -> Vec<SheetLine> {
+    if rows.is_empty() || cols.is_empty() {
+        return Vec::new();
+    }
+    let across = runs(cols, |c| g.col_span(c));
+    runs(rows, |r| g.row_span(r))
+        .iter()
+        .flat_map(|r| across.iter().flat_map(move |c| page_lines(g, r, c)))
+        .collect()
+}
+
+fn page_lines(g: &Grid, rows: &Range<usize>, cols: &Range<usize>) -> Vec<SheetLine> {
     if rows.is_empty() || cols.is_empty() {
         return Vec::new();
     }
@@ -252,6 +316,158 @@ fn borders(book: &Book, g: &Grid, zoom: f32, block: Area) -> Vec<SheetLine> {
                     out.push(SheetLine { w: 1.0, ..line });
                 }
                 out.push(two);
+            }
+        }
+    }
+    out
+}
+
+/// The colours of pages: the lines between them, and what is not printed.
+const PAGE_LINE: [u8; 3] = [0x2E, 0x6F, 0xD8];
+const FAINT_LINE: [u8; 3] = [0x8E, 0x8E, 0x93];
+
+/// What is drawn of the pages near the view.
+#[derive(Default)]
+pub struct Pages {
+    /// The sheets of paper, under the cells.
+    pub papers: Vec<SheetLine>,
+    /// Lines and shades over the cells.
+    pub marks: Vec<SheetLine>,
+    /// Numbers over the cells, and the words at a page's head and foot.
+    pub words: Vec<SheetWords>,
+}
+
+fn boxed((x, y, w, h): (f32, f32, f32, f32), color: Color) -> SheetLine {
+    SheetLine { x, y, w, h, color }
+}
+
+/// The part of a box that is in another.
+fn cut(
+    (x, y, w, h): (f32, f32, f32, f32),
+    (l, t, wide, tall): (f32, f32, f32, f32),
+) -> Option<(f32, f32, f32, f32)> {
+    let (r, b) = ((x + w).min(l + wide), (y + h).min(t + tall));
+    let (x, y) = (x.max(l), y.max(t));
+    (r > x && b > y).then_some((x, y, r - x, b - y))
+}
+
+/// The pages near the view.
+pub fn pages(st: &SheetState, lang: Language) -> Pages {
+    let g = &st.grid;
+    let zoom = st.zoom;
+    let mut out = Pages::default();
+    let (x, y, w, h) = st.view;
+    // Lines in pieces start at the same places however far it is scrolled.
+    let step = |v: f32| ((v - MARGIN) / 60.0).floor() * 60.0;
+    let (left, top) = (step(x), step(y));
+    let near = (left, top, w + 2.0 * MARGIN + 60.0, h + 2.0 * MARGIN + 60.0);
+    if let Some(paper) = &st.paper {
+        for down in 0..paper.rows.len() {
+            for across in 0..paper.cols.len() {
+                let at = |i: usize, size: f32| (paper.gap + i as f32 * (size + paper.gap)) * zoom;
+                let (px, py) = (at(across, paper.size.0), at(down, paper.size.1));
+                let (pw, ph) = (paper.size.0 * zoom, paper.size.1 * zoom);
+                let px = if g.rtl { g.width() - px - pw } else { px };
+                let page = (px, py, pw, ph);
+                if cut(page, near).is_none() {
+                    continue;
+                }
+                let shade = if paper.printed(down, across) {
+                    0xFF
+                } else {
+                    0xF4
+                };
+                out.papers.push(boxed(page, color([shade; 3])));
+                for one in st.book.page_words(paper, down, across) {
+                    let [x, y, w, h] = one.rect.map(|v| v * zoom);
+                    out.words.push(SheetWords {
+                        x: px + if g.rtl { pw - x - w } else { x },
+                        y: py + y,
+                        w,
+                        h,
+                        text: one.text.into(),
+                        side: one.side,
+                        foot: one.foot,
+                        size: one.size * zoom,
+                        bold: one.bold,
+                        color: color([0; 3]),
+                    });
+                }
+            }
+        }
+        return out;
+    }
+    if let Some((rows, cols, along)) = &st.ends {
+        let whole = area(g, *along);
+        let mut line = |at: (f32, f32, f32, f32)| {
+            if let Some(at) = cut(cut(at, whole).unwrap_or_default(), near) {
+                broken(boxed(at, color(FAINT_LINE)), &mut out.marks);
+            }
+        };
+        for r in rows.iter().filter(|r| (**r as usize) < g.row_count()) {
+            let (y, h) = g.row_span(*r as usize);
+            line((whole.0, (y + h - 1.0).round(), whole.2, 1.0));
+        }
+        for c in cols.iter().filter(|c| (**c as usize) < g.col_count()) {
+            let (x, w) = g.col_span(*c as usize);
+            let x = if g.rtl { x } else { x + w - 1.0 };
+            line((x.round(), whole.1, 1.0, whole.3));
+        }
+    }
+    if st.marked.is_empty() {
+        return out;
+    }
+    let shade = Color::from_argb_u8(0x38, 0, 0, 0);
+    let mut printed: Option<(f32, f32, f32, f32)> = None;
+    for page in &st.marked {
+        let at = area(g, page.cells);
+        printed = Some(printed.map_or(at, |(x, y, w, h)| {
+            let (r, b) = ((x + w).max(at.0 + at.2), (y + h).max(at.1 + at.3));
+            let (x, y) = (x.min(at.0), y.min(at.1));
+            (x, y, r - x, b - y)
+        }));
+        if cut(at, near).is_none() {
+            continue;
+        }
+        let (x, y, w, h) = at;
+        for side in [
+            (x - 1.0, y - 1.0, w + 1.0, 2.0),
+            (x - 1.0, y + h - 2.0, w + 1.0, 2.0),
+            (x - 1.0, y - 1.0, 2.0, h + 1.0),
+            (x + w - 2.0, y - 1.0, 2.0, h + 1.0),
+        ] {
+            if let Some(at) = cut(side, near) {
+                out.marks.push(boxed(at, color(PAGE_LINE)));
+            }
+        }
+        let size = (w.min(h) / 8.0).clamp(12.0, 64.0);
+        out.words.push(SheetWords {
+            x,
+            y: y + (h - size * 1.4) / 2.0,
+            w,
+            h: size * 1.4,
+            text: match lang {
+                Language::English => format!("Page {}", page.number),
+                Language::Arabic => format!("صفحة {}", page.number),
+            }
+            .into(),
+            side: 1,
+            foot: false,
+            size,
+            bold: true,
+            color: Color::from_argb_u8(0x50, 0x48, 0x48, 0x4A),
+        });
+    }
+    if let Some((x, y, w, h)) = printed {
+        let (l, t, wide, tall) = near;
+        for rest in [
+            (l, t, wide, y - t),
+            (l, y + h, wide, t + tall - y - h),
+            (l, y, x - l, h),
+            (x + w, y, l + wide - x - w, h),
+        ] {
+            if let Some(at) = cut(rest, near) {
+                out.marks.push(boxed(at, shade));
             }
         }
     }
@@ -485,7 +701,8 @@ mod tests {
         let mut b = Book::blank(true);
         b.enter("مرحبا").unwrap();
         b.act("borders:all").unwrap();
-        let g = grid(&b, 1.5, (3000.0, 2000.0));
+        let (g, paper) = grid(&b, 1.5, (3000.0, 2000.0));
+        assert!(paper.is_none());
         assert!(g.rtl && g.width() > 3000.0 && g.height() > 2000.0);
         let first = Area {
             top: 0,
@@ -501,6 +718,30 @@ mod tests {
         assert_eq!(x + w, g.width());
         // Four sides, each on the line between two cells.
         assert!(borders(&b, &g, 1.5, first).len() >= 4);
+    }
+
+    #[test]
+    fn on_paper_cells_keep_their_size_and_lie_apart() {
+        for rtl in [false, true] {
+            let mut b = Book::blank(rtl);
+            let plain = grid(&b, 1.0, (800.0, 600.0)).0;
+            b.use_tool("view.pageLayout", &[]).unwrap();
+            let (g, paper) = grid(&b, 1.0, (800.0, 600.0));
+            let paper = paper.unwrap();
+            let ends: Vec<usize> = paper.cols.iter().map(|c| c.1 as usize).collect();
+            assert_eq!(g.col_count(), ends.last().unwrap() + 1);
+            assert_eq!(g.col_span(3).1, plain.col_span(3).1);
+            let next = g.col_span(ends[0] + 1).0 - g.col_span(ends[0]).0;
+            assert!(next.abs() > paper.gap + g.col_span(0).1);
+            let all = lines(&g, &(0..g.row_count()), &(0..g.col_count()));
+            // No line goes over the room between two pages.
+            assert!(all.iter().all(|l| l.w < paper.size.0 && l.h < paper.size.1));
+            // An object by the first cell of the second page is there.
+            let at: f32 = (0..=ends[0]).map(|c| b.width(c as u32)).sum();
+            let (x, _, w, _) = from_start(&g, 1.0, [at + 2.0, 0.0, 10.0, 10.0]);
+            let (cx, cw) = g.col_span(ends[0] + 1);
+            assert!(x >= cx && x + w <= cx + cw);
+        }
     }
 
     #[test]

@@ -56,7 +56,6 @@ def write(name: str, text: str) -> None:
 
 
 def packages() -> None:
-    subprocess.run(["cargo", "fetch", "--locked"], cwd=ROOT, check=True)
     made = subprocess.run(
         ["cargo", "about", "generate", "--offline", "--workspace", "--format", "json"]
         + ["-c", str(OUT / "about.toml")],
@@ -181,6 +180,7 @@ def ocr_models() -> None:
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
+    subprocess.run(["cargo", "fetch", "--locked"], cwd=ROOT, check=True)
     pdfium()
     onnxruntime()
     ocr_models()

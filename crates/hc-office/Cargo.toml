@@ -21,6 +21,7 @@ wordcraft-engine.workspace = true
 wordcraft-fonts.workspace = true
 wordcraft-zotero.workspace = true
 # Presentations are edited on the slide with DeckCraft's.
+deckcraft-anim.workspace = true
 deckcraft-engine.workspace = true
 deckcraft-fonts.workspace = true
 deckcraft-text.workspace = true

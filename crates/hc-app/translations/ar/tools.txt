@@ -653,6 +653,11 @@ Previous Comment = التعليق السابق
 Spelling = التدقيق الإملائي
 Insert Synonym = إدراج مرادف
 Poster Frame = إطار العرض
+Play = تشغيل
+Preview = معاينة
+Pause = إيقاف مؤقت
+Seek = الانتقال إلى موضع
+Play/Pause GIF = تشغيل الصورة المتحركة أو إيقافها
 
 # What the tools ask for, and the choices
 Code = الرمز
@@ -2364,3 +2369,22 @@ Remove a Dictionary = إزالة قاموس
 # Outside control
 Outside Control = التحكم الخارجي
 Outside Control On or Off = تشغيل التحكم الخارجي أو إيقافه
+
+# Excel: notes, pages
+Correct a Word = تصحيح كلمة
+Show/Hide Note = إظهار الملاحظة أو إخفاؤها
+Show All Notes = إظهار كل الملاحظات
+Show Page Breaks = إظهار فواصل الصفحات
+Page Break Preview = معاينة فواصل الصفحات
+Read Mode = وضع القراءة
+Reading Column Width = عرض عمود القراءة
+Reading Text Size = حجم نص القراءة
+Reading Line Spacing = تباعد أسطر القراءة
+Reading Page Color = لون صفحة القراءة
+Screen Paper Color = لون الورق على الشاشة
+Cream = كريمي
+Gray = رمادي
+Hide White Space = إخفاء المسافات البيضاء
+View Gridlines = عرض خطوط الشبكة
+Ink Replay = إعادة رسم الحبر
+Replay = إعادة الرسم

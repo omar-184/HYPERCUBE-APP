@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use hc_office::asks_password;
-use hc_office::book::{Book, FilterValue, Lost, Object, Side, Typing};
+use hc_office::book::{Area, Book, FilterValue, Lost, Object, Page, Paging, Paper, Side, Typing};
 use hc_ui::bars::Edge;
 use hc_ui::grid::Grid;
 use hc_ui::{Language, zoom};
@@ -25,7 +25,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::deck::key_name;
 use crate::keys::latin;
-use crate::ui::{AppWindow, SheetBridge, SheetLine, SheetTab, SheetTrace};
+use crate::ui::{AppWindow, SheetBridge, SheetLine, SheetTab, SheetTrace, SheetWords};
 use crate::word::{copied, size_label};
 use crate::{all_tools, file_name, language, save_settings, sync_bars, with_state};
 
@@ -37,8 +37,14 @@ pub struct SheetState {
     pub(crate) book: Book,
     grid: Grid,
     /// What the grid was laid out for: the workbook's count of changes, the
-    /// sheet, and the zoom.
-    laid: Option<(u64, usize, f32)>,
+    /// sheet, the zoom, and how pages are shown.
+    laid: Option<(u64, usize, f32, Paging)>,
+    /// The paper it lies on, when it is shown on pages.
+    paper: Option<Paper>,
+    /// The last rows and columns of the pages, and the cells those have.
+    ends: Option<(Vec<u32>, Vec<u32>, Area)>,
+    /// The pages to mark with their numbers.
+    marked: Vec<Page>,
     /// The view: its top left on the sheet, and its size.
     view: (f32, f32, f32, f32),
     zoom: f32,
@@ -69,6 +75,9 @@ impl SheetState {
             book,
             grid: Grid::default(),
             laid: None,
+            paper: None,
+            ends: None,
+            marked: Vec::new(),
             view: (0.0, 0.0, 800.0, 600.0),
             zoom,
             window: (0..0, 0..0),
@@ -86,6 +95,10 @@ impl SheetState {
 
     /// How many rows and columns are frozen, on the grid there is.
     fn stay(&self) -> (usize, usize) {
+        // On paper everything moves together.
+        if self.paper.is_some() {
+            return (0, 0);
+        }
         let (r, c) = self.book.view().frozen;
         (
             (r as usize).min(self.grid.row_count()),
@@ -113,7 +126,8 @@ impl SheetState {
 
     /// Lays the sheet out again when it changed. True when it did.
     fn lay(&mut self) -> bool {
-        let key = (self.book.revision(), self.book.current(), self.zoom);
+        let paging = self.book.paging();
+        let key = (self.book.revision(), self.book.current(), self.zoom, paging);
         let full = self.grid.width() >= self.view.2 && self.grid.height() >= self.view.3;
         let (r, c) = self.book.cell();
         let holds = (r as usize) < self.grid.row_count() && (c as usize) < self.grid.col_count();
@@ -122,7 +136,14 @@ impl SheetState {
         }
         let same = self.laid.is_some_and(|l| l.1 == key.1 && l.2 == key.2);
         let before = self.grid.width();
-        self.grid = lay::grid(&self.book, self.zoom, (self.view.2, self.view.3));
+        (self.grid, self.paper) = lay::grid(&self.book, self.zoom, (self.view.2, self.view.3));
+        self.ends = (paging == Paging::Lines)
+            .then(|| self.book.page_ends())
+            .flatten();
+        self.marked = match paging {
+            Paging::Marked => self.book.pages(),
+            _ => Vec::new(),
+        };
         if same && self.grid.rtl {
             // Counted from the right edge, the place in view stays.
             self.view.0 += self.grid.width() - before;
@@ -376,7 +397,7 @@ fn sheet_tabs(book: &Book) -> Vec<SheetTab> {
 pub(crate) fn show(ui: &AppWindow, to_cell: bool) {
     let bridge = ui.global::<SheetBridge>();
     let lang = language();
-    let Some((tabs, view, size, stay, at, changed, zoom)) = with_state(|s| {
+    let Some((tabs, view, size, stay, at, changed, zoom, on_paper)) = with_state(|s| {
         let st = s.sheet.as_mut()?;
         st.lay();
         Some((
@@ -387,6 +408,7 @@ pub(crate) fn show(ui: &AppWindow, to_cell: bool) {
             (st.view.0, st.view.1),
             st.book.changed(),
             st.zoom,
+            st.paper.is_some(),
         ))
     }) else {
         return;
@@ -398,6 +420,7 @@ pub(crate) fn show(ui: &AppWindow, to_cell: bool) {
     };
     bridge.set_tabs(ModelRc::new(VecModel::from(tabs)));
     bridge.set_rtl(view.rtl);
+    bridge.set_on_paper(on_paper);
     bridge.set_heads(view.headings);
     bridge.set_content_w(size.0);
     bridge.set_content_h(size.1);
@@ -420,6 +443,7 @@ pub(crate) fn show(ui: &AppWindow, to_cell: bool) {
 /// Hands the cells near the view to the window.
 fn fill(ui: &AppWindow, force: bool) {
     let ratio = ui.window().scale_factor();
+    let lang = language();
     let built = with_state(|s| {
         let st = s.sheet.as_mut()?;
         let (rows, cols) = lay::near(st, 0.0);
@@ -428,18 +452,60 @@ fn fill(ui: &AppWindow, force: bool) {
             return None;
         }
         let held = st.held.object();
-        Some((lay::build(st, ratio), lay::objects(st, ratio, held)))
+        let seen = lay::build(st, ratio);
+        Some((
+            seen,
+            lay::objects(st, ratio, held),
+            lay::pages(st, lang),
+            open_notes(st),
+        ))
     });
-    let Some((seen, objects)) = built else {
+    let Some((seen, objects, pages, notes)) = built else {
         return;
     };
     let bridge = ui.global::<SheetBridge>();
     bridge.set_parts(ModelRc::new(VecModel::from(seen.parts)));
+    bridge.set_papers(ModelRc::new(VecModel::from(pages.papers)));
+    bridge.set_marks(ModelRc::new(VecModel::from(pages.marks)));
+    bridge.set_words(ModelRc::new(VecModel::from(pages.words)));
+    bridge.set_open_notes(ModelRc::new(VecModel::from(notes)));
     bridge.set_objects(ModelRc::new(VecModel::from(objects)));
     bridge.set_col_heads(ModelRc::new(VecModel::from(seen.col_heads)));
     bridge.set_row_heads(ModelRc::new(VecModel::from(seen.row_heads)));
     bridge.set_col_heads_stay(ModelRc::new(VecModel::from(seen.col_stay)));
     bridge.set_row_heads_stay(ModelRc::new(VecModel::from(seen.row_stay)));
+}
+
+/// The comments that stay open, beside their cells.
+fn open_notes(st: &SheetState) -> Vec<SheetWords> {
+    let mut out = Vec::new();
+    for note in st.book.open_notes() {
+        let (row, col) = note.cell;
+        let there = (row as usize) < st.grid.row_count() && (col as usize) < st.grid.col_count();
+        let Some(text) = st.notes.get(&note.cell).filter(|_| there) else {
+            continue;
+        };
+        let (x, y, w, _) = st
+            .grid
+            .area(row as usize, col as usize, row as usize, col as usize);
+        let (wide, tall) = (note.size.0 * st.zoom, note.size.1 * st.zoom);
+        let x = if st.grid.rtl {
+            x - 12.0 - wide
+        } else {
+            x + w + 12.0
+        };
+        out.push(SheetWords {
+            x,
+            y: (y - 6.0).max(0.0),
+            w: wide,
+            h: tall,
+            text: text.into(),
+            side: if reads_rtl(text) { 2 } else { 0 },
+            size: 12.0 * st.zoom,
+            ..SheetWords::default()
+        });
+    }
+    out
 }
 
 /// Shows only where the objects are (one is being dragged).
@@ -666,6 +732,9 @@ fn show_note(ui: &AppWindow, over: Option<(u32, u32)>) {
         let at = over
             .filter(|at| st.notes.contains_key(at))
             .unwrap_or(st.book.cell());
+        if st.book.open_notes().iter().any(|n| n.cell == at) {
+            return None;
+        }
         let text = st.notes.get(&at)?.clone();
         let one = hc_office::book::Area {
             top: at.0,

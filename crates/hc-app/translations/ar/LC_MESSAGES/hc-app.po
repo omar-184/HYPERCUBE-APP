@@ -38,6 +38,27 @@ msgstr "داكن"
 msgid "Language"
 msgstr "اللغة"
 
+msgid "OUTSIDE THE APP"
+msgstr "خارج التطبيق"
+
+msgid "Dictionary downloads"
+msgstr "تنزيل القواميس"
+
+msgid "Get spelling dictionaries for other languages."
+msgstr "الحصول على قواميس إملائية للغات أخرى."
+
+msgid "Zotero citations"
+msgstr "استشهادات Zotero"
+
+msgid "Let Word files take citations from the Zotero program on this computer."
+msgstr "السماح لملفات Word بأخذ الاستشهادات من برنامج Zotero على هذا الجهاز."
+
+msgid "Outside control"
+msgstr "التحكم الخارجي"
+
+msgid "Let programs on this computer, such as AI assistants, read and change the open Office file. They connect by running \"hc mcp\" from Hypercube's folder."
+msgstr "السماح للبرامج على هذا الجهاز، مثل مساعدي الذكاء الاصطناعي، بقراءة ملف Office المفتوح وتغييره. تتصل بتشغيل «hc mcp» من مجلد Hypercube."
+
 msgid "UPDATES"
 msgstr "التحديثات"
 
@@ -1025,3 +1046,12 @@ msgstr "جارٍ حساب الحجم…"
 
 msgid "PDF of about {}"
 msgstr "ملف PDF بحجم {} تقريبًا"
+
+msgid "Play"
+msgstr "تشغيل"
+
+msgid "Pause"
+msgstr "إيقاف مؤقت"
+
+msgid "Position"
+msgstr "الموضع"

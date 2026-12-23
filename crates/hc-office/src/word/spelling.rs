@@ -15,6 +15,7 @@ use wordcraft_engine::proof::{self, Issue, IssueKind, ProofLang};
 use wordcraft_engine::{Selection, Session};
 
 use super::{Rect, Word};
+use crate::languages::by_script;
 use crate::{OfficeError, Result};
 
 /// The tool that underlines words as they are typed, or stops that.
@@ -45,22 +46,6 @@ pub(super) struct Found {
 
 /// The most paragraphs remembered.
 const REMEMBERED: usize = 400;
-
-/// The language of a word in this letter's script, when the letter alone
-/// tells: the run's own language if it is written so, else the usual one.
-fn by_script(c: char, own: &str) -> Option<&'static str> {
-    let own = own.split(['-', '_']).next().unwrap_or_default();
-    match c {
-        '\u{0600}'..='\u{06FF}'
-        | '\u{0750}'..='\u{077F}'
-        | '\u{FB50}'..='\u{FDFF}'
-        | '\u{FE70}'..='\u{FEFC}' => {
-            (!["ar", "fa", "ur", "ckb", "ps", "sd", "ug", "ks"].contains(&own)).then_some("ar")
-        }
-        '\u{0590}'..='\u{05FF}' => (!["he", "yi"].contains(&own)).then_some("he"),
-        _ => None,
-    }
-}
 
 /// The runs of a paragraph, cut where the script changes the language.
 fn runs(s: &Session, p: &Paragraph) -> Vec<ProofRun> {

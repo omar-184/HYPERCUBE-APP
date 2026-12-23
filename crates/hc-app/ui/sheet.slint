@@ -99,6 +99,23 @@ export struct SheetPart {
     small: [SheetPicture],
 }
 
+// Words on the sheet that are no cell's: a page's number, its head and foot,
+// an open comment.
+export struct SheetWords {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    text: string,
+    // 0 left, 1 centre, 2 right.
+    side: int,
+    // They stand on the lower edge.
+    foot: bool,
+    size: length,
+    bold: bool,
+    color: color,
+}
+
 // Ink on its way, in pixels of the view.
 export struct SheetTrace {
     path: string,
@@ -110,6 +127,13 @@ export global SheetBridge {
     in-out property <bool> open;
     in-out property <[SheetPart]> parts;
     in-out property <[SheetPicture]> objects;
+    // The cells lie on sheets of paper; else the whole sheet is one.
+    in-out property <bool> on-paper;
+    in-out property <[SheetLine]> papers;
+    // Where pages end, and what is not printed.
+    in-out property <[SheetLine]> marks;
+    in-out property <[SheetWords]> words;
+    in-out property <[SheetWords]> open-notes;
     in-out property <[SheetHead]> col-heads;
     in-out property <[SheetHead]> row-heads;
     // The heads of frozen columns and rows.
@@ -367,18 +391,52 @@ export component PartView inherits Rectangle {
     width: part.cols-stay ? min(SheetBridge.stay-w, view-w) : view-w;
     height: part.rows-stay ? min(SheetBridge.stay-h, view-h) : view-h;
     clip: true;
-    background: Theme.paper;
+    background: SheetBridge.on-paper ? #c7c7cc : Theme.paper;
     // Keeps what is outside the part from its size.
     sheet := Rectangle {
         x: (root.part.cols-stay ? (SheetBridge.rtl ? root.view-w - SheetBridge.content-w : 0px) : root.scroll-x) - root.x;
         y: root.part.rows-stay ? 0px : root.scroll-y;
         width: SheetBridge.content-w;
         height: SheetBridge.content-h;
+        for p in SheetBridge.papers: Rectangle { x: p.x; y: p.y; width: p.w; height: p.h; background: p.color; }
         for l in root.part.lines: Rectangle { x: l.x; y: l.y; width: l.w; height: l.h; background: l.color; }
         for c in root.part.cells: CellView { cell: c; }
         for p in root.part.small: Image { x: p.x; y: p.y; width: p.w; height: p.h; source: p.image; image-fit: fill; }
         for b in root.part.borders: Rectangle { x: b.x; y: b.y; width: b.w; height: b.h; background: b.color; }
         for o in SheetBridge.objects: Image { x: o.x; y: o.y; width: o.w; height: o.h; source: o.image; image-fit: fill; }
+        for m in SheetBridge.marks: Rectangle { x: m.x; y: m.y; width: m.w; height: m.h; background: m.color; }
+        for w in SheetBridge.words: Text {
+            x: w.x;
+            y: w.y;
+            width: w.w;
+            height: w.h;
+            text: w.text;
+            color: w.color;
+            font-size: w.size;
+            font-weight: w.bold ? 700 : 400;
+            horizontal-alignment: w.side == 0 ? left : w.side == 1 ? center : right;
+            vertical-alignment: w.foot ? bottom : top;
+        }
+        for n in SheetBridge.open-notes: Rectangle {
+            x: n.x;
+            y: n.y;
+            width: n.w;
+            height: n.h;
+            border-width: 1px;
+            border-color: #d8c98a;
+            background: #fff8dc;
+            clip: true;
+            Text {
+                x: 5px;
+                y: 4px;
+                width: parent.width - 10px;
+                text: n.text;
+                color: #1c1c1e;
+                font-size: n.size;
+                wrap: word-wrap;
+                horizontal-alignment: n.side == 2 ? right : left;
+            }
+        }
         for b in SheetBridge.blocks: Rectangle {
             x: b.x - 1px;
             y: b.y - 1px;

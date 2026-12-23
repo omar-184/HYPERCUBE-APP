@@ -862,3 +862,146 @@ fn a_file_is_locked_with_a_password_and_stays_so() {
     let w = Word::open_with("a.docx", &bytes, None).unwrap();
     assert!(w.text().starts_with("More Patient"));
 }
+
+/// The colour in a page's corner, where nothing is printed.
+fn corner(w: &mut Word) -> [u8; 3] {
+    let p = w.draw(0, 0.5).unwrap();
+    [p.rgba[0], p.rgba[1], p.rgba[2]]
+}
+
+#[test]
+fn the_reading_view_fits_the_screen_and_changes_nothing() {
+    let mut w = from(&"A line of the report to read. ".repeat(200));
+    let (file, printed) = (w.to_docx().unwrap(), w.pages());
+    assert!(!w.fit_to(300.0, 400.0), "printed pages keep their size");
+    using(&mut w, "view.readMode", &[]);
+    assert!(w.reading() && w.flows());
+    assert!(w.fit_to(300.0, 400.0));
+    assert!(!w.fit_to(300.2, 400.0));
+    let pages = w.pages();
+    assert!(pages.len() > printed.len());
+    assert!(pages.iter().all(|p| p.0 == 300.0), "{pages:?}");
+    // A wide screen gets lines short enough to follow.
+    w.fit_to(2000.0, 800.0);
+    assert_eq!(w.pages()[0].0, 500.0);
+    // The text is found again after the lines moved.
+    let mark = w.mark(1, 20.0, 40.0).unwrap();
+    using(&mut w, "view.readTextSize", &[("value", "150")]);
+    assert_eq!(w.read_zoom(), 1.5);
+    w.fit_to(200.0, 300.0);
+    assert!(w.find_mark(&mark).unwrap().page > 1);
+    // The page's colour.
+    let plain = w.look();
+    using(&mut w, "view.readPageColor", &[("value", "sepia")]);
+    assert_eq!(corner(&mut w), [0xE2, 0xD9, 0xD0]);
+    assert_ne!(w.look(), plain);
+    using(&mut w, "view.readPageColor", &[("value", "inverse")]);
+    assert_eq!(corner(&mut w), [0x33; 3]);
+    w.stop_reading();
+    assert_eq!(w.pages(), printed);
+    assert_eq!(corner(&mut w), [255; 3]);
+    // Asking how to read begins reading.
+    using(&mut w, "view.readLineSpacing", &[("value", "1.5")]);
+    assert!(w.reading());
+    w.stop_reading();
+    assert!(!w.changed());
+    assert_eq!(w.to_docx().unwrap(), file);
+}
+
+#[test]
+fn paper_and_lines_are_for_the_screen_only() {
+    let mut w = from("| a | b |\n|---|---|\n| c | d |\n");
+    using(&mut w, "view.paperColor", &[("value", "cream")]);
+    assert_eq!((corner(&mut w), w.paper()), ([0xFA, 0xF0, 0xDC], "cream"));
+    w.set_paper("");
+    assert_eq!((corner(&mut w), w.paper()), ([255; 3], "document"));
+    assert_eq!(w.screen_lines(0, 1.0), Default::default());
+    using(&mut w, "view.gridlines", &[]);
+    let lines = w.screen_lines(0, 1.0);
+    let (wide, _) = w.pages()[0];
+    assert!(lines.grid.len() > 50 && lines.cells.is_empty());
+    assert!(lines.grid.iter().all(|r| r.x >= 0.0 && r.x + r.w <= wide));
+    // Seen from far they stand further apart.
+    assert!(w.screen_lines(0, 0.2).grid.len() < lines.grid.len() / 2);
+    using(&mut w, "view.gridlines", &[]);
+    using(&mut w, "table.viewGridlines", &[]);
+    // The table prints its lines, so there is nothing to add, until it
+    // does not.
+    let printed = w.screen_lines(0, 1.0).cells;
+    w.press(0, 80.0, 80.0, false);
+    using(&mut w, "table.borders", &[("kind", "none")]);
+    let bare = w.screen_lines(0, 1.0).cells;
+    assert!(printed.is_empty(), "{printed:?}");
+    assert!(bare.len() >= 16, "{bare:?}");
+}
+
+#[test]
+fn pages_run_together_until_a_header_is_written() {
+    let mut w = from("one\n\ntwo\n");
+    assert_eq!(w.bodies(), None);
+    using(&mut w, "view.hideWhiteSpace", &[]);
+    let all = w.bodies().unwrap();
+    assert_eq!(all.len(), 1);
+    assert!(all[0].0 > 50.0 && all[0].1 > all[0].0);
+    using(&mut w, "insert.header", &[]);
+    assert_eq!(w.bodies(), None);
+}
+
+#[test]
+fn ink_is_drawn_again_stroke_by_stroke() {
+    let mut w = from("Text\n");
+    let none: &[(String, String)] = &[];
+    assert!(w.use_tool("draw.replay", none).is_err(), "no ink yet");
+    w.pick_up("draw.stroke", &[("tool".into(), "pen".into())])
+        .unwrap();
+    drawn(&mut w, &[(100.0, 200.0), (300.0, 200.0)]);
+    drawn(&mut w, &[(100.0, 300.0), (100.0, 400.0)]);
+    w.put_down();
+    using(&mut w, "draw.replay", &[]);
+    assert!(w.replaying());
+    let end = |ink: &[Trace]| *ink.last().unwrap().lines.last().unwrap().last().unwrap();
+    let ink = w.replay(0.25).unwrap();
+    assert_eq!(ink.len(), 1);
+    let (x, y) = end(&ink);
+    assert!(
+        (x - 200.0).abs() < 3.0 && (y - 200.0).abs() < 1.0,
+        "{x} {y}"
+    );
+    let ink = w.replay(0.75).unwrap();
+    assert_eq!(ink.len(), 2);
+    assert!((end(&ink).1 - 350.0).abs() < 20.0, "{ink:?}");
+    assert!(w.replay(5.0).is_none());
+    // The pages show no ink of their own meanwhile.
+    let look = w.look();
+    w.stop_replay();
+    assert!(!w.replaying() && w.look() != look);
+}
+
+#[test]
+fn a_long_page_is_drawn_in_parts() {
+    // Web layout has the whole file on one page.
+    let mut w = from(&"A line of the report to read.\n\n".repeat(2000));
+    using(&mut w, "view.webLayout", &[]);
+    let pages = w.pages();
+    assert!(pages.len() == 1 && pages[0].1 > 20_000.0, "{pages:?}");
+    let part = w.draw_part(0, 30_000.0, 100.0, 2.0).unwrap();
+    assert_eq!((part.width, part.height), (1600, 200));
+    assert!(part.rgba.chunks(4).any(|p| p[0] < 80), "it has its text");
+    // The part under it goes on where this one ends.
+    let both = w.draw_part(0, 30_000.0, 200.0, 2.0).unwrap();
+    let next = w.draw_part(0, 30_100.0, 100.0, 2.0).unwrap();
+    let joined = [part.rgba, next.rgba].concat();
+    // So far down a long page the letters' soft edges are rounded a little
+    // differently by each kind of processor. A seam, such as a row drawn
+    // twice, turns dark dots light.
+    let off = |other: &[u8]| {
+        let far = both.rgba.iter().zip(other).map(|(a, b)| a.abs_diff(*b));
+        far.max().unwrap_or(0)
+    };
+    assert_eq!(both.rgba.len(), joined.len());
+    assert!(off(&joined) <= 8, "a seam: {} off", off(&joined));
+    let row = 1600 * 4;
+    let mut slipped = joined.clone();
+    slipped.copy_within(200 * row..399 * row, 201 * row);
+    assert!(off(&slipped) > 100, "a slip of one row is noticed");
+}

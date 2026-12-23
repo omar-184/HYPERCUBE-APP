@@ -52,6 +52,8 @@ fn play(b: &mut Book, line: &str) -> Result<String> {
 
 /// Every tool, used as a person would, on something it is for.
 const SCRIPTS: &[&str] = &[
+    // Words, notes and pages.
+    "@A7|:Zxqtoolword recieved|@A1|review.spelling|review.addToDictionary|review.changeSpelling to=received; word=recieved|review.newComment text=Look here|review.showNote|review.showAllNotes|view.showPageBreaks|view.pageBreakPreview|view.pageLayout|view.normal",
     // Looks.
     "@A1:D5|home.bold on=yes|home.italic|home.underline style=double|home.doubleUnderline|home.strikethrough|home.superscript|home.subscript on=yes|home.fontName name=Arial|home.fontSize size=14|home.increaseFontSize|home.decreaseFontSize|home.fontColor color=C00000|home.fillColor color=FFFF00|home.borders preset=all; style=thin; color=0000FF|home.drawBorder range=B2:D4; edge=grid; style=dashed|home.alignLeft|home.alignCenter|home.alignRight|home.justify|home.alignTop|home.alignMiddle|home.alignBottom|home.wrapText on=yes|home.shrinkToFit on=yes|home.increaseIndent|home.decreaseIndent|home.orientation angle=45|home.orientation way=vertical|home.numberFormat format=Currency|home.numberFormat code=0.000|home.accounting symbol=€|home.percent|home.comma|home.increaseDecimal|home.decreaseDecimal|home.cellStyle name=Good|home.newCellStyle name=Mine; fromCell=A1|home.cellStyle name=Mine|home.lockCell",
     "@A1:B1|home.mergeCenter|home.unmergeCells|home.mergeAcross|home.unmergeCells|home.mergeCells|home.unmergeCells|home.formatCells style.font.bold=yes; style.font.color=FF0000; style.fill.fg=00FF00; style.align.h=Center; style.numFmt=0.0; style.protection.locked=no; style.align.readingOrder=RightToLeft",

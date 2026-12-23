@@ -31,7 +31,8 @@ sha() {
 
 fetch() { # url file sha
   if [ -f "$2" ] && [ "$(sha "$2")" = "$3" ]; then return; fi
-  curl -fsSL --retry 6 --retry-delay 20 -o "$2.part" "$1"
+  echo "downloading $1"
+  curl -fsSL --retry 10 --retry-delay 30 -o "$2.part" "$1"
   if [ "$(sha "$2.part")" != "$3" ]; then
     echo "checksum mismatch: $1" >&2
     rm -f "$2.part"

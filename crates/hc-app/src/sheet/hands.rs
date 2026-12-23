@@ -300,6 +300,7 @@ impl SheetState {
         } else {
             x
         };
+        let (x, y) = self.grid.plain(x, y);
         (x / self.zoom, y / self.zoom)
     }
 

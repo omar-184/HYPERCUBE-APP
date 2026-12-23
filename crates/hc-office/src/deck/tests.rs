@@ -805,3 +805,299 @@ fn a_file_with_a_password_keeps_it() {
     again.set_password(None);
     assert!(Deck::open("a.pptx", &again.to_pptx().unwrap()).is_ok());
 }
+
+const FILM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/film.mp4");
+const MOVING: &[u8] = include_bytes!("../../tests/data/moving.gif");
+
+/// A slide with a film of two seconds: one red, one blue.
+fn with_film() -> (Deck, u32) {
+    let mut d = Deck::blank(false).unwrap();
+    d.use_tool("insert.video", &[("path".into(), FILM.into())])
+        .unwrap();
+    let id = d.clips(0)[0].id;
+    (d, id)
+}
+
+/// Lets a film run until it shows something that `like` takes.
+fn film_until(d: &mut Deck, like: impl Fn(&[u8]) -> bool) -> Shot {
+    for _ in 0..500 {
+        d.tick();
+        if let Some(s) = d
+            .shots()
+            .into_iter()
+            .find(|s| s.fresh.as_ref().is_some_and(|p| like(&p.rgba)))
+        {
+            return s;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("the film never showed it: {:?}", d.clips(0));
+}
+
+#[test]
+fn a_film_plays_holds_and_goes_to_a_place() {
+    let (mut d, id) = with_film();
+    let clip = d.clips(0).remove(0);
+    assert!(clip.film && !clip.playing && !clip.started);
+    assert!((clip.length - 2.0).abs() < 0.2, "{clip:?}");
+    let steps = d.revision();
+    d.use_tool("media.play", &[]).unwrap();
+    assert!(d.tick());
+    let shot = film_until(&mut d, |p| p[0] > 180 && p[2] < 80);
+    assert_eq!(shot.id, id);
+    let p = shot.fresh.unwrap();
+    assert_eq!((p.width, p.height), (160, 90));
+    // It lies on the box of the film.
+    assert!((shot.rect[2] / shot.rect[3] - 16.0 / 9.0).abs() < 0.05);
+    d.use_tool("media.pause", &[]).unwrap();
+    assert!(!d.tick());
+    let held = d.clips(0)[0].position;
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    d.tick();
+    assert_eq!(d.clips(0)[0].position, held);
+    d.use_tool("media.seek", &[("ms".into(), "1500".into())])
+        .unwrap();
+    film_until(&mut d, |p| p[2] > 180 && p[0] < 80);
+    assert!((d.clips(0)[0].position - 1.5).abs() < 0.1);
+    d.use_tool("media.stop", &[]).unwrap();
+    assert!(!d.clips(0)[0].started && d.shots().is_empty());
+    // Playing is no change to the file.
+    assert_eq!(d.revision(), steps);
+}
+
+#[test]
+fn playing_stops_when_the_slide_is_left_or_the_clip_goes() {
+    let (mut d, id) = with_film();
+    d.use_tool("slide.new", &[]).unwrap();
+    d.go_to(0);
+    d.play("play", id, None);
+    assert!(d.clips(0)[0].playing);
+    d.go_to(1);
+    assert!(!d.tick());
+    d.go_to(0);
+    assert!(!d.clips(0)[0].started);
+    d.play("play", id, None);
+    assert!(d.pick(id));
+    d.act("delete").unwrap();
+    assert!(!d.tick());
+    assert!(d.clips(0).is_empty());
+}
+
+#[test]
+fn the_show_starts_and_hides_clips_as_they_are_set() {
+    let (mut d, id) = with_film();
+    d.use_tool("slide.new", &[]).unwrap();
+    d.show_reaches(0);
+    assert!(!d.tick());
+    d.silence();
+    d.go_to(0);
+    d.pick(id);
+    let set = |d: &mut Deck, what: &str| {
+        d.use_tool("media.options", &[(what.into(), "true".into())])
+            .unwrap();
+    };
+    set(&mut d, "autoplay");
+    set(&mut d, "hide");
+    assert_eq!(d.hidden_clips(0).len(), 1);
+    d.show_reaches(0);
+    assert!(d.tick());
+    assert!(d.hidden_clips(0).is_empty());
+    d.show_reaches(1);
+    assert!(!d.tick());
+    // One that goes on across slides does.
+    d.silence();
+    d.go_to(0);
+    d.pick(id);
+    set(&mut d, "acrossSlides");
+    d.show_reaches(0);
+    d.show_reaches(1);
+    assert!(d.tick());
+    d.silence();
+    assert!(!d.tick());
+}
+
+#[test]
+fn moving_pictures_move_and_are_held() {
+    let mut d = Deck::blank(false).unwrap();
+    let id = d.add_picture(MOVING, "moving.gif").unwrap();
+    let at = d.things(0).into_iter().find(|t| t.id == id).unwrap().rect;
+    let color = |d: &Deck| {
+        let p = d.draw(0, 1.0).unwrap();
+        let (x, y) = ((at[0] + at[2] / 2.0) as u32, (at[1] + at[3] / 2.0) as u32);
+        let i = ((y * p.width + x) * 4) as usize;
+        (p.rgba[i] > 128, p.rgba[i + 2] > 128)
+    };
+    let (first, next) = d.moving();
+    assert!(next.is_some_and(|n| n <= 0.51), "{next:?}");
+    assert_eq!(color(&d), (true, false));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let (second, _) = d.moving();
+    assert_ne!(first, second);
+    assert_eq!(color(&d), (false, true));
+    d.use_tool("media.gifPlay", &[]).unwrap();
+    let (held, next) = d.moving();
+    assert_eq!(next, None);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert_eq!(d.moving().0, held);
+}
+
+/// Two slides: the first with a red box, the second with a blue one, both
+/// boxes in the same place, and nothing else.
+fn two_boxes() -> (Deck, u32) {
+    let mut d = Deck::blank(false).unwrap();
+    d.act("layout:Blank").unwrap();
+    let boxed = |d: &mut Deck, color: &str| {
+        for t in d.things(d.current()) {
+            d.pick(t.id);
+            d.act("delete").unwrap();
+        }
+        d.draw_next(Some("rect"));
+        drag(d, (100.0, 100.0), (300.0, 200.0));
+        d.act(&format!("fill:{color}")).unwrap();
+        d.picked()[0]
+    };
+    let red = boxed(&mut d, "FF0000");
+    d.use_tool("slide.new", &[("layout".into(), "Blank".into())])
+        .unwrap();
+    boxed(&mut d, "0000FF");
+    d.go_to(0);
+    d.pick(red);
+    (d, red)
+}
+
+/// The colour the show has at a place.
+fn shown(d: &mut Deck, at: Spot) -> [u8; 3] {
+    let p = d.show_picture(0.5).unwrap();
+    let i = ((at.1 * 0.5) as u32 * p.width + (at.0 * 0.5) as u32) as usize * 4;
+    [p.rgba[i], p.rgba[i + 1], p.rgba[i + 2]]
+}
+
+const INSIDE: Spot = (200.0, 150.0);
+const OUTSIDE: Spot = (600.0, 400.0);
+const RED: [u8; 3] = [255, 0, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+const WHITE: [u8; 3] = [255; 3];
+
+#[test]
+fn the_show_plays_animations_click_by_click() {
+    let (mut d, red) = two_boxes();
+    d.use_tool("animation.add", &[("effect".into(), "fade".into())])
+        .unwrap();
+    assert!(d.show_start(0));
+    let beat = d.show_tick();
+    assert!(beat.draw && !beat.moving && beat.next.is_none(), "{beat:?}");
+    // The box is still to come.
+    assert_eq!(shown(&mut d, INSIDE), WHITE);
+    assert_eq!(d.show_go(Go::Next), Went::On);
+    assert!(d.show_tick().moving);
+    d.show_skip(0.25);
+    let half = shown(&mut d, INSIDE);
+    assert!(half[0] == 255 && (40..220).contains(&half[1]), "{half:?}");
+    d.show_skip(5.0);
+    assert!(d.show_tick().draw);
+    let beat = d.show_tick();
+    assert!(!beat.draw && !beat.moving, "{beat:?}");
+    assert_eq!(shown(&mut d, INSIDE), RED);
+    // Back takes the step back, then on to the next slide and the end.
+    d.show_go(Go::Back);
+    assert_eq!(shown(&mut d, INSIDE), WHITE);
+    d.show_go(Go::Next);
+    d.show_go(Go::Next);
+    assert_eq!(shown(&mut d, INSIDE), RED);
+    d.show_go(Go::Next);
+    assert_eq!(d.show_at(), Some(1));
+    assert_eq!(shown(&mut d, INSIDE), BLUE);
+    assert_eq!(d.show_go(Go::Next), Went::Over);
+    assert_eq!(d.show_at(), None);
+    assert!(d.things(0).iter().any(|t| t.id == red));
+}
+
+#[test]
+fn the_show_goes_from_slide_to_slide_as_it_is_set() {
+    let (mut d, _) = two_boxes();
+    d.go_to(1);
+    d.use_tool(
+        "transition.set",
+        &[
+            ("kind".into(), "fade".into()),
+            ("duration".into(), "1000".into()),
+        ],
+    )
+    .unwrap();
+    d.use_tool("transition.timing", &[("after".into(), "2000".into())])
+        .unwrap();
+    d.show_start(0);
+    d.show_go(Go::Next);
+    assert!(d.show_tick().moving);
+    d.show_skip(0.5);
+    let mixed = shown(&mut d, INSIDE);
+    assert!(mixed[0] > 40 && mixed[2] > 40, "{mixed:?}");
+    assert_eq!(shown(&mut d, OUTSIDE), WHITE);
+    // A second press does not wait for it.
+    d.show_go(Go::Next);
+    assert_eq!(d.show_at(), Some(1));
+    assert_eq!(shown(&mut d, INSIDE), BLUE);
+    // It goes on by itself after two seconds, here to the end.
+    let beat = d.show_tick();
+    assert!(beat.next.is_some_and(|n| n > 1.0 && n <= 2.0), "{beat:?}");
+    d.show_skip(2.1);
+    assert!(d.show_tick().over);
+    assert_eq!(d.show_at(), None);
+}
+
+#[test]
+fn clicks_in_the_show_follow_links_and_play_films() {
+    let (mut d, _) = two_boxes();
+    d.act("link:https://example.org").unwrap();
+    d.show_start(0);
+    d.show_tick();
+    assert_eq!(
+        d.show_click(INSIDE),
+        Went::Open("https://example.org".into())
+    );
+    assert_eq!(d.show_click(OUTSIDE), Went::On);
+    assert_eq!(d.show_at(), Some(1));
+    d.show_end();
+    // Saved and opened again, as the file then has a link on the film.
+    let mut d = again(&with_film().0);
+    let clip = d.clips(0).remove(0);
+    let id = clip.id;
+    let middle = (
+        clip.rect[0] + clip.rect[2] / 2.0,
+        clip.rect[1] + clip.rect[3] / 2.0,
+    );
+    d.show_start(0);
+    assert_eq!(d.show_click(middle), Went::On);
+    let clip = d.clips(0).remove(0);
+    assert!(clip.id == id && clip.playing);
+    for _ in 0..200 {
+        assert!(d.show_tick().next.is_some());
+        if !d.shots().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(d.shots().len(), 1);
+    d.show_click(middle);
+    assert!(!d.clips(0)[0].playing);
+}
+
+#[test]
+fn the_show_leaves_hidden_slides_out() {
+    let (mut d, _) = two_boxes();
+    d.go_to(1);
+    d.act("copy-slide").unwrap();
+    d.go_to(1);
+    d.act("hide").unwrap();
+    assert_eq!(d.show_order(), [0, 2]);
+    d.show_start(0);
+    d.show_go(Go::Next);
+    assert_eq!(d.show_at(), Some(2));
+    d.show_go(Go::First);
+    assert_eq!(d.show_at(), Some(0));
+    d.show_go(Go::Back);
+    assert_eq!(d.show_at(), Some(0));
+    d.show_go(Go::Last);
+    assert_eq!(d.show_at(), Some(2));
+    assert_eq!(d.show_go(Go::Next), Went::Over);
+}

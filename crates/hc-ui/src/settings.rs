@@ -11,10 +11,13 @@ pub const MAX_RECENT: usize = 10;
 
 /// The choices of the Settings menu, by their names in the settings file,
 /// each with the values it takes.
-pub const CHOICES: [(&str, &[&str]); 3] = [
+pub const CHOICES: [(&str, &[&str]); 6] = [
     ("theme", &["light", "dark"]),
     ("language", &["en", "ar"]),
     ("updates", &["on", "off"]),
+    ("zotero", &["on", "off"]),
+    ("languages", &["on", "off"]),
+    ("outside", &["on", "off"]),
 ];
 
 /// Where the settings file is, given the system's settings folder.
@@ -42,6 +45,9 @@ pub struct Settings {
     pub outside: bool,
     /// Whether unknown words in Word files are underlined.
     pub spelling: bool,
+    /// The colour under the pages of Word files on screen, by its name;
+    /// empty for the file's own.
+    pub paper: String,
     /// Most recent first; at most [`MAX_RECENT`].
     pub recent: Vec<PathBuf>,
 }
@@ -56,6 +62,7 @@ impl Default for Settings {
             languages: false,
             outside: false,
             spelling: false,
+            paper: String::new(),
             recent: Vec::new(),
         }
     }
@@ -77,6 +84,7 @@ impl Settings {
                 "languages" => s.languages = value.trim() == "on",
                 "outside" => s.outside = value.trim() == "on",
                 "spelling" => s.spelling = value.trim() == "on",
+                "paper" => s.paper = value.trim().to_string(),
                 "recent" if s.recent.len() < MAX_RECENT && !value.is_empty() => {
                     // Earlier versions kept Windows' long form.
                     let file = hc_core::files::plain(Path::new(value));
@@ -93,7 +101,7 @@ impl Settings {
     /// Writes settings as text.
     pub fn to_text(&self) -> String {
         let mut out = format!(
-            "theme={}\nlanguage={}\nupdates={}\nzotero={}\nlanguages={}\noutside={}\nspelling={}\n",
+            "theme={}\nlanguage={}\nupdates={}\nzotero={}\nlanguages={}\noutside={}\nspelling={}\npaper={}\n",
             self.theme.code(),
             self.language.code(),
             on_off(self.check_updates),
@@ -101,6 +109,7 @@ impl Settings {
             on_off(self.languages),
             on_off(self.outside),
             on_off(self.spelling),
+            self.paper,
         );
         for p in &self.recent {
             out.push_str(&format!("recent={}\n", p.display()));
@@ -113,7 +122,10 @@ impl Settings {
         match name {
             "theme" => Some(self.theme.code()),
             "language" => Some(self.language.code()),
-            "updates" => Some(if self.check_updates { "on" } else { "off" }),
+            "updates" => Some(on_off(self.check_updates)),
+            "zotero" => Some(on_off(self.zotero)),
+            "languages" => Some(on_off(self.languages)),
+            "outside" => Some(on_off(self.outside)),
             _ => None,
         }
     }
@@ -126,8 +138,14 @@ impl Settings {
             ("language", _) => Language::from_code(value)
                 .map(|l| self.language = l)
                 .is_some(),
-            ("updates", "on" | "off") => {
-                self.check_updates = value == "on";
+            ("updates" | "zotero" | "languages" | "outside", "on" | "off") => {
+                let switch = match name {
+                    "updates" => &mut self.check_updates,
+                    "zotero" => &mut self.zotero,
+                    "languages" => &mut self.languages,
+                    _ => &mut self.outside,
+                };
+                *switch = value == "on";
                 true
             }
             _ => false,
@@ -181,6 +199,7 @@ mod tests {
             languages: true,
             outside: true,
             spelling: true,
+            paper: "cream".into(),
             recent: Vec::new(),
         };
         s.opened(Path::new("/home/omar/تقرير الأشعة.pdf"));

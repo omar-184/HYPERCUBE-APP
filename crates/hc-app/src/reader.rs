@@ -447,31 +447,8 @@ fn link_at(s: &State, page: i32, x: f32, y: f32) -> Option<Target> {
 fn follow(ui: &AppWindow, target: Target) {
     match target {
         Target::Page(n) => go_to(ui, n.saturating_sub(1)),
-        // A file can show one address and hold another: say where it goes.
-        Target::Web(address) => {
-            let lang = language();
-            crate::ask::ask(
-                ui,
-                words(lang, "Open this link?", "أتريد فتح هذا الرابط؟"),
-                &address.clone(),
-                &[words(lang, "Cancel", "إلغاء"), words(lang, "Open", "فتح")],
-                move |ui, answer| {
-                    if answer == 1 && !open_link(&address) {
-                        ui.set_message(
-                            words(lang, "The link could not be opened.", "تعذّر فتح الرابط.").into(),
-                        );
-                    }
-                },
-            );
-        }
+        Target::Web(address) => crate::links::open(ui, &address, false, |_| {}),
     }
-}
-
-fn open_link(address: &str) -> bool {
-    #[cfg(target_os = "android")]
-    return crate::android::open_link(address);
-    #[cfg(not(target_os = "android"))]
-    hc_platform::update::open_link(address).is_ok()
 }
 
 /// Copies what is picked. The PDF thread reads the text, since the pages

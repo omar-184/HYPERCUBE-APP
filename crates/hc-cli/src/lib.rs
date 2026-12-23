@@ -58,9 +58,12 @@ Usage:
   hc recover     Files that were not saved when the app stopped:
                  hc recover [save N OUT | delete N|all]
   hc settings    Show the app's settings: look, language, update check
+                 and what may reach outside the app
   hc settings NAME [VALUE]
                  Show or change one: theme light|dark, language en|ar,
-                 updates on|off (close the app first)
+                 updates on|off, zotero on|off, languages on|off
+                 (dictionary downloads), outside on|off (other programs
+                 may change the open file); close the app first
   hc licences [NAME]
                  The licences of everything inside Hypercube, and the limits
                  on using the OCR models at work

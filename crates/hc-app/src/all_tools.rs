@@ -603,7 +603,7 @@ fn use_now(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
         _ => Err(OfficeError(String::new())),
     });
     if word::is_open() {
-        word::keep_spelling();
+        word::keep_choices();
         word::show(ui, true);
     } else if deck::is_open() {
         deck::show(ui, true);
@@ -614,6 +614,8 @@ fn use_now(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
     match done {
         Ok(answer) => {
             let text = match (answer.is_empty(), language()) {
+                // How a switch stands now.
+                (false, lang) if matches!(answer.as_str(), "On" | "Off") => name(&answer, lang),
                 (false, _) => answer,
                 (true, Language::English) => format!("Done: {}", name(tool.label, language())),
                 (true, Language::Arabic) => format!("تم: {}", name(tool.label, language())),

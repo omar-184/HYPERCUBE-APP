@@ -11,6 +11,8 @@
 mod careful;
 mod cells;
 mod draw;
+mod pages;
+mod spelling;
 
 use std::sync::{Arc, OnceLock};
 
@@ -29,7 +31,8 @@ mod typed;
 pub use crate::tools::grid::FORMATS;
 pub use careful::{FilterValue, Lost};
 pub use cells::{Border, Line, Shown, Side, Upright};
-pub use draw::Object;
+pub use draw::{Note, Object};
+pub use pages::{Page, Paging, Paper, Words};
 pub use plain::Table;
 pub use script::{Area, cell_name, col_name, parse_cell};
 pub use typed::{month_first, set_month_first};
@@ -969,6 +972,7 @@ impl Book {
                 }),
                 tools::grid::LEFT_OUT,
             );
+            spelling::simplify(&mut all);
             all.extend(crate::outside::tool());
             all
         })
@@ -1042,6 +1046,9 @@ impl Book {
     pub fn use_tool(&mut self, id: &str, given: &[(String, String)]) -> Result<String> {
         let tool = tools::find(Self::tools(), id)?;
         let mut params = tools::params(tool, given)?;
+        if let Some(done) = self.check_words(id, &params) {
+            return done;
+        }
         self.complete(id, &mut params);
         let before = self.revision();
         let answer = self.run(id, params).map_err(tools::plainly)?;
