@@ -17,13 +17,27 @@ installer is not signed yet, so Windows SmartScreen may warn first: choose **Mor
 Markdown and picture files (it never takes a file type over), and puts `hc` on the PATH.
 Uninstall it from **Settings > Apps**.
 
+## Updating
+
+When a newer version is out, Home says so. **Update** downloads it (checked against the size and
+SHA-256 GitHub lists) and **Install now** puts it in place; files with unsaved changes are asked
+about first.
+
+- **Windows:** the app closes, Windows asks once to allow the change, and the app opens again.
+  A folder unpacked from the .zip is not replaced: Home links to the release instead.
+- **Android:** Android asks before the app is replaced (from Android 12 it may stop asking once the
+  app has updated itself). It accepts only an update signed with the same key as the installed app;
+  see [Android signing key](#android-signing-key).
+
+In a terminal: `hc update`, `hc update download`, `hc update install`.
+
 ## Install (Android)
 
 Download `Hypercube-x.y.z-android-arm64.apk` from the same release on the phone or tablet
 (Android 10 or newer, 64-bit) and open it. Android asks once to allow installing apps from the
 browser or file manager you used. The APK is test-signed for now, so it is not in a store.
-From version 0.2 the Android app asks for internet access only for the update check (switch it off
-on the Home screen); everything else stays on the phone.
+The Android app uses internet access only for the update check (switch it off in Settings, the gear
+on the Home screen) and for downloading an update you ask for; everything else stays on the phone.
 
 ## Install (Mac, preview)
 
@@ -37,10 +51,11 @@ nobody has tried it by hand yet.
 
 ## Goals
 
-- **Offline.** No accounts, no telemetry, no cloud. Only the update check goes online: each time
-  the app opens it reads the latest release number from this repository (switch it off on the
-  Home screen). Three Office features that reach outside the app start switched off: citations
-  from Zotero, dictionary downloads, and control by other programs such as an AI assistant.
+- **Offline.** No accounts, no telemetry, no cloud. Only updates go online: each time
+  the app opens it reads the latest release number from this repository (switch it off in
+  Settings, the gear on the Home screen), and it downloads the new version only when you press
+  Update. Three Office features that reach outside the app start switched off: citations from
+  Zotero, dictionary downloads, and control by other programs such as an AI assistant.
 - **Light.** Runs well on a 4 GB RAM laptop and a low-end Android phone. No GPU needed, including OCR.
 - **English and Arabic** first, with a full right-to-left interface.
 - **Platforms:** Windows, Android and Linux first; a Mac preview now; iPhone and iPad later.
@@ -95,6 +110,21 @@ scripts/build-android.sh   # android/app/build/outputs/apk/release/app-release.a
 
 CI builds the APK on every pull request (artifact `Hypercube-android-arm64`) and adds it to the
 release for a version tag.
+
+### Android signing key
+
+Android replaces an app only with one signed with the same key. Until the repository has its own
+key, every build is signed with a throwaway one, so no release can update another. To set the key
+once (keep the file and its password safe: without them no later version can update the app):
+
+```bash
+keytool -genkeypair -storetype PKCS12 -keystore hypercube.p12 -alias hypercube \
+  -keyalg RSA -keysize 4096 -validity 20000 -dname "CN=Hypercube"
+base64 -w0 hypercube.p12 | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEYSTORE_PASSWORD   # asks for the password
+```
+
+CI then signs the APKs of `main` and of version tags with it. Pull requests never get the key.
 
 ## How work is reviewed
 

@@ -2,7 +2,7 @@
 //! Java side (`android/app/src/main/java/.../HypercubeActivity.java`) for
 //! what only Android's own Java interfaces offer: the system file picker,
 //! the share sheet, the clipboard, the camera, printing, opening a web page
-//! and the update check's one web request.
+//! and the update check, download and installation.
 //!
 //! Rust asks with a JNI call on the activity; Java answers later through
 //! the native methods in `hc-android`, which hand the answer to
@@ -11,15 +11,16 @@
 //!
 //! This module uses `unsafe` in one place, [`with_activity`]: the Java VM
 //! and the activity reach Rust only as raw pointers (from the
-//! `android-activity` glue), which `jni` can wrap only in `unsafe`. Both
-//! pointers stay valid for the whole life of the process.
+//! `android-activity` glue), which `jni` can wrap only in `unsafe`. The
+//! VM lives as long as the process, and the activity's reference as long as
+//! the `AndroidApp` it came from, which is held during each call.
 
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 use jni::objects::{JObject, JValue};
 use jni::{Env, JavaVM, jni_sig, jni_str};
@@ -28,7 +29,14 @@ use slint::android::AndroidApp;
 
 use crate::ui::AppWindow;
 
-static APP: OnceLock<AndroidApp> = OnceLock::new();
+/// The running activity. Android may destroy it and make a new one in the
+/// same process (closed and opened again, or a setting it restarts apps
+/// for): then [`main`] runs again, and this must be the new one.
+static APP: Mutex<Option<AndroidApp>> = Mutex::new(None);
+
+fn app() -> Option<AndroidApp> {
+    APP.lock().ok()?.clone()
+}
 
 type Waiting = Box<dyn FnOnce(Vec<PathBuf>)>;
 
@@ -61,8 +69,10 @@ pub fn main(app: AndroidApp) {
         return;
     }
     let config = app.internal_data_path();
-    let _ = APP.set(app);
-    // The update check's request goes through Java's web client.
+    if let Ok(mut current) = APP.lock() {
+        *current = Some(app);
+    }
+    // The update check's and download's requests go through Java's web client.
     hc_platform::update::set_web_client(web_get);
     // files sent to the app before the window was there
     let opened = take_opened();
@@ -97,7 +107,7 @@ pub fn window_ready(ui: &AppWindow) {
 /// The app's Documents folder, where saved files go (visible to file
 /// managers under Android/data, and sent elsewhere with Share).
 pub fn documents() -> Option<PathBuf> {
-    let app = APP.get()?;
+    let app = app()?;
     let base = app
         .external_data_path()
         .or_else(|| app.internal_data_path())?;
@@ -108,9 +118,9 @@ pub fn documents() -> Option<PathBuf> {
 
 /// Runs `f` with the JNI environment and the activity object.
 fn with_activity<T>(f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<T>) -> Option<T> {
-    let app = APP.get()?;
+    let app = app()?;
     // SAFETY: android-activity gives the process's Java VM and the
-    // activity's global reference; both live as long as the process.
+    // activity's global reference; `app` keeps the second one alive.
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
     let result = vm.attach_current_thread(|env| -> jni::errors::Result<T> {
         // SAFETY: as above; the reference is global, so it is valid here.
@@ -230,7 +240,7 @@ pub fn picked(id: i32, paths: String) {
 }
 
 /// Files that arrived before the window: opened once it is there.
-static EARLY: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static EARLY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 fn keep(files: Vec<PathBuf>) {
     if let Ok(mut early) = EARLY.lock() {
@@ -251,7 +261,8 @@ fn open_or_keep(files: Vec<PathBuf>) {
 }
 
 /// The emulator check pressing a button: `open` (Open a file), `scan`
-/// (Scan photos) or `camera` (the Scan screen's Camera).
+/// (Scan photos), `camera` (the Scan screen's Camera) or `update` (Install
+/// now, with `update.apk` in the Documents folder).
 pub fn test_action(action: String) {
     log::info!("test action {action}");
     let _ = slint::invoke_from_event_loop(move || {
@@ -265,6 +276,11 @@ pub fn test_action(action: String) {
             "camera" => ui
                 .global::<crate::ui::ScanBridge>()
                 .invoke_action("camera".into()),
+            "update" => {
+                if let Some(dir) = documents() {
+                    crate::updates::test_install(&ui, dir.join("update.apk"));
+                }
+            }
             _ => {}
         }
     });
@@ -319,23 +335,100 @@ fn call_for_text(method: &'static str, sig_arg: Option<&str>) -> Option<String> 
     })
 }
 
-/// The update check's request, through Java's `HttpURLConnection` (which
-/// only ever asks `api.github.com`). Java answers "status, a new line, the
-/// text", or "!" and why it failed.
-fn web_get(host: &str, path: &str) -> Result<(u32, String), String> {
-    if host != "api.github.com" {
-        return Err(format!("{host} is not asked"));
+/// A web reply being read through Java's `HttpURLConnection`.
+struct WebReply {
+    call: i32,
+    /// The piece Java gave last, and how much of it is read.
+    piece: Vec<u8>,
+    at: usize,
+}
+
+impl std::io::Read for WebReply {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.at == self.piece.len() {
+            let call = self.call;
+            // null at the end; empty when the connection failed
+            let next = with_activity(|env, activity| {
+                let got = env.call_method(
+                    activity,
+                    jni_str!("webRead"),
+                    jni_sig!("(I)[B"),
+                    &[JValue::Int(call)],
+                )?;
+                let obj = got.l()?;
+                if obj.is_null() {
+                    return Ok(None);
+                }
+                let bytes = env.cast_local::<jni::objects::JByteArray>(obj)?;
+                env.convert_byte_array(&bytes).map(Some)
+            });
+            match next {
+                Some(None) => return Ok(0),
+                Some(Some(piece)) if !piece.is_empty() => {
+                    self.piece = piece;
+                    self.at = 0;
+                }
+                _ => return Err(std::io::Error::other("the connection was cut")),
+            }
+        }
+        let n = buf.len().min(self.piece.len() - self.at);
+        buf[..n].copy_from_slice(&self.piece[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
     }
-    let answer = call_for_text("webGet", Some(path)).ok_or("Java did not answer")?;
+}
+
+impl Drop for WebReply {
+    fn drop(&mut self) {
+        let call = self.call;
+        with_activity(|env, activity| {
+            env.call_method(
+                activity,
+                jni_str!("webClose"),
+                jni_sig!("(I)V"),
+                &[JValue::Int(call)],
+            )?;
+            Ok(())
+        });
+    }
+}
+
+/// The update check's and download's requests, through Java's
+/// `HttpURLConnection` (which only ever asks for this app's releases).
+/// Java answers "status call", or "!" and why it failed.
+fn web_get(host: &str, path: &str) -> Result<(u32, Box<dyn std::io::Read>), String> {
+    let url = format!("https://{host}{path}");
+    let answer = call_for_text("webOpen", Some(&url)).ok_or("Java did not answer")?;
     if let Some(why) = answer.strip_prefix('!') {
         return Err(why.to_string());
     }
-    let (status, body) = answer.split_once('\n').unwrap_or((answer.as_str(), ""));
-    let status = status
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| "no status in the reply".to_string())?;
-    Ok((status, body.to_string()))
+    let numbers = answer
+        .split_once(' ')
+        .and_then(|(status, call)| Some((status.parse().ok()?, call.parse().ok()?)));
+    let (status, call) = numbers.ok_or("no status in the reply")?;
+    let reply = WebReply {
+        call,
+        piece: Vec::new(),
+        at: 0,
+    };
+    Ok((status, Box::new(reply)))
+}
+
+/// Installs a downloaded update over the app; Android asks the user first.
+/// When it is not installed, the reason arrives in [`install_answer`].
+pub fn install_update(apk: &std::path::Path) -> bool {
+    call_with_text("installUpdate", &apk.to_string_lossy())
+}
+
+/// The update was not installed: `cancelled` or `failed`.
+pub fn install_answer(answer: String) {
+    log::warn!("update not installed: {answer}");
+    let _ = slint::invoke_from_event_loop(move || {
+        let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+        if let Some(ui) = ui {
+            crate::updates::not_installed(&ui, answer == "cancelled");
+        }
+    });
 }
 
 /// Opens a web page in the phone's browser.

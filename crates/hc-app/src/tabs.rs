@@ -464,28 +464,42 @@ fn unsaved_names(ui: &AppWindow) -> Vec<String> {
     })
 }
 
+/// Asks about unsaved files before the window closes, if there are any.
+/// Gives whether it asked; the answer arrives in `on_quit_answer`.
+pub fn ask_before_closing(ui: &AppWindow) -> bool {
+    let names = unsaved_names(ui);
+    if names.is_empty() || ui.get_quit_asked() {
+        return false;
+    }
+    ui.set_quit_names(names.join(", ").into());
+    ui.set_quit_open(true);
+    true
+}
+
+/// Closes the window and ends the app, asking nothing.
+pub fn close_window(ui: &AppWindow) {
+    ui.set_quit_asked(true);
+    ui.hide().ok();
+    slint::quit_event_loop().ok();
+}
+
 /// Connects the tab callbacks.
 pub fn wire(ui: &AppWindow) {
     // Closing the window with unsaved changes asks first.
     let w = ui.as_weak();
     ui.window().on_close_requested(move || {
-        let ui = w.unwrap();
-        let names = unsaved_names(&ui);
-        if names.is_empty() || ui.get_quit_asked() {
-            return slint::CloseRequestResponse::HideWindow;
+        if ask_before_closing(&w.unwrap()) {
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
         }
-        ui.set_quit_names(names.join(", ").into());
-        ui.set_quit_open(true);
-        slint::CloseRequestResponse::KeepWindowShown
     });
     let w = ui.as_weak();
     ui.on_quit_answer(move |close| {
         let ui = w.unwrap();
         ui.set_quit_open(false);
-        if close {
-            ui.set_quit_asked(true);
-            ui.hide().ok();
-            slint::quit_event_loop().ok();
+        if !crate::updates::closing_answered(&ui, close) && close {
+            close_window(&ui);
         }
     });
     let w = ui.as_weak();

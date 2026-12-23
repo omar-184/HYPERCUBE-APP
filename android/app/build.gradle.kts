@@ -25,12 +25,27 @@ android {
         }
     }
 
+    // Android accepts an update only when it is signed with the same key as
+    // the app it replaces, so releases need one key that never changes: a
+    // PKCS#12 file named by HC_ANDROID_KEYSTORE (CI takes it from the
+    // repository's secrets; see "Android signing key" in the README).
+    val keystore = System.getenv("HC_ANDROID_KEYSTORE")?.takeIf { it.isNotEmpty() }
+    if (keystore != null) {
+        signingConfigs.create("hypercube") {
+            storeFile = file(keystore)
+            storeType = "pkcs12"
+            storePassword = System.getenv("HC_ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = "hypercube"
+            keyPassword = System.getenv("HC_ANDROID_KEYSTORE_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Test-signed for now (like the unsigned Windows installer):
-            // installs by hand, not through a store.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without that key (pull requests, local builds) the APK is
+            // test-signed: it installs by hand but cannot replace a release.
+            signingConfig = signingConfigs.getByName(if (keystore != null) "hypercube" else "debug")
         }
     }
 

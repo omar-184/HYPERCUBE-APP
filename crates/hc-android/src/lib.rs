@@ -1,8 +1,8 @@
 //! Hypercube on Android: the library the app's Java activity loads
 //! (`libhypercube.so`). It starts the app (`android_main`, called by the
 //! `android-activity` glue on its own thread) and receives the Java side's
-//! answers: files chosen in the picker or sent to the app, camera frames
-//! and photos. Everything else is in `hc-app`.
+//! answers: files chosen in the picker or sent to the app, camera frames,
+//! photos, and updates that were not installed. Everything else is in `hc-app`.
 //!
 //! `unsafe` is allowed here because Android finds these functions by their
 //! exact, unmangled names, and `#[unsafe(no_mangle)]` is how Rust gives a
@@ -68,7 +68,7 @@ mod android {
     }
 
     /// `HypercubeActivity.onTest(String action)`: the emulator check
-    /// pressing a button (`open`, `scan` or `camera`).
+    /// pressing a button (`open`, `scan`, `camera` or `update`).
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_app_hypercube_HypercubeActivity_onTest<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -77,6 +77,21 @@ mod android {
     ) {
         env.with_env(|env| -> jni::errors::Result<()> {
             hc_app::android::test_action(action.try_to_string(env)?);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+    }
+
+    /// `HypercubeActivity.onInstall(String answer)`: an update was not
+    /// installed (`cancelled` or `failed`).
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_app_hypercube_HypercubeActivity_onInstall<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _this: JObject<'caller>,
+        answer: JString<'caller>,
+    ) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            hc_app::android::install_answer(answer.try_to_string(env)?);
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>()
