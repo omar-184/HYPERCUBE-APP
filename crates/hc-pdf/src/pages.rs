@@ -8,7 +8,7 @@ use std::path::Path;
 
 use pdfium_render::prelude::*;
 
-use crate::{Document, PageSize, PdfError, Result, pdfium};
+use crate::{Document, PageSize, PdfError, Result, carry, pdfium};
 
 fn engine(e: PdfiumError) -> PdfError {
     PdfError::Render(e.to_string())
@@ -128,6 +128,25 @@ impl Document {
     /// all built on this.
     pub fn select(&self, pages: &[usize]) -> Result<Document> {
         self.check(pages)?;
+        let whole = [self.to_bytes()?];
+        match carry::Sources::read(&whole) {
+            Ok(from) if from.counts() == [self.page_count()] => self.carried(&from, pages),
+            _ => self.bare(pages),
+        }
+    }
+
+    /// The pages with their bookmarks, links and fields.
+    fn carried(&self, from: &carry::Sources, pages: &[usize]) -> Result<Document> {
+        let plan: Vec<_> = pages.iter().map(|&p| (0, p)).collect();
+        match from.build(&plan).and_then(Document::from_bytes) {
+            Ok(out) if out.page_count() == pages.len() => Ok(out),
+            _ => self.bare(pages),
+        }
+    }
+
+    /// The pages alone, copied by PDFium: for files it can read and lopdf
+    /// cannot.
+    fn bare(&self, pages: &[usize]) -> Result<Document> {
         let mut out = Document::empty()?;
         for (at, &page) in pages.iter().enumerate() {
             let from =
@@ -153,14 +172,47 @@ impl Document {
 
     /// Splits into parts of the given page lists.
     pub fn split(&self, parts: &[Vec<usize>]) -> Result<Vec<Document>> {
-        parts.iter().map(|p| self.select(p)).collect()
+        for part in parts {
+            self.check(part)?;
+        }
+        // Read once, not once for each part.
+        let whole = [self.to_bytes()?];
+        match carry::Sources::read(&whole) {
+            Ok(from) if from.counts() == [self.page_count()] => {
+                parts.iter().map(|p| self.carried(&from, p)).collect()
+            }
+            _ => parts.iter().map(|p| self.bare(p)).collect(),
+        }
     }
 
-    /// Joins documents, one after another.
+    /// Joins documents, one after another, with their bookmarks, links and
+    /// form fields (a field whose name is taken gets a number after it).
     pub fn merge(docs: &[&Document]) -> Result<Document> {
-        let mut out = Document::empty()?;
+        let counts: Vec<usize> = docs.iter().map(|d| d.page_count()).collect();
+        let files = docs
+            .iter()
+            .map(|d| d.to_bytes())
+            .collect::<Result<Vec<_>>>()?;
+        let joined = carry::Sources::read(&files).and_then(|from| {
+            if from.counts() != counts {
+                return Err(PdfError::Render("some pages could not be read".into()));
+            }
+            let plan: Vec<_> = (counts.iter().enumerate())
+                .flat_map(|(i, &n)| (1..=n).map(move |p| (i, p)))
+                .collect();
+            Document::from_bytes(from.build(&plan)?)
+        });
+        let mut out = match joined {
+            Ok(out) if out.page_count() == counts.iter().sum::<usize>() => out,
+            _ => {
+                let mut out = Document::empty()?;
+                for d in docs {
+                    out.doc.pages_mut().append(&d.doc).map_err(engine)?;
+                }
+                out
+            }
+        };
         for d in docs {
-            out.doc.pages_mut().append(&d.doc).map_err(engine)?;
             for c in &d.missing {
                 if !out.missing.contains(c) {
                     out.missing.push(*c);
@@ -257,10 +309,11 @@ impl Document {
 
     /// Puts every page on paper of a new size, scaled to fit and centred.
     /// Each page keeps its orientation: landscape pages get the paper on its
-    /// side. (Annotations keep their old place; flatten first if needed.)
+    /// side. Links, notes and fields move with it.
     pub fn resize(&self, paper: PageSize) -> Result<Document> {
         let out = self.select(&(1..=self.page_count()).collect::<Vec<_>>())?;
         let count = out.page_count();
+        let mut fits = Vec::new();
         for page in 1..=count {
             let turned = out.rotation(page)? % 180 != 0;
             let index =
@@ -286,6 +339,7 @@ impl Document {
             let scale = (tw / w).min(th / h);
             let dx = (tw - w * scale) / 2.0 - media.left().value * scale;
             let dy = (th - h * scale) / 2.0 - media.bottom().value * scale;
+            fits.push((scale, dx, dy));
             let sheet = PdfRect::new_from_values(0.0, 0.0, th, tw);
             // PDFium refuses to transform a page with no content; nothing to move then.
             if !p.objects().is_empty() {
@@ -295,11 +349,24 @@ impl Document {
             p.boundaries_mut().set_media(sheet).map_err(engine)?;
             p.boundaries_mut().set_crop(sheet).map_err(engine)?;
         }
-        Ok(out)
+        match carry::fit_notes(&out.to_bytes()?, &fits) {
+            Ok(bytes) => Document::from_bytes(bytes),
+            Err(_) => Ok(out),
+        }
     }
 
     fn tile(&self, rows: u8, cols: u8, paper: PageSize) -> Result<Document> {
-        let bytes = self
+        let source = self.to_bytes()?;
+        let mut flat = self.select(&(1..=self.page_count()).collect::<Vec<_>>())?;
+        // PDFium puts only a page's own drawing on the sheet: what is
+        // written in fields and notes becomes part of that first.
+        for i in 0..flat.doc.pages().len() {
+            let mut page = flat.doc.pages_mut().get(i).map_err(engine)?;
+            if !page.annotations().is_empty() {
+                page.flatten().map_err(engine)?;
+            }
+        }
+        let bytes = flat
             .doc
             .pages()
             .tile_into_new_document(
@@ -310,7 +377,8 @@ impl Document {
             .map_err(engine)?
             .save_to_bytes()
             .map_err(engine)?;
-        Document::from_bytes(bytes)
+        let sheets = usize::from(rows) * usize::from(cols);
+        Document::from_bytes(described(bytes, &source, sheets))
     }
 
     /// Inserts a blank page after page `after` (0 puts it first).
@@ -332,6 +400,31 @@ impl Document {
             .map_err(engine)?;
         Ok(())
     }
+}
+
+/// `sheets` with the title and bookmarks of the file its pages came from,
+/// `each` pages on every sheet; what cannot be carried over is left.
+fn described(sheets: Vec<u8>, source: &[u8], each: usize) -> Vec<u8> {
+    use crate::{secure, structure};
+    let mut out = sheets;
+    let mut marks = structure::bookmarks(source).unwrap_or_default();
+    marks.retain(|m| m.page > 0);
+    if !marks.is_empty() {
+        for m in &mut marks {
+            m.page = (m.page - 1) / each + 1;
+        }
+        out = structure::set_bookmarks(&out, &marks).unwrap_or(out);
+    }
+    let info = secure::metadata(source).unwrap_or_default();
+    let info: Vec<(&str, &str)> = info
+        .iter()
+        .filter(|(name, _)| secure::FIELDS.contains(&name.as_str()))
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    if !info.is_empty() {
+        out = secure::set_metadata(&out, &info).unwrap_or(out);
+    }
+    out
 }
 
 #[cfg(test)]

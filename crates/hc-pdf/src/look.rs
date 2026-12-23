@@ -264,6 +264,8 @@ impl Document {
                 });
             }
         }
+        // PDFium names a link once more for every note or field before it.
+        out.dedup_by(|a, b| a.area == b.area && a.target == b.target);
         Ok(out)
     }
 }

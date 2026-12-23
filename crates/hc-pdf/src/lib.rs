@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 use hc_core::{ComponentInfo, Readiness};
 use pdfium_render::prelude::*;
 
+mod carry;
 pub mod edit;
 pub mod extract;
 pub mod forms;

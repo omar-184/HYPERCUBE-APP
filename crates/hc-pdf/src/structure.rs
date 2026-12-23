@@ -162,7 +162,11 @@ pub(crate) fn target_page(
 }
 
 /// Follows a named destination (a name or string) to its array.
-fn resolve_named<'a>(doc: &'a lopdf::Document, dest: &'a Object, depth: u8) -> Option<&'a Object> {
+pub(crate) fn resolve_named<'a>(
+    doc: &'a lopdf::Document,
+    dest: &'a Object,
+    depth: u8,
+) -> Option<&'a Object> {
     if depth > 4 {
         return None;
     }
