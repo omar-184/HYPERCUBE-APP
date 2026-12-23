@@ -577,10 +577,15 @@ pub fn camera_capture() -> bool {
 pub fn frame(rgba: Vec<u8>, width: u32, height: u32) {
     static FIRST: std::sync::Once = std::sync::Once::new();
     FIRST.call_once(|| log::info!("first camera frame reached Rust: {width}x{height}"));
+    // The camera's thread gives no next frame before this one is done, so
+    // a slow phone shows fewer frames and stays smooth.
+    let Some((frame, outline)) = crate::scan::look_at_frame(&rgba, width, height) else {
+        return;
+    };
     let _ = slint::invoke_from_event_loop(move || {
         let ui = window();
         if let Some(ui) = ui {
-            crate::scan::camera_frame(&ui, rgba, width, height);
+            crate::scan::camera_frame(&ui, frame, outline);
         }
     });
 }

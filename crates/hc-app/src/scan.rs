@@ -311,20 +311,34 @@ pub(crate) fn outline(frame: &RgbImage) -> String {
     format!("M {} L {} L {} L {} Z", p(0), p(1), p(2), p(3))
 }
 
-/// A preview frame from the camera (RGBA): shown, with the page outline.
+/// A preview frame from the camera (RGBA) made ready to show: its picture
+/// and the page outline. Finding the page takes a while on a slow phone, so
+/// this is for the camera's thread, not the interface's.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) fn camera_frame(ui: &AppWindow, rgba: Vec<u8>, width: u32, height: u32) {
-    let b = ui.global::<ScanBridge>();
-    if !b.get_camera_on() || rgba.len() != (width * height * 4) as usize {
-        return;
+pub(crate) fn look_at_frame(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Option<(SharedPixelBuffer<Rgb8Pixel>, String)> {
+    if rgba.len() != width as usize * height as usize * 4 {
+        return None;
     }
-    let rgb = RgbImage::from_fn(width, height, |x, y| {
-        let i = ((y * width + x) * 4) as usize;
-        image::Rgb([rgba[i], rgba[i + 1], rgba[i + 2]])
-    });
-    b.set_camera_outline(outline(&rgb).into());
+    let rgb: Vec<u8> = (rgba.chunks_exact(4))
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    let rgb = RgbImage::from_raw(width, height, rgb)?;
     let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(rgb.as_raw(), width, height);
-    b.set_camera_frame(Image::from_rgb8(buf));
+    Some((buf, outline(&rgb)))
+}
+
+/// Shows a frame [`look_at_frame`] made ready.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn camera_frame(ui: &AppWindow, frame: SharedPixelBuffer<Rgb8Pixel>, outline: String) {
+    let b = ui.global::<ScanBridge>();
+    if b.get_camera_on() {
+        b.set_camera_outline(outline.into());
+        b.set_camera_frame(Image::from_rgb8(frame));
+    }
 }
 
 /// A photo the camera took (its path, or a message starting with `!`):

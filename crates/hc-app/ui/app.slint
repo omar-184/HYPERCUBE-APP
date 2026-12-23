@@ -2408,6 +2408,9 @@ component WordView inherits Rectangle {
                         font-size: max(WordBridge.caret-h * 0.75, 8px);
                         single-line: true;
                         text-cursor-width: 0px;
+                        // Drawn only while an input method composes: its own caret
+                        // would blink, unseen, for ever.
+                        opacity: self.preferred-width > 2px ? 1 : 0;
                         vertical-alignment: center;
                         horizontal-alignment: left;
                         edited => {
@@ -2420,8 +2423,9 @@ component WordView inherits Rectangle {
                 }
                 caret := Rectangle {
                     property <bool> lit: true;
+                    property <int> blinks;
                     property <int> moved: WordBridge.blink;
-                    changed moved => { self.lit = true; blinker.restart(); }
+                    changed moved => { self.lit = true; self.blinks = 0; blinker.restart(); }
                     visible: field.has-focus && self.lit && !WordBridge.selected && !WordBridge.thing;
                     x: WordBridge.caret-x - 0.75px;
                     y: WordBridge.caret-y;
@@ -2430,8 +2434,13 @@ component WordView inherits Rectangle {
                     background: #000000;
                     blinker := Timer {
                         interval: 530ms;
-                        running: field.has-focus;
-                        triggered => { caret.lit = !caret.lit; }
+                        running: field.has-focus && caret.blinks < 18;
+                        triggered => {
+                            // On and still after ten seconds: each blink
+                            // draws, and drawing uses the battery.
+                            caret.blinks += 1;
+                            caret.lit = !caret.lit;
+                        }
                     }
                 }
                 for g in WordBridge.guides: Rectangle {
@@ -3034,6 +3043,9 @@ component DeckView inherits Rectangle {
                         font-size: max(DeckBridge.caret-h * 0.75, 8px);
                         single-line: true;
                         text-cursor-width: 0px;
+                        // Drawn only while an input method composes: its own caret
+                        // would blink, unseen, for ever.
+                        opacity: self.preferred-width > 2px ? 1 : 0;
                         vertical-alignment: center;
                         horizontal-alignment: left;
                         edited => {
@@ -3106,8 +3118,9 @@ component DeckView inherits Rectangle {
                     }
                     caret := Path {
                         property <bool> lit: true;
+                    property <int> blinks;
                         property <int> moved: DeckBridge.blink;
-                        changed moved => { self.lit = true; blinker.restart(); }
+                        changed moved => { self.lit = true; self.blinks = 0; blinker.restart(); }
                         visible: DeckBridge.caret != "" && self.lit;
                         // A little room beside the line for its thickness.
                         x: DeckBridge.caret-x - DeckBridge.slide-x - 2px;
@@ -3123,8 +3136,13 @@ component DeckView inherits Rectangle {
                         stroke-width: 1.5px;
                         blinker := Timer {
                             interval: 530ms;
-                            running: DeckBridge.caret != "";
-                            triggered => { caret.lit = !caret.lit; }
+                            running: DeckBridge.caret != "" && caret.blinks < 18;
+                            triggered => {
+                            // On and still after ten seconds: each blink
+                            // draws, and drawing uses the battery.
+                            caret.blinks += 1;
+                            caret.lit = !caret.lit;
+                        }
                         }
                     }
                     for d in DeckBridge.dots: Rectangle {
