@@ -7,6 +7,7 @@
 
 import { LineEdit, ScrollView, ListView, Palette, ComboBox, CheckBox, TextEdit } from "std-widgets.slint";
 import { Theme, Icon, IconButton, TextButton, Group, SectionHeader } from "theme.slint";
+import { SettingsSheet } from "settings.slint";
 import { ToolsPanel, ToolsBridge } from "tools.slint";
 import { AskBox, AskBridge } from "ask.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
@@ -482,17 +483,24 @@ component Home inherits Rectangle {
     callback open-file;
     callback open-recent(int);
     callback show-tools;
+    callback show-settings;
     callback toggle-theme;
     callback toggle-language;
     background: Theme.bg;
 
-    // Theme and language: the only controls outside the centre column.
+    // Theme, language and Settings: the only controls outside the centre
+    // column. Settings sits in the corner, in both reading directions.
     HorizontalLayout {
         x: Theme.rtl ? 12px : parent.width - self.width - 12px;
         y: 10px;
         width: self.preferred-width;
         spacing: 4px;
         height: 44px;
+        if Theme.rtl: IconButton {
+            label: @tr("Settings");
+            icon: "M10.1 5.1 L10.4 2.5 L13.6 2.5 L13.9 5.1 L15.5 5.7 L17.5 4.2 L19.8 6.5 L18.3 8.5 L18.9 10.1 L21.5 10.4 L21.5 13.6 L18.9 13.9 L18.3 15.5 L19.8 17.5 L17.5 19.8 L15.5 18.3 L13.9 18.9 L13.6 21.5 L10.4 21.5 L10.1 18.9 L8.5 18.3 L6.5 19.8 L4.2 17.5 L5.7 15.5 L5.1 13.9 L2.5 13.6 L2.5 10.4 L5.1 10.1 L5.7 8.5 L4.2 6.5 L6.5 4.2 L8.5 5.7z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z";
+            clicked => { root.show-settings(); }
+        }
         IconButton {
             label: @tr("Light or dark");
             icon: Theme.dark ? "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z" : "M12 4V2 M12 22v-2 M4 12H2 M22 12h-2 M5.6 5.6L4.2 4.2 M19.8 19.8l-1.4-1.4 M5.6 18.4l-1.4 1.4 M19.8 4.2l-1.4 1.4 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z";
@@ -501,6 +509,11 @@ component Home inherits Rectangle {
         TextButton {
             text: Theme.rtl ? "English" : "العربية";
             clicked => { root.toggle-language(); }
+        }
+        if !Theme.rtl: IconButton {
+            label: @tr("Settings");
+            icon: "M10.1 5.1 L10.4 2.5 L13.6 2.5 L13.9 5.1 L15.5 5.7 L17.5 4.2 L19.8 6.5 L18.3 8.5 L18.9 10.1 L21.5 10.4 L21.5 13.6 L18.9 13.9 L18.3 15.5 L19.8 17.5 L17.5 19.8 L15.5 18.3 L13.9 18.9 L13.6 21.5 L10.4 21.5 L10.1 18.9 L8.5 18.3 L6.5 19.8 L4.2 17.5 L5.7 15.5 L5.1 13.9 L2.5 13.6 L2.5 10.4 L5.1 10.1 L5.7 8.5 L4.2 6.5 L6.5 4.2 L8.5 5.7z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z";
+            clicked => { root.show-settings(); }
         }
     }
 
@@ -680,34 +693,6 @@ component Home inherits Rectangle {
             if !Theme.rtl: TextButton {
                 text: @tr("All Tools");
                 clicked => { root.show-tools(); }
-            }
-        }
-        Rectangle { height: 8px; }
-        // The update check: said in words, switched with one button.
-        if UpdateBridge.available: HorizontalLayout {
-            alignment: center;
-            spacing: 2px;
-            min-height: 36px;
-            if !Theme.rtl: Text {
-                text: UpdateBridge.check ? @tr("Looks for a newer version when it opens.") : @tr("Does not look for newer versions.");
-                font-size: Theme.footnote;
-                color: Theme.label2;
-                vertical-alignment: center;
-                wrap: word-wrap;
-                horizontal-alignment: right;
-            }
-            TextButton {
-                height: 36px;
-                text: UpdateBridge.check ? @tr("Turn off") : @tr("Turn on");
-                clicked => { UpdateBridge.set-check(!UpdateBridge.check); }
-            }
-            if Theme.rtl: Text {
-                text: UpdateBridge.check ? @tr("Looks for a newer version when it opens.") : @tr("Does not look for newer versions.");
-                font-size: Theme.footnote;
-                color: Theme.label2;
-                vertical-alignment: center;
-                wrap: word-wrap;
-                horizontal-alignment: left;
             }
         }
     }
@@ -5996,6 +5981,10 @@ export component AppWindow inherits Window {
     callback open-recent(int);
     callback toggle-theme;
     callback toggle-language;
+    // The Settings menu over Home; opening a file puts it away.
+    in-out property <bool> settings-open;
+    in property <string> app-version;
+    changed viewing => { self.settings-open = false; }
     callback go-home;
     callback zoom-in;
     callback zoom-out;
@@ -6037,6 +6026,8 @@ export component AppWindow inherits Window {
                     if (!root.form-busy) { root.form-open = false; }
                 } else if (root.tools-open) {
                     root.tools-open = false;
+                } else if (root.settings-open) {
+                    root.settings-open = false;
                 } else if (root.mark-mode) {
                     if (!root.mark-busy) { root.mark-cancel(); }
                 } else if (event.text == Key.Back && root.viewing && ((root.start-visible && !root.start-pinned) || (root.end-visible && !root.end-pinned))) {
@@ -6093,6 +6084,10 @@ export component AppWindow inherits Window {
                 root.open-file();
                 return accept;
             }
+            if (!root.viewing && event.modifiers.control && event.text == ",") {
+                root.settings-open = true;
+                return accept;
+            }
             if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
                 root.tools-open = true;
                 sheet.focus-search();
@@ -6127,6 +6122,7 @@ export component AppWindow inherits Window {
             open-file => { root.open-file(); }
             open-recent(i) => { root.open-recent(i); }
             show-tools => { root.tools-open = true; }
+            show-settings => { root.settings-open = true; }
             toggle-theme => { root.toggle-theme(); }
             toggle-language => { root.toggle-language(); }
         }
@@ -6312,6 +6308,15 @@ export component AppWindow inherits Window {
         }
         if OcrBridge.check-open: NumberCheck { }
         if ScanBridge.open: ScanView { }
+        if root.settings-open && !root.viewing: SettingsSheet {
+            can-check-updates: UpdateBridge.available;
+            check-updates: UpdateBridge.check;
+            version: root.app-version;
+            toggle-theme => { root.toggle-theme(); }
+            toggle-language => { root.toggle-language(); }
+            set-check-updates(on) => { UpdateBridge.set-check(on); }
+            close => { root.settings-open = false; keys.focus(); }
+        }
         if root.tab-list-open: TabList {
             tabs: root.tabs;
             active: root.active-tab;

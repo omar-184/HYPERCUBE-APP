@@ -23,6 +23,39 @@ msgstr "الرئيسية"
 msgid "Light or dark"
 msgstr "فاتح أو داكن"
 
+msgid "Settings"
+msgstr "الإعدادات"
+
+msgid "LOOK AND LANGUAGE"
+msgstr "المظهر واللغة"
+
+msgid "Appearance"
+msgstr "المظهر"
+
+msgid "Light"
+msgstr "فاتح"
+
+msgid "Dark"
+msgstr "داكن"
+
+msgid "Language"
+msgstr "اللغة"
+
+msgid "UPDATES"
+msgstr "التحديثات"
+
+msgid "Look for new versions"
+msgstr "البحث عن إصدارات جديدة"
+
+msgid "Each time the app opens. It only reads the latest version number."
+msgstr "في كل مرة يُفتح فيها التطبيق، ويقرأ رقم أحدث إصدار فقط."
+
+msgid "ABOUT"
+msgstr "حول التطبيق"
+
+msgid "Version"
+msgstr "الإصدار"
+
 msgid "Open a file"
 msgstr "افتح ملفًا"
 
@@ -548,18 +581,6 @@ msgstr "الإصدار {} متاح الآن"
 
 msgid "See what's new"
 msgstr "ما الجديد"
-
-msgid "Looks for a newer version when it opens."
-msgstr "يبحث عن إصدار أحدث عند فتحه."
-
-msgid "Does not look for newer versions."
-msgstr "لا يبحث عن إصدارات أحدث."
-
-msgid "Turn off"
-msgstr "إيقاف"
-
-msgid "Turn on"
-msgstr "تشغيل"
 
 msgid "Camera"
 msgstr "الكاميرا"

@@ -23,6 +23,7 @@ mod ocr_tools;
 mod office_tools;
 mod page_tools;
 mod scan_tools;
+mod settings_tools;
 mod sheet_tools;
 mod slide_tools;
 mod structure_tools;
@@ -41,7 +42,11 @@ Usage:
                  Print through the system's print dialog (Windows for now)
   hc update      Ask GitHub for the latest release and say if it is newer
                  (the only network call; the app does it each time it opens,
-                 unless switched off on its Home screen)
+                 unless switched off in its Settings menu)
+  hc settings    Show the app's settings: look, language, update check
+  hc settings NAME [VALUE]
+                 Show or change one: theme light|dark, language en|ar,
+                 updates on|off (close the app first)
   hc --version   Print the version
   hc --help      Print this help
 ";
@@ -210,6 +215,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some("-V" | "--version") => Ok(format!("hc {}\n", hc_core::VERSION)),
         Some("doctor") => Ok(doctor()),
         Some("update") if args.len() == 1 => update(),
+        Some("settings") => settings_tools::run(&args[1..]),
         Some("pdf") => pdf(&args[1..]),
         Some("md") => md_tools::run(&args[1..]),
         Some("new") => new_tools::run(&args[1..]),

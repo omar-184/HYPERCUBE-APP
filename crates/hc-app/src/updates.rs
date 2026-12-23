@@ -1,4 +1,4 @@
-//! The update check on the Home screen: on unless switched off, run once
+//! The update check: on unless switched off in Settings, run once
 //! each time the app opens, in the background, and quiet when it fails.
 
 use std::cell::RefCell;

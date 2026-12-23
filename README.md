@@ -23,7 +23,7 @@ Download `Hypercube-x.y.z-android-arm64.apk` from the same release on the phone 
 (Android 10 or newer, 64-bit) and open it. Android asks once to allow installing apps from the
 browser or file manager you used. The APK is test-signed for now, so it is not in a store.
 From version 0.2 the Android app asks for internet access only for the update check (switch it off
-on the Home screen); everything else stays on the phone.
+in Settings, the gear on the Home screen); everything else stays on the phone.
 
 ## Install (Mac, preview)
 
@@ -38,9 +38,10 @@ nobody has tried it by hand yet.
 ## Goals
 
 - **Offline.** No accounts, no telemetry, no cloud. Only the update check goes online: each time
-  the app opens it reads the latest release number from this repository (switch it off on the
-  Home screen). Three Office features that reach outside the app start switched off: citations
-  from Zotero, dictionary downloads, and control by other programs such as an AI assistant.
+  the app opens it reads the latest release number from this repository (switch it off in
+  Settings, the gear on the Home screen). Three Office features that reach outside the app start
+  switched off: citations from Zotero, dictionary downloads, and control by other programs such
+  as an AI assistant.
 - **Light.** Runs well on a 4 GB RAM laptop and a low-end Android phone. No GPU needed, including OCR.
 - **English and Arabic** first, with a full right-to-left interface.
 - **Platforms:** Windows, Android and Linux first; a Mac preview now; iPhone and iPad later.
