@@ -525,8 +525,10 @@ fn apply(ui: &AppWindow) {
                         ui.set_md_unsaved(true);
                     }
                 }
-                Err(e) if in_view => ui.set_mark_status(e.into()),
-                Err(e) => ui.set_message(format!("{}: {e}", file_name(&source)).into()),
+                Err(e) if in_view => ui.set_mark_status(crate::errors::told(e)),
+                Err(e) => {
+                    ui.set_message(crate::errors::told(format!("{}: {e}", file_name(&source))))
+                }
             }
         });
     });

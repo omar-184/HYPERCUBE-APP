@@ -170,7 +170,7 @@ fn convert_picked(ui: &AppWindow, input: PathBuf, lang: Language) {
                 );
             }
             Ok((out, None)) => open(&ui, out),
-            Err(e) => ui.set_message(e.into()),
+            Err(e) => ui.set_message(crate::errors::told(e)),
         });
     });
 }

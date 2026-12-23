@@ -11,9 +11,9 @@
 ///
 /// Pages keep the order written, and may repeat.
 pub fn parse(text: &str, count: usize) -> Result<Vec<usize>, String> {
-    let text: String = text.chars().map(western_digit).collect();
+    let text = hc_core::digits::western(text);
     let mut pages = Vec::new();
-    for part in text.split([',', ';', '،']) {
+    for part in text.split([',', ';']) {
         let part: String = part.chars().filter(|c| !c.is_whitespace()).collect();
         if part.is_empty() {
             continue;
@@ -42,14 +42,6 @@ pub fn parse(text: &str, count: usize) -> Result<Vec<usize>, String> {
         return Err("no pages given".into());
     }
     Ok(pages)
-}
-
-fn western_digit(c: char) -> char {
-    match c {
-        '\u{660}'..='\u{669}' => char::from(b'0' + (c as u32 - 0x660) as u8),
-        '\u{6f0}'..='\u{6f9}' => char::from(b'0' + (c as u32 - 0x6f0) as u8),
-        _ => c,
-    }
 }
 
 fn number(text: &str, count: usize) -> Result<usize, String> {

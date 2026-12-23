@@ -269,7 +269,7 @@ fn focus(ui: &AppWindow) {
 
 pub fn say(ui: &AppWindow, text: &str, failed: bool) {
     let bridge = ui.global::<ToolsBridge>();
-    bridge.set_answer(text.into());
+    bridge.set_answer(crate::errors::told(text));
     bridge.set_failed(failed);
 }
 

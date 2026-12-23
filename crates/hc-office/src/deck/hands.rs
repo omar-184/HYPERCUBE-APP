@@ -194,9 +194,7 @@ impl Deck {
                     None => Rgba::BLACK,
                 };
                 let width = match said(given, "width") {
-                    Some(w) => w
-                        .parse::<f64>()
-                        .ok()
+                    Some(w) => hc_core::digits::number::<f64>(w)
                         .filter(|w| (0.1..=200.0).contains(w))
                         .ok_or_else(|| OfficeError("width must be 0.1 to 200".into()))?,
                     None if marker => 10.0,

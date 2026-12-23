@@ -198,7 +198,7 @@ fn say(ui: &AppWindow, english: String, arabic: String) {
         Language::English => english,
         Language::Arabic => arabic,
     };
-    ui.set_page_label(text.into());
+    ui.set_page_label(crate::errors::told(text));
 }
 
 fn cannot(ui: &AppWindow, why: &str) {
@@ -250,7 +250,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
                 Language::English => format!("Could not open {name}: {e}"),
                 Language::Arabic => format!("تعذّر فتح {name}: {e}"),
             };
-            ui.set_message(text.into());
+            ui.set_message(crate::errors::told(text));
             crate::tabs::failed(ui);
             ui.set_viewing(false);
         }

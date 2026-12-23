@@ -30,6 +30,7 @@ pub mod android;
 mod clip;
 mod deck;
 mod dialog;
+mod errors;
 mod files;
 #[cfg(test)]
 mod fits;
@@ -908,7 +909,7 @@ fn run_form(ui: &AppWindow) {
                 }
                 Err(e) => {
                     ui.set_form_failed(true);
-                    ui.set_form_status(e.into());
+                    ui.set_form_status(crate::errors::told(e));
                 }
             }
         });
@@ -1122,7 +1123,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                 (Language::English, false) => format!("Could not open {}: {e}", file_name(&path)),
                 (Language::Arabic, false) => format!("تعذّر فتح {}: {e}", file_name(&path)),
             };
-            ui.set_message(text.into());
+            ui.set_message(crate::errors::told(text));
             with_state(|s| s.file = None);
             tabs::failed(ui);
             ui.set_viewing(false);

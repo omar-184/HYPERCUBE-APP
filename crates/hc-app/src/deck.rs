@@ -113,7 +113,7 @@ fn say(ui: &AppWindow, english: String, arabic: String) {
         Language::English => english,
         Language::Arabic => arabic,
     };
-    ui.set_page_label(text.into());
+    ui.set_page_label(crate::errors::told(text));
 }
 
 /// Whether a presentation is in view.
@@ -144,7 +144,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
                 Language::English => format!("Could not open {name}: {e}"),
                 Language::Arabic => format!("تعذّر فتح {name}: {e}"),
             };
-            ui.set_message(text.into());
+            ui.set_message(crate::errors::told(text));
             crate::tabs::failed(ui);
             ui.set_viewing(false);
         }
@@ -484,7 +484,7 @@ fn label(ui: &AppWindow) {
         (Language::Arabic, false) => format!("شريحة {at} من {count}"),
         (Language::Arabic, true) => format!("شريحة {at} من {count} (مخفية)"),
     };
-    ui.set_page_label(text.into());
+    ui.set_page_label(crate::errors::told(text));
 }
 
 /// Sees to it that the list of slides follows, once typing pauses; new,

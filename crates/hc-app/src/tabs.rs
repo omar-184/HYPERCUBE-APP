@@ -361,13 +361,10 @@ pub fn save_office(
 }
 
 fn say(ui: &AppWindow, english: String, arabic: String) {
-    ui.set_page_label(
-        match language() {
-            Language::English => english,
-            Language::Arabic => arabic,
-        }
-        .into(),
-    );
+    ui.set_page_label(crate::errors::told(match language() {
+        Language::English => english,
+        Language::Arabic => arabic,
+    }));
 }
 
 /// `path`, or for a kind of file the app reads but cannot write, a free
@@ -636,13 +633,10 @@ fn save_new_pdf(ui: &AppWindow) -> bool {
             true
         }
         Err(e) => {
-            ui.set_page_label(
-                match language() {
-                    Language::English => format!("Could not save: {e}"),
-                    Language::Arabic => format!("تعذّر الحفظ: {e}"),
-                }
-                .into(),
-            );
+            ui.set_page_label(crate::errors::told(match language() {
+                Language::English => format!("Could not save: {e}"),
+                Language::Arabic => format!("تعذّر الحفظ: {e}"),
+            }));
             false
         }
     }
@@ -701,13 +695,10 @@ pub fn new_file(ui: &AppWindow, id: &str) {
     let path = match made {
         Ok(p) => p,
         Err(e) => {
-            ui.set_message(
-                match lang {
-                    Language::English => format!("Could not make the file: {e}"),
-                    Language::Arabic => format!("تعذّر إنشاء الملف: {e}"),
-                }
-                .into(),
-            );
+            ui.set_message(crate::errors::told(match lang {
+                Language::English => format!("Could not make the file: {e}"),
+                Language::Arabic => format!("تعذّر إنشاء الملف: {e}"),
+            }));
             return;
         }
     };

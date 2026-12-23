@@ -249,16 +249,6 @@ pub fn set_bookmarks(bytes: &[u8], list: &[Bookmark]) -> Result<Vec<u8>> {
     write(&mut doc)
 }
 
-fn western_digits(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
-            '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (c as u32 - 0x06F0) as u8),
-            _ => c,
-        })
-        .collect()
-}
-
 /// Writes bookmarks as editable text: one per line, the page number, a
 /// space, then the title; two spaces of indent per level below the top.
 pub fn format_bookmarks(list: &[Bookmark]) -> String {
@@ -288,7 +278,7 @@ pub fn parse_bookmarks(text: &str) -> std::result::Result<Vec<Bookmark>, String>
         }
         let body = line.trim();
         let (number, title) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
-        let page: usize = western_digits(number)
+        let page: usize = hc_core::digits::western(number)
             .parse()
             .map_err(|_| format!("line {}: start with the page number, then the title", n + 1))?;
         let title = title.trim();

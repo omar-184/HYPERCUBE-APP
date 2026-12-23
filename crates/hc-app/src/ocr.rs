@@ -283,7 +283,7 @@ pub fn start(ui: &AppWindow, source: Option<PathBuf>, output: usize, pages: Stri
     let lang = language();
     let Some(source) = source else {
         ui.set_form_failed(true);
-        ui.set_form_status("open a PDF or a picture first".into());
+        ui.set_form_status(crate::errors::told("open a PDF or a picture first"));
         return;
     };
     STOP.store(false, Ordering::Relaxed);
@@ -336,7 +336,7 @@ fn finished(ui: &AppWindow, result: Result<(Run, bool), String>, lang: Language)
         }
         Err(e) => {
             ui.set_form_failed(true);
-            ui.set_form_status(e.into());
+            ui.set_form_status(crate::errors::told(e));
         }
     }
 }
@@ -458,7 +458,7 @@ fn save_checked(ui: &AppWindow) {
             }
             .into(),
         ),
-        Err(e) => b.set_status(e.into()),
+        Err(e) => b.set_status(crate::errors::told(e)),
     }
 }
 

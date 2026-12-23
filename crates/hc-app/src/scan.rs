@@ -405,7 +405,7 @@ fn add_pdf(ui: &AppWindow, pdf: PathBuf) {
         let pages = work_dir().and_then(|dir| pdf_pages(&pdf, &dir));
         let _ = weak.upgrade_in_event_loop(move |ui| match pages {
             Ok(files) => add_kept(&ui, files),
-            Err(e) => ui.global::<ScanBridge>().set_status(e.into()),
+            Err(e) => ui.global::<ScanBridge>().set_status(crate::errors::told(e)),
         });
     });
 }
@@ -475,7 +475,7 @@ fn paste(ui: &AppWindow) {
     })();
     match got {
         Ok(files) => add_paths(ui, files),
-        Err(e) => ui.global::<ScanBridge>().set_status(e.into()),
+        Err(e) => ui.global::<ScanBridge>().set_status(crate::errors::told(e)),
     }
 }
 
@@ -510,7 +510,7 @@ fn screenshot(ui: &AppWindow) {
                         show(&ui);
                         load_in_background(&ui, vec![job]);
                     }
-                    Err(e) => ui.global::<ScanBridge>().set_status(e.into()),
+                    Err(e) => ui.global::<ScanBridge>().set_status(crate::errors::told(e)),
                 }
             });
         });
@@ -614,7 +614,7 @@ fn loaded(ui: &AppWindow, i: usize, path: PathBuf, done: Result<Loaded, String>)
             }
         }
         Err(e) => {
-            ui.global::<ScanBridge>().set_status(e.into());
+            ui.global::<ScanBridge>().set_status(crate::errors::told(e));
             with(|s| {
                 if let Some(at) = s.session.pages().iter().position(|p| p.path == path) {
                     s.session.drop_unreadable(at);
@@ -958,7 +958,7 @@ fn save(ui: &AppWindow, pictures: bool) {
                         .into(),
                     );
                 }
-                Err(e) => b.set_status(e.into()),
+                Err(e) => b.set_status(crate::errors::told(e)),
             }
         });
     });

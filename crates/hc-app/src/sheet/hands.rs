@@ -96,9 +96,7 @@ impl Tool {
                 },
                 width: match said("width") {
                     None => 2.0,
-                    Some(w) => w
-                        .parse::<f32>()
-                        .ok()
+                    Some(w) => hc_core::digits::number::<f32>(w)
                         .filter(|w| (0.5..=50.0).contains(w))
                         .ok_or_else(|| OfficeError("width must be 0.5 to 50".into()))?,
                 },

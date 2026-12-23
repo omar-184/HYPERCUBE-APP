@@ -9,6 +9,7 @@
 
 pub(crate) mod grid;
 
+use hc_core::digits;
 use serde_json::{Map, Value, json};
 
 use crate::{OfficeError, Result};
@@ -1891,7 +1892,7 @@ pub(crate) fn params(tool: &Tool, given: &[(String, String)]) -> Result<Value> {
                 _ => return Err(bad("yes or no")),
             },
             Kind::Number => {
-                let n: f64 = value.parse().map_err(|_| bad("a number"))?;
+                let n: f64 = digits::number(value).ok_or_else(|| bad("a number"))?;
                 if !n.is_finite() {
                     return Err(bad("a number"));
                 }
@@ -1902,7 +1903,7 @@ pub(crate) fn params(tool: &Tool, given: &[(String, String)]) -> Result<Value> {
                 }
             }
             Kind::Place => {
-                let n: u32 = value.parse().map_err(|_| bad("a whole number"))?;
+                let n: u32 = digits::number(value).ok_or_else(|| bad("a whole number"))?;
                 json!(n.checked_sub(1).ok_or_else(|| bad("1 or more"))?)
             }
             Kind::Choice(words) => {
@@ -1917,9 +1918,14 @@ pub(crate) fn params(tool: &Tool, given: &[(String, String)]) -> Result<Value> {
             }
             Kind::Color | Kind::Text => json!(value),
             Kind::Lines => json!(value.lines().collect::<Vec<_>>()),
-            Kind::Places => json!(places(value).ok_or_else(|| bad("numbers, such as 1, 3-5"))?),
+            Kind::Places => json!(
+                places(&digits::western(value)).ok_or_else(|| bad("numbers, such as 1, 3-5"))?
+            ),
             Kind::Points => {
-                json!(points(value).ok_or_else(|| bad("points, such as 72,90 100,120"))?)
+                json!(
+                    points(&digits::western(value))
+                        .ok_or_else(|| bad("points, such as 72,90 100,120"))?
+                )
             }
             Kind::Rows => table(value).ok_or_else(|| {
                 bad("rows with a name and numbers, under a first row of column names")
@@ -2042,7 +2048,7 @@ fn points(value: &str) -> Option<Vec<[f32; 2]>> {
 /// `1, 3-5` as places counted from 0.
 fn places(text: &str) -> Option<Vec<u32>> {
     let mut out = Vec::new();
-    for part in text.split([',', '،', ' ']).filter(|p| !p.is_empty()) {
+    for part in text.split([',', ' ']).filter(|p| !p.is_empty()) {
         let (a, b) = part.split_once('-').unwrap_or((part, part));
         let (a, b) = (a.parse::<u32>().ok()?, b.parse::<u32>().ok()?);
         if a == 0 || b < a || b - a > 5000 {
@@ -2060,7 +2066,11 @@ fn table(text: &str) -> Option<Value> {
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
-            let by = if l.contains('\t') { '\t' } else { ',' };
+            let by: &[char] = if l.contains('\t') {
+                &['\t']
+            } else {
+                &[',', '،']
+            };
             l.split(by).map(str::trim).collect()
         })
         .collect();
@@ -2074,7 +2084,7 @@ fn table(text: &str) -> Option<Value> {
         for row in body {
             values.push(match row.get(i) {
                 None | Some(&"") => Value::Null,
-                Some(v) => json!(v.parse::<f64>().ok().filter(|n| n.is_finite())?),
+                Some(v) => json!(digits::number::<f64>(v).filter(|n| n.is_finite())?),
             });
         }
         series.push(json!({"name": name, "values": values}));

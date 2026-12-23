@@ -6,6 +6,7 @@
 //! component describes its own readiness.
 
 pub mod claim;
+pub mod digits;
 pub mod files;
 pub mod flow;
 

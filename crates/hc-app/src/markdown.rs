@@ -51,7 +51,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
                 Language::English => format!("Could not open {}: {e}", file_name(&path)),
                 Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
             };
-            ui.set_message(text.into());
+            ui.set_message(crate::errors::told(text));
             crate::tabs::failed(ui);
             ui.set_viewing(false);
             return;
@@ -138,7 +138,7 @@ fn say(ui: &AppWindow, english: String, arabic: String) {
         Language::English => english,
         Language::Arabic => arabic,
     };
-    ui.set_page_label(text.into());
+    ui.set_page_label(crate::errors::told(text));
 }
 
 /// Connects the Markdown callbacks.

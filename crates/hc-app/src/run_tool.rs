@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use hc_core::digits;
 use hc_pdf::Document;
 use hc_pdf::edit::{NumberFormat, Numbering, Position, Watermark};
 use hc_pdf::extract::repair;
@@ -108,23 +109,11 @@ pub fn read_prefs(p: &ViewerPrefs, o: &mut Options) {
 fn prefs(o: &Options) -> Result<ViewerPrefs, String> {
     let open_page = match o.open_page.trim() {
         "" => None,
-        t => {
-            let western: String = t
-                .chars()
-                .map(|c| match c {
-                    '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
-                    '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (c as u32 - 0x06F0) as u8),
-                    _ => c,
-                })
-                .collect();
-            Some(
-                western
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|&n| n > 0)
-                    .ok_or("the page to open on should be a number")?,
-            )
-        }
+        t => Some(
+            digits::number::<usize>(t)
+                .filter(|&n| n > 0)
+                .ok_or("the page to open on should be a number")?,
+        ),
     };
     Ok(ViewerPrefs {
         open_page,
@@ -160,8 +149,8 @@ fn page_list(text: &str, count: usize, empty_means_all: bool) -> Result<Vec<usiz
 }
 
 fn margins(text: &str) -> Result<Margins, String> {
-    let v: Vec<f32> = text
-        .split([',', '،', ' '])
+    let v: Vec<f32> = digits::western(text)
+        .split([',', ';', ' '])
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.trim().parse::<f32>())
         .collect::<Result<_, _>>()
@@ -514,15 +503,14 @@ fn run_files(
             let parts = match o.split_mode {
                 0 => ranges::chunks(count, 1),
                 1 => {
-                    let n: usize =
-                        o.split_text.trim().parse().map_err(|_| {
-                            format!("\"{}\" is not a number of pages", o.split_text)
-                        })?;
+                    let n: usize = digits::number(&o.split_text)
+                        .filter(|&n| n > 0)
+                        .ok_or_else(|| format!("\"{}\" is not a number of pages", o.split_text))?;
                     ranges::chunks(count, n)
                 }
                 _ => o
                     .split_text
-                    .split(';')
+                    .split([';', '؛'])
                     .filter(|p| !p.trim().is_empty())
                     .map(|p| ranges::parse(p, count))
                     .collect::<Result<_, _>>()?,
@@ -837,6 +825,10 @@ mod tests {
 
     #[test]
     fn margins_accept_one_or_four_numbers() {
+        assert_eq!(
+            margins("٢٫٥، ٠، ٠، ٠").unwrap().top,
+            margins("2.5, 0, 0, 0").unwrap().top
+        );
         assert!(margins("10").is_ok());
         assert!(margins("10, 5, 10, 5").is_ok());
         assert!(margins("10, 5").is_err());
