@@ -181,10 +181,9 @@ fn spike_pass_marks() {
     assert!(en.1 >= 108, "English numbers {} < 108/112", en.1);
     assert!(en.2 >= 0.99, "English words {:.3}", en.2);
     assert!(ar.1 >= 88, "Arabic numbers {} < 88/112", ar.1);
-    // Arabic words read 0.937 on most machines but 0.907 on some CI
-    // processors (same models, same pages: the maths kernels differ), so the
-    // mark sits just under the lowest reading seen.
-    assert!(ar.2 >= 0.90, "Arabic words {:.3} < 0.90", ar.2);
+    // 0.937 with and without VNNI. Those without it read 0.897 before
+    // the models ran there with exact sums (see `open` in ocria/pool.rs).
+    assert!(ar.2 >= 0.93, "Arabic words {:.3} < 0.93", ar.2);
     assert!(mixed.2 >= 0.88, "mixed words {:.3} < 0.88", mixed.2);
     assert_eq!(en.3 + ar.3, 14, "all 14 lab tables");
 }

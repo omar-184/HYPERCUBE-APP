@@ -240,6 +240,11 @@ mod native {
             .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
             .map_err(ort::Error::from)?
             .with_execution_providers([cpu])
+            .map_err(ort::Error::from)?
+            // (added for this app) The models hold 8-bit numbers. Processors without the VNNI
+            // instructions (most before 2020) overflow when they multiply those the quick way, and
+            // read other words. This takes the exact way there; newer ones are not affected.
+            .with_config_entry("session.x64quantprecision", "1")
             .map_err(ort::Error::from)?;
         let mut builder = match threads {
             None => builder,
