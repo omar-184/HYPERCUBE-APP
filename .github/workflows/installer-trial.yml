@@ -1,0 +1,61 @@
+# Temporary: finds out which step of the installer checks loses GitHub's
+# machine. Removed before this branch is merged.
+name: Installer trial
+on:
+  pull_request:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: installer-trial-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  trial:
+    name: Trial ${{ matrix.way }} ${{ matrix.n }}
+    runs-on: ${{ matrix.way == 'older' && 'windows-2022' || 'windows-latest' }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [same, norestartmanager, older]
+        n: [1, 2, 3, 4, 5, 6]
+    env:
+      EXTRA: ${{ matrix.way == 'norestartmanager' && 'MSIRESTARTMANAGERCONTROL=Disable' || '' }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the installer main made
+        run: |
+          gh run download 51346865223 -n Hypercube-0.3.0-windows-x64-installer -D got
+          Copy-Item (Get-ChildItem got -Recurse -Filter *.msi).FullName h.msi
+          Get-PSDrive C, D -ErrorAction SilentlyContinue | Format-Table Name, Free
+          Get-CimInstance Win32_OperatingSystem | Format-List FreePhysicalMemory, TotalVisibleMemorySize
+      - name: 1 install
+        run: |
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA /l*v install.log"
+          "exit $($p.ExitCode)"; Get-Content install.log | Select-String "RESTART MANAGER|Reboot|RestartManager" | Select-Object -First 20
+      - name: 2 doctor
+        run: '& "$env:ProgramFiles\Hypercube\hc.exe" doctor'
+      - name: 3 doctor in a window
+        run: '(Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode'
+      - name: 4 OCR
+        run: '& "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md'
+      - name: 5 uninstall
+        run: |
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v uninstall.log"
+          "exit $($p.ExitCode)"; Get-Content uninstall.log | Select-String "RESTART MANAGER|Reboot|RestartManager" | Select-Object -First 20
+      - name: 6 install again
+        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA DESKTOPSHORTCUT=1").ExitCode'
+      - name: 7 open the app for 20 seconds
+        run: |
+          $p = Start-Process "$env:ProgramFiles\Hypercube\hypercube.exe" -PassThru
+          Start-Sleep 20
+          "still open: $(-not $p.HasExited)"; if (-not $p.HasExited) { $p | Stop-Process -Force }
+      - name: 8 uninstall again
+        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA").ExitCode'
+      - name: 9 what Windows wrote down
+        if: always()
+        run: Get-WinEvent -FilterHashtable @{LogName='System','Application'; Level=1,2,3; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue | Select-Object -First 40 TimeCreated, ProviderName, Message | Format-List
