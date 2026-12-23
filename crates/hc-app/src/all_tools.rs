@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use hc_office::OfficeError;
-use hc_office::book::Book;
+use hc_office::book::{Book, Go, Run, Stand};
 use hc_office::deck::Deck;
 use hc_office::tools::{Ask, Kind, Tool, choice_name};
 use hc_office::word::Word;
@@ -18,7 +18,7 @@ use hc_office::word::zotero::is_tool as is_zotero;
 use hc_ui::Language;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use crate::ui::{AppWindow, ToolAsk, ToolLine, ToolsBridge};
+use crate::ui::{AppWindow, ToolAsk, ToolLine, ToolStep, ToolsBridge};
 use crate::{deck, language, sheet, with_state, word};
 
 /// The tabs people use most, first; the others follow as the engine lists
@@ -155,7 +155,7 @@ fn lines(
         } else {
             found(t, query, lang)
         };
-        if !shown {
+        if !shown || Book::is_debug_step(t.id) {
             continue;
         }
         match groups.iter_mut().find(|(g, _)| g == head) {
@@ -195,13 +195,93 @@ fn list(ui: &AppWindow) {
         off(id).is_some()
     });
     bridge.set_lines(ModelRc::new(VecModel::from(lines)));
+    show_debug(ui);
+}
+
+/// The steps of a macro, as the panel lists them.
+fn steps(run: &Run, lang: Language) -> Vec<ToolStep> {
+    run.steps
+        .iter()
+        .map(|s| {
+            // Its keys are the engine's: `cell`, `onConflict`.
+            let with = s.told(|key| name(&choice_name(key), lang));
+            let label = name(&s.name, lang);
+            ToolStep {
+                path: s.path.as_str().into(),
+                label: if with.is_empty() {
+                    label.into()
+                } else {
+                    format!("{label} ({with})").into()
+                },
+                depth: s.depth as i32,
+                next: s.path == run.at,
+                stop: run.breaks.contains(&s.path),
+                off: s.skipped,
+            }
+        })
+        .collect()
+}
+
+/// Shows the macro being debugged in place of the list, while one is.
+fn show_debug(ui: &AppWindow) {
+    let run = with_state(|s| {
+        let book = &mut s.sheet.as_mut()?.book;
+        if book.is_debugging() {
+            book.debugged()
+        } else {
+            None
+        }
+    });
+    let bridge = ui.global::<ToolsBridge>();
+    let Some(run) = run else {
+        if !bridge.get_debugged().is_empty() {
+            bridge.set_debugged("".into());
+            bridge.set_steps(ModelRc::default());
+        }
+        return;
+    };
+    let at = run.steps.iter().position(|s| s.path == run.at);
+    bridge.set_steps(ModelRc::new(VecModel::from(steps(&run, language()))));
+    bridge.set_changed_cells(run.changed.join("  ").into());
+    bridge.set_step_at(at.unwrap_or(0) as i32);
+    bridge.set_debugged(run.name.into());
+}
+
+/// Goes on with the macro being debugged, or ends it.
+fn debug(ui: &AppWindow, go: &Go) {
+    let stand = with_state(|s| {
+        let st = s.sheet.as_mut()?;
+        Some(st.book.debug_go(go))
+    });
+    let Some(stand) = stand else { return };
+    sheet::show(ui, true);
+    let text = match stand {
+        Ok(Stand::Waits) => "",
+        Ok(Stand::Finished) => "The macro is finished",
+        Ok(Stand::Kept) => "Ended. What was done is kept",
+        Ok(Stand::Undone) => "Ended. What was done is taken back",
+        Ok(Stand::Failed(why)) => {
+            // All it did was taken back.
+            let text = match language() {
+                Language::English => format!("The macro failed and was undone: {why}"),
+                Language::Arabic => format!("فشل الماكرو وتم التراجع عنه: {why}"),
+            };
+            return say(ui, &text, true);
+        }
+        Err(e) => return say(ui, &e.to_string(), true),
+    };
+    say(ui, &name(text, language()), false);
 }
 
 /// After a change to the document or what is selected: which tools can be
 /// used now.
 pub fn refresh(ui: &AppWindow) {
     let bridge = ui.global::<ToolsBridge>();
-    if !bridge.get_open() || !bridge.get_tool().is_empty() {
+    if !bridge.get_open() {
+        return;
+    }
+    show_debug(ui);
+    if !bridge.get_tool().is_empty() {
         return;
     }
     let lines = bridge.get_lines();
@@ -430,13 +510,15 @@ fn press(ui: &AppWindow, id: &str) {
     // What must be given starts with the first word there is.
     let given: Vec<String> = offered
         .iter()
-        .map(|w| w.first().cloned().unwrap_or_default())
+        .zip(&tool.asks)
+        .map(|(w, ask)| w.first().cloned().unwrap_or_else(|| now(tool.id, &ask.key)))
         .collect();
     let asks: Vec<ToolAsk> = tool
         .asks
         .iter()
         .zip(&offered)
-        .map(|(ask, words)| {
+        .zip(&given)
+        .map(|((ask, words), given)| {
             let kind = match ask.kind {
                 _ if !words.is_empty() => "choice",
                 _ if ask.key == "password" => "password",
@@ -454,7 +536,11 @@ fn press(ui: &AppWindow, id: &str) {
                 needed: ask.needed,
                 choices: ModelRc::new(VecModel::from(choices)),
                 at: 0,
-                value: "".into(),
+                value: if words.is_empty() {
+                    given.into()
+                } else {
+                    SharedString::default()
+                },
                 hint: match lang {
                     Language::Arabic => ask.hint.replace(" to ", " إلى ").into(),
                     Language::English => ask.hint.as_str().into(),
@@ -470,6 +556,15 @@ fn press(ui: &AppWindow, id: &str) {
     let bridge = ui.global::<ToolsBridge>();
     bridge.set_asks(ModelRc::new(VecModel::from(asks)));
     bridge.set_tool(name(tool.label, lang).into());
+}
+
+/// What a form starts from: what the active cell has now.
+fn now(id: &str, key: &str) -> String {
+    with_state(|s| {
+        let st = s.sheet.as_ref()?;
+        Some(st.book.now(id, key))
+    })
+    .unwrap_or_default()
 }
 
 /// Keeps what is given for ask `i`.
@@ -611,6 +706,9 @@ fn use_now(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
         (.., Some(st)) => st.book.use_tool(tool.id, given),
         _ => Err(OfficeError(String::new())),
     });
+    if hc_office::fonts::is_tool(tool.id) {
+        crate::languages::show_fonts();
+    }
     if word::is_open() {
         word::keep_choices();
         word::show(ui, true);
@@ -620,11 +718,31 @@ fn use_now(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
         sheet::show(ui, true);
         sheet::go_on_typing(ui);
     }
+    let debugging = with_state(|s| {
+        let st = s.sheet.as_ref();
+        st.is_some_and(|st| st.book.is_debugging())
+    });
+    if debugging && done.is_ok() {
+        // Its steps take the place of the form and the list.
+        back(ui);
+        show_debug(ui);
+        return;
+    }
     match done {
         Ok(answer) => {
             let text = match (answer.is_empty(), language()) {
                 // How a switch stands now.
                 (false, lang) if matches!(answer.as_str(), "On" | "Off") => name(&answer, lang),
+                (false, lang)
+                    if hc_office::languages::is_tool(tool.id)
+                        || hc_office::fonts::is_tool(tool.id)
+                        || (sheet::is_open()
+                            && (tool.id == "review.thesaurus"
+                                || tool.id.starts_with("python.")
+                                || tool.id.starts_with("macro.debug"))) =>
+                {
+                    crate::languages::told(&answer, lang)
+                }
                 (false, _) => answer,
                 (true, Language::English) => format!("Done: {}", name(tool.label, language())),
                 (true, Language::Arabic) => format!("تم: {}", name(tool.label, language())),
@@ -691,6 +809,25 @@ pub fn wire(ui: &AppWindow) {
     bridge.on_pick_file(move |i| pick_file(&w.unwrap(), i.max(0) as usize));
     let w = ui.as_weak();
     bridge.on_apply(move || apply(&w.unwrap()));
+    let w = ui.as_weak();
+    bridge.on_debug(move |what| {
+        let go = match what.as_str() {
+            "step" => Go::Step,
+            "on" => Go::On,
+            "keep" => Go::Keep,
+            _ => Go::Undo,
+        };
+        debug(&w.unwrap(), &go);
+    });
+    let w = ui.as_weak();
+    bridge.on_stop_before(move |path| {
+        let ui = w.unwrap();
+        with_state(|s| {
+            let st = s.sheet.as_mut()?;
+            st.book.debug_break(&path).ok()
+        });
+        show_debug(&ui);
+    });
 }
 
 #[cfg(test)]
@@ -778,7 +915,9 @@ mod tests {
                         .count()
                 })
                 .sum();
-            assert_eq!(listed, all.len());
+            // Those that go on with a macro have buttons of their own.
+            let own = all.iter().filter(|t| Book::is_debug_step(t.id)).count();
+            assert_eq!(listed + own, all.len());
         }
     }
 }

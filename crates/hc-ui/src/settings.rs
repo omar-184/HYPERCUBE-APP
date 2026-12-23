@@ -51,7 +51,7 @@ pub struct Settings {
     /// Whether Word files may take citations from the Zotero program on
     /// this computer (off until switched on).
     pub zotero: bool,
-    /// Whether dictionaries may be downloaded (off until switched on).
+    /// Whether dictionaries and fonts may be downloaded (off until switched on).
     pub languages: bool,
     /// Whether programs outside may use the open Office file (off until
     /// switched on).
@@ -221,6 +221,11 @@ impl Settings {
 /// `hc` share them.
 pub fn languages_folder(app: &Path) -> PathBuf {
     app.join("languages")
+}
+
+/// Where added fonts are kept, in the app's own folder too.
+pub fn fonts_folder(app: &Path) -> PathBuf {
+    app.join("fonts")
 }
 
 /// A name as it is kept: one line, without spaces around it.

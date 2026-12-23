@@ -1,5 +1,5 @@
 //! The switches in the settings menu for what may reach outside the app:
-//! Zotero, dictionary downloads and outside control. The "All tools" panel
+//! Zotero, dictionary and font downloads and outside control. The "All tools" panel
 //! has the same three.
 
 use slint::ComponentHandle;

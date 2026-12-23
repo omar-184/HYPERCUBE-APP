@@ -17,7 +17,7 @@ import { AskPassword, PasswordBridge } from "password.slint";
 import { AskName, ChoicesBridge } from "choices.slint";
 import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
 import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
-import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView } from "sheet.slint";
+import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView, RulerView } from "sheet.slint";
 
 export { Theme, LicencesBridge, ToolsBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile }
 
@@ -3757,6 +3757,9 @@ component SheetView inherits Rectangle {
         { id: "draw", icon: "M4 20l1-4L16 5l3 3L8 19z M14 7l3 3", label: @tr("Draw") },
         { id: "find", icon: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M16 16l5 5", label: @tr("Find and replace") },
     ];
+    // Where along a ruler the pointer is, in the view.
+    property <length> ruler-x;
+    property <length> ruler-y;
     property <string> tip;
     property <length> tip-x;
     property <bool> narrow: self.width < 720px;
@@ -3767,6 +3770,8 @@ component SheetView inherits Rectangle {
     property <length> top: 45px + self.bar-h;
     property <length> head-w: SheetBridge.heads ? 48px : 0px;
     property <length> head-h: SheetBridge.heads ? 24px : 0px;
+    // The rulers lie outside the heads.
+    property <length> ruler: SheetBridge.ruler ? 18px : 0px;
     property <int> fe: SheetBridge.focus-entry;
     property <int> fg: SheetBridge.focus-grid;
     changed fe => {
@@ -3908,9 +3913,9 @@ component SheetView inherits Rectangle {
         }
         // Column letters, moving with the sheet.
         cols := Rectangle {
-            x: SheetBridge.rtl ? 0 : root.head-w;
-            y: 0;
-            width: parent.width - root.head-w;
+            x: SheetBridge.rtl ? 0 : root.ruler + root.head-w;
+            y: root.ruler;
+            width: parent.width - root.head-w - root.ruler;
             height: root.head-h;
             visible: SheetBridge.heads;
             clip: true;
@@ -3939,10 +3944,10 @@ component SheetView inherits Rectangle {
         }
         // Row numbers, moving with the sheet.
         rows := Rectangle {
-            x: SheetBridge.rtl ? parent.width - root.head-w : 0;
-            y: root.head-h;
+            x: SheetBridge.rtl ? parent.width - root.head-w - root.ruler : root.ruler;
+            y: root.ruler + root.head-h;
             width: root.head-w;
-            height: parent.height - root.head-h;
+            height: parent.height - root.head-h - root.ruler;
             visible: SheetBridge.heads;
             clip: true;
             background: Theme.bg;
@@ -3968,11 +3973,47 @@ component SheetView inherits Rectangle {
                 double-clicked => { SheetBridge.head-double(false, self.mouse-y); }
             }
         }
+        for across in SheetBridge.ruler ? [true, false] : []: RulerView {
+            x: across ? view.x : SheetBridge.rtl ? parent.width - self.width : 0px;
+            y: across ? 0px : view.y;
+            width: across ? view.width : root.ruler;
+            height: across ? root.ruler : view.height;
+            side: across ? SheetBridge.ruler-across : SheetBridge.ruler-down;
+            off-x: across ? flick.content-x : 0px;
+            off-y: across ? 0px : flick.content-y;
+            ruler-ta := TouchArea {
+                property <length> at: across ? self.mouse-x : self.mouse-y;
+                property <bool> holding;
+                mouse-cursor: SheetBridge.ruler-tip == "" ? default : across ? ew-resize : ns-resize;
+                changed has-hover => { if (!self.has-hover && !self.holding) { SheetBridge.ruler-tip = ""; } }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.move && !self.pressed) {
+                        SheetBridge.ruler-tip = SheetBridge.ruler-hovered(across, self.at);
+                        root.ruler-x = across ? self.at : 0px;
+                        root.ruler-y = across ? 0px : self.at;
+                    }
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        self.holding = SheetBridge.ruler-pressed(across, self.at, SheetBridge.drag-scrolls || e.touch-finger-id != 0);
+                    }
+                    if ((e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.holding) {
+                        self.holding = false;
+                        SheetBridge.ruler-released(e.kind == PointerEventKind.up);
+                    }
+                }
+                moved => {
+                    if (self.holding) {
+                        SheetBridge.ruler-dragged(self.at);
+                        root.ruler-x = across ? self.at : 0px;
+                        root.ruler-y = across ? 0px : self.at;
+                    }
+                }
+            }
+        }
         view := Rectangle {
-            x: SheetBridge.rtl ? 0 : root.head-w;
-            y: root.head-h;
-            width: parent.width - root.head-w;
-            height: parent.height - root.head-h;
+            x: SheetBridge.rtl ? 0 : root.ruler + root.head-w;
+            y: root.ruler + root.head-h;
+            width: parent.width - root.head-w - root.ruler;
+            height: parent.height - root.head-h - root.ruler;
             clip: true;
             for p in SheetBridge.parts: PartView {
                 part: p;
@@ -3990,6 +4031,13 @@ component SheetView inherits Rectangle {
                 stroke: SheetBridge.trace.color;
                 stroke-width: SheetBridge.trace.width;
                 stroke-line-cap: round;
+            }
+            if SheetBridge.guide.w > 0px: Rectangle {
+                x: SheetBridge.guide.x + flick.content-x;
+                y: SheetBridge.guide.y + flick.content-y;
+                width: SheetBridge.guide.w;
+                height: SheetBridge.guide.h;
+                background: Theme.accent;
             }
             pinch := ScaleRotateGestureHandler {
                 property <float> last: 1;
@@ -4113,6 +4161,15 @@ component SheetView inherits Rectangle {
                     clicked => { SheetBridge.action("list"); }
                 }
             }
+            if SheetBridge.ruler-tip != "": Rectangle {
+                x: clamp(SheetBridge.rtl ? root.ruler-x - self.width - 8px : root.ruler-x + 8px, 4px, max(view.width - self.width - 4px, 4px));
+                y: clamp(root.ruler-y + 6px, 4px, max(view.height - self.height - 4px, 4px));
+                width: size-said.preferred-width + 16px;
+                height: 26px;
+                border-radius: 6px;
+                background: #1c1c1ee0;
+                size-said := Text { text: SheetBridge.ruler-tip; color: white; font-size: Theme.footnote; }
+            }
             if SheetBridge.note != "" && !SheetBridge.editing: Rectangle {
                 x: clamp(SheetBridge.note-x, 4px, max(view.width - self.width - 4px, 4px));
                 y: clamp(SheetBridge.note-y, 4px, max(view.height - self.height - 4px, 4px));
@@ -4184,7 +4241,7 @@ component SheetView inherits Rectangle {
         }
         SheetBar {
             x: SheetBridge.rtl ? 0 : parent.width - self.width;
-            y: root.head-h;
+            y: root.ruler + root.head-h;
             width: 12px;
             height: flick.height - 12px;
             upright: true;
@@ -4193,7 +4250,7 @@ component SheetView inherits Rectangle {
             total: flick.content-height;
         }
         SheetBar {
-            x: SheetBridge.rtl ? 12px : root.head-w;
+            x: SheetBridge.rtl ? 12px : root.ruler + root.head-w;
             y: parent.height - self.height;
             width: flick.width - 12px;
             height: 12px;

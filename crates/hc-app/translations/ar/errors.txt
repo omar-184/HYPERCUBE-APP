@@ -166,3 +166,10 @@ This file unpacks to far more than any real document. It was not opened. = يت�
 (os error full) = لا توجد مساحة كافية على القرص
 (os error in-use) = يستخدم برنامج آخر هذا الملف
 (os error read-only) = لا يمكن الكتابة في هذا المكان
+Finish or stop the macro first = أنهِ الماكرو أو أوقفه أولًا
+no macro is being debugged = لا يوجد ماكرو قيد التتبّع
+there is no such macro = لا يوجد ماكرو بهذا الاسم
+there is no step {} = لا توجد خطوة {}
+The ruler shows only in Page Layout = تظهر المسطرة في عرض تخطيط الصفحة فقط
+Write Python as =PY("code",0), or use "Python in a Cell" under All tools = اكتب بايثون بصيغة =PY("code",0)، أو استخدم «بايثون في خلية» ضمن كل الأدوات
+Run macro '{}'? It came with a workbook you opened. Choose Yes under Approve to allow it = هل تريد تشغيل الماكرو «{}»؟ جاء مع ملف فتحته. اختر نعم تحت «موافقة» للسماح به

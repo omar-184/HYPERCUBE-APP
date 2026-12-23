@@ -41,11 +41,11 @@ msgstr "اللغة"
 msgid "OUTSIDE THE APP"
 msgstr "خارج التطبيق"
 
-msgid "Dictionary downloads"
-msgstr "تنزيل القواميس"
+msgid "Dictionary and font downloads"
+msgstr "تنزيل القواميس والخطوط"
 
-msgid "Get spelling dictionaries for other languages."
-msgstr "الحصول على قواميس إملائية للغات أخرى."
+msgid "Get spelling dictionaries and fonts with your browser."
+msgstr "الحصول على قواميس إملائية وخطوط بواسطة متصفحك."
 
 msgid "Zotero citations"
 msgstr "استشهادات Zotero"
@@ -1100,3 +1100,24 @@ msgstr "يظهر على تعليقاتك وتغييراتك ليعرف الآخ�
 
 msgid "Continue"
 msgstr "متابعة"
+
+msgid "Tap a step to stop before it."
+msgstr "اضغط على خطوة ليتوقف الماكرو قبلها."
+
+msgid "Changed so far: {}"
+msgstr "ما تغيّر حتى الآن: {}"
+
+msgid "One step"
+msgstr "خطوة واحدة"
+
+msgid "Go on"
+msgstr "متابعة"
+
+msgid "End and keep"
+msgstr "إنهاء مع الإبقاء"
+
+msgid "End and undo"
+msgstr "إنهاء مع التراجع"
+
+msgid "Macro: {}"
+msgstr "الماكرو: {}"

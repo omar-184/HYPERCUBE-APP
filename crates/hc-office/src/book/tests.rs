@@ -53,7 +53,7 @@ fn play(b: &mut Book, line: &str) -> Result<String> {
 /// Every tool, used as a person would, on something it is for.
 const SCRIPTS: &[&str] = &[
     // Words, notes and pages.
-    "@A7|:Zxqtoolword recieved|@A1|review.spelling|review.addToDictionary|review.changeSpelling to=received; word=recieved|review.newComment text=Look here|review.showNote|review.showAllNotes|view.showPageBreaks|view.pageBreakPreview|view.pageLayout|view.normal",
+    "@A7|:Zxqtoolword recieved|@A1|review.spelling|review.addToDictionary|review.changeSpelling to=received; word=recieved|review.thesaurus word=good|review.newComment text=Look here|review.showNote|review.showAllNotes|view.showPageBreaks|view.pageBreakPreview|view.pageLayout|view.ruler on=no|view.ruler|view.normal",
     // Looks.
     "@A1:D5|home.bold on=yes|home.italic|home.underline style=double|home.doubleUnderline|home.strikethrough|home.superscript|home.subscript on=yes|home.fontName name=Arial|home.fontSize size=14|home.increaseFontSize|home.decreaseFontSize|home.fontColor color=C00000|home.fillColor color=FFFF00|home.borders preset=all; style=thin; color=0000FF|home.drawBorder range=B2:D4; edge=grid; style=dashed|home.alignLeft|home.alignCenter|home.alignRight|home.justify|home.alignTop|home.alignMiddle|home.alignBottom|home.wrapText on=yes|home.shrinkToFit on=yes|home.increaseIndent|home.decreaseIndent|home.orientation angle=45|home.orientation way=vertical|home.numberFormat format=Currency|home.numberFormat code=0.000|home.accounting symbol=€|home.percent|home.comma|home.increaseDecimal|home.decreaseDecimal|home.cellStyle name=Good|home.newCellStyle name=Mine; fromCell=A1|home.cellStyle name=Mine|home.lockCell",
     "@A1:B1|home.mergeCenter|home.unmergeCells|home.mergeAcross|home.unmergeCells|home.mergeCells|home.unmergeCells|home.formatCells style.font.bold=yes; style.font.color=FF0000; style.fill.fg=00FF00; style.align.h=Center; style.numFmt=0.0; style.protection.locked=no; style.align.readingOrder=RightToLeft",
@@ -93,6 +93,8 @@ const SCRIPTS: &[&str] = &[
     // View and pages.
     "@B2|view.freezePanes cell=B2|view.unfreezePanes|view.freezeTopRow|view.freezeFirstColumn|view.unfreezePanes|view.split|view.gridlines|view.headings|view.showZeros|view.showOutlineSymbols|view.showObjects|view.rightToLeft|view.customViews save=One|view.customViews show=One|view.customViews delete=One|pageLayout.orientation orientation=landscape|pageLayout.size paper=A3|pageLayout.margins preset=narrow|pageLayout.margins left=1|pageLayout.printArea range=A1:C5|pageLayout.printTitles rows=1:1|pageLayout.scaleToFit width=1; height=2|pageLayout.printGridlines|pageLayout.printHeadings|@C4|pageLayout.breaks insert=yes|pageLayout.breaks reset=yes|pageLayout.headerFooter header=&CTop; footer=&CPage &P|pageLayout.pageSetup centerH=yes; scale=80; paper=A5|pageLayout.theme name=Ocean|pageLayout.themeColors name=Ember|pageLayout.themeFonts major=Arial; minor=Arial|pageLayout.themeEffects name=Slate|pageLayout.background clear=yes|options.defaultAccounting currency=EUR|app.region region=en-GB|file.properties title=Report; author=Someone",
     // Macros and scripts.
+    "@F1|python.set code=1+1; output=value|python.output mode=object",
+    "@F1|macro.record name=Bold|home.bold|home.italic|macro.record stop=yes|macro.debug name=Bold|macro.debugBreak step=2|macro.debugGo|macro.debugStep|macro.debug name=Bold|macro.debugStop keep=yes",
     "@F1|macro.record name=Bold|home.bold|macro.record stop=yes|macro.list|macro.check name=Bold|macro.run name=Bold|macro.rename name=Bold; to=Strong|macro.delete name=Strong|automate.recordActions|home.italic|automate.recordActions stop=yes; name=Lean|automate.allScripts|automate.trustScripts|automate.runScript name=Lean|automate.deleteScript name=Lean|data.queriesConnections",
 ];
 
@@ -101,6 +103,10 @@ const SCRIPTS: &[&str] = &[
 const ELSEWHERE: &[&str] = &[
     // The app's own switch, tried in hc-app.
     crate::outside::SWITCH,
+    // Tried in `fonts`.
+    "fonts.get",
+    "fonts.file",
+    "fonts.remove",
     "edit.pasteSpecial",
     "home.insertCopiedCells",
     "insert.picture",

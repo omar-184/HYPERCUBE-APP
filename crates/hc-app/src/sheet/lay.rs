@@ -20,7 +20,7 @@ use crate::ui::{SheetCell, SheetHead, SheetLine, SheetPart, SheetPicture, SheetW
 const EXTRA_ROWS: u32 = 60;
 const EXTRA_COLS: u32 = 8;
 /// Cells drawn beyond each side of the view, so small scrolls need no work.
-const MARGIN: f32 = 300.0;
+pub(super) const MARGIN: f32 = 300.0;
 /// The grid's lines, on white paper in both themes.
 const GRID: [u8; 3] = [0xD9, 0xD9, 0xDC];
 

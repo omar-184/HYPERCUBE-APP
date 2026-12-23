@@ -2361,10 +2361,24 @@ Unlink Citations = فصل الاستشهادات عن Zotero
 # Dictionaries
 Dictionaries = القواميس
 Check Spelling as You Type = التدقيق الإملائي أثناء الكتابة
-Dictionary Downloads On or Off = تشغيل تنزيل القواميس أو إيقافه
+Dictionary and Font Downloads On or Off = تشغيل تنزيل القواميس والخطوط أو إيقافه
 Download a Dictionary = تنزيل قاموس
 Dictionary from a File = قاموس من ملف
 Remove a Dictionary = إزالة قاموس
+
+# Fonts
+Fonts = الخطوط
+Download a Font = تنزيل خط
+Font from a File = خط من ملف
+Remove a Font = إزالة خط
+Added = أُضيف
+Removed = أُزيل
+This is the file that was published = هذا هو الملف المنشور نفسه
+This font is not in the app's list, so its file was not compared with a published one = هذا الخط ليس في قائمة التطبيق، فلم يُقارَن ملفه بملف منشور
+
+# Like words
+Same meaning = بالمعنى نفسه
+Starts alike = تبدأ بالحروف نفسها
 
 # Outside control
 Outside Control = التحكم الخارجي
@@ -2388,3 +2402,31 @@ Hide White Space = إخفاء المسافات البيضاء
 View Gridlines = عرض خطوط الشبكة
 Ink Replay = إعادة رسم الحبر
 Replay = إعادة الرسم
+
+# Python, the macro debugger and the ruler
+Ruler = المسطرة
+Python = بايثون
+Python in a Cell = بايثون في خلية
+Python Output = ناتج بايثون
+Debug a Macro = تتبّع الماكرو
+Debugger: One Step = التتبّع: خطوة واحدة
+Debugger: Go On = التتبّع: متابعة
+Debugger: Stop Before a Step = التتبّع: التوقف قبل خطوة
+Debugger: End = التتبّع: إنهاء
+Until step = حتى الخطوة
+Keep what was done = الإبقاء على ما تم
+Left margin = الهامش الأيسر
+Right margin = الهامش الأيمن
+Top margin = الهامش العلوي
+Bottom margin = الهامش السفلي
+Header margin = هامش الرأس
+Footer margin = هامش التذييل
+Type in cells = كتابة في خلايا
+Paste = لصق
+If = إذا
+Each row = لكل صف
+Each column = لكل عمود
+The macro is finished = انتهى الماكرو
+Ended. What was done is kept = تم الإنهاء مع الإبقاء على ما تم
+Ended. What was done is taken back = تم الإنهاء والتراجع عمّا تم
+The code is kept in the file. Hypercube does not run Python; Excel works out the result = حُفظت الشيفرة في الملف. لا يشغّل Hypercube لغة بايثون، ويحسب Excel النتيجة

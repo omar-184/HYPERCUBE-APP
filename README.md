@@ -96,7 +96,7 @@ ask for more, write to [LlamaIndex](https://www.llamaindex.ai/contact).
   the app opens on Windows or Android it reads the latest release number from this repository (switch it off in
   Settings, the gear on the Home screen), and it downloads the new version only when you press
   Update. Three Office features that reach outside the app start switched off, each with its own switch in Settings: citations from
-  Zotero, dictionary downloads, and control by other programs such as an AI assistant.
+  Zotero, dictionary and font downloads, and control by other programs such as an AI assistant.
 - **Light.** Runs well on a 4 GB RAM laptop and a low-end Android phone. No GPU needed, including OCR.
 - **English and Arabic** first, with a full right-to-left interface.
 - **Platforms:** downloads for Windows and Android, and a Mac preview; Linux builds from source;

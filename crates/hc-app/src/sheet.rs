@@ -11,6 +11,7 @@
 mod hands;
 mod lay;
 mod menus;
+mod ruler;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -300,6 +301,7 @@ pub fn resume(ui: &AppWindow, path: PathBuf, st: SheetState) {
     bridge.set_menu("".into());
     bridge.set_find_status("".into());
     bridge.set_open(true);
+    crate::languages::show_fonts();
     ui.set_viewing(true);
     sync_bars(ui);
     if first {
@@ -458,9 +460,11 @@ fn fill(ui: &AppWindow, force: bool) {
             lay::objects(st, ratio, held),
             lay::pages(st, lang),
             open_notes(st),
+            st.book.ruler(),
+            [true, false].map(|across| ruler::side(st, across, lang)),
         ))
     });
-    let Some((seen, objects, pages, notes)) = built else {
+    let Some((seen, objects, pages, notes, ruled, [across, down])) = built else {
         return;
     };
     let bridge = ui.global::<SheetBridge>();
@@ -469,6 +473,9 @@ fn fill(ui: &AppWindow, force: bool) {
     bridge.set_marks(ModelRc::new(VecModel::from(pages.marks)));
     bridge.set_words(ModelRc::new(VecModel::from(pages.words)));
     bridge.set_open_notes(ModelRc::new(VecModel::from(notes)));
+    bridge.set_ruler(ruled);
+    bridge.set_ruler_across(across.into());
+    bridge.set_ruler_down(down.into());
     bridge.set_objects(ModelRc::new(VecModel::from(objects)));
     bridge.set_col_heads(ModelRc::new(VecModel::from(seen.col_heads)));
     bridge.set_row_heads(ModelRc::new(VecModel::from(seen.row_heads)));
@@ -1182,6 +1189,11 @@ fn move_key(ui: &AppWindow, name: &str, ctrl: bool, shift: bool, alt: bool) -> b
 /// Escape puts away one thing at a time.
 fn escape(ui: &AppWindow) -> bool {
     let bridge = ui.global::<SheetBridge>();
+    let margin = |st: &SheetState| matches!(st.held, hands::Held::Margin { .. });
+    if with_state(|s| s.sheet.as_ref().is_some_and(margin)) {
+        ruler::release(ui, false);
+        return true;
+    }
     if with_state(|s| s.sheet.as_ref().is_some_and(|st| st.tool.is_some())) {
         put_down(ui);
         return true;
@@ -1804,6 +1816,7 @@ pub fn wire(ui: &AppWindow) {
         }
     });
     hands::wire(ui);
+    ruler::wire(ui);
 
     let w = ui.as_weak();
     bridge.on_edit(move || begin(&w.unwrap(), None));

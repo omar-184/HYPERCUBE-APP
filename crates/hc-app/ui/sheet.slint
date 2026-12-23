@@ -123,6 +123,46 @@ export struct SheetTrace {
     width: length,
 }
 
+// One of the two rulers: along the sheet its parts are placed as the sheet
+// is, across from the ruler's own top left.
+export struct RulerSide {
+    pages: [SheetLine],
+    room: [SheetLine],
+    ticks: [SheetLine],
+    marks: [SheetLine],
+    numbers: [SheetWords],
+}
+
+export component RulerView inherits Rectangle {
+    in property <RulerSide> side;
+    // How far it is scrolled with the sheet.
+    in property <length> off-x;
+    in property <length> off-y;
+    clip: true;
+    background: Theme.bg;
+    Rectangle {
+        x: root.off-x;
+        y: root.off-y;
+        width: 0px;
+        height: 0px;
+        for l in root.side.pages: Rectangle { x: l.x; y: l.y; width: l.w; height: l.h; background: Theme.fill3; }
+        for l in root.side.room: Rectangle { x: l.x; y: l.y; width: l.w; height: l.h; background: Theme.surface; }
+        for l in root.side.ticks: Rectangle { x: l.x; y: l.y; width: l.w; height: l.h; background: Theme.label2; }
+        for l in root.side.marks: Rectangle { x: l.x; y: l.y; width: l.w; height: l.h; background: Theme.accent; }
+        for w in root.side.numbers: Text {
+            x: w.x;
+            y: w.y;
+            width: w.w;
+            height: w.h;
+            text: w.text;
+            color: Theme.label2;
+            font-size: 9.5px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
 export global SheetBridge {
     in-out property <bool> open;
     in-out property <[SheetPart]> parts;
@@ -166,6 +206,12 @@ export global SheetBridge {
     in-out property <SheetLine> frame;
     in-out property <[SheetLine]> dots;
     in-out property <SheetTrace> trace;
+    // The rulers beside sheets of paper, and the margin dragged on them.
+    in-out property <bool> ruler;
+    in-out property <RulerSide> ruler-across;
+    in-out property <RulerSide> ruler-down;
+    in-out property <SheetLine> guide;
+    in-out property <string> ruler-tip;
     // The cell in view has a list to take its value from.
     in-out property <bool> has-list;
     // The comment of the cell under the pointer or the one selected.
@@ -241,6 +287,12 @@ export global SheetBridge {
     callback head-double(bool, length);
     callback head-hovered(bool, length) -> bool;
     callback head-other(bool, length);
+    // The rulers: true for the one above. What is under the pointer is told;
+    // a press says whether it holds a margin, a release whether to keep it.
+    callback ruler-hovered(bool, length) -> string;
+    callback ruler-pressed(bool, length, bool) -> bool;
+    callback ruler-dragged(length);
+    callback ruler-released(bool);
     callback commit(string, int);
     callback edit;
     callback go-to(string);
@@ -286,7 +338,9 @@ component CellView inherits Rectangle {
         background: cell.over && cell.fill.alpha == 0 ? Theme.paper : transparent;
         words := Text {
             x: 3px;
-            y: cell.upright == 0 ? 1px : cell.upright == 1 ? (parent.height - self.height) / 2 : parent.height - self.height - 1px;
+            // A line taller than its cell shows its middle, where the
+            // letters are.
+            y: !cell.wrap && self.height > parent.height ? (parent.height - self.height) / 2 : cell.upright == 0 ? 1px : cell.upright == 1 ? (parent.height - self.height) / 2 : parent.height - self.height - 1px;
             width: parent.width - 6px;
             height: cell.wrap ? max(self.preferred-height, 1px) : self.preferred-height;
             text: cell.text;

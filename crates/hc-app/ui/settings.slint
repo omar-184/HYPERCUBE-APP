@@ -376,8 +376,8 @@ export component SettingsSheet inherits Rectangle {
                 Group {
                     VerticalLayout {
                         SettingSwitch {
-                            title: @tr("Dictionary downloads");
-                            detail: @tr("Get spelling dictionaries for other languages.");
+                            title: @tr("Dictionary and font downloads");
+                            detail: @tr("Get spelling dictionaries and fonts with your browser.");
                             first: true;
                             on: ReachBridge.languages;
                             toggled => { ReachBridge.press-languages(); }
