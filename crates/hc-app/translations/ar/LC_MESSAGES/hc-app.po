@@ -50,6 +50,36 @@ msgstr "في كل مرة يُفتح فيها التطبيق، ويقرأ رقم 
 msgid "ABOUT"
 msgstr "حول التطبيق"
 
+msgid "Licences"
+msgstr "التراخيص"
+
+msgid "Back"
+msgstr "رجوع"
+
+msgid "Hypercube itself"
+msgstr "تطبيق Hypercube نفسه"
+
+msgid "The models that read text in pictures"
+msgstr "النماذج التي تقرأ النص في الصور"
+
+msgid "Fonts, icons and code from other projects"
+msgstr "خطوط وأيقونات وشيفرة من مشاريع أخرى"
+
+msgid "The Word, Excel and PowerPoint editors"
+msgstr "محررات Word وExcel وPowerPoint"
+
+msgid "PDFium, which reads PDF files"
+msgstr "مكتبة PDFium التي تقرأ ملفات PDF"
+
+msgid "ONNX Runtime, which runs the models"
+msgstr "مكتبة ONNX Runtime التي تشغّل النماذج"
+
+msgid "The packages the app is built from"
+msgstr "الحزم التي بُني منها التطبيق"
+
+msgid "The models that read text in pictures (OCRia-nano, by LlamaIndex) are free for personal use and research. They may not be used at work if your employer earned or raised more than 2 million US dollars."
+msgstr "النماذج التي تقرأ النص في الصور (OCRia-nano من LlamaIndex) مجانية للاستخدام الشخصي وللبحث. ولا يجوز استخدامها في العمل إذا تجاوزت إيرادات جهة عملك أو التمويل الذي جمعته مليوني دولار أمريكي."
+
 msgid "Version"
 msgstr "الإصدار"
 

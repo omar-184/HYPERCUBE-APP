@@ -8,8 +8,9 @@ use slint::{
 };
 
 use crate::ui::{
-    AppWindow, AskBridge, ContentsItem, FormRow, OcrBridge, PageItem, PageTile, PagesBridge,
-    PasswordBridge, ReadBridge, RecentItem, ScanBridge, ScanLook, ScanThumb, TabItem, Theme,
+    AppWindow, AskBridge, ContentsItem, FormRow, LicencesBridge, OcrBridge, PageItem, PageTile,
+    PagesBridge, PasswordBridge, ReadBridge, RecentItem, ScanBridge, ScanLook, ScanThumb, TabItem,
+    Theme,
 };
 
 /// Small and usual phones upright and sideways, a tablet, a small laptop.
@@ -238,6 +239,46 @@ fn the_number_check_can_be_used() {
             all_in_view(ui, place, "Sheet", "LineEdit", 1);
             body_in_view(ui, place);
         },
+    );
+}
+
+#[test]
+fn settings_and_licences_fit() {
+    everywhere(
+        "settings",
+        |ui| {
+            ui.set_app_version("0.3.0".into());
+            ui.set_settings_open(true);
+        },
+        |ui, place| all_in_view(ui, place, "SettingsSheet", "IconButton", 1),
+    );
+    everywhere(
+        "licences",
+        |ui| {
+            ui.set_settings_open(true);
+            ui.global::<LicencesBridge>().set_open(true);
+        },
+        |ui, place| {
+            all_in_view(ui, place, "LicencesSheet", "IconButton", 2);
+            for part in 0..hc_core::licences::ALL.len() as i32 {
+                let words = crate::licences::lines(part);
+                assert!(
+                    slint::Model::row_count(&words) > 50,
+                    "{place}: part {part}"
+                );
+            }
+        },
+    );
+    everywhere(
+        "one licence",
+        |ui| {
+            ui.set_settings_open(true);
+            let licences = ui.global::<LicencesBridge>();
+            licences.set_open(true);
+            licences.set_lines(crate::licences::lines(1));
+            licences.set_part(1);
+        },
+        |ui, place| all_in_view(ui, place, "LicencesSheet", "IconButton", 2),
     );
 }
 

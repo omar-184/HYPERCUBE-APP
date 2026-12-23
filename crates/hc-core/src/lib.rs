@@ -10,6 +10,7 @@ pub mod digits;
 pub mod files;
 pub mod flow;
 pub mod job;
+pub mod licences;
 pub mod raw;
 pub mod text;
 

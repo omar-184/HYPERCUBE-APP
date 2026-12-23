@@ -4,4 +4,5 @@
 # Model files are downloaded, never committed
 /models/
 /ocr-models/
+/.pdfium/
 __pycache__/

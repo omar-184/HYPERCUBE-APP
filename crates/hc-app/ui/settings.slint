@@ -2,7 +2,7 @@
 // is a `SettingSwitch`, one with a few named values a `SettingChoice`; both
 // go in a `Group` under a `SectionHeader`.
 
-import { Theme, IconButton, Group, SectionHeader } from "theme.slint";
+import { Theme, IconButton, Group, SectionHeader, Icon, ButtonKeys } from "theme.slint";
 
 // The words of a row: a title and, below it, a line that explains it.
 component SettingText inherits VerticalLayout {
@@ -158,6 +158,40 @@ export component SettingChoice inherits Rectangle {
     }
 }
 
+// A row that opens something else.
+component SettingLink inherits Rectangle {
+    in property <string> title;
+    callback clicked;
+    height: 48px;
+    background: ta.pressed ? Theme.fill3 : ta.has-hover ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+    RowLine { y: 0; }
+    Text {
+        x: Theme.rtl ? 40px : 16px;
+        width: parent.width - 56px;
+        height: parent.height;
+        text: root.title;
+        font-size: 16px;
+        color: Theme.label;
+        vertical-alignment: center;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+    Icon {
+        x: Theme.rtl ? 12px : parent.width - self.width - 12px;
+        commands: Theme.rtl ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7";
+        tint: Theme.label3;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+    ButtonKeys {
+        press => { root.clicked(); }
+    }
+}
+
 export component SettingsSheet inherits Rectangle {
     // Whether this system can make the update check at all.
     in property <bool> can-check-updates;
@@ -166,6 +200,7 @@ export component SettingsSheet inherits Rectangle {
     callback toggle-theme;
     callback toggle-language;
     callback set-check-updates(bool);
+    callback show-licences;
     callback close;
     background: Theme.scrim;
     TouchArea {
@@ -258,23 +293,39 @@ export component SettingsSheet inherits Rectangle {
                 Rectangle { height: 8px; }
                 SectionHeader { text: @tr("ABOUT"); }
                 Group {
-                    height: 48px;
-                    Text {
-                        x: 16px;
-                        width: parent.width - 32px;
-                        text: @tr("Version");
-                        font-size: 16px;
-                        color: Theme.label;
-                        horizontal-alignment: Theme.rtl ? right : left;
+                    VerticalLayout {
+                        Rectangle {
+                            height: 48px;
+                            Text {
+                                x: 16px;
+                                width: parent.width - 32px;
+                                text: @tr("Version");
+                                font-size: 16px;
+                                color: Theme.label;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                            }
+                            Text {
+                                x: 16px;
+                                width: parent.width - 32px;
+                                text: root.version;
+                                font-size: 16px;
+                                color: Theme.label2;
+                                horizontal-alignment: Theme.rtl ? left : right;
+                            }
+                        }
+                        SettingLink {
+                            title: @tr("Licences");
+                            clicked => { root.show-licences(); }
+                        }
                     }
-                    Text {
-                        x: 16px;
-                        width: parent.width - 32px;
-                        text: root.version;
-                        font-size: 16px;
-                        color: Theme.label2;
-                        horizontal-alignment: Theme.rtl ? left : right;
-                    }
+                }
+                // What the models' licence asks their users to be told.
+                Text {
+                    text: @tr("The models that read text in pictures (OCRia-nano, by LlamaIndex) are free for personal use and research. They may not be used at work if your employer earned or raised more than 2 million US dollars.");
+                    font-size: Theme.footnote;
+                    color: Theme.label2;
+                    wrap: word-wrap;
+                    horizontal-alignment: Theme.rtl ? right : left;
                 }
             }
         }

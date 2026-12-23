@@ -15,6 +15,7 @@ mod excel_tools;
 mod form_tools;
 mod language_tools;
 mod legacy_tools;
+mod licence_tools;
 mod markup_tools;
 mod mcp_tools;
 mod md_tools;
@@ -55,6 +56,9 @@ Usage:
   hc settings NAME [VALUE]
                  Show or change one: theme light|dark, language en|ar,
                  updates on|off (close the app first)
+  hc licences [NAME]
+                 The licences of everything inside Hypercube, and the limits
+                 on using the OCR models at work
   hc --version   Print the version
   hc --help      Print this help
 ";
@@ -349,6 +353,7 @@ fn run(args: &[String]) -> Result<String, String> {
             [what, file] if what == "install" => update_install(Some(Path::new(file))),
             _ => Err("usage: hc update [download [FOLDER] | install [FILE.msi]]\n".into()),
         },
+        Some("licences" | "licenses") => licence_tools::run(&args[1..]),
         Some("recover") => recover_tools::run(&args[1..]),
         Some("settings") => settings_tools::run(&args[1..]),
         Some("pdf") => pdf(&args[1..]),

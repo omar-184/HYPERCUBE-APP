@@ -41,6 +41,7 @@ mod files;
 mod fits;
 mod keys;
 mod languages;
+mod licences;
 mod markdown;
 mod marking;
 mod ocr;
@@ -320,6 +321,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     sync_bars(&ui);
     ui.set_zoom_label(zoom::label(1.0).into());
     ui.set_app_version(hc_core::VERSION.into());
+    licences::wire(&ui);
     wire(&ui);
 
     match args.split_first() {

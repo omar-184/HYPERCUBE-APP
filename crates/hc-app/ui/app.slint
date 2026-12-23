@@ -9,6 +9,7 @@ import { LineEdit, ScrollView, ListView, Palette, ComboBox, CheckBox, TextEdit }
 import { Theme, Icon, IconButton, TextButton, Tick, Group, SectionHeader } from "theme.slint";
 import { Sheet, SheetBody, ButtonRow, WrapRow, MoreLine } from "sheets.slint";
 import { SettingsSheet } from "settings.slint";
+import { LicencesBridge, LicencesSheet } from "licences.slint";
 import { ToolsPanel, ToolsBridge } from "tools.slint";
 import { Question, AskBox, AskBridge } from "ask.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
@@ -17,7 +18,7 @@ import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, Picke
 import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView } from "sheet.slint";
 
-export { Theme, ToolsBridge, PasswordBridge, AskBridge, SheetBridge, OutsideBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile }
+export { Theme, LicencesBridge, ToolsBridge, PasswordBridge, AskBridge, SheetBridge, OutsideBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile }
 
 export struct PageItem {
     image: image,
@@ -6328,7 +6329,10 @@ export component AppWindow inherits Window {
         if (!self.tools-open) { root.sheet-closed(); } else if (!root.touch) { sheet.focus-search(); }
     }
     changed form-open => { root.sheet-closed(); }
-    changed settings-open => { root.sheet-closed(); }
+    changed settings-open => {
+        if (!self.settings-open) { LicencesBridge.open = false; }
+        root.sheet-closed();
+    }
     changed tab-list-open => { root.sheet-closed(); }
     // Leaving markup mode (saved, cancelled) gives the keys back to the window.
     changed mark-mode => { if (!self.mark-mode) { root.page-keys(); } }
@@ -6353,6 +6357,8 @@ export component AppWindow inherits Window {
                     if (!root.form-busy) { root.form-open = false; }
                 } else if (root.tools-open) {
                     root.tools-open = false;
+                } else if (LicencesBridge.open && !root.viewing) {
+                    LicencesBridge.back();
                 } else if (root.settings-open) {
                     root.settings-open = false;
                 } else if (root.mark-mode) {
@@ -6657,14 +6663,18 @@ export component AppWindow inherits Window {
         }
         if OcrBridge.check-open: NumberCheck { }
         if ScanBridge.open: ScanView { }
-        if root.settings-open && !root.viewing: SettingsSheet {
+        if root.settings-open && !LicencesBridge.open && !root.viewing: SettingsSheet {
             can-check-updates: UpdateBridge.available;
             check-updates: UpdateBridge.check;
             version: root.app-version;
             toggle-theme => { root.toggle-theme(); }
             toggle-language => { root.toggle-language(); }
             set-check-updates(on) => { UpdateBridge.set-check(on); }
+            show-licences => { LicencesBridge.part = -1; LicencesBridge.open = true; }
             close => { root.settings-open = false; root.page-keys(); }
+        }
+        if LicencesBridge.open && root.settings-open && !root.viewing: LicencesSheet {
+            close => { LicencesBridge.open = false; root.settings-open = false; root.page-keys(); }
         }
         if root.tab-list-open: TabList {
             tabs: root.tabs;
