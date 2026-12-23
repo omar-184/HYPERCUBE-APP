@@ -1,7 +1,8 @@
 # Rules for anyone (human or agent) working in this repo
 
 - Keep the app offline: no network calls except the update check (on by default,
-  reads only the latest release number, can be switched off).
+  reads only the latest release's number and file list, can be switched off) and
+  downloading an update from this repository's releases when the user presses Update.
 - Three Office features the owner allowed on 2026-12-22 reach outside the app, each behind its own
   switch that starts off: Zotero (talks to that program on this computer only), dictionary downloads
   (the user's browser fetches the file; the app checks it against a fixed checksum), and outside

@@ -10,13 +10,16 @@ repository.workspace = true
 [dependencies]
 hc-core.workspace = true
 image = { version = "0.25", default-features = false }
+# reads GitHub's reply about a release, and checks a downloaded update
+serde_json = "1"
+sha2 = "0.10"
 
 # Screenshots on Windows (Apache-2.0). Linux would pull in PipeWire and
 # D-Bus, so other systems say screenshots are not there yet.
 [target.'cfg(windows)'.dependencies]
 xcap = "0.10"
 # Printing (the Windows print dialog and printer drawing), the update
-# check (WinHTTP), the webcam (Windows.Media.Capture) and scanners
+# check and download (WinHTTP), the webcam (Windows.Media.Capture) and scanners
 # (Windows.Devices.Scanners, which is WIA); the same version xcap uses.
 windows = { version = "0.62", features = [
     "Devices_Enumeration",

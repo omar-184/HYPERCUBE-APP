@@ -3701,6 +3701,8 @@ version = "0.3.0"
 dependencies = [
  "hc-core",
  "image",
+ "serde_json",
+ "sha2 0.10.9",
  "windows",
  "xcap",
 ]

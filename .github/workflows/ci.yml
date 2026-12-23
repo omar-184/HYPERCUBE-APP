@@ -142,6 +142,61 @@ jobs:
           if (Test-Path "$dir\hc.exe") { throw "files left after uninstall" }
           if (Test-Path "HKLM:\Software\Classes\Hypercube.File") { throw "registry left after uninstall" }
           Write-Output "installer checked: install, Start menu, Open with, PATH, uninstall"
+      - name: Update an installed copy the way the app does
+        # Newer versions are the same files numbered 99.0.0 and 99.0.1. The
+        # first is installed by the installed hc (which closes meanwhile);
+        # the second by the app's own helper, which opens the app again.
+        shell: pwsh
+        run: |
+          $src = (Resolve-Path $env:HC_OUT).Path
+          $dir = (New-Item -ItemType Directory "$env:RUNNER_TEMP\update folder").FullName
+          foreach ($v in "99.0.0", "99.0.1") {
+            wix build installer/hypercube.wxs -arch x64 -d "SourceDir=$src" -d "Version=$v" -o "$dir\$v.msi"
+            if ($LASTEXITCODE -ne 0) { throw "could not build the newer installer" }
+          }
+          $msi = (Resolve-Path "$env:HC_OUT.msi").Path
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn"
+          if ($p.ExitCode -ne 0) { throw "install failed: $($p.ExitCode)" }
+          $app = "$env:ProgramFiles\Hypercube\hypercube.exe"
+          function Installed { (Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object DisplayName -eq "Hypercube").DisplayVersion }
+          function WaitFor($v) {
+            for ($i = 0; $i -lt 60 -and "$(Installed)" -ne $v; $i++) { Start-Sleep 2 }
+            if ("$(Installed)" -ne $v) { throw "version $(Installed) is installed, not $v" }
+            Write-Output "version $v is installed"
+          }
+          WaitFor $env:HC_VERSION
+          & "$env:ProgramFiles\Hypercube\hc.exe" update install "$dir\99.0.0.msi"
+          if ($LASTEXITCODE -ne 0) { throw "hc update install failed" }
+          WaitFor "99.0.0"
+          # Windows Installer finishes its clean-up before the next one starts
+          for ($i = 0; $i -lt 30 -and (Get-Process hypercube-update -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          Copy-Item $app "$dir\hypercube-update.exe"
+          New-Item -ItemType File "$dir\empty.txt" | Out-Null
+          Start-Process "$dir\hypercube-update.exe" -RedirectStandardInput "$dir\empty.txt" -ArgumentList "--finish-update `"$dir\99.0.1.msi`" `"$app`""
+          WaitFor "99.0.1"
+          for ($i = 0; $i -lt 30 -and -not (Get-Process hypercube -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          $running = Get-Process hypercube -ErrorAction SilentlyContinue
+          if (-not $running) { throw "the app did not open again" }
+          if ($running.Path -ne $app) { throw "the wrong copy opened: $($running.Path)" }
+          $running | Stop-Process -Force
+          & "$env:ProgramFiles\Hypercube\hc.exe" doctor
+          if ($LASTEXITCODE -ne 0) { throw "hc doctor failed after the update" }
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x `"$dir\99.0.1.msi`" /qn"
+          if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }
+          Write-Output "update checked: replaced twice, reopened, uninstalled"
+      - name: Download the latest release the way the app does
+        # GitHub limits unsigned-in questions per address, which runners
+        # share: that answer alone is not a failure.
+        shell: bash
+        run: |
+          if "$HC_OUT/hc.exe" update download fetched > fetched.txt 2>&1; then
+            cat fetched.txt
+            ls -l fetched/Hypercube-*-windows-x64.msi
+          else
+            cat fetched.txt
+            grep -qE "GitHub answered (403|429)" fetched.txt
+            echo "::warning::GitHub's limit was reached; the download was not checked"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.HC_OUT }}
@@ -265,8 +320,31 @@ jobs:
         # Uses the runner's Android SDK (ANDROID_HOME): Slint's Android
         # backend compiles a small Java helper while building.
         run: cargo ndk --target arm64-v8a --platform 29 clippy -p hc-android -p hc-app --release --locked
+      - name: Get the signing key (when the repository has it)
+        # Never for pull requests: only builds of main and version tags.
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::No Android signing key in the repository's secrets: this APK cannot update an installed app"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/hypercube.p12"
+          echo "HC_ANDROID_KEYSTORE=$RUNNER_TEMP/hypercube.p12" >> "$GITHUB_ENV"
+          echo "HC_ANDROID_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
       - name: Build the APK
         run: scripts/build-android.sh
+      - name: Show who signed the APK
+        # The fingerprint is public; releases must always show the same one.
+        run: |
+          signer="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$signer" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | tee signer.txt
+          if [ -n "${HC_ANDROID_KEYSTORE:-}" ] && ! grep -qi "cc6c40526f341910eb8a362bf3945a4a3e5c20e55d232efc7b3e65ddb3c30fa4" signer.txt; then
+            echo "::error::This APK is not signed with Hypercube's release key: it could not update installed apps"
+            exit 1
+          fi
       - name: Name the APK by version
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"

@@ -52,6 +52,17 @@ adb shell am start -a android.intent.action.VIEW -t application/pdf \
 sleep 15
 adb exec-out screencap -p > "$out/2-pdf.png"
 
+# Android restarts the app's screen, in the same process, when the font size
+# is changed: everything after this runs in the second one, as when a person
+# closes the app and opens it again.
+adb shell settings put system font_scale 1.15
+sleep 12
+adb shell settings put system font_scale 1.0
+sleep 12
+times="$(adb logcat -d -s Hypercube:V | grep -c 'activity created')"
+echo "the app's screen was made $times times"
+[ "$times" -ge 2 ] || { echo "it was not restarted: nothing was checked"; fail=1; }
+
 # Taps the first element on screen whose text or description matches
 # (a regular expression), as found by uiautomator; fails when none does.
 tap() {
@@ -103,9 +114,36 @@ tap '^While using the app$' || tap '^Only this time$' || tap '^Allow$' || true
 sleep 12
 adb exec-out screencap -p > "$out/6-camera.png"
 
+# 5. an update installed from inside the app (the same APK again, which
+# Android treats the same way): Android asks, then replaces the app
+installed() { adb shell dumpsys package "$pkg" | grep -m1 lastUpdateTime; }
+before="$(installed)"
+adb push "$apk" "$dest/update.apk" > /dev/null
+adb shell appops set "$pkg" REQUEST_INSTALL_PACKAGES allow
+adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test update
+for i in 1 2 3 4 5 6; do
+  sleep 5
+  adb exec-out screencap -p > "$out/7-update.png"
+  tap '^(Update|Install)$' && break
+done
+for i in 1 2 3 4 5 6 7 8; do
+  sleep 5
+  [ "$(installed)" != "$before" ] && break
+done
+if [ "$(installed)" = "$before" ]; then
+  echo "the update was not installed"
+  fail=1
+else
+  echo "updated from inside the app: $before ->$(installed)"
+fi
+# the updated app opens
+adb shell am start -W -n "$pkg/.HypercubeActivity"
+sleep 15
+adb exec-out screencap -p > "$out/8-updated.png"
+
 # small copies of the screenshots in the log, for reading where the
 # artifacts cannot be downloaded
-for f in "$out"/1-home.png "$out"/2-pdf.png "$out"/3-picker.png "$out"/4-picked.png "$out"/5-scan.png "$out"/6-camera.png; do
+for f in "$out"/1-home.png "$out"/2-pdf.png "$out"/3-picker.png "$out"/4-picked.png "$out"/5-scan.png "$out"/6-camera.png "$out"/7-update.png "$out"/8-updated.png; do
   if command -v convert > /dev/null && [ -s "$f" ]; then
     echo "--- $(basename "$f") (JPEG, base64)"
     convert "$f" -resize 360x -quality 60 jpg:- | base64 -w0
@@ -128,7 +166,9 @@ fi
 # why the app stopped, as Android recorded it
 adb shell dumpsys activity exit-info "$pkg" > "$out/exit-info.txt" 2>&1
 echo "--- exit info"; head -60 "$out/exit-info.txt"
-echo "--- app log"
+echo "--- the app's own log"
+cut -c1-300 "$out/hypercube-log.txt"
+echo "--- related log"
 grep -iE "hypercube|AndroidRuntime|DEBUG *:|libc *:|ANR|native_activity|NativeActivity|slint|crash" "$out/logcat.txt" \
   | grep -vE "WindowManager|Transition|TopTaskTracker|ContentCapture|UserRestrictions" | cut -c1-400 | tail -150
 exit "$fail"
