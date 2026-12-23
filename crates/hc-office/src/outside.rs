@@ -256,7 +256,7 @@ fn read(open: &Open) -> Result<String> {
         Open::Word(w) => Ok(w.text()),
         Open::Excel(b, _) => {
             let names: Vec<String> = b.tabs().into_iter().map(|t| t.name).collect();
-            let cells = b.to_csv()?;
+            let cells = b.to_csv();
             let cells = cells.trim_start_matches('\u{feff}');
             Ok(format!(
                 "Sheets: {}. Now at {}. The cells of the sheet in view, from A1:\n{cells}",

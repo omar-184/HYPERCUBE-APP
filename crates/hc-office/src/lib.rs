@@ -2,7 +2,6 @@
 //! Markdown, Word, Excel, CSV and PowerPoint are read and edited.
 
 pub mod book;
-pub mod chart;
 pub mod convert;
 pub mod deck;
 pub mod docx;
@@ -12,7 +11,6 @@ pub mod markdown;
 pub mod new;
 pub mod outside;
 pub mod package;
-pub mod sheet;
 pub mod steps;
 pub mod tools;
 pub mod word;

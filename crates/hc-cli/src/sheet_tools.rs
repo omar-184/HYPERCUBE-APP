@@ -1,14 +1,15 @@
-//! `hc office` for spreadsheets: Excel (.xlsx) and CSV files read, edited
-//! cell by cell, and converted.
+//! `hc office` for spreadsheets: Excel, OpenDocument and CSV files read,
+//! edited cell by cell, and converted, with the engine of the Excel editor.
 
 use std::path::Path;
 
-use hc_office::sheet::{Area, Kind, Workbook, formula};
+use hc_office::book::{Area, Book, cell_name, col_name, parse_cell};
 
 use crate::edit_tools::guard;
 
 pub const HELP: &str = "\
-Spreadsheets, .xlsx or .csv (nothing overwrites IN; OUT can be .xlsx or .csv):
+Spreadsheets, .xlsx, .xlsm, .xls, .ods, .csv or .tsv (nothing overwrites IN; OUT
+can be .xlsx, .xlsm, .csv or .tsv):
   hc office info IN.xlsx                      Sheets and their sizes
   hc office cell IN.xlsx 'Sheet1!B2'          Show a cell (and its formula)
   hc office cell IN.xlsx B2 '=SUM(B1:B9)' OUT Set a cell: a value or =formula
@@ -37,7 +38,10 @@ Spreadsheets, .xlsx or .csv (nothing overwrites IN; OUT can be .xlsx or .csv):
 
 /// File types handled here.
 pub fn is_sheet(path: &str) -> bool {
-    matches!(ext(path).as_str(), "xlsx" | "xlsm" | "csv" | "tsv")
+    matches!(
+        ext(path).as_str(),
+        "xlsx" | "xlsm" | "xls" | "ods" | "csv" | "tsv"
+    )
 }
 
 fn ext(path: &str) -> String {
@@ -47,80 +51,74 @@ fn ext(path: &str) -> String {
         .unwrap_or_default()
 }
 
-fn open(path: &str) -> Result<Workbook, String> {
+fn open(path: &str) -> Result<Book, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}\n"))?;
     let name = Path::new(path)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    Workbook::open(&bytes, &name).map_err(|e| format!("{path}: {e}\n"))
+    Book::open(&name, &bytes, None).map_err(|e| format!("{path}: {e}\n"))
 }
 
-fn sheet_of(wb: &Workbook, name: &str) -> Result<usize, String> {
-    wb.sheet_index(name)
+/// Shows the sheet with this name or number.
+fn show(b: &mut Book, name: &str) -> Result<usize, String> {
+    let names: Vec<String> = b.tabs().into_iter().map(|t| t.name).collect();
+    let i = b
+        .sheet_index(name)
         .or_else(|| {
-            name.parse::<usize>()
-                .ok()
-                .and_then(|n| n.checked_sub(1))
-                .filter(|n| *n < wb.sheets.len())
+            let n = name.parse::<usize>().ok()?.checked_sub(1)?;
+            (n < names.len()).then_some(n)
         })
         .ok_or_else(|| {
-            let names: Vec<&str> = wb.sheets.iter().map(|s| s.name.as_str()).collect();
             format!(
                 "no sheet named {name}; the sheets are: {}\n",
                 names.join(", ")
             )
-        })
+        })?;
+    b.go_to(i);
+    Ok(i)
 }
 
-/// Reads `Sheet1!B2`, `'My sheet'!B2` or `B2` (the first sheet).
-fn cell_ref(wb: &Workbook, text: &str) -> Result<(usize, u32, u32), String> {
-    let (sheet, at) = match text.rsplit_once('!') {
+/// Shows the sheet of `Sheet1!B2`, `'My sheet'!B2` or `B2` (the first
+/// sheet), and returns the rest.
+fn on_sheet<'a>(b: &mut Book, text: &'a str) -> Result<&'a str, String> {
+    match text.rsplit_once('!') {
         Some((s, at)) => {
-            let s = s.trim_matches('\'').replace("''", "'");
-            (sheet_of(wb, &s)?, at)
+            show(b, &s.trim_matches('\'').replace("''", "'"))?;
+            Ok(at)
         }
-        None => (0, text),
-    };
-    let (r, c) = formula::parse_cell(&at.replace('$', ""))
-        .ok_or_else(|| format!("{text}: not a cell address (like B2 or Sheet1!B2)\n"))?;
-    Ok((sheet, r, c))
+        None => {
+            b.go_to(0);
+            Ok(text)
+        }
+    }
 }
 
-/// Reads `Sheet1!A1:B3`; one cell is a block too.
-fn block_ref(wb: &Workbook, text: &str) -> Result<(usize, Area), String> {
-    let (first, last) = text.rsplit_once(':').unwrap_or((text, ""));
-    let (sheet, r, c) = cell_ref(wb, first)?;
-    let (r2, c2) = if last.is_empty() {
-        (r, c)
-    } else {
-        formula::parse_cell(&last.replace('$', ""))
-            .ok_or_else(|| format!("{text}: not a block of cells (like A1:B3)\n"))?
-    };
-    let area = Area {
-        top: r.min(r2),
-        left: c.min(c2),
-        bottom: r.max(r2),
-        right: c.max(c2),
-    };
-    Ok((sheet, area))
+/// Goes to a cell and returns its row and column.
+fn cell_ref(b: &mut Book, text: &str) -> Result<(u32, u32), String> {
+    let at = on_sheet(b, text)?;
+    parse_cell(at).ok_or_else(|| format!("{text}: not a cell address (like B2 or Sheet1!B2)\n"))
 }
 
-fn save(wb: &Workbook, out: &str, inputs: &[&str], sheet: usize) -> Result<String, String> {
+/// Goes to the sheet of `Sheet1!A1:B3`; one cell is a block too.
+fn block_ref(b: &mut Book, text: &str) -> Result<Area, String> {
+    let at = on_sheet(b, text)?;
+    Area::parse(at).ok_or_else(|| format!("{text}: not a block of cells (like A1:B3)\n"))
+}
+
+/// Writes the workbook, or the sheet in view for a text file.
+fn save(b: &Book, out: &str, inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
-    let bytes = match ext(out).as_str() {
-        "csv" | "tsv" | "txt" => {
-            let (delim, bom) = match wb.kind {
-                Kind::Csv { delimiter, bom } => (delimiter, bom),
-                Kind::Xlsx => (if ext(out) == "tsv" { '\t' } else { ',' }, true),
-            };
-            wb.to_csv(sheet, delim, bom)
-        }
-        "xlsx" | "xlsm" => wb.to_xlsx().map_err(|e| format!("{out}: {e}\n"))?,
-        _ => return Err(format!("{out}: write .xlsx or .csv\n")),
-    };
+    if !["csv", "tsv", "txt", "xlsx", "xlsm"].contains(&ext(out).as_str()) {
+        return Err(format!("{out}: write .xlsx or .csv\n"));
+    }
+    let bytes = b.to_bytes(out).map_err(|e| format!("{out}: {e}\n"))?;
     hc_core::files::write(out, bytes).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!("wrote {out}\n"))
+}
+
+fn plain(e: hc_office::OfficeError) -> String {
+    format!("{e}\n")
 }
 
 fn count(text: Option<&&str>) -> Result<u32, String> {
@@ -144,37 +142,36 @@ pub fn run(all: &[&str]) -> Option<Result<String, String>> {
     Some(run_sheet(all))
 }
 
+fn info(input: &str) -> Result<String, String> {
+    let mut b = open(input)?;
+    let tabs = b.tabs();
+    let mut out = format!("{input}: {} sheets\n", tabs.len());
+    for (i, tab) in tabs.iter().enumerate() {
+        b.go_to(i);
+        let (rows, cols) = b.size();
+        out.push_str(&format!(
+            "  {}: {rows} rows, {cols} columns, {} formulas{}{}{}\n",
+            tab.name,
+            b.formulas(),
+            match b.objects().iter().filter(|o| o.kind == "chart").count() {
+                0 => String::new(),
+                1 => ", 1 chart".to_string(),
+                n => format!(", {n} charts"),
+            },
+            if b.view().rtl { ", right to left" } else { "" },
+            if tab.hidden { ", hidden" } else { "" },
+        ));
+    }
+    Ok(out)
+}
+
 fn run_sheet(all: &[&str]) -> Result<String, String> {
     match all {
-        ["info", input] => {
-            let wb = open(input)?;
-            let mut out = format!("{input}: {} sheets\n", wb.sheets.len());
-            for (i, s) in wb.sheets.iter().enumerate() {
-                let (rows, cols) = s.size();
-                let formulas = s.cells.values().filter(|c| c.formula.is_some()).count();
-                out.push_str(&format!(
-                    "  {}: {rows} rows, {cols} columns, {formulas} formulas{}{}{}{}\n",
-                    s.name,
-                    match wb.charts(i).len() {
-                        0 => String::new(),
-                        1 => ", 1 chart".to_string(),
-                        n => format!(", {n} charts"),
-                    },
-                    if s.rtl { ", right to left" } else { "" },
-                    if s.hidden { ", hidden" } else { "" },
-                    s.kept
-                        .as_deref()
-                        .map(|k| format!(", {k} kept as it is"))
-                        .unwrap_or_default()
-                ));
-            }
-            Ok(out)
-        }
+        ["info", input] => info(input),
         ["cell", input, at] => {
-            let wb = open(input)?;
-            let (s, r, c) = cell_ref(&wb, at)?;
-            let shown = wb.shown(s, r, c);
-            let typed = wb.input(s, r, c);
+            let mut b = open(input)?;
+            let (r, c) = cell_ref(&mut b, at)?;
+            let (shown, typed) = (b.text(r, c), b.typed(r, c));
             Ok(if typed.starts_with('=') {
                 format!("{shown}\t{typed}\n")
             } else {
@@ -182,49 +179,39 @@ fn run_sheet(all: &[&str]) -> Result<String, String> {
             })
         }
         ["cell", input, at, value, out] => {
-            let mut wb = open(input)?;
-            let (s, r, c) = cell_ref(&wb, at)?;
-            wb.set(s, r, c, value).map_err(|e| format!("{e}\n"))?;
-            let said = save(&wb, out, &[input], s)?;
-            Ok(format!(
-                "{} = {}\n{said}",
-                formula::cell_name(r, c),
-                wb.shown(s, r, c)
-            ))
+            let mut b = open(input)?;
+            let (r, c) = cell_ref(&mut b, at)?;
+            b.set(r, c, value).map_err(plain)?;
+            let said = save(&b, out, &[input])?;
+            Ok(format!("{} = {}\n{said}", cell_name(r, c), b.text(r, c)))
         }
         ["block", input, at] => {
-            let wb = open(input)?;
-            let (s, area) = block_ref(&wb, at)?;
-            Ok(format!("{}\n", wb.block_text(s, area)))
+            let mut b = open(input)?;
+            let area = block_ref(&mut b, at)?;
+            Ok(format!("{}\n", b.block_text(area)))
         }
         ["block", input, at, "clear", out] => {
-            let mut wb = open(input)?;
-            let (s, area) = block_ref(&wb, at)?;
-            wb.clear_block(s, area).map_err(|e| format!("{e}\n"))?;
-            save(&wb, out, &[input], s)
+            let mut b = open(input)?;
+            let area = block_ref(&mut b, at)?;
+            b.pick_area(area);
+            b.act("clear").map_err(plain)?;
+            save(&b, out, &[input])
         }
         ["block", input, at, how @ ("copy" | "move"), to, out] => {
-            let mut wb = open(input)?;
-            let (s, area) = block_ref(&wb, at)?;
-            let (dest, into) = block_ref(&wb, to)?;
-            let wrote = if *how == "move" {
-                wb.move_block(s, area, dest, into.top, into.left)
-            } else {
-                wb.copy_block(s, area)
-                    .and_then(|b| wb.paste_block(dest, into, &b))
-            }
-            .map_err(|e| format!("{e}\n"))?;
-            let said = save(&wb, out, &[input], dest)?;
+            let mut b = open(input)?;
+            let into = block_ref(&mut b, to)?;
+            let sheet = b.current();
+            let area = block_ref(&mut b, at)?;
+            let wrote = b.send(area, *how == "move", sheet, into).map_err(plain)?;
+            let said = save(&b, out, &[input])?;
             Ok(format!("wrote {}\n{said}", wrote.text()))
         }
         ["block", input, at, "paste", text, out] => {
-            let mut wb = open(input)?;
-            let (s, area) = block_ref(&wb, at)?;
+            let mut b = open(input)?;
+            let area = block_ref(&mut b, at)?;
             let typed = std::fs::read_to_string(text).map_err(|e| format!("{text}: {e}\n"))?;
-            let wrote = wb
-                .paste_text(s, area, &typed)
-                .map_err(|e| format!("{e}\n"))?;
-            let said = save(&wb, out, &[input, text], s)?;
+            let wrote = b.paste_text(area, &typed).map_err(plain)?;
+            let said = save(&b, out, &[input, text])?;
             Ok(format!("wrote {}\n{said}", wrote.text()))
         }
         [
@@ -235,169 +222,186 @@ fn run_sheet(all: &[&str]) -> Result<String, String> {
             at,
             rest @ ..,
         ] => {
-            let mut wb = open(input)?;
-            let s = sheet_of(&wb, sheet)?;
+            let mut b = open(input)?;
+            show(&mut b, sheet)?;
             let (n, out) = match rest {
                 [out] => (1, *out),
                 [n, out] => (count(Some(n))?, *out),
                 _ => return Err(format!("wrong arguments for `hc office {what}`\n\n{HELP}")),
             };
-            let index = if *what == "rows" {
+            let rows = *what == "rows";
+            let first = if rows {
                 at.parse::<u32>()
                     .ok()
                     .and_then(|r| r.checked_sub(1))
                     .ok_or_else(|| format!("{at}: a row number from 1\n"))?
             } else {
-                formula::parse_cell(&format!("{}1", at.to_uppercase()))
+                parse_cell(&format!("{at}1"))
                     .map(|(_, c)| c)
                     .ok_or_else(|| format!("{at}: a column like C\n"))?
             };
-            let done = match (*what, *how) {
-                ("rows", "insert") => wb.insert_rows(s, index, n),
-                ("rows", _) => wb.delete_rows(s, index, n),
-                (_, "insert") => wb.insert_cols(s, index, n),
-                _ => wb.delete_cols(s, index, n),
-            };
-            done.map_err(|e| format!("{e}\n"))?;
-            save(&wb, out, &[input], s)
+            let last = first.saturating_add(n - 1);
+            if rows {
+                b.pick_rows(first, last);
+            } else {
+                b.pick_cols(first, last);
+            }
+            b.act(match (rows, *how) {
+                (true, "insert") => "row-add",
+                (true, _) => "row-del",
+                (false, "insert") => "col-add",
+                _ => "col-del",
+            })
+            .map_err(plain)?;
+            save(&b, out, &[input])
         }
         ["sheet", input, "add", name, out] => {
-            let mut wb = open(input)?;
-            let s = wb.add_sheet(name);
-            save(&wb, out, &[input], s)
+            let mut b = open(input)?;
+            b.add_sheet(name).map_err(plain)?;
+            save(&b, out, &[input])
         }
         ["sheet", input, "remove", name, out] => {
-            let mut wb = open(input)?;
-            let s = sheet_of(&wb, name)?;
-            wb.remove_sheet(s).map_err(|e| format!("{e}\n"))?;
-            save(&wb, out, &[input], 0)
+            let mut b = open(input)?;
+            show(&mut b, name)?;
+            b.act("sheet-del").map_err(plain)?;
+            save(&b, out, &[input])
         }
         ["sheet", input, "rename", name, new, out] => {
-            let mut wb = open(input)?;
-            let s = sheet_of(&wb, name)?;
-            wb.rename_sheet(s, new).map_err(|e| format!("{e}\n"))?;
-            save(&wb, out, &[input], s)
+            let mut b = open(input)?;
+            show(&mut b, name)?;
+            b.act(&format!("sheet-name:{new}")).map_err(plain)?;
+            save(&b, out, &[input])
         }
         ["sort", input, at, how @ ("up" | "down"), out] => {
-            let mut wb = open(input)?;
-            let (s, r, c) = cell_ref(&wb, at)?;
-            let area = wb
-                .sort(s, r, c, *how == "down")
-                .map_err(|e| format!("{e}\n"))?;
-            let said = save(&wb, out, &[input], s)?;
+            let mut b = open(input)?;
+            let (r, c) = cell_ref(&mut b, at)?;
+            b.pick(r, c);
+            let area = b.region(r, c);
+            b.act(&format!("sort-{how}")).map_err(plain)?;
+            let said = save(&b, out, &[input])?;
             Ok(format!(
                 "sorted {} by column {}\n{said}",
                 area.text(),
-                formula::col_name(c)
+                col_name(c)
             ))
         }
         ["filter", input, sheet, "off", out] => {
-            let mut wb = open(input)?;
-            let s = sheet_of(&wb, sheet)?;
-            wb.clear_filter(s);
-            save(&wb, out, &[input], s)
+            let mut b = open(input)?;
+            show(&mut b, sheet)?;
+            if b.filtered() {
+                b.act("clear-filter").map_err(plain)?;
+            }
+            save(&b, out, &[input])
         }
         ["filter", input, at, rest @ ..] if rest.len() >= 2 => {
-            let mut wb = open(input)?;
-            let (s, r, c) = cell_ref(&wb, at)?;
+            let mut b = open(input)?;
+            let (r, c) = cell_ref(&mut b, at)?;
             let (out, values) = rest.split_last().unwrap_or((&"", &[]));
             let values: Vec<String> = values.iter().map(|v| v.to_string()).collect();
-            wb.filter(s, r, c, values).map_err(|e| format!("{e}\n"))?;
-            let shown = (0..wb.sheets[s].size().0)
-                .filter(|row| !wb.sheets[s].row_hidden(*row, &wb))
-                .count();
-            let said = save(&wb, out, &[input], s)?;
+            b.pick(r, c);
+            b.filter(&values).map_err(plain)?;
+            let shown = (0..b.size().0).filter(|row| !b.row_hidden(*row)).count();
+            let said = save(&b, out, &[input])?;
             Ok(format!("{shown} rows shown\n{said}"))
         }
         ["to-pdf", input, out] => {
             guard(out, &[input])?;
-            let wb = open(input)?;
-            let doc =
-                hc_office::convert::workbook_to_pdf(&wb).map_err(|e| format!("{input}: {e}\n"))?;
+            let pdf = open(input)?
+                .to_pdf()
+                .map_err(|e| format!("{input}: {e}\n"))?;
+            let doc = hc_pdf::Document::from_bytes(pdf).map_err(|e| format!("{input}: {e}\n"))?;
             doc.save(Path::new(out))
                 .map_err(|e| format!("{out}: {e}\n"))?;
-            Ok(format!(
-                "wrote {out} ({} pages)\n{}",
-                doc.page_count(),
-                crate::missing_note(&doc)
-            ))
+            Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
         }
         ["to-text", input, out] => {
             guard(out, &[input])?;
-            let wb = open(input)?;
-            hc_core::files::write(out, hc_office::convert::workbook_text(&wb))
+            hc_core::files::write(out, open(input)?.to_text())
                 .map_err(|e| format!("{out}: {e}\n"))?;
             Ok(format!("wrote {out}\n"))
         }
         ["to-csv", input, out] => {
-            let wb = open(input)?;
-            save(&wb, out, &[input], 0)
+            let mut b = open(input)?;
+            b.go_to(0);
+            save(&b, out, &[input])
+        }
+        ["to-csv", input, sheet, out] => {
+            let mut b = open(input)?;
+            show(&mut b, sheet)?;
+            save(&b, out, &[input])
         }
         ["chart", input, out] => charts(input, None, out),
         ["chart", input, sheet, out] => charts(input, Some(sheet), out),
-        ["to-csv", input, sheet, out] => {
-            let wb = open(input)?;
-            let s = sheet_of(&wb, sheet)?;
-            save(&wb, out, &[input], s)
-        }
         _ => Err(format!("wrong arguments for `hc office`\n\n{HELP}")),
     }
 }
 
 /// `hc office chart`: each chart drawn at its own size, as the pages of a
-/// PDF or as PNG pictures at twice their size in points.
+/// PDF or as PNG pictures at twice their size.
 fn charts(input: &str, sheet: Option<&str>, out: &str) -> Result<String, String> {
     guard(out, &[input])?;
-    let wb = open(input)?;
-    let sheets: Vec<usize> = match sheet {
-        Some(s) => vec![sheet_of(&wb, s)?],
-        None => (0..wb.sheets.len()).collect(),
+    let pdf = match ext(out).as_str() {
+        "pdf" => true,
+        "png" => false,
+        _ => return Err(format!("{out}: give a .pdf or .png file\n")),
     };
-    let mut canvases = Vec::new();
+    let mut b = open(input)?;
+    let sheets = match sheet {
+        Some(s) => {
+            let i = show(&mut b, s)?;
+            i..i + 1
+        }
+        None => 0..b.tabs().len(),
+    };
+    let mut drawn = Vec::new();
     for i in sheets {
-        for (chart, place) in wb.charts(i) {
-            let r = wb.chart_rect(i, &place);
-            canvases.push(hc_pdf::typeset::Canvas {
-                width: r[2],
-                height: r[3],
-                background: None,
-                items: chart.draw([0.0, 0.0, r[2], r[3]]),
-            });
+        b.go_to(i);
+        for o in b.objects().iter().filter(|o| o.kind == "chart") {
+            // Paper shows more than a screen.
+            if let Some(p) = b.draw_object(o.id, if pdf { 4.0 } else { 2.0 }) {
+                drawn.push((o.rect, p));
+            }
         }
     }
-    if canvases.is_empty() {
+    if drawn.is_empty() {
         return Err(format!("{input}: no charts found\n"));
     }
-    let doc = hc_pdf::Document::draw_canvases(&canvases).map_err(|e| format!("{input}: {e}\n"))?;
-    if ext(out) == "pdf" {
-        doc.save(Path::new(out))
+    if pdf {
+        let pages: Vec<hc_pdf::typeset::Canvas> = drawn
+            .iter()
+            .map(|([_, _, w, h], p)| {
+                let (width, height) = (w * 0.75, h * 0.75);
+                hc_pdf::typeset::Canvas {
+                    width,
+                    height,
+                    background: None,
+                    items: vec![hc_pdf::typeset::Item::Picture {
+                        rect: [0.0, 0.0, width, height],
+                        data: p.to_png(),
+                    }],
+                }
+            })
+            .collect();
+        hc_pdf::Document::draw_canvases(&pages)
+            .and_then(|doc| doc.save(Path::new(out)))
             .map_err(|e| format!("{out}: {e}\n"))?;
-        return Ok(format!("wrote {out} ({} charts)\n", canvases.len()));
-    }
-    if ext(out) != "png" {
-        return Err(format!("{out}: give a .pdf or .png file\n"));
+        return Ok(format!("wrote {out} ({} charts)\n", drawn.len()));
     }
     let mut said = String::new();
-    for (n, c) in canvases.iter().enumerate() {
-        let path = if canvases.len() == 1 {
+    for (n, (_, p)) in drawn.iter().enumerate() {
+        let path = if drawn.len() == 1 {
             out.to_string()
         } else {
-            let p = Path::new(out);
-            let stem = p.file_stem().unwrap_or_default().to_string_lossy();
-            p.with_file_name(format!("{stem} ({}).png", n + 1))
+            let whole = Path::new(out);
+            let stem = whole.file_stem().unwrap_or_default().to_string_lossy();
+            whole
+                .with_file_name(format!("{stem} ({}).png", n + 1))
                 .to_string_lossy()
                 .into_owned()
         };
         guard(&path, &[input])?;
-        let bmp = doc
-            .render(n + 1, (c.width * 2.0).round() as u32)
-            .map_err(|e| format!("{input}: {e}\n"))?;
-        bmp.save_png(Path::new(&path))
-            .map_err(|e| format!("{path}: {e}\n"))?;
-        said.push_str(&format!(
-            "wrote {path} ({} x {} px)\n",
-            bmp.width, bmp.height
-        ));
+        hc_core::files::write(&path, p.to_png()).map_err(|e| format!("{path}: {e}\n"))?;
+        said.push_str(&format!("wrote {path} ({} x {} px)\n", p.width, p.height));
     }
     Ok(said)
 }
@@ -412,7 +416,7 @@ pub fn convert(input: &str, out: &str) -> Option<Result<String, String>> {
         "txt" => "to-text",
         "csv" | "tsv" => "to-csv",
         "xlsx" => {
-            return Some(open(input).and_then(|wb| save(&wb, out, &[input], 0)));
+            return Some(open(input).and_then(|b| save(&b, out, &[input])));
         }
         _ => return None,
     };
@@ -514,7 +518,7 @@ mod tests {
             "ok\t=IF(B3>6,\"high\",\"ok\")\n"
         );
         let said = r(&["sort", &p("c.xlsx"), "B2", "down", &p("e.xlsx")]).unwrap();
-        assert!(said.starts_with("sorted A2:C4 by column B"), "{said}");
+        assert!(said.starts_with("sorted A1:C4 by column B"), "{said}");
         assert_eq!(r(&["cell", &p("e.xlsx"), "A2"]).unwrap(), "Sodium\n");
         let said = r(&[
             "filter",
@@ -538,7 +542,7 @@ mod tests {
         let csv = std::fs::read_to_string(p("g.csv")).unwrap();
         assert_eq!(
             csv,
-            "\u{feff}Test,Result,Flag\r\nSodium,140,\r\nUrea,6,\r\nGlucose,5.3,ok\r\n"
+            "Test,Result,Flag\r\nSodium,140,\r\nUrea,6,\r\nGlucose,5.3,ok\r\n"
         );
         assert!(r(&["cell", &p("g.xlsx"), "B2", "1", &p("g.xlsx")]).is_err());
         assert!(r(&["cell", &p("g.xlsx"), "Nope!B2"]).is_err());

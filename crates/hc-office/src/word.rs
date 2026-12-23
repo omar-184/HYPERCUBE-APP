@@ -390,6 +390,7 @@ pub(crate) fn own_fonts() -> Vec<(Vec<u8>, String)> {
         }
     }
     files.push((hc_pdf::arabic_font().to_vec(), "Noto Sans Arabic".into()));
+    files.push((hc_pdf::signs_font().to_vec(), "Hypercube Signs".into()));
     files
 }
 

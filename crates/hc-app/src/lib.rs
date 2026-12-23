@@ -187,6 +187,7 @@ fn crash_log(path: PathBuf) {
 /// before any thread starts.
 pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    hc_office::book::set_month_first(hc_platform::region::month_first());
     scratch::start();
     #[cfg(target_os = "android")]
     android::note("window made");

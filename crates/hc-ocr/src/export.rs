@@ -83,23 +83,24 @@ pub fn xlsx(pages: &[(usize, &Page)]) -> Result<Option<Vec<u8>>, String> {
             format!("Table {}", i + 1)
         }
     };
-    let mut wb = hc_office::sheet::Workbook::new(&name(0, tables[0].0));
-    for (i, (page, t)) in tables.iter().enumerate() {
-        let s = if i == 0 {
-            0
-        } else {
-            wb.add_sheet(&name(i, *page))
-        };
-        wb.sheets[s].rtl = t.rtl;
-        for (r, row) in t.rows.iter().enumerate() {
-            for (c, cell) in row.iter().enumerate() {
-                // typed as written: numbers become numbers, the rest text
-                wb.set(s, r as u32, c as u32, &cell.text)
-                    .map_err(|e| e.to_string())?;
-            }
-        }
-    }
-    wb.to_xlsx().map(Some).map_err(|e| e.to_string())
+    let sheets: Vec<hc_office::book::Table> = tables
+        .iter()
+        .enumerate()
+        .map(|(i, (page, t))| hc_office::book::Table {
+            name: name(i, *page),
+            rtl: t.rtl,
+            // Numbers become numbers, codes and the rest stay as written.
+            rows: t
+                .rows
+                .iter()
+                .map(|row| row.iter().map(|cell| cell.text.clone()).collect())
+                .collect(),
+        })
+        .collect();
+    hc_office::book::Book::from_tables(&sheets)
+        .to_bytes("tables.xlsx")
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 /// The bytes of a text, Markdown, Word or Excel file for the pages.

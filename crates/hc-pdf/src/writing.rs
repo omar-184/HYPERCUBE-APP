@@ -35,6 +35,11 @@ fn engine(e: PdfiumError) -> PdfError {
 /// fonts by `tools/make-signs-font.py`; the same licence.
 static SIGNS: &[u8] = include_bytes!("../fonts/HypercubeSigns-Regular.ttf");
 
+/// The font of signs, for the engines that lay out Office files.
+pub fn signs_font() -> &'static [u8] {
+    SIGNS
+}
+
 /// A font the app carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Carried {

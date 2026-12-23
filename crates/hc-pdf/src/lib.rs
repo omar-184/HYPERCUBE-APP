@@ -29,7 +29,7 @@ pub mod structure;
 pub mod textedit;
 pub mod typeset;
 mod writing;
-pub use writing::{arabic_font, can_write, missing_letters};
+pub use writing::{arabic_font, can_write, missing_letters, signs_font};
 
 /// This component's description, shown by `hc doctor`.
 pub fn info() -> ComponentInfo {

@@ -22,10 +22,15 @@ use crate::tools::{self, Raw, Tool};
 use crate::word::Copied;
 use crate::{OfficeError, Result};
 
-pub use crate::sheet::Area;
+mod plain;
+mod script;
+mod typed;
 pub use crate::tools::grid::FORMATS;
 pub use cells::{Border, Line, Shown, Side, Upright};
 pub use draw::Object;
+pub use plain::Table;
+pub use script::{Area, cell_name, col_name, parse_cell};
+pub use typed::{month_first, set_month_first};
 
 /// The most rows a sheet has.
 pub const ROWS: u32 = gridcraft_core::MAX_ROWS;
@@ -156,6 +161,12 @@ pub struct Book {
     chosen: Option<u32>,
     /// The file's password, which it is saved with.
     password: Option<String>,
+    /// For a file opened from CSV: whether it began with the mark that says
+    /// the text is Unicode.
+    csv_bom: Option<bool>,
+    /// The text last copied here, which the engine pastes with its formulas
+    /// and looks.
+    copied: Option<String>,
 }
 
 /// What a tool wants typed in the cell in view, before the person goes on.
@@ -202,6 +213,9 @@ impl Book {
     /// again; [`crate::asks_password`] tells whether an error is that one is
     /// needed.
     pub fn open(name: &str, bytes: &[u8], password: Option<&str>) -> Result<Self> {
+        if let Some(made) = plain::open(name, bytes) {
+            return made;
+        }
         let locked = craft_offcrypto::is_encrypted(bytes);
         let (wb, _) = io::open_bytes_with_password(name, bytes, password).map_err(|e| {
             let text = e.to_string();
@@ -221,6 +235,9 @@ impl Book {
     fn of(name: &str, wb: Workbook, trust: Trust) -> Self {
         let mut s = Session::new();
         s.prefs.user_name = "Hypercube".into();
+        // How dates look, and how formulas read them.
+        let region = if month_first() { "en-US" } else { "en-GB" };
+        s.set_region(region).ok();
         // Files written by programs, not by a spreadsheet, hold formulas
         // without their results: those are worked out now.
         let unknown = wb.sheets.iter().any(|sheet| {
@@ -240,6 +257,8 @@ impl Book {
             saved: 0,
             chosen: None,
             password: None,
+            csv_bom: None,
+            copied: None,
         };
         book.mark_saved();
         book
@@ -261,9 +280,8 @@ impl Book {
 
     /// The sheet in view as comma-separated text, to read it (not to save
     /// it: that is [`Book::to_bytes`], which keeps a password).
-    pub fn to_csv(&self) -> Result<String> {
-        let bytes = io::save_bytes(self.wb(), "cells.csv").map_err(fail)?;
-        String::from_utf8(bytes).map_err(fail)
+    pub fn to_csv(&self) -> String {
+        self.delimited(',')
     }
 
     /// The file as .xlsx bytes, or in the kind its name's ending says:
@@ -277,6 +295,9 @@ impl Book {
                     .into(),
             ));
         }
+        if plain::is_plain(name) {
+            return Ok(self.plain_bytes(name));
+        }
         let plain = io::save_bytes(self.wb(), name).map_err(fail)?;
         match &self.password {
             Some(password) => craft_offcrypto::encrypt(&plain, password).map_err(fail),
@@ -284,9 +305,16 @@ impl Book {
         }
     }
 
-    /// Every sheet on its pages, as a PDF.
+    /// Every sheet on its pages, as a PDF. A number too long for its column
+    /// is not printed as ######: the column is wider on paper.
     pub fn to_pdf(&mut self) -> Result<Vec<u8>> {
-        let done = self.run("file.exportPdf", json!({ "sheets": "all" }))?;
+        let mut wb = self.wb().clone();
+        for i in 0..wb.sheets.len() {
+            plain::fit_numbers(&mut wb, i);
+        }
+        let title = self.doc().title.clone();
+        let mut paper = Self::of(&title, wb, Trust::Local);
+        let done = paper.run("file.exportPdf", json!({ "sheets": "all" }))?;
         done["base64"]
             .as_str()
             .and_then(io::base64_decode)
@@ -550,21 +578,56 @@ impl Book {
             .is_none_or(Held::is_empty)
     }
 
-    /// Types in the active cell: a number, a date, text or a formula. On an
-    /// error (a formula that cannot be read, a value the cell does not
-    /// take) nothing changes.
+    /// Types in the active cell: a number, a date, text or a formula. Dates
+    /// are read in this computer's order and shown with the month in
+    /// letters; IDs and phone numbers stay as typed. On an error (a formula
+    /// that cannot be read, a value the cell does not take) nothing changes.
     pub fn enter(&mut self, text: &str) -> Result<()> {
         let (r, c) = self.cell();
-        self.run("cell.set", json!({ "cell": at(r, c).a1(), "input": text }))
-            .map(|_| ())
-            .map_err(tools::plainly)
+        let cell = at(r, c).a1();
+        self.enter_with(text, |input| {
+            ("cell.set", json!({ "cell": cell, "input": input }))
+        })
     }
 
     /// Types the same in every selected cell, as Ctrl+Enter does.
     pub fn enter_all(&mut self, text: &str) -> Result<()> {
-        self.run("range.fill", json!({ "input": text }))
-            .map(|_| ())
-            .map_err(tools::plainly)
+        self.enter_with(text, |input| ("range.fill", json!({ "input": input })))
+    }
+
+    fn enter_with(
+        &mut self,
+        text: &str,
+        told: impl Fn(&str) -> (&'static str, Value),
+    ) -> Result<()> {
+        let (r, c) = self.cell();
+        let wb = self.wb();
+        let look = wb.styles.get(self.sheet().style_id(at(r, c)));
+        let (id, told_of, format) = match look.num_fmt.as_str() {
+            // A cell set to hold text takes everything as it is.
+            "@" => {
+                let (id, v) = told(text);
+                (id, v, None)
+            }
+            code => {
+                let entry = typed::read(text, month_first());
+                let (id, v) = told(&entry.input);
+                (id, v, entry.format.filter(|_| code == "General"))
+            }
+        };
+        let Some(format) = format else {
+            return self.run(id, told_of).map(|_| ()).map_err(tools::plainly);
+        };
+        let done = self.s.grouped("Typing", |s| {
+            s.execute_headless(id, told_of)?;
+            let mut look = json!({ "code": format });
+            if id == "cell.set" {
+                look["range"] = json!(at(r, c).a1());
+            }
+            s.execute_headless("home.numberFormat", look)
+        });
+        self.s.take_ui_requests();
+        done.map(|_| ()).map_err(fail).map_err(tools::plainly)
     }
 
     /// Why the active cell cannot be typed in, if it cannot (a protected
@@ -606,6 +669,7 @@ impl Book {
             .run(id, json!({ "html": true }))
             .map_err(tools::plainly)?;
         let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+        self.copied = Some(text("text"));
         Ok(Copied {
             text: text("text"),
             html: text("html"),
@@ -615,7 +679,22 @@ impl Book {
     /// Pastes at the selected block. The engine knows by the text whether
     /// it is what was copied here, with formulas and looks.
     pub fn paste(&mut self, from: &Copied) -> Result<()> {
-        let mut told = json!({ "text": from.text });
+        // From elsewhere: each value is read as if it were typed.
+        let same = |t: &str| t.replace('\r', "").trim_end().to_string();
+        let own = self
+            .copied
+            .as_ref()
+            .is_some_and(|c| same(c) == same(&from.text));
+        let text = if let Some(copied) = self.copied.as_ref().filter(|_| own) {
+            copied.clone()
+        } else if !from.html.is_empty() || from.text.contains('"') {
+            from.text.clone()
+        } else {
+            let read = |t: &str| typed::read(t, month_first()).input;
+            let line = |l: &str| l.split('\t').map(read).collect::<Vec<_>>().join("\t");
+            from.text.lines().map(line).collect::<Vec<_>>().join("\n")
+        };
+        let mut told = json!({ "text": text });
         if !from.html.is_empty() {
             told["html"] = json!(from.html);
         }

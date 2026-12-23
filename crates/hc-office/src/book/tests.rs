@@ -319,7 +319,7 @@ fn every_kind_that_can_be_locked_stays_locked() {
         assert!(no.0.contains("password"), "{name}: {no}");
     }
     // Reading the cells is not saving them.
-    assert!(b.to_csv().unwrap().contains("East"));
+    assert!(b.to_csv().contains("East"));
 }
 
 #[test]
@@ -414,4 +414,159 @@ fn formulas_saved_without_results_are_worked_out() {
     let b = Book::open("a.xlsx", &bytes, None).unwrap();
     assert_eq!(b.shown(0, 0), "3");
     assert!(!b.changed());
+}
+
+/// What a file of these fields looks like after it is opened and saved.
+fn through(csv: &str) -> String {
+    let b = Book::open("a.csv", csv.as_bytes(), None).unwrap();
+    String::from_utf8(b.to_bytes("a.csv").unwrap()).unwrap()
+}
+
+#[test]
+fn a_csv_file_is_saved_as_it_was() {
+    let csv = "ID,Phone,Value,Date,Code\r\n\
+        00123,01012345678,5.30,03/04/2026,3-4\r\n\
+        29901011234567,+201012345678,140,25/12/2026,1E5\r\n\
+        12345678901234567890,1012345678,\"1,234.50\",1/5/2026,1.2.3\r\n\
+        2.10,TRUE,12.5%,2026-04-03,1/80\r\n\
+        -0,007,0.000001,2026-4-3,=1+1\r\n";
+    assert_eq!(through(csv), csv);
+    let american = "Date\r\n12/25/2026\r\n3/4/2026\r\n";
+    assert_eq!(through(american), american);
+    // The values can still be worked with.
+    let mut b = Book::open("a.csv", csv.as_bytes(), None).unwrap();
+    b.set(7, 0, "=C2+C3").unwrap();
+    assert_eq!(b.text(7, 0), "145.3");
+    b.set(7, 1, "=MONTH(D2)").unwrap();
+    assert_eq!(b.text(7, 1), "4");
+    assert_eq!(b.shown(2, 0), "29901011234567", "no E+13 on the screen");
+}
+
+#[test]
+fn csv_marks_and_old_arabic_are_kept_readable() {
+    assert_eq!(through("\u{feff}a\r\n"), "\u{feff}a\r\n");
+    assert_eq!(through("نعم\r\n"), "نعم\r\n");
+    // Windows-1256: نعم
+    let b = Book::open("a.csv", b"\xE4\xDA\xE3\r\n", None).unwrap();
+    assert_eq!(b.shown(0, 0), "نعم");
+    assert!(b.view().rtl);
+    // A new file says that it is Unicode, or Excel shows it garbled.
+    let mut b = Book::blank(true);
+    b.set(0, 0, "نعم").unwrap();
+    assert!(b.to_bytes("a.csv").unwrap().starts_with(b"\xEF\xBB\xBF"));
+}
+
+#[test]
+fn typed_dates_show_their_month_in_letters() {
+    let mut b = Book::blank(false);
+    for (typed, shown) in [
+        ("3/4/2026", "3 Apr 2026"),
+        ("25/12/2026", "25 Dec 2026"),
+        ("٣/٤/٢٠٢٦", "3 Apr 2026"),
+        ("3/4/2026 10:30", "3 Apr 2026 10:30"),
+        ("3-4", "3-4"),
+        ("01012345678", "01012345678"),
+        ("29901011234567", "29901011234567"),
+    ] {
+        b.pick(0, 0);
+        b.act("clear").unwrap();
+        b.act("clear-looks").unwrap();
+        b.enter(typed).unwrap();
+        assert_eq!(b.shown(0, 0), shown);
+    }
+    b.set(1, 0, "١٢٣").unwrap();
+    b.set(2, 0, "=A2+1").unwrap();
+    assert_eq!(b.shown(2, 0), "124");
+    // Typing a date is one step to undo.
+    b.set(3, 0, "3/4/2026").unwrap();
+    b.act("undo").unwrap();
+    assert!(b.is_empty(3, 0));
+    b.act("redo").unwrap();
+    // Opening the cell and leaving it changes nothing.
+    b.pick(3, 0);
+    let entry = b.entry();
+    b.enter(&entry).unwrap();
+    assert_eq!(b.shown(3, 0), "3 Apr 2026");
+    // Pasted from elsewhere.
+    b.paste_text(block("C1"), "3/4/2026\t00123\n1\t2\n")
+        .unwrap();
+    assert_eq!(b.shown(0, 3), "00123");
+    b.set(5, 0, "=MONTH(C1)").unwrap();
+    assert_eq!(b.shown(5, 0), "4");
+}
+
+#[test]
+fn formulas_the_old_engine_left_blank_are_worked_out() {
+    let mut b = Book::blank(false);
+    for (i, f) in [
+        "=DATEDIF(DATE(1990,1,1),DATE(2026,1,1),\"y\")",
+        "=LARGE({3,1,2},1)",
+        "=WEEKDAY(DATE(2026,1,1))",
+        "=SWITCH(2,1,\"a\",2,\"b\")",
+    ]
+    .iter()
+    .enumerate()
+    {
+        b.set(i as u32, 0, f).unwrap();
+    }
+    let got: Vec<String> = (0..4).map(|r| b.text(r, 0)).collect();
+    assert_eq!(got, ["36", "3", "5", "b"]);
+}
+
+#[test]
+fn tables_become_sheets_with_their_codes_unharmed() {
+    let rows = vec![
+        vec!["Na".to_string(), "140".into(), "00123".into()],
+        vec![
+            "K".to_string(),
+            "4.50".into(),
+            "12345678901234567890".into(),
+        ],
+    ];
+    let table = |name: &str| Table {
+        name: name.into(),
+        rtl: false,
+        rows: rows.clone(),
+    };
+    let long = "A name much longer than a sheet may have";
+    let b = Book::from_tables(&[table(long), table(long), table("a/b")]);
+    let names: Vec<String> = b.tabs().into_iter().map(|t| t.name).collect();
+    assert_eq!(names[0].chars().count(), 31);
+    assert!(names[1].ends_with(" 2") && names[2] == "a b", "{names:?}");
+    let mut b = Book::open("t.xlsx", &b.to_bytes("t.xlsx").unwrap(), None).unwrap();
+    assert_eq!(b.text(1, 2), "12345678901234567890");
+    assert_eq!(
+        (b.text(0, 2), b.text(1, 1)),
+        ("00123".into(), "4.50".into())
+    );
+    b.set(2, 1, "=SUM(B1:B2)").unwrap();
+    assert_eq!(b.text(2, 1), "144.5");
+}
+
+#[test]
+fn printed_sheets_hold_every_letter_and_digit() {
+    let mut b = Book::blank(true);
+    for (c, text) in ["النتيجة", "≥ 5.3 µg", "29901011234567", "25/12/2026"]
+        .iter()
+        .enumerate()
+    {
+        b.set(0, c as u32, text).unwrap();
+    }
+    // An ID as other programs save it: a plain number in a narrow column.
+    b.set(1, 2, "29901011234567").unwrap();
+    b.act("format:General").unwrap();
+    b.set_width(2, 30.0).unwrap();
+    b.set_width(3, 30.0).unwrap();
+    let before = b.revision();
+    let pdf = b.to_pdf().unwrap();
+    assert_eq!(b.revision(), before, "printing changes nothing");
+    // Its fonts are in the file: nothing depends on the reader's computer.
+    let raw = String::from_utf8_lossy(&pdf).into_owned();
+    assert!(raw.contains("/Type3") && !raw.contains("STSong"));
+    assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+    let doc = hc_pdf::Document::from_bytes(pdf).unwrap();
+    let text = doc.page_text(1).unwrap();
+    assert!(!text.contains('#') && !text.contains("E+"), "{text}");
+    assert_eq!(text.matches("29901011234567").count(), 2, "{text}");
+    assert!(text.contains('≥') && text.contains("25 Dec 2026"), "{text}");
 }

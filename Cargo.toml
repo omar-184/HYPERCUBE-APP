@@ -96,6 +96,10 @@ craft-font-store = { path = "vendor/craft-font-store" }
 [patch."https://github.com/storytold/deckcraft"]
 deckcraft-pptx = { path = "vendor/deckcraft-pptx" }
 
+# Carries its Arabic font in the file; see vendor/gridcraft-pdf/Cargo.toml.
+[patch."https://github.com/storytold/gridcraft"]
+gridcraft-pdf = { path = "vendor/gridcraft-pdf" }
+
 # The patched libraries the engines are written against.
 [patch.crates-io]
 # Repaired so that "≥" is turned round in Arabic; see its Cargo.toml.

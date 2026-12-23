@@ -351,6 +351,7 @@ fn main() -> ExitCode {
     }
     // before any thread starts: keeps ONNX Runtime from reporting usage
     hc_ocr::offline();
+    hc_office::book::set_month_first(hc_platform::region::month_first());
     if let Some(dir) = language_tools::folder() {
         hc_office::languages::use_folder(&dir);
     }

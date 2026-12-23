@@ -13,167 +13,6 @@ pub fn markdown_to_pdf(md: &str, base: Option<&Path>) -> hc_pdf::Result<Document
     Document::typeset(&markdown::blocks(md), &Layout::default(), base)
 }
 
-/// Lays a Word file out at its own paper size. Its pictures are written to
-/// a temporary folder for the layout and removed after.
-pub fn docx_to_pdf(doc: &Docx, base: Option<&Path>) -> hc_pdf::Result<Document> {
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let media = std::env::temp_dir().join(format!("hypercube-media-{}-{n}", std::process::id()));
-    let blocks = doc.blocks(Some(&media));
-    let mut layout = Layout::default();
-    if let Some((w, h, margin)) = doc.page() {
-        layout.paper = hc_pdf::PageSize {
-            width: w,
-            height: h,
-        };
-        layout.margin = margin;
-    }
-    let pdf = Document::typeset(&blocks, &layout, base);
-    std::fs::remove_dir_all(&media).ok();
-    pdf
-}
-
-/// The sheets of a workbook as blocks: each sheet's name, then its cells
-/// as shown, without hidden rows.
-pub fn workbook_blocks(wb: &crate::sheet::Workbook) -> Vec<hc_core::flow::Block> {
-    use hc_core::flow::{Block, Span};
-    let mut blocks = Vec::new();
-    for (i, sheet) in wb.sheets.iter().enumerate() {
-        if sheet.hidden {
-            continue;
-        }
-        blocks.push(Block::Heading {
-            level: 2,
-            spans: vec![Span::plain(&sheet.name)],
-        });
-        if let Some(what) = &sheet.kept {
-            blocks.push(Block::Paragraph {
-                depth: 0,
-                quote: false,
-                spans: vec![Span::plain(format!("[{what}: kept as it is]"))],
-            });
-            continue;
-        }
-        let (rows, cols) = sheet.size();
-        let mut table = Vec::new();
-        for r in 0..rows {
-            if sheet.row_hidden(r, wb) {
-                continue;
-            }
-            let row: Vec<Vec<Span>> = (0..cols)
-                .map(|c| vec![Span::plain(wb.shown(i, r, c))])
-                .collect();
-            table.push(row);
-        }
-        if !table.is_empty() {
-            let header = wb.has_header(
-                i,
-                &crate::sheet::Area {
-                    top: 0,
-                    left: 0,
-                    bottom: rows.saturating_sub(1),
-                    right: cols.saturating_sub(1),
-                },
-            );
-            blocks.push(Block::Table {
-                rows: table,
-                header,
-            });
-        }
-    }
-    blocks
-}
-
-/// A workbook laid out as pages: one table per sheet, across the page
-/// when the sheets are wide, each sheet's charts after its table, one to a
-/// page.
-pub fn workbook_to_pdf(wb: &crate::sheet::Workbook) -> hc_pdf::Result<Document> {
-    let wide = wb.sheets.iter().any(|s| s.size().1 > 6);
-    let mut layout = Layout::default();
-    if wide {
-        layout.paper = hc_pdf::PageSize {
-            width: layout.paper.height,
-            height: layout.paper.width,
-        };
-        layout.size = 9.0;
-        layout.margin = 36.0;
-    }
-    let has_charts = (0..wb.sheets.len()).any(|i| !wb.sheets[i].hidden && !wb.charts(i).is_empty());
-    if !has_charts {
-        return Document::typeset(&workbook_blocks(wb), &layout, None);
-    }
-    // Sheet by sheet, so each sheet's charts follow its cells.
-    let mut parts = Vec::new();
-    for (i, sheet) in wb.sheets.iter().enumerate() {
-        if sheet.hidden {
-            continue;
-        }
-        let mut one = wb.clone();
-        for (j, s) in one.sheets.iter_mut().enumerate() {
-            s.hidden = j != i;
-        }
-        let blocks = workbook_blocks(&one);
-        let charts: Vec<(crate::chart::Chart, [f32; 2])> = wb
-            .charts(i)
-            .into_iter()
-            .map(|(c, place)| {
-                let r = wb.chart_rect(i, &place);
-                (c, [r[2], r[3]])
-            })
-            .collect();
-        let cells_shown = sheet.kept.is_none() || charts.is_empty();
-        if cells_shown {
-            parts.push(Document::typeset(&blocks, &layout, None)?);
-        }
-        if !charts.is_empty() {
-            parts.push(charts_to_pdf(&charts, &layout)?);
-        }
-    }
-    let refs: Vec<&Document> = parts.iter().collect();
-    Document::merge(&refs)
-}
-
-/// Charts drawn one to a page, as large as the page's margins allow,
-/// keeping their shape.
-pub fn charts_to_pdf(
-    charts: &[(crate::chart::Chart, [f32; 2])],
-    layout: &Layout,
-) -> hc_pdf::Result<Document> {
-    let (pw, ph, m) = (layout.paper.width, layout.paper.height, layout.margin);
-    let canvases: Vec<hc_pdf::typeset::Canvas> = charts
-        .iter()
-        .map(|(chart, [w, h])| {
-            let room = (pw - 2.0 * m, ph - 2.0 * m);
-            let k = (room.0 / w.max(1.0)).min(room.1 / h.max(1.0));
-            let (w, h) = (w * k, h * k);
-            hc_pdf::typeset::Canvas {
-                width: pw,
-                height: ph,
-                background: None,
-                items: chart.draw([m + (room.0 - w) / 2.0, m, w, h]),
-            }
-        })
-        .collect();
-    Document::draw_canvases(&canvases)
-}
-
-/// A workbook as plain text: each sheet's name, then its rows with tabs
-/// between cells.
-pub fn workbook_text(wb: &crate::sheet::Workbook) -> String {
-    let mut out = String::new();
-    for (i, sheet) in wb.sheets.iter().enumerate() {
-        out.push_str(&format!("# {}\n", sheet.name));
-        let (rows, cols) = sheet.size();
-        for r in 0..rows {
-            let line: Vec<String> = (0..cols).map(|c| wb.shown(i, r, c)).collect();
-            out.push_str(line.join("\t").trim_end_matches('\t'));
-            out.push('\n');
-        }
-        out.push('\n');
-    }
-    out
-}
-
 /// Whether [`file_to_pdf`] takes this file, by its extension.
 pub fn can_make_pdf(path: &Path) -> bool {
     let ext = path
@@ -182,7 +21,18 @@ pub fn can_make_pdf(path: &Path) -> bool {
         .unwrap_or_default();
     matches!(
         ext.as_str(),
-        "docx" | "xlsx" | "xlsm" | "csv" | "pptx" | "doc" | "xls" | "ppt" | "md" | "markdown"
+        "docx"
+            | "doc"
+            | "xlsx"
+            | "xlsm"
+            | "xls"
+            | "ods"
+            | "csv"
+            | "tsv"
+            | "pptx"
+            | "ppt"
+            | "md"
+            | "markdown"
     )
 }
 
@@ -202,20 +52,22 @@ pub fn file_to_pdf(path: &Path) -> crate::Result<Document> {
         .unwrap_or_default();
     let base = path.parent();
     let pdf = match ext.as_str() {
-        "docx" => docx_to_pdf(&Docx::open(&bytes).map_err(|e| err(&e))?, base),
-        "xlsx" | "xlsm" | "csv" => {
-            workbook_to_pdf(&crate::sheet::Workbook::open(&bytes, &name).map_err(|e| err(&e))?)
-        }
+        // The engines the editors use, so the pages are the same.
+        "docx" | "doc" => Document::from_bytes(
+            crate::word::Word::open(&name, &bytes)
+                .and_then(|w| w.to_pdf())
+                .map_err(|e| err(&e))?,
+        ),
+        "xlsx" | "xlsm" | "xls" | "ods" | "csv" | "tsv" => Document::from_bytes(
+            crate::book::Book::open(&name, &bytes, None)
+                .and_then(|mut b| b.to_pdf())
+                .map_err(|e| err(&e))?,
+        ),
         "pptx" | "ppt" => Document::from_bytes(
             crate::deck::Deck::open(&name, &bytes)
                 .and_then(|d| d.to_pdf())
                 .map_err(|e| err(&e))?,
         ),
-        "doc" => markdown_to_pdf(
-            &crate::legacy::doc_markdown(&bytes).map_err(|e| err(&e))?,
-            base,
-        ),
-        "xls" => workbook_to_pdf(&crate::legacy::xls_workbook(&bytes).map_err(|e| err(&e))?),
         "md" | "markdown" => {
             let text = String::from_utf8_lossy(&bytes);
             markdown_to_pdf(&text, base)
@@ -246,6 +98,17 @@ mod file_tests {
             let doc = file_to_pdf(f).unwrap();
             assert!(doc.page_count() >= 1);
         }
+        // The engine of the editor: headers, IDs and results all come along.
+        let csv = dir.join("ids.csv");
+        std::fs::write(&csv, "ID\n29901011234567\n").unwrap();
+        let text = file_to_pdf(&csv).unwrap().page_text(1).unwrap();
+        assert!(text.contains("29901011234567"), "{text}");
+        for old in ["old-report.doc", "old-lab.xls"] {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/");
+            let file = std::path::PathBuf::from(format!("{path}{old}"));
+            assert!(can_make_pdf(&file));
+            assert!(file_to_pdf(&file).unwrap().page_count() >= 1);
+        }
         assert!(!can_make_pdf(Path::new("a.pdf")));
         assert!(file_to_pdf(&dir.join("x.png")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
@@ -263,44 +126,26 @@ pub fn pdf_to_docx(doc: &Document, pages: &[usize]) -> crate::Result<Vec<u8>> {
 
 /// The text of PDF pages as a workbook, one sheet per page named by
 /// `sheet_name(page)`: each line a row, pieces split at wide gaps in
-/// their own columns (see [`Document::table`]). Numbers become numbers.
+/// their own columns (see [`Document::table`]). Numbers become numbers;
+/// long IDs and codes stay as they stand on the page.
 pub fn pdf_to_xlsx(
     doc: &Document,
     pages: &[usize],
     sheet_name: &dyn Fn(usize) -> String,
 ) -> crate::Result<Vec<u8>> {
-    use crate::sheet::Workbook;
-    let mut wb: Option<Workbook> = None;
+    use crate::book::{Book, Table};
+    let mut tables = Vec::new();
     for &page in pages {
         let rows = doc
             .table(page)
             .map_err(|e| crate::OfficeError(e.to_string()))?;
-        let name = sheet_name(page);
-        let sheet = match &mut wb {
-            None => {
-                wb = Some(Workbook::new(&name));
-                0
-            }
-            Some(wb) => wb.add_sheet(&name),
-        };
-        let wb = wb.as_mut().expect("made above");
-        for (r, row) in rows.iter().enumerate() {
-            for (c, text) in row.iter().enumerate() {
-                if text.is_empty() {
-                    continue;
-                }
-                // Text that looks like a formula stays text.
-                let typed = if text.starts_with('=') || text.starts_with('\'') {
-                    format!("'{text}")
-                } else {
-                    text.clone()
-                };
-                wb.set(sheet, r as u32, c as u32, &typed)?;
-            }
-        }
+        tables.push(Table {
+            name: sheet_name(page),
+            rtl: false,
+            rows,
+        });
     }
-    wb.unwrap_or_else(|| Workbook::new(&sheet_name(1)))
-        .to_xlsx()
+    Book::from_tables(&tables).to_bytes("new.xlsx")
 }
 
 #[cfg(test)]
@@ -318,14 +163,11 @@ mod pdf_tests {
         assert!(text.contains("The test went well."), "{text}");
 
         let xlsx = pdf_to_xlsx(&pdf, &[1], &|n| format!("Page {n}")).unwrap();
-        let wb = crate::sheet::Workbook::open(&xlsx, "t.xlsx").unwrap();
-        let all = workbook_text(&wb);
-        assert!(all.contains("Sodium"), "{all}");
+        let mut b = crate::book::Book::open("t.xlsx", &xlsx, None).unwrap();
+        let all = b.to_text();
+        assert!(all.starts_with("# Page 1\n"), "{all}");
         // Each value sits in the column after its name.
-        let row = (0..20)
-            .find(|&r| wb.input(0, r, 0) == "Sodium")
-            .unwrap_or_else(|| panic!("no Sodium row:\n{all}"));
-        assert_eq!(wb.input(0, row, 1), "140", "{all}");
+        assert!(all.contains("\nSodium\t140\n"), "{all}");
     }
 
     #[test]

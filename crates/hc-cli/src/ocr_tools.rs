@@ -385,15 +385,15 @@ mod tests {
         );
 
         run(&s(&["tables", &p("scan.pdf"), &p("tables.xlsx")])).unwrap();
-        let wb = hc_office::sheet::Workbook::open(
-            &std::fs::read(p("tables.xlsx")).unwrap(),
-            "tables.xlsx",
-        )
-        .unwrap();
-        assert_eq!(wb.sheets.len(), 2);
-        assert!(!wb.sheets[0].rtl && wb.sheets[1].rtl);
-        assert_eq!(wb.shown(0, 2, 0), "Potassium");
-        assert_eq!(wb.shown(1, 2, 0), "البوتاسيوم");
+        let bytes = std::fs::read(p("tables.xlsx")).unwrap();
+        let mut b = hc_office::book::Book::open("tables.xlsx", &bytes, None).unwrap();
+        assert_eq!(b.tabs().len(), 2);
+        b.go_to(0);
+        assert!(!b.view().rtl);
+        assert_eq!(b.shown(2, 0), "Potassium");
+        b.go_to(1);
+        assert!(b.view().rtl);
+        assert_eq!(b.shown(2, 0), "البوتاسيوم");
 
         run(&s(&["text", &p("scan.pdf"), &p("scan.md")])).unwrap();
         let md = std::fs::read_to_string(p("scan.md")).unwrap();

@@ -3432,12 +3432,10 @@ dependencies = [
 [[package]]
 name = "gridcraft-pdf"
 version = "0.20.0"
-source = "git+https://github.com/storytold/gridcraft?rev=0c0490b28ffa4d5755fe4a50892eae231bf97e2a#0c0490b28ffa4d5755fe4a50892eae231bf97e2a"
 dependencies = [
  "craft-pdf",
  "craft-stream-codecs",
  "harfrust 0.12.0",
- "sha2 0.11.3",
  "skrifa 0.44.0",
  "unicode-bidi",
 ]
@@ -3703,6 +3701,7 @@ dependencies = [
  "image",
  "serde_json",
  "sha2 0.10.9",
+ "sys-locale",
  "windows",
  "xcap",
 ]

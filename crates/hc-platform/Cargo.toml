@@ -13,12 +13,15 @@ image = { version = "0.25", default-features = false }
 # reads GitHub's reply about a release, and checks a downloaded update
 serde_json = "1"
 sha2 = "0.10"
+# the system's language and country, for the order of dates (MIT, Apache-2.0)
+sys-locale = "0.3"
 
 # Screenshots on Windows (Apache-2.0). Linux would pull in PipeWire and
 # D-Bus, so other systems say screenshots are not there yet.
 [target.'cfg(windows)'.dependencies]
 xcap = "0.10"
-# Printing (the Windows print dialog and printer drawing), the update
+# Printing (the Windows print dialog and printer drawing), the order of
+# dates in the regional settings, the update
 # check and download (WinHTTP), the webcam (Windows.Media.Capture) and scanners
 # (Windows.Devices.Scanners, which is WIA); the same version xcap uses.
 windows = { version = "0.62", features = [
@@ -33,6 +36,7 @@ windows = { version = "0.62", features = [
     "Storage_Search",
     "Storage_Streams",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Networking_WinHttp",
     "Win32_Storage_Xps",

@@ -3,8 +3,10 @@
 Hypercube's Word editing is built on WordCraft (https://github.com/storytold/wordcraft),
 its PowerPoint editing on DeckCraft (https://github.com/storytold/deckcraft), and both on
 craft-libs (https://github.com/storytold/craft-libs), used here under the MIT License.
-`vendor/deckcraft-pptx` is DeckCraft's own file reader and writer, slightly changed. `vendor/craft-font-store` is our own stand-in for their font downloader and
-never goes online. `vendor/unicode-bidi-mirroring` (https://github.com/RazrFalcon/unicode-bidi-mirroring,
+`vendor/deckcraft-pptx` is DeckCraft's own file reader and writer, slightly changed.
+`vendor/gridcraft-pdf` is the PDF writer of GridCraft (https://github.com/storytold/gridcraft),
+on which the Excel editing is built, changed to carry its fonts, also under the MIT License.
+`vendor/craft-font-store` is our own stand-in for their font downloader and never goes online. `vendor/unicode-bidi-mirroring` (https://github.com/RazrFalcon/unicode-bidi-mirroring,
 MIT License, Copyright (c) 2020 Yevhenii Reizner) is that library with one repair.
 
 The fonts that come with WordCraft (Inter, Source Sans 3, Source Serif 4 and JetBrains

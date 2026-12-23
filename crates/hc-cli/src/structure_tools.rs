@@ -297,7 +297,7 @@ mod tests {
             assert!(convert(&args).unwrap().unwrap().contains("3 pages"));
         }
         let wb = std::fs::read(p("t.xlsx")).unwrap();
-        let wb = hc_office::sheet::Workbook::open(&wb, "t.xlsx").unwrap();
+        let wb = hc_office::book::Book::open("t.xlsx", &wb, None).unwrap();
         assert!(wb.sheet_index("Page 3").is_some());
 
         // Never overwrite the input.

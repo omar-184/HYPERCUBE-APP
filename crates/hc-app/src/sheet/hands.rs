@@ -403,7 +403,7 @@ fn point(ui: &AppWindow, from: (u32, u32), to: (u32, u32)) {
         Some(at)
     });
     let Some(start) = start else { return };
-    let name = hc_office::sheet::formula::cell_name;
+    let name = hc_office::book::cell_name;
     let (a, z) = (
         (from.0.min(to.0), from.1.min(to.1)),
         (from.0.max(to.0), from.1.max(to.1)),
@@ -746,7 +746,7 @@ fn paint(ui: &AppWindow) {
         }
         st.tool = None;
         let b = st.book.block();
-        let name = hc_office::sheet::formula::cell_name;
+        let name = hc_office::book::cell_name;
         Some(format!(
             "{}:{}",
             name(b.top, b.left),

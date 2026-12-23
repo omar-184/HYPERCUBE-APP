@@ -74,8 +74,9 @@ mod tests {
         assert_eq!(pdf.page_count(), 1);
         let rtl = dir.join("r.xlsx").to_string_lossy().to_string();
         run(&args(&["excel", &rtl, "--rtl"])).unwrap();
-        let wb = hc_office::sheet::Workbook::open(&std::fs::read(&rtl).unwrap(), "r.xlsx").unwrap();
-        assert!(wb.sheets[0].rtl);
+        let bytes = std::fs::read(&rtl).unwrap();
+        let b = hc_office::book::Book::open("r.xlsx", &bytes, None).unwrap();
+        assert!(b.view().rtl);
         assert!(run(&args(&["video", "x.mp4"])).is_err());
         assert!(run(&args(&["word"])).is_err());
         std::fs::remove_dir_all(&dir).ok();
