@@ -192,14 +192,16 @@ impl Handwriting {
 /// ships ([`Models::find`]), loaded on first use; `None` when they are
 /// missing or the model failed. Fits `hc_imaging::marks::set_handwriting_finder`.
 pub fn find_bundled(page: &RgbImage) -> Option<GrayImage> {
-    static LOADED: std::sync::OnceLock<Option<Handwriting>> = std::sync::OnceLock::new();
-    let hw = LOADED.get_or_init(|| {
-        Models::find()
+    static LOADED: std::sync::OnceLock<Handwriting> = std::sync::OnceLock::new();
+    // Only a success is kept: a phone unpacks the models on its first start.
+    if LOADED.get().is_none() {
+        let hw = Models::find()
             .and_then(|m| Handwriting::load(&m))
             .map_err(|e| eprintln!("handwriting remover: {e}"))
-            .ok()
-    });
-    hw.as_ref()?.find(page).ok()
+            .ok()?;
+        LOADED.set(hw).ok();
+    }
+    LOADED.get()?.find(page).ok()
 }
 
 #[cfg(test)]

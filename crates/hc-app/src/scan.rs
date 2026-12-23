@@ -943,7 +943,8 @@ fn save(ui: &AppWindow, pictures: bool) {
                     b.set_save_open(false);
                     b.set_open(false);
                     clear(&ui);
-                    crate::open(&ui, pdf);
+                    crate::open(&ui, pdf.clone());
+                    crate::dialog::written(&pdf, true);
                 }
                 Ok(None) => {
                     // They stay on the screen until it is left, to save them

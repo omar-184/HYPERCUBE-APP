@@ -74,10 +74,8 @@ pub fn main(app: AndroidApp) {
     }
     // The update check's and download's requests go through Java's web client.
     hc_platform::update::set_web_client(web_get);
-    // files sent to the app before the window was there
-    let opened = take_opened();
     log::info!("ready to open the window after {:?}", started.elapsed());
-    if let Err(e) = crate::run(opened, config) {
+    if let Err(e) = crate::run(Vec::new(), config) {
         log::error!("the app stopped: {e}");
     }
 }
@@ -108,7 +106,7 @@ pub fn window_ready(ui: &AppWindow) {
 /// the app without another word.
 pub fn aside() {
     let _ = slint::invoke_from_event_loop(|| {
-        if let Some(ui) = WINDOW.with(|w| w.borrow().as_ref().and_then(slint::Weak::upgrade)) {
+        if let Some(ui) = window() {
             crate::recovery::copy(&ui, true);
         }
     });
@@ -258,9 +256,95 @@ fn keep(files: Vec<PathBuf>) {
     }
 }
 
+fn window() -> Option<AppWindow> {
+    WINDOW.with(|w| w.borrow().as_ref().and_then(slint::Weak::upgrade))
+}
+
+fn in_language(english: String, arabic: String) -> String {
+    match crate::language() {
+        hc_ui::Language::English => english,
+        hc_ui::Language::Arabic => arabic,
+    }
+}
+
+/// A file from another app is being copied in, which can take a while for
+/// a large one, or could not be. Pictures show up on the Scan screen.
+pub fn copying(name: String, failed: bool) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = window() else { return };
+        if failed {
+            let text = format!("Could not open {name}");
+            ui.set_message(in_language(text, format!("تعذّر فتح {name}")).into());
+        } else if !hc_ui::scan::is_picture(std::path::Path::new(&name)) {
+            let text = format!("Opening {name}…");
+            ui.set_message(in_language(text, format!("يُفتح {name}…")).into());
+        }
+    });
+}
+
+/// A file was saved in the app's folder: writes it to the document it is a
+/// copy of, or, for a new file, asks where to put it. The answer arrives in
+/// [`saved_back`].
+pub fn save_back(path: &std::path::Path, ask: bool) {
+    with_activity(|env, activity| {
+        let p = env.new_string(path.to_string_lossy())?;
+        env.call_method(
+            activity,
+            jni_str!("saveBack"),
+            jni_sig!("(Ljava/lang/String;Z)V"),
+            &[JValue::Object(&p), JValue::Bool(ask)],
+        )?;
+        Ok(())
+    });
+}
+
+/// How [`save_back`] went: `saved`, `inside` (it is only in the app's own
+/// folder) or `failed` (the document may not be changed).
+pub fn saved_back(path: PathBuf, answer: String) {
+    log::info!("saved back: {answer}");
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = window() else { return };
+        let name = crate::file_name(&path);
+        match answer.as_str() {
+            "saved" => ui
+                .set_page_label(in_language(format!("Saved {name}"), format!("حُفظ {name}")).into()),
+            "inside" => ui.set_page_label(
+                in_language(
+                    format!("{name} is saved inside Hypercube only"),
+                    format!("حُفظ {name} داخل Hypercube فقط"),
+                )
+                .into(),
+            ),
+            _ => {
+                let title = in_language(
+                    "The original file was not changed".into(),
+                    "لم يتغير الملف الأصلي".into(),
+                );
+                let text = in_language(
+                    format!(
+                        "The app that {name} came from does not let it be changed. Your \
+                         changes are saved inside Hypercube only."
+                    ),
+                    format!(
+                        "التطبيق الذي جاء منه {name} لا يسمح بتغييره. تغييراتك محفوظة داخل \
+                         Hypercube فقط."
+                    ),
+                );
+                let no = in_language("Not now".into(), "ليس الآن".into());
+                let yes = in_language("Save it to...".into(), "حفظه في...".into());
+                crate::ask::ask(&ui, &title, &text, &[&no, &yes], move |_, answer| {
+                    if answer == 1 {
+                        call_with_text("saveTo", &path.to_string_lossy());
+                    }
+                });
+            }
+        }
+    });
+}
+
 /// Opens files in the window, or keeps them until it is there.
 fn open_or_keep(files: Vec<PathBuf>) {
-    let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+    let ui = window();
     match ui {
         Some(ui) => crate::files::open_files(&ui, &files),
         None => {
@@ -271,12 +355,13 @@ fn open_or_keep(files: Vec<PathBuf>) {
 }
 
 /// The emulator check pressing a button: `open` (Open a file), `scan`
-/// (Scan photos), `camera` (the Scan screen's Camera) or `update` (Install
-/// now, with `update.apk` in the Documents folder).
+/// (Scan photos), `camera` (the Scan screen's Camera), `save` (types a word
+/// in the open Markdown file and saves it) or `update` (Install now, with
+/// `update.apk` in the Documents folder).
 pub fn test_action(action: String) {
     log::info!("test action {action}");
     let _ = slint::invoke_from_event_loop(move || {
-        let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+        let ui = window();
         let Some(ui) = ui else { return };
         match action.as_str() {
             "open" => ui.invoke_open_file(),
@@ -286,6 +371,11 @@ pub fn test_action(action: String) {
             "camera" => ui
                 .global::<crate::ui::ScanBridge>()
                 .invoke_action("camera".into()),
+            "save" => {
+                let text = format!("{}checked\n", ui.get_md_text());
+                ui.set_md_text(text.into());
+                crate::tabs::save_in_view(&ui);
+            }
             "update" => {
                 if let Some(dir) = documents() {
                     crate::updates::test_install(&ui, dir.join("update.apk"));
@@ -294,29 +384,6 @@ pub fn test_action(action: String) {
             _ => {}
         }
     });
-}
-
-/// Files sent to the app when it started (paths, already copied).
-fn take_opened() -> Vec<PathBuf> {
-    with_activity(|env, activity| {
-        let s = env.call_method(
-            activity,
-            jni_str!("takeOpened"),
-            jni_sig!("()Ljava/lang/String;"),
-            &[],
-        )?;
-        let obj = s.l()?;
-        if obj.is_null() {
-            return Ok(String::new());
-        }
-        let js = env.cast_local::<jni::objects::JString>(obj)?;
-        js.try_to_string(env)
-    })
-    .unwrap_or_default()
-    .lines()
-    .filter(|l| !l.is_empty())
-    .map(PathBuf::from)
-    .collect()
 }
 
 /// Calls a method of the activity that takes no arguments and gives a
@@ -434,7 +501,7 @@ pub fn install_update(apk: &std::path::Path) -> bool {
 pub fn install_answer(answer: String) {
     log::warn!("update not installed: {answer}");
     let _ = slint::invoke_from_event_loop(move || {
-        let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+        let ui = window();
         if let Some(ui) = ui {
             crate::updates::not_installed(&ui, answer == "cancelled");
         }
@@ -459,6 +526,16 @@ pub fn paste_pictures() -> Vec<PathBuf> {
         .filter(|l| !l.is_empty())
         .map(PathBuf::from)
         .collect()
+}
+
+/// The text on the clipboard.
+pub fn clipboard_text() -> Option<String> {
+    call_for_text("clipboardText", None).filter(|t| !t.is_empty())
+}
+
+/// The text on the clipboard with its looks, as HTML.
+pub fn clipboard_html() -> Option<String> {
+    call_for_text("clipboardHtml", None).filter(|t| !t.is_empty())
 }
 
 /// Puts text on the clipboard.
@@ -491,7 +568,7 @@ pub fn frame(rgba: Vec<u8>, width: u32, height: u32) {
     static FIRST: std::sync::Once = std::sync::Once::new();
     FIRST.call_once(|| log::info!("first camera frame reached Rust: {width}x{height}"));
     let _ = slint::invoke_from_event_loop(move || {
-        let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+        let ui = window();
         if let Some(ui) = ui {
             crate::scan::camera_frame(&ui, rgba, width, height);
         }
@@ -502,7 +579,7 @@ pub fn frame(rgba: Vec<u8>, width: u32, height: u32) {
 /// when it failed, starting with `!`).
 pub fn photo(path: String) {
     let _ = slint::invoke_from_event_loop(move || {
-        let ui = WINDOW.with(|w| w.borrow().as_ref().and_then(|w| w.upgrade()));
+        let ui = window();
         if let Some(ui) = ui {
             crate::scan::camera_photo(&ui, path);
         }

@@ -45,6 +45,9 @@ pub(crate) fn open_files(ui: &AppWindow, files: &[PathBuf]) {
             scan::open_with(ui, pictures);
         }
     } else if let Some(file) = other {
+        // A newer version of an open file may have come from another app.
+        #[cfg(target_os = "android")]
+        crate::tabs::close_unchanged(ui, &file);
         ui.global::<ScanBridge>().set_open(false);
         open(ui, file);
     }

@@ -1,17 +1,12 @@
-//! Text on the system clipboard. Android gives no way to read it here, so
-//! there the text last copied in the app is used.
+//! Text and pictures on the system clipboard.
 
+#[cfg(not(target_os = "android"))]
 use std::cell::RefCell;
 
 #[cfg(not(target_os = "android"))]
 thread_local! {
     /// Kept for the app's lifetime, which some desktops need.
     static CLIPBOARD: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) };
-}
-
-#[cfg(target_os = "android")]
-thread_local! {
-    static LAST: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 #[cfg(not(target_os = "android"))]
@@ -40,14 +35,13 @@ pub fn text() -> Option<String> {
 /// Puts text on the clipboard. False when it could not be reached.
 #[cfg(target_os = "android")]
 pub fn copy(text: &str) -> bool {
-    LAST.with(|l| *l.borrow_mut() = Some(text.to_string()));
     crate::android::copy_text(text)
 }
 
-/// The text last copied in the app.
+/// The text on the clipboard.
 #[cfg(target_os = "android")]
 pub fn text() -> Option<String> {
-    LAST.with(|l| l.borrow().clone())
+    crate::android::clipboard_text()
 }
 
 /// Puts text on the clipboard with its looks as HTML, for the programs
@@ -69,10 +63,10 @@ pub fn html() -> Option<String> {
     with(|c| c.get().html().ok())
 }
 
-/// Never there on Android.
+/// The HTML on the clipboard, when the app copied from gave some.
 #[cfg(target_os = "android")]
 pub fn html() -> Option<String> {
-    None
+    crate::android::clipboard_html()
 }
 
 /// The picture on the clipboard, as a PNG file.
@@ -88,8 +82,18 @@ pub fn picture() -> Option<Vec<u8>> {
     Some(png.into_inner())
 }
 
-/// Never there on Android.
+/// The first picture on the clipboard, as a PNG file.
 #[cfg(target_os = "android")]
 pub fn picture() -> Option<Vec<u8>> {
-    None
+    let files = crate::android::paste_pictures();
+    let data = files.first().and_then(|f| std::fs::read(f).ok());
+    for f in &files {
+        std::fs::remove_file(f).ok();
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::load_from_memory(&data?)
+        .ok()?
+        .write_to(&mut png, image::ImageFormat::Png)
+        .ok()?;
+    Some(png.into_inner())
 }

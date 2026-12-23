@@ -187,6 +187,27 @@ pub fn failed(ui: &AppWindow) {
     show_tabs(ui);
 }
 
+/// Closes the tab of `path` if nothing in it is unsaved, for the file to be
+/// read again.
+#[cfg(target_os = "android")]
+pub fn close_unchanged(ui: &AppWindow, path: &Path) {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let in_view = ui.get_md_unsaved();
+    let found = with_state(|s| {
+        let i = s.tabs.find(&path)?;
+        let here = s.tabs.active() == Some(i);
+        let unsaved = if here {
+            in_view
+        } else {
+            s.tabs.get(i)?.unsaved
+        };
+        (!unsaved).then_some(i)
+    });
+    if let Some(i) = found {
+        close_now(ui, i);
+    }
+}
+
 /// Closes tab `i` without asking.
 fn close_now(ui: &AppWindow, i: usize) {
     let Some((tab, next, was_active)) = with_state(|s| {
@@ -586,6 +607,7 @@ pub fn saved_as(ui: &AppWindow, from: &Path, to: &Path) {
         Some(fresh)
     });
     crate::recovery::forget(from);
+    crate::dialog::written(to, from != to);
     if was_fresh == Some(true) {
         std::fs::remove_file(from).ok();
         save_settings();

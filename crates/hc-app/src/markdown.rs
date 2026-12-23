@@ -251,6 +251,9 @@ pub fn wire(ui: &AppWindow) {
         };
         let text = ui.get_md_text().to_string();
         let done = export(&text, &path, &out);
+        if done.is_ok() {
+            crate::dialog::written(&out, true);
+        }
         match done {
             Ok(Some(missing)) => say(
                 &ui,

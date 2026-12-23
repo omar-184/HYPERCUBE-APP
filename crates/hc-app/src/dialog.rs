@@ -4,8 +4,8 @@
 //! answers at once. On Android the system file picker answers later, after
 //! the app has gone to the background and come back, so picking takes what
 //! to do with the answer (`then`) instead of returning it. Saving on
-//! Android goes to the app's own Documents folder (shown in Recent, and
-//! sent elsewhere with Share), so it still answers at once.
+//! Android goes to the app's own Documents folder first, so it still answers
+//! at once; [`written`] then puts the file where the person wants it.
 
 use std::path::{Path, PathBuf};
 
@@ -171,6 +171,16 @@ impl FileDialog {
             }
         });
     }
+}
+
+/// Call when a file is written where [`FileDialog::save_file`] said, or
+/// saved again. On Android that is inside the app: the file goes on to the
+/// document it was opened from, or (`new`) to where the person picks.
+pub fn written(path: &Path, new: bool) {
+    #[cfg(target_os = "android")]
+    crate::android::save_back(path, new);
+    #[cfg(not(target_os = "android"))]
+    let _ = (path, new);
 }
 
 /// `dir/name`, or `dir/stem (2).ext` and so on when that exists.

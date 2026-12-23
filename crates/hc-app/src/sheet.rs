@@ -1572,7 +1572,10 @@ pub fn export(ui: &AppWindow) {
     };
     let name = file_name(&out);
     match write_copy(&out) {
-        Ok(()) => say(ui, format!("Exported {name}"), format!("صُدّر {name}")),
+        Ok(()) => {
+            say(ui, format!("Exported {name}"), format!("صُدّر {name}"));
+            crate::dialog::written(&out, true);
+        }
         Err(e) => say(
             ui,
             format!("Could not export: {e}"),

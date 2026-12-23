@@ -1207,6 +1207,7 @@ pub fn export(ui: &AppWindow) {
         Ok(()) => {
             let name = file_name(&out);
             say(ui, format!("Exported {name}"), format!("صُدّر {name}"));
+            crate::dialog::written(&out, true);
         }
         Err(e) => say(
             ui,

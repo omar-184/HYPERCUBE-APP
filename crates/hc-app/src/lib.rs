@@ -195,7 +195,8 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     #[cfg(target_os = "android")]
     android::note("window made");
     // The Scan screen's handwriting remover uses the OCR's runtime.
-    if hc_ocr::Models::find().is_ok() {
+    // (On a phone's first start the models are still being unpacked.)
+    if cfg!(target_os = "android") || hc_ocr::Models::find().is_ok() {
         hc_imaging::marks::set_handwriting_finder(hc_ocr::handwriting::find_bundled);
     }
     #[cfg(not(target_os = "android"))]

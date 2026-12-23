@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.IntentSender;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
@@ -79,7 +80,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * - the system file picker ({@link #pickFiles}), files sent to the app
  *   ("Open with" and Share to Hypercube), the share sheet
  *   ({@link #shareFile}), the clipboard ({@link #copyText},
- *   {@link #pastePictures}), printing ({@link #printPdf}) and opening a
+ *   {@link #clipboardText}, {@link #pastePictures}), printing ({@link #printPdf}) and opening a
  *   web page ({@link #openPage});
  * - the camera on the Scan screen: preview frames for the live page
  *   outline ({@link #cameraStart}) and full-size photos
@@ -88,7 +89,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Rust calls the public methods by name through JNI, from its own thread;
  * answers go back through the native methods, which Rust hands to the
  * window's thread. Chosen and received files are copied into the app's
- * own folders first, so Rust only ever sees plain file paths.
+ * own folders first, so Rust only ever sees plain file paths; a copy that
+ * was saved is written back to its document ({@link #saveBack}).
  *
  * The only network use is {@link #webOpen}: the update check reads the
  * latest release from api.github.com, and an update the person asked for
@@ -98,6 +100,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class HypercubeActivity extends NativeActivity implements LifecycleOwner {
     private static final String TAG = "Hypercube";
     private static final int PICK = 41;
+    private static final int SAVE = 91;
+    /** Keys in {@link #homes} beside the paths. */
+    private static final String STAMP = "as saved: ";
+    private static final String SAVING = "saving";
     private static final int CAMERA_PERMISSION = 42;
     /** Preview frames sent to Rust at most this often (milliseconds). */
     private static final long FRAME_GAP = 120;
@@ -115,12 +121,12 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     private native void onTest(String action);
     private native void onInstall(String answer);
     private native void onAside();
+    private native void onCopying(String name, boolean failed);
+    private native void onSavedBack(String path, String answer);
 
     private final LifecycleRegistry lifecycle = new LifecycleRegistry(this);
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final ExecutorService cameraWork = Executors.newSingleThreadExecutor();
-    private final Object openedLock = new Object();
-    private final List<String> opened = new ArrayList<>();
     private boolean started;
     private int pickId;
 
@@ -133,10 +139,11 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         setUpEnvironment();
-        synchronized (openedLock) {
-            opened.addAll(copyIn(getIntent()));
-        }
         super.onCreate(savedInstanceState);
+        // Neither may hold up the screen: a file can be large, and the
+        // models are unpacked once after each installation.
+        openFrom(getIntent());
+        work.execute(this::unpackModels);
         lifecycle.setCurrentState(Lifecycle.State.CREATED);
         Log.i(TAG, "activity created" + (savedInstanceState != null ? " again (restored)" : ""));
         testAction(getIntent());
@@ -144,7 +151,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
 
     /**
      * The emulator check (scripts/android-smoke.sh) presses buttons by
-     * sending {@code --es hypercube.test open|scan|camera|update}: the
+     * sending {@code --es hypercube.test open|save|scan|camera|update}: the
      * same as pressing Open, Scan photos, Camera or, with an update of this
      * app put in its Documents folder as update.apk, Install now. Only the
      * emulator's build listens: other apps can send this too.
@@ -214,11 +221,6 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
         String libs = getApplicationInfo().nativeLibraryDir;
         File models = new File(getFilesDir(), "ocr-models");
         try {
-            unpackModels(models);
-        } catch (Exception e) {
-            Log.w(TAG, "OCR models could not be unpacked", e);
-        }
-        try {
             Os.setenv("HC_PDFIUM_DIR", libs, true);
             Os.setenv("HC_ORT_LIB", new File(libs, "libonnxruntime.so").getPath(), true);
             Os.setenv("HC_OCR_MODELS", models.getPath(), true);
@@ -232,6 +234,14 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
      * Copies the OCR models out of the APK once per installed version
      * (ONNX Runtime reads them as files).
      */
+    private void unpackModels() {
+        try {
+            unpackModels(new File(getFilesDir(), "ocr-models"));
+        } catch (Exception e) {
+            Log.w(TAG, "OCR models could not be unpacked", e);
+        }
+    }
+
     private void unpackModels(File dir) throws Exception {
         PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
         String stamp = info.versionName + " " + info.lastUpdateTime;
@@ -246,12 +256,17 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
         }
         byte[] buf = new byte[1 << 16];
         for (String name : names) {
+            // Under another name until it is whole: the app may be reading.
+            File part = new File(dir, name + ".part");
             try (InputStream in = getAssets().open("ocr-models/" + name);
-                 OutputStream out = new FileOutputStream(new File(dir, name))) {
+                 OutputStream out = new FileOutputStream(part)) {
                 int n;
                 while ((n = in.read(buf)) > 0) {
                     out.write(buf, 0, n);
                 }
+            }
+            if (!part.renameTo(new File(dir, name))) {
+                throw new java.io.IOException("could not put " + name + " in place");
             }
         }
         try (OutputStream out = new FileOutputStream(mark)) {
@@ -282,20 +297,16 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
 
     // ----- files ------------------------------------------------------
 
-    /** Files sent to the app when it started, one path a line (Rust asks once). */
-    public String takeOpened() {
-        synchronized (openedLock) {
-            String out = String.join("\n", opened);
-            opened.clear();
-            return out;
-        }
-    }
-
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         testAction(intent);
+        openFrom(intent);
+    }
+
+    /** Copies the files an intent carries, then has Rust open them. */
+    private void openFrom(Intent intent) {
         work.execute(() -> {
             List<String> paths = copyIn(intent);
             if (!paths.isEmpty()) {
@@ -324,7 +335,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
                 }
             }
         }
-        return copyAll(uris);
+        return copyAll(uris, true);
     }
 
     /**
@@ -354,6 +365,10 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == SAVE) {
+            placeChosen(resultCode == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
         if (requestCode != PICK) {
             return;
         }
@@ -371,65 +386,225 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
             }
         }
         work.execute(() -> {
-            List<String> paths = copyAll(uris);
+            List<String> paths = copyAll(uris, true);
             Log.i(TAG, "picked " + paths.size() + " of " + uris.size() + " files");
             onPicked(id, String.join("\n", paths));
         });
     }
 
-    /** Copies each document into the app's "Opened" folder. */
-    private List<String> copyAll(List<Uri> uris) {
+    /**
+     * Copies each document into the app's "Opened" folder. With
+     * {@code remember}, Save later writes to the document itself too.
+     */
+    private List<String> copyAll(List<Uri> uris, boolean remember) {
         List<String> out = new ArrayList<>();
-        File dir = new File(documents(), "Opened");
-        dir.mkdirs();
         for (Uri uri : uris) {
+            String name = "File";
             try {
                 if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
                     out.add(uri.getPath());
                     continue;
                 }
-                long size = -1;
-                String name = null;
-                try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
-                    if (c != null && c.moveToFirst()) {
-                        int n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                        int s = c.getColumnIndex(OpenableColumns.SIZE);
-                        if (n >= 0) {
-                            name = c.getString(n);
-                        }
-                        if (s >= 0 && !c.isNull(s)) {
-                            size = c.getLong(s);
-                        }
-                    }
+                name = nameOf(uri);
+                if (remember) {
+                    onCopying(name, false);
                 }
-                if (name == null || name.isEmpty()) {
-                    name = "File";
-                }
-                name = name.replace('/', '_');
-                File target = new File(dir, name);
-                // the same file chosen again: use the copy already there
-                if (target.exists() && size >= 0 && target.length() == size) {
-                    out.add(target.getPath());
-                    continue;
-                }
-                target = freeName(dir, name);
-                try (InputStream in = getContentResolver().openInputStream(uri);
-                     OutputStream o = new FileOutputStream(target)) {
-                    if (in == null) {
-                        continue;
-                    }
-                    byte[] buf = new byte[1 << 16];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        o.write(buf, 0, n);
-                    }
-                }
-                out.add(target.getPath());
+                out.add(copyOne(uri, name, remember).getPath());
             } catch (Exception e) {
                 Log.w(TAG, "could not copy " + uri, e);
+                if (remember) {
+                    onCopying(name, true);
+                }
             }
         }
         return out;
+    }
+
+    private String nameOf(Uri uri) {
+        String name = null;
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (n >= 0) {
+                    name = c.getString(n);
+                }
+            }
+        }
+        return name == null || name.isEmpty() ? "File" : name.replace('/', '_');
+    }
+
+    /**
+     * Copies a document in, always: one with the same name and size may
+     * hold other results. A copy of the same document from before is
+     * replaced, unless it holds changes that never reached the document.
+     */
+    private File copyOne(Uri uri, String name, boolean remember) throws Exception {
+        File dir = new File(documents(), "Opened");
+        dir.mkdirs();
+        File part = File.createTempFile("coming", ".part", dir);
+        try {
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                 OutputStream o = new FileOutputStream(part)) {
+                if (in == null) {
+                    throw new java.io.IOException("nothing to read");
+                }
+                pour(in, o);
+            }
+            File target = new File(dir, name);
+            for (Map.Entry<String, ?> e : homes().getAll().entrySet()) {
+                File copy = new File(e.getKey());
+                if (uri.toString().equals(e.getValue()) && copy.exists()) {
+                    target = copy;
+                }
+            }
+            if (target.exists() && !sameBytes(target, part)) {
+                String path = target.getPath();
+                boolean ours = uri.toString().equals(homes().getString(path, null))
+                        && stamp(target).equals(homes().getString(STAMP + path, null));
+                if (!ours) {
+                    target = freeName(dir, name);
+                }
+            }
+            if (!sameBytes(target, part) && !part.renameTo(target)) {
+                throw new java.io.IOException("could not put the copy in place");
+            }
+            if (remember) {
+                remember(target, uri);
+            }
+            return target;
+        } finally {
+            part.delete();
+        }
+    }
+
+    private static void pour(InputStream in, OutputStream out) throws java.io.IOException {
+        byte[] buf = new byte[1 << 16];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            out.write(buf, 0, n);
+        }
+    }
+
+    private static boolean sameBytes(File a, File b) throws java.io.IOException {
+        if (!a.exists() || a.length() != b.length()) {
+            return false;
+        }
+        try (InputStream x = new java.io.BufferedInputStream(new FileInputStream(a), 1 << 16);
+             InputStream y = new java.io.BufferedInputStream(new FileInputStream(b), 1 << 16)) {
+            int c;
+            while ((c = x.read()) >= 0) {
+                if (c != y.read()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    // ----- saving to where a file came from ----------------------------
+
+    /** Which document each copy belongs to, and its state when they were last the same. */
+    private SharedPreferences homes() {
+        return getSharedPreferences("documents", MODE_PRIVATE);
+    }
+
+    private static String stamp(File f) {
+        return f.length() + " " + f.lastModified();
+    }
+
+    /** The copy {@code file} and the document {@code uri} are the same now. */
+    private void remember(File file, Uri uri) {
+        try {
+            // So that Save still works after the phone was restarted. Only
+            // the system's file picker gives this; others allow it for now.
+            getContentResolver().takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (SecurityException e) {
+            Log.i(TAG, "a document that may not be kept");
+        }
+        homes().edit()
+                .putString(file.getPath(), uri.toString())
+                .putString(STAMP + file.getPath(), stamp(file))
+                .apply();
+    }
+
+    /**
+     * A file in the app's folder was saved: writes it to the document it is
+     * a copy of. Without one, asks where to put it when {@code ask}. The
+     * answer goes to {@link #onSavedBack}.
+     */
+    public void saveBack(String path, boolean ask) {
+        work.execute(() -> {
+            String home = homes().getString(path, null);
+            if (home != null) {
+                writeTo(path, Uri.parse(home));
+            } else if (ask) {
+                saveTo(path);
+            } else {
+                onSavedBack(path, "inside");
+            }
+        });
+    }
+
+    /** Android's own "Save to" screen for a file in the app's folder. */
+    public void saveTo(String path) {
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(typeOf(path));
+            intent.putExtra(Intent.EXTRA_TITLE, new File(path).getName());
+            // Android may end the app while its screen is open.
+            homes().edit().putString(SAVING, path).commit();
+            try {
+                startActivityForResult(intent, SAVE);
+            } catch (Exception e) {
+                Log.w(TAG, "no screen to choose a place", e);
+                onSavedBack(path, "inside");
+            }
+        });
+    }
+
+    /** The answer of {@link #saveTo}; null when it was left. */
+    private void placeChosen(Uri uri) {
+        String path = homes().getString(SAVING, null);
+        homes().edit().remove(SAVING).apply();
+        if (path == null) {
+            return;
+        }
+        work.execute(() -> {
+            if (uri == null) {
+                onSavedBack(path, "inside");
+            } else {
+                writeTo(path, uri);
+            }
+        });
+    }
+
+    private void writeTo(String path, Uri uri) {
+        File file = new File(path);
+        // "wt" empties the document first: a shorter file must not keep
+        // the end of the longer one.
+        try (InputStream in = new FileInputStream(file);
+             OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+            if (out == null) {
+                throw new java.io.IOException("nothing to write to");
+            }
+            pour(in, out);
+            out.flush();
+        } catch (Exception e) {
+            Log.w(TAG, "could not write the document", e);
+            onSavedBack(path, "failed");
+            return;
+        }
+        remember(file, uri);
+        onSavedBack(path, "saved");
+    }
+
+    private static String typeOf(String path) {
+        int dot = path.lastIndexOf('.');
+        String ext = dot < 0 ? "" : path.substring(dot + 1).toLowerCase(Locale.ROOT);
+        String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        return type != null ? type : "application/octet-stream";
     }
 
     /** {@code name}, or "name (2)" and so on if it is taken. */
@@ -450,11 +625,8 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
             try {
                 File file = new File(path);
                 Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", file);
-                String ext = MimeTypeMap.getFileExtensionFromUrl(Uri.fromFile(file).toString());
-                String type = ext == null ? null
-                        : MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase(Locale.ROOT));
                 Intent send = new Intent(Intent.ACTION_SEND);
-                send.setType(type != null ? type : "application/octet-stream");
+                send.setType(typeOf(path));
                 send.putExtra(Intent.EXTRA_STREAM, uri);
                 send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 startActivity(Intent.createChooser(send, getString(R.string.share_with)));
@@ -494,7 +666,33 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
                 }
             }
         }
-        return String.join("\n", copyAll(uris));
+        return String.join("\n", copyAll(uris, false));
+    }
+
+    /** The text on the clipboard, or "". */
+    public String clipboardText() {
+        ClipData clip = clip();
+        StringBuilder all = new StringBuilder();
+        for (int i = 0; clip != null && i < clip.getItemCount(); i++) {
+            CharSequence text = clip.getItemAt(i).getText();
+            if (text != null) {
+                all.append(all.length() > 0 ? "\n" : "").append(text);
+            }
+        }
+        return all.toString();
+    }
+
+    /** The same with its looks, where the app it comes from gave them, or "". */
+    public String clipboardHtml() {
+        ClipData clip = clip();
+        String html = clip == null || clip.getItemCount() != 1
+                ? null : clip.getItemAt(0).getHtmlText();
+        return html == null ? "" : html;
+    }
+
+    private ClipData clip() {
+        ClipboardManager cm = getSystemService(ClipboardManager.class);
+        return cm == null ? null : cm.getPrimaryClip();
     }
 
     /** Shows Android's print dialog for a PDF; Android draws the pages. */
