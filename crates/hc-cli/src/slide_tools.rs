@@ -10,8 +10,9 @@ use hc_office::steps::{deck as deck_step, rect, slide, stem, thing};
 use crate::edit_tools::guard;
 
 pub const HELP: &str = "\
-Presentations, .pptx or old .ppt (nothing overwrites IN; slides count from 1;
-OUT is a .pptx file):
+Presentations, .pptx or old .ppt (nothing overwrites IN, but `deck` may be
+given IN as OUT: IN as it was is then kept beside it; slides count from 1; OUT is
+a .pptx file):
   hc office info IN                           Slides and what stands on them
   hc office page IN SLIDE OUT.png             A picture of a slide
   hc office text IN SLIDE ID 'TEXT' OUT       Set the text of a box (ID is from
@@ -149,7 +150,14 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
                     said.push('\n');
                 }
             }
-            save(&d, out, &[input]).map(|s| said + &s)
+            // Like Save in the app: the file itself may be changed.
+            let made = d.to_pptx().map_err(|e| format!("{out}: {e}\n"))?;
+            if ext(out) != "pptx" {
+                return Err(format!("{out}: write a .pptx file\n"));
+            }
+            let kept = crate::recover_tools::keep_old(input, out)?;
+            write(out, &made)?;
+            Ok(format!("{said}{kept}wrote {out} ({} slides)\n", d.count()))
         }
         ["text", input, n, id, text, out] => {
             let mut d = open(input)?;

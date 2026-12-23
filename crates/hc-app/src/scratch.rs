@@ -3,64 +3,26 @@
 //! they go away when the app closes, and what an app that crashed left
 //! behind goes away on the next start.
 //!
-//! Every running app has a folder of its own, with a lock file it keeps
-//! hold of. The system lets go of the lock however the app ends, so a
-//! folder whose lock is free belongs to nobody.
+//! Every running app has a folder of its own ([`hc_core::claim`]).
 
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-const LOCK: &str = "in use";
+use hc_core::claim::{Claim, left, untouched_for};
 
-struct Own {
-    dir: PathBuf,
-    /// Held open, and so locked, until the app ends.
-    _lock: File,
-}
-
-static OWN: OnceLock<Own> = OnceLock::new();
+static OWN: OnceLock<Claim> = OnceLock::new();
 
 fn base() -> PathBuf {
     std::env::temp_dir().join("Hypercube work")
 }
 
-/// Makes a folder of our own in `base`, locked.
-fn claim(base: &Path) -> std::io::Result<Own> {
-    let mut n = 0;
-    loop {
-        let dir = base.join(format!("{}-{n}", std::process::id()));
-        fs::create_dir_all(&dir)?;
-        let lock = File::create(dir.join(LOCK))?;
-        if lock.try_lock().is_ok() {
-            return Ok(Own { dir, _lock: lock });
-        }
-        n += 1;
-    }
-}
-
 /// Deletes the folders in `base` that no running app holds.
 fn sweep(base: &Path) {
-    for dir in fs::read_dir(base).into_iter().flatten().flatten() {
-        let dir = dir.path();
-        let free = match File::open(dir.join(LOCK)) {
-            Ok(lock) => lock.try_lock().is_ok(),
-            // Being made at this moment, or half deleted before.
-            Err(_) => old(&dir, Duration::from_secs(600)),
-        };
-        if free {
-            fs::remove_dir_all(&dir).ok();
-        }
+    for dir in left(base) {
+        fs::remove_dir_all(&dir).ok();
     }
-}
-
-fn old(path: &Path, than: Duration) -> bool {
-    fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .is_some_and(|age| age > than)
 }
 
 /// What versions up to 0.3.0 left in the temporary folder. Only things
@@ -78,7 +40,7 @@ fn sweep_older_versions(temp: &Path) {
                 .strip_prefix("hc-ocr-")
                 .and_then(|n| n.strip_suffix(".pdf"))
                 .is_some_and(number);
-        if !ours || !old(&path, day) {
+        if !ours || !untouched_for(&path, day) {
             continue;
         }
         if path.is_dir() {
@@ -101,7 +63,7 @@ pub fn start() {
             .flatten()
             .flatten()
         {
-            if old(&photo.path(), Duration::from_secs(24 * 3600)) {
+            if untouched_for(&photo.path(), Duration::from_secs(24 * 3600)) {
                 fs::remove_file(photo.path()).ok();
             }
         }
@@ -111,17 +73,7 @@ pub fn start() {
 /// Clears this run's own files; called when the window has closed.
 pub fn end() {
     if let Some(own) = OWN.get() {
-        // The lock file itself may not go while it is open (Windows); the
-        // next start takes it.
-        for entry in fs::read_dir(&own.dir).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                fs::remove_dir_all(&path).ok();
-            } else {
-                fs::remove_file(&path).ok();
-            }
-        }
-        fs::remove_dir(&own.dir).ok();
+        own.clear();
     }
 }
 
@@ -130,11 +82,11 @@ pub fn dir(what: &str) -> Result<PathBuf, String> {
     let own = match OWN.get() {
         Some(own) => own,
         None => {
-            let made = claim(&base()).map_err(|e| e.to_string())?;
+            let made = Claim::new(&base()).map_err(|e| e.to_string())?;
             OWN.get_or_init(|| made)
         }
     };
-    let dir = own.dir.join(what);
+    let dir = own.dir().join(what);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
@@ -143,7 +95,7 @@ pub fn dir(what: &str) -> Result<PathBuf, String> {
 /// files are never touched.
 pub fn forget(files: &[PathBuf]) {
     for file in files {
-        let ours = OWN.get().is_some_and(|own| file.starts_with(&own.dir));
+        let ours = OWN.get().is_some_and(|own| file.starts_with(own.dir()));
         #[cfg(target_os = "android")]
         let ours =
             ours || crate::android::documents().is_some_and(|d| file.starts_with(d.join("Camera")));
@@ -160,16 +112,16 @@ mod tests {
     #[test]
     fn what_a_crashed_app_left_goes_and_a_running_ones_stays() {
         let base = std::env::temp_dir().join(format!("hc-scratch-{}", std::process::id()));
-        let running = claim(&base).unwrap();
-        fs::write(running.dir.join("page.png"), "x").unwrap();
-        let crashed = claim(&base).unwrap();
-        assert_ne!(running.dir, crashed.dir);
-        fs::write(crashed.dir.join("page.png"), "x").unwrap();
-        let left = crashed.dir.clone();
+        let running = Claim::new(&base).unwrap();
+        fs::write(running.dir().join("page.png"), "x").unwrap();
+        let crashed = Claim::new(&base).unwrap();
+        assert_ne!(running.dir(), crashed.dir());
+        fs::write(crashed.dir().join("page.png"), "x").unwrap();
+        let gone = crashed.dir().to_path_buf();
         drop(crashed);
         sweep(&base);
-        assert!(!left.exists());
-        assert!(running.dir.join("page.png").exists());
+        assert!(!gone.exists());
+        assert!(running.dir().join("page.png").exists());
         fs::remove_dir_all(&base).ok();
     }
 

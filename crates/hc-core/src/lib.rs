@@ -5,6 +5,7 @@
 //! common: how a long job reports progress, how it is cancelled, and how a
 //! component describes its own readiness.
 
+pub mod claim;
 pub mod files;
 pub mod flow;
 

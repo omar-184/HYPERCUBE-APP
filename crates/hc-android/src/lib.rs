@@ -97,6 +97,16 @@ mod android {
         .resolve::<ThrowRuntimeExAndDefault>()
     }
 
+    /// `HypercubeActivity.onAside()`: the app is put aside, and Android may
+    /// end it at any moment.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_app_hypercube_HypercubeActivity_onAside<'caller>(
+        _env: EnvUnowned<'caller>,
+        _this: JObject<'caller>,
+    ) {
+        hc_app::android::aside();
+    }
+
     /// `HypercubeActivity.onPhoto(String path)`: a photo taken (or `!` and
     /// why it failed).
     #[unsafe(no_mangle)]

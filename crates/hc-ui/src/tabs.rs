@@ -17,6 +17,11 @@ pub struct Tab<T> {
     pub unsaved: bool,
     /// A new file, not saved anywhere yet: the first Save asks where.
     pub fresh: bool,
+    /// Save may write over the file: the app made it, or a backup of what
+    /// was in it before is already kept.
+    pub own: bool,
+    /// Some of the file was damaged and is not shown.
+    pub damaged: bool,
     /// What the screen left when another tab came into view.
     pub parked: T,
 }
@@ -94,6 +99,8 @@ impl<T: Default> Tabs<T> {
                 name,
                 unsaved: false,
                 fresh,
+                own: fresh,
+                damaged: false,
                 parked: T::default(),
             },
         );

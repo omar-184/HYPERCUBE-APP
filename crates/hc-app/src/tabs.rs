@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+use hc_office::damage::{Lost, Part};
 use hc_ui::Language;
 use hc_ui::tabs::{NewKind, Tabs};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -197,6 +198,7 @@ fn close_now(ui: &AppWindow, i: usize) {
         return;
     };
     crate::marking::forget(&tab.path);
+    crate::recovery::forget(&tab.path);
     if tab.fresh {
         std::fs::remove_file(&tab.path).ok();
     }
@@ -266,6 +268,292 @@ pub fn save_target(path: &Path, usual: PathBuf) -> Option<PathBuf> {
     dialog.save_file()
 }
 
+/// Saves the Office file `path`, in view. A new file goes where the person
+/// picks. An opened file is changed itself, and what was in it before is
+/// kept in a backup beside it, once for each time it is opened. A file of
+/// an old kind, which the app cannot write, gets a new one beside it.
+/// `make` gives the bytes for the name, `done` marks the file as saved.
+/// Gives where the file is now, or `None` when it was not saved.
+pub fn save_office(
+    ui: &AppWindow,
+    path: &Path,
+    make: impl FnOnce(&str) -> Result<Vec<u8>, String>,
+    done: impl FnOnce(),
+) -> Option<PathBuf> {
+    let usual = with_new_ending(path);
+    let converted = usual != path && !is_fresh(path);
+    let out = save_target(path, usual)?;
+    let written = crate::recovery::guard(ui, || make(&file_name(&out)))?;
+    let (own, damaged) = with_state(|s| {
+        let t = s.tabs.find(path).and_then(|i| s.tabs.get(i));
+        t.map_or((false, false), |t| (t.own, t.damaged))
+    });
+    // The bytes are there before anything on the disk changes.
+    let mut backup = None;
+    if written.is_ok() && !own && out == path {
+        let kept = if damaged {
+            hc_core::files::back_up_for_good(path)
+        } else {
+            hc_core::files::back_up(path)
+        };
+        match kept {
+            Ok(copy) => backup = copy,
+            Err(e) => {
+                ask_without_backup(ui, path, &e.to_string());
+                return None;
+            }
+        }
+    }
+    if let Err(e) = written.and_then(|b| hc_core::files::write(&out, b).map_err(|e| e.to_string()))
+    {
+        say(
+            ui,
+            format!("Could not save: {e}"),
+            format!("تعذّر الحفظ: {e}"),
+        );
+        return None;
+    }
+    done();
+    with_state(|s| {
+        s.file = Some(out.clone());
+        s.settings.opened(&out);
+    });
+    save_settings();
+    saved_as(ui, path, &out);
+    let name = file_name(&out);
+    ui.set_file_name(name.as_str().into());
+    ui.set_md_unsaved(false);
+    match backup.as_deref().map(file_name) {
+        Some(copy) => say(
+            ui,
+            format!("Saved {name}. As it was before: {copy}"),
+            format!("حُفظ {name}. نسخته السابقة: {copy}"),
+        ),
+        None if converted => say(
+            ui,
+            format!("Saved as {name}. The old file is unchanged"),
+            format!("حُفظ باسم {name}. الملف القديم لم يتغير"),
+        ),
+        None => say(ui, format!("Saved {name}"), format!("حُفظ {name}")),
+    }
+    Some(out)
+}
+
+fn say(ui: &AppWindow, english: String, arabic: String) {
+    ui.set_page_label(
+        match language() {
+            Language::English => english,
+            Language::Arabic => arabic,
+        }
+        .into(),
+    );
+}
+
+/// `path`, or for a kind of file the app reads but cannot write, a free
+/// name beside it with the ending of today's kind.
+fn with_new_ending(path: &Path) -> PathBuf {
+    let ext = path.extension().unwrap_or_default().to_string_lossy();
+    let new = match ext.to_lowercase().as_str() {
+        "doc" => "docx",
+        "xls" => "xlsx",
+        "ppt" => "pptx",
+        _ => return path.to_path_buf(),
+    };
+    crate::scan::unused(&path.with_extension(new))
+}
+
+/// No backup could be made (the folder may not be written, or the disk is
+/// full): the file is changed only if the person says so.
+fn ask_without_backup(ui: &AppWindow, path: &Path, why: &str) {
+    let name = file_name(path);
+    let (title, text, answers) = match language() {
+        Language::English => (
+            "Save without a backup?",
+            format!("A copy of {name} as it was could not be made: {why}. Nothing is saved yet."),
+            ["Cancel", "Save without a backup"],
+        ),
+        Language::Arabic => (
+            "الحفظ دون نسخة احتياطية؟",
+            format!("تعذّر عمل نسخة من {name} كما كان: {why}. لم يُحفظ شيء بعد."),
+            ["إلغاء", "الحفظ دون نسخة"],
+        ),
+    };
+    let path = path.to_path_buf();
+    crate::ask::ask(ui, title, &text, &answers, move |ui, answer| {
+        if answer == 1 && with_state(|s| s.file.as_ref() == Some(&path)) {
+            with_state(|s| {
+                if let Some(i) = s.tabs.find(&path)
+                    && let Some(t) = s.tabs.get_mut(i)
+                {
+                    t.own = true;
+                }
+            });
+            save_in_view(ui);
+        }
+    });
+}
+
+/// An Office file was read from the disk. `lost` are its damaged parts:
+/// the person hears of them before anything is saved.
+pub fn opened(ui: &AppWindow, path: &Path, lost: &[Lost]) {
+    crate::recovery::opened(ui, path);
+    if lost.is_empty() {
+        return;
+    }
+    with_state(|s| {
+        if let Some(i) = s.tabs.find(path)
+            && let Some(t) = s.tabs.get_mut(i)
+        {
+            t.damaged = true;
+        }
+    });
+    let lang = language();
+    let mut names: Vec<String> = lost.iter().take(8).map(|l| lost_name(l, lang)).collect();
+    if lost.len() > names.len() {
+        names.push(format!("+ {}", lost.len() - names.len()));
+    }
+    let name = file_name(path);
+    let (title, text, ok) = match lang {
+        Language::English => (
+            "Parts of this file are damaged",
+            format!(
+                "These parts of {name} cannot be shown: {}.\n\nIf you save the file, it is \
+                 saved without them. The damaged file is then kept as a backup beside it.",
+                names.join(", ")
+            ),
+            "OK",
+        ),
+        Language::Arabic => (
+            "أجزاء من هذا الملف تالفة",
+            format!(
+                "لا يمكن عرض هذه الأجزاء من {name}: {}.\n\nإذا حفظت الملف فسيُحفظ بدونها، \
+                 ويبقى الملف التالف نسخة احتياطية بجانبه.",
+                names.join("، ")
+            ),
+            "حسنًا",
+        ),
+    };
+    crate::ask::ask(ui, title, &text, &[ok], |_, _| {});
+}
+
+fn lost_name(l: &Lost, lang: Language) -> String {
+    let (english, arabic) = match l.part {
+        Part::Text => ("the text", "النص"),
+        Part::Header => ("header", "رأس الصفحة"),
+        Part::Footer => ("footer", "تذييل الصفحة"),
+        Part::Notes => ("the notes under the text", "الحواشي"),
+        Part::Comments => ("comments", "التعليقات"),
+        Part::Slide => ("slide", "شريحة"),
+        Part::Sheet => ("sheet", "ورقة"),
+        Part::CellText => ("the words in the cells", "كلمات الخلايا"),
+        Part::Chart => ("chart", "مخطط"),
+        Part::Media => ("picture or sound", "صورة أو صوت"),
+    };
+    let what = match lang {
+        Language::English => english,
+        Language::Arabic => arabic,
+    };
+    match l.number {
+        0 => what.to_string(),
+        n => format!("{what} {n}"),
+    }
+}
+
+/// A file with changes that are not saved.
+pub struct Work {
+    pub path: PathBuf,
+    pub fresh: bool,
+    /// Another number whenever the file changed.
+    pub version: u64,
+}
+
+fn version_of(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
+}
+
+/// The open files with changes that are not saved. Not PDFs: drawn marks
+/// and pages have no file of their own yet.
+pub fn unsaved_work(ui: &AppWindow) -> Vec<Work> {
+    let in_view = ui.get_md_unsaved();
+    let text = ui.get_md_open().then(|| version_of(&ui.get_md_text()));
+    with_state(|s| {
+        let active = s.tabs.active();
+        let mut all = Vec::new();
+        for (i, t) in s.tabs.list().iter().enumerate() {
+            let here = active == Some(i);
+            if !(if here { in_view } else { t.unsaved }) {
+                continue;
+            }
+            let (word, sheet, deck) = if here {
+                (s.word.as_ref(), s.sheet.as_ref(), s.deck.as_ref())
+            } else {
+                let p = &t.parked;
+                (p.word.as_ref(), p.sheet.as_ref(), p.deck.as_ref())
+            };
+            // An old file is "not saved" from the start; there is nothing
+            // to keep before it is changed.
+            let version = if let Some(w) = word {
+                w.word.changed().then(|| w.word.revision())
+            } else if let Some(b) = sheet {
+                b.book.changed().then(|| b.book.revision())
+            } else if let Some(d) = deck {
+                d.deck.changed().then(|| d.deck.revision())
+            } else if here {
+                text
+            } else {
+                let draft = s.md.drafts.iter().find(|(p, _)| *p == t.path);
+                draft.map(|(_, text)| version_of(text))
+            };
+            if let Some(version) = version {
+                all.push(Work {
+                    path: t.path.clone(),
+                    fresh: t.fresh,
+                    version,
+                });
+            }
+        }
+        all
+    })
+}
+
+/// What the open file `path` would be if it were saved now, and its ending.
+pub fn bytes_of(ui: &AppWindow, path: &Path) -> Option<(String, Vec<u8>)> {
+    let text = ui.get_md_open().then(|| ui.get_md_text().to_string());
+    with_state(|s| {
+        let i = s.tabs.find(path)?;
+        let here = s.tabs.active() == Some(i);
+        let t = s.tabs.get(i)?;
+        let (word, sheet, deck) = if here {
+            (s.word.as_ref(), s.sheet.as_ref(), s.deck.as_ref())
+        } else {
+            let p = &t.parked;
+            (p.word.as_ref(), p.sheet.as_ref(), p.deck.as_ref())
+        };
+        if let Some(w) = word {
+            Some(("docx".into(), w.word.to_docx().ok()?))
+        } else if let Some(b) = sheet {
+            // As a workbook, also from a CSV: its other sheets and colours
+            // are not saved anywhere yet.
+            let lower = path.extension()?.to_string_lossy().to_lowercase();
+            let ext = if lower == "xlsm" { "xlsm" } else { "xlsx" };
+            Some((ext.into(), b.book.to_bytes(&format!("a.{ext}")).ok()?))
+        } else if let Some(d) = deck {
+            Some(("pptx".into(), d.deck.to_pptx().ok()?))
+        } else {
+            let text = if here {
+                text?
+            } else {
+                let draft = s.md.drafts.iter().find(|(p, _)| p == path)?;
+                draft.1.clone()
+            };
+            Some(("md".into(), text.into_bytes()))
+        }
+    })
+}
+
 /// A new file changed by a tool now lives at `to`: its tab and the view
 /// follow it (it is still new).
 pub fn moved(from: &Path, to: &Path) {
@@ -288,6 +576,8 @@ pub fn saved_as(ui: &AppWindow, from: &Path, to: &Path) {
         let t = s.tabs.get_mut(i)?;
         let fresh = t.fresh;
         t.fresh = false;
+        t.own = true;
+        t.damaged = false;
         t.path = to.to_path_buf();
         t.name = file_name(to);
         t.unsaved = false;
@@ -295,6 +585,7 @@ pub fn saved_as(ui: &AppWindow, from: &Path, to: &Path) {
         s.settings.opened(to);
         Some(fresh)
     });
+    crate::recovery::forget(from);
     if was_fresh == Some(true) {
         std::fs::remove_file(from).ok();
         save_settings();

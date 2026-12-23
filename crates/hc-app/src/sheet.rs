@@ -223,15 +223,20 @@ pub fn is_open() -> bool {
 pub fn open(ui: &AppWindow, path: PathBuf) {
     let name = file_name(&path);
     let password = crate::password::take(&path);
-    let read = std::fs::read(&path)
+    let mut lost = Vec::new();
+    let read = crate::recovery::read(&path)
         .map_err(|e| hc_office::OfficeError(e.to_string()))
-        .and_then(|b| Book::open(&name, &b, password.as_deref()));
+        .and_then(|(name, b)| {
+            lost = hc_office::damage::find(&b);
+            crate::recovery::read_with(|| Book::open(&name, &b, password.as_deref()))
+        });
     match read {
         Ok(book) => {
-            resume(ui, path, SheetState::new(book));
+            resume(ui, path.clone(), SheetState::new(book));
             // An old .xls file is never written; Save is ready to make the
-            // .xlsx copy.
+            // .xlsx file.
             ui.set_md_unsaved(name.to_lowercase().ends_with(".xls"));
+            crate::tabs::opened(ui, &path, &lost);
         }
         Err(e) => {
             if let Some(wrong) = asks_password(&e) {
@@ -682,9 +687,14 @@ fn show_note(ui: &AppWindow, over: Option<(u32, u32)>) {
 /// Changes the workbook and shows it. False when it could not be done,
 /// after saying why.
 fn change(ui: &AppWindow, f: impl FnOnce(&mut Book) -> hc_office::Result<()>) -> bool {
-    let done = with_state(|s| s.sheet.as_mut().map(|st| f(&mut st.book)));
-    let Some(done) = done else { return false };
-    show(ui, false);
+    let done = crate::recovery::guard(ui, || {
+        let done = with_state(|s| s.sheet.as_mut().map(|st| f(&mut st.book)));
+        show(ui, false);
+        done
+    });
+    let Some(done) = done.flatten() else {
+        return false;
+    };
     match done {
         Ok(()) => true,
         Err(e) => {
@@ -1500,8 +1510,8 @@ fn plain(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("tsv"))
 }
 
-/// Saves the workbook, a copy the first time (later saves go to the same
-/// copy). A CSV keeps the sheet in view. False when not saved.
+/// Saves the workbook ([`crate::tabs::save_office`]). A CSV keeps the sheet
+/// in view. False when not saved.
 pub fn save(ui: &AppWindow) -> bool {
     if !flush(ui) {
         return false;
@@ -1509,54 +1519,31 @@ pub fn save(ui: &AppWindow) -> bool {
     let Some(file) = with_state(|s| s.sheet.as_ref().and(s.file.clone())) else {
         return false;
     };
-    // `copy_path` reads the language, so it runs outside the state borrow.
-    let usual = if file == crate::markdown::copy_path_of(&file) {
-        file.clone()
-    } else {
-        crate::markdown::copy_path(&file)
+    let sheets = with_state(|s| s.sheet.as_ref().map_or(1, |st| st.book.tabs().len()));
+    let make = |name: &str| {
+        with_state(|s| s.sheet.as_ref().map(|st| st.book.to_bytes(name)))
+            .unwrap_or_else(|| Ok(Vec::new()))
+            .map_err(|e| e.0)
     };
-    let Some(path) = crate::tabs::save_target(&file, usual) else {
+    let done = || {
+        with_state(|s| {
+            if let Some(st) = s.sheet.as_mut() {
+                st.book.mark_saved();
+            }
+        });
+    };
+    let Some(path) = crate::tabs::save_office(ui, &file, make, done) else {
         return false;
     };
-    let name = file_name(&path);
-    let sheets = with_state(|s| s.sheet.as_ref().map_or(1, |st| st.book.tabs().len()));
-    let written = with_state(|s| s.sheet.as_ref().map(|st| st.book.to_bytes(&name)))
-        .unwrap_or_else(|| Ok(Vec::new()))
-        .map_err(|e| e.0)
-        .and_then(|b| hc_core::files::write(&path, b).map_err(|e| e.to_string()));
-    match written {
-        Ok(()) => {
-            with_state(|s| {
-                if let Some(st) = s.sheet.as_mut() {
-                    st.book.mark_saved();
-                }
-                s.file = Some(path.clone());
-                s.settings.opened(&path);
-            });
-            save_settings();
-            crate::tabs::saved_as(ui, &file, &path);
-            ui.set_file_name(name.clone().into());
-            ui.set_md_unsaved(false);
-            if plain(&path) && sheets > 1 {
-                say(
-                    ui,
-                    format!("Saved {name} (a CSV file keeps one sheet: this one)"),
-                    format!("حُفظ {name} (ملف CSV يحفظ ورقة واحدة: هذه)"),
-                );
-            } else {
-                say(ui, format!("Saved {name}"), format!("حُفظ {name}"));
-            }
-            true
-        }
-        Err(e) => {
-            say(
-                ui,
-                format!("Could not save: {e}"),
-                format!("تعذّر الحفظ: {e}"),
-            );
-            false
-        }
+    if plain(&path) && sheets > 1 {
+        let name = file_name(&path);
+        say(
+            ui,
+            format!("Saved {name} (a CSV file keeps one sheet: this one)"),
+            format!("حُفظ {name} (ملف CSV يحفظ ورقة واحدة: هذه)"),
+        );
     }
+    true
 }
 
 /// Exports as PDF, or as the other spreadsheet type (CSV or Excel).

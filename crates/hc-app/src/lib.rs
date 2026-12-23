@@ -37,6 +37,7 @@ mod marking;
 mod ocr;
 mod outside;
 mod password;
+mod recovery;
 mod run_tool;
 mod scan;
 #[cfg(not(target_os = "android"))]
@@ -162,15 +163,17 @@ fn language() -> Language {
     with_state(|s| s.settings.language)
 }
 
-/// Writes what went wrong to `path` when the app stops on an error, so
-/// a stop on Windows (where the app has no console) leaves a trace.
+/// Writes where the app went wrong to `path`, so that a stop on Windows
+/// (where the app has no console) leaves a trace. The message itself can
+/// quote the open file, so it is left out.
 #[cfg(not(target_os = "android"))]
 fn crash_log(path: PathBuf) {
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let text = format!(
-            "Hypercube {} stopped: {info}\n{}\n",
+            "Hypercube {} went wrong at {}\n{}\n",
             env!("CARGO_PKG_VERSION"),
+            info.location().map(ToString::to_string).unwrap_or_default(),
             std::backtrace::Backtrace::force_capture()
         );
         if let Some(dir) = path.parent() {
@@ -272,9 +275,11 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         Some((first, _)) => open(&ui, first.clone()),
         None => {}
     }
+    recovery::start(&ui);
     #[cfg(target_os = "android")]
     android::note("window set up, running");
     let ended = ui.run();
+    recovery::end(&ui);
     // Programs outside find the door closed.
     with_state(|s| s.outside = None);
     scratch::end();

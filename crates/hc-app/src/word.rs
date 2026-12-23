@@ -126,16 +126,21 @@ pub fn keep_spelling() {
 pub fn open(ui: &AppWindow, path: PathBuf) {
     let name = file_name(&path);
     let password = crate::password::take(&path);
-    let read = std::fs::read(&path)
+    let mut lost = Vec::new();
+    let read = crate::recovery::read(&path)
         .map_err(|e| OfficeError(e.to_string()))
-        .and_then(|b| Word::open_with(&name, &b, password.as_deref()));
+        .and_then(|(name, b)| {
+            lost = hc_office::damage::find(&b);
+            crate::recovery::read_with(|| Word::open_with(&name, &b, password.as_deref()))
+        });
     match read {
         Ok(mut word) => {
             word.check_spelling(with_state(|s| s.settings.spelling));
-            resume(ui, path, WordState::new(word));
+            resume(ui, path.clone(), WordState::new(word));
             // An old .doc file is never written; Save is ready to make
-            // the .docx copy.
+            // the .docx file.
             ui.set_md_unsaved(name.to_lowercase().ends_with(".doc"));
+            crate::tabs::opened(ui, &path, &lost);
         }
         Err(e) => {
             if let Some(wrong) = asks_password(&e) {
@@ -529,12 +534,14 @@ fn change(ui: &AppWindow, edit: &Edit) -> bool {
 
 /// Runs `f` on the document and shows the result.
 fn with_word(ui: &AppWindow, follow: bool, f: impl FnOnce(&mut Word)) {
-    with_state(|s| {
-        if let Some(st) = s.word.as_mut() {
-            f(&mut st.word);
-        }
+    crate::recovery::guard(ui, || {
+        with_state(|s| {
+            if let Some(st) = s.word.as_mut() {
+                f(&mut st.word);
+            }
+        });
+        show(ui, follow);
     });
-    show(ui, follow);
 }
 
 /// The name a style goes by in the menu.
@@ -1158,50 +1165,24 @@ fn replace(ui: &AppWindow, all: bool) {
     bridge.set_find_status(status.into());
 }
 
-/// Saves a copy beside the file (later saves go to the same copy; a new
-/// file where the person picks). False when not saved.
+/// Saves the file ([`crate::tabs::save_office`]). False when not saved.
 pub fn save(ui: &AppWindow) -> bool {
     let Some(file) = with_state(|s| s.word.as_ref().and(s.file.clone())) else {
         return false;
     };
-    let usual = if file == crate::markdown::copy_path_of(&file) {
-        file.clone()
-    } else {
-        crate::markdown::copy_path(&file)
+    let make = |_: &str| {
+        with_state(|s| s.word.as_ref().map(|st| st.word.to_docx()))
+            .unwrap_or_else(|| Ok(Vec::new()))
+            .map_err(|e| e.0)
     };
-    let Some(out) = crate::tabs::save_target(&file, usual) else {
-        return false;
+    let done = || {
+        with_state(|s| {
+            if let Some(st) = s.word.as_mut() {
+                st.word.mark_saved();
+            }
+        });
     };
-    let written = with_state(|s| s.word.as_ref().map(|st| st.word.to_docx()))
-        .unwrap_or_else(|| Ok(Vec::new()))
-        .map_err(|e| e.0)
-        .and_then(|b| hc_core::files::write(&out, b).map_err(|e| e.to_string()));
-    match written {
-        Ok(()) => {
-            with_state(|s| {
-                if let Some(st) = s.word.as_mut() {
-                    st.word.mark_saved();
-                }
-                s.file = Some(out.clone());
-                s.settings.opened(&out);
-            });
-            save_settings();
-            crate::tabs::saved_as(ui, &file, &out);
-            let name = file_name(&out);
-            ui.set_file_name(name.clone().into());
-            ui.set_md_unsaved(false);
-            say(ui, format!("Saved {name}"), format!("حُفظ {name}"));
-            true
-        }
-        Err(e) => {
-            say(
-                ui,
-                format!("Could not save: {e}"),
-                format!("تعذّر الحفظ: {e}"),
-            );
-            false
-        }
-    }
+    crate::tabs::save_office(ui, &file, make, done).is_some()
 }
 
 /// Writes the pages as a PDF where the person picks.

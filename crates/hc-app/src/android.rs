@@ -104,6 +104,16 @@ pub fn window_ready(ui: &AppWindow) {
     }
 }
 
+/// The app is put aside: what is not saved is copied, as Android may end
+/// the app without another word.
+pub fn aside() {
+    let _ = slint::invoke_from_event_loop(|| {
+        if let Some(ui) = WINDOW.with(|w| w.borrow().as_ref().and_then(slint::Weak::upgrade)) {
+            crate::recovery::copy(&ui, true);
+        }
+    });
+}
+
 /// The app's Documents folder, where saved files go (visible to file
 /// managers under Android/data, and sent elsewhere with Share).
 pub fn documents() -> Option<PathBuf> {

@@ -114,6 +114,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     private native void onPhoto(String path);
     private native void onTest(String action);
     private native void onInstall(String answer);
+    private native void onAside();
 
     private final LifecycleRegistry lifecycle = new LifecycleRegistry(this);
     private final ExecutorService work = Executors.newSingleThreadExecutor();
@@ -176,6 +177,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     @Override
     protected void onPause() {
         lifecycle.setCurrentState(Lifecycle.State.STARTED);
+        onAside();
         super.onPause();
     }
 

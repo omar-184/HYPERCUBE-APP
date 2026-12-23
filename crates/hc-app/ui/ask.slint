@@ -21,6 +21,11 @@ export component AskBox inherits Rectangle {
     TouchArea { }
     keys := FocusScope {
         init => { self.focus(); }
+        // A file that is just opening takes the keys for itself: without
+        // this, Enter would go to the file behind the question.
+        changed has-focus => {
+            if (!self.has-focus && AskBridge.text != "") { self.focus(); }
+        }
         key-pressed(event) => {
             if (event.text == Key.Escape || event.text == Key.Back) {
                 root.answer(0);

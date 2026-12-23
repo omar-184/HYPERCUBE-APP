@@ -1,6 +1,6 @@
 //! Saving files so that the old version is never lost halfway.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -22,26 +22,14 @@ pub fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> io::Result<()> {
         // Taking the place of a file would get round its write protection.
         OpenOptions::new().write(true).open(path)?;
     }
-    let (part, mut file) = match new_beside(path) {
-        Ok(made) => made,
+    let part = match new_beside(path) {
+        Ok((part, file)) => fill(part, file, data, old.as_ref())?,
         // The file may be written but its folder may not.
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied && old.is_some() => {
             return fs::write(path, data);
         }
         Err(e) => return Err(e),
     };
-    let done = file
-        .write_all(data)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| match &old {
-            Some(old) => fs::set_permissions(&part, old.permissions()),
-            None => Ok(()),
-        });
-    drop(file);
-    if let Err(e) = done {
-        fs::remove_file(&part).ok();
-        return Err(e);
-    }
     if let Err(e) = fs::rename(&part, path) {
         // Windows does not replace a file that a program holds open, but
         // may let it be written. The whole new file stays beside it until
@@ -54,6 +42,87 @@ pub fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> io::Result<()> {
         fs::remove_file(&part).ok();
     }
     Ok(())
+}
+
+/// Writes `data` to the new file `part`, which gets the permissions of
+/// `like` before anything is in it. A file that failed is taken away.
+fn fill(
+    part: PathBuf,
+    mut file: File,
+    data: &[u8],
+    like: Option<&Metadata>,
+) -> io::Result<PathBuf> {
+    let done = match like {
+        Some(like) => fs::set_permissions(&part, like.permissions()),
+        None => Ok(()),
+    }
+    .and_then(|()| file.write_all(data))
+    .and_then(|()| file.sync_all());
+    drop(file);
+    match done {
+        Ok(()) => Ok(part),
+        Err(e) => {
+            fs::remove_file(&part).ok();
+            Err(e)
+        }
+    }
+}
+
+/// Where [`back_up`] keeps the old version of `path`: beside it, with a
+/// name that says whose copy it is, so that it takes no other file's place.
+pub fn backup_path(path: &Path) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    path.with_file_name(format!("{stem} (Hypercube backup){ext}"))
+}
+
+/// Keeps `path` as it is now in a copy beside it, before it is changed for
+/// the first time. The copy replaces the one of an earlier day. Gives the
+/// copy's place, or `None` when there is no file at `path` any more.
+pub fn back_up(path: &Path) -> io::Result<Option<PathBuf>> {
+    keep(path, backup_path)
+}
+
+/// The same for a file that lost something on opening: every copy of it
+/// stays, as the file itself no longer holds what was lost.
+pub fn back_up_for_good(path: &Path) -> io::Result<Option<PathBuf>> {
+    keep(path, |real| {
+        let first = backup_path(real);
+        (1..)
+            .map(|n| match n {
+                1 => first.clone(),
+                n => backup_path(&real.with_file_name(format!(
+                    "{} {n}{}",
+                    real.file_stem().unwrap_or_default().to_string_lossy(),
+                    real.extension()
+                        .map(|e| format!(".{}", e.to_string_lossy()))
+                        .unwrap_or_default()
+                ))),
+            })
+            .find(|p| !p.exists())
+            .unwrap_or(first)
+    })
+}
+
+fn keep(path: &Path, place: impl Fn(&Path) -> PathBuf) -> io::Result<Option<PathBuf>> {
+    let real = match fs::canonicalize(path) {
+        Ok(real) => real,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let copy = place(&real);
+    let data = fs::read(&real)?;
+    let like = fs::metadata(&real)?;
+    let (part, file) = new_beside(&copy)?;
+    let part = fill(part, file, &data, Some(&like))?;
+    if let Err(e) = fs::rename(&part, &copy) {
+        fs::remove_file(&part).ok();
+        return Err(e);
+    }
+    Ok(Some(copy))
 }
 
 /// A new, empty file next to `path`, with a name of its own.
@@ -146,5 +215,41 @@ mod tests {
             0o640
         );
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_old_version_is_kept_beside_the_file() {
+        let dir = folder("backup");
+        let file = dir.join("labs.xlsx");
+        assert_eq!(back_up(&file).unwrap(), None);
+        fs::write(&file, "one").unwrap();
+        let copy = back_up(&file).unwrap().unwrap();
+        assert!(copy.ends_with("labs (Hypercube backup).xlsx"));
+        write(&file, "two").unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"one");
+        // The next day's copy takes its place.
+        assert_eq!(back_up(&file).unwrap().unwrap(), copy);
+        assert_eq!(fs::read(&copy).unwrap(), b"two");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        // A damaged file's copy takes nobody's place.
+        let good = back_up_for_good(&file).unwrap().unwrap();
+        assert!(good.ends_with("labs 2 (Hypercube backup).xlsx"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_files_backup_is_private_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = folder("private");
+        let file = dir.join("a.docx");
+        fs::write(&file, "x").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        let copy = back_up(&file).unwrap().unwrap();
+        assert_eq!(
+            fs::metadata(copy).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

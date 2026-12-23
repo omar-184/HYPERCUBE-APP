@@ -25,40 +25,6 @@ pub fn is_markdown(path: &Path) -> bool {
     matches!(ext(path).as_str(), "md" | "markdown")
 }
 
-/// The extension a changed copy is saved with: old Office files are saved
-/// in the new format (.doc as .docx, .xls as .xlsx), never in their own.
-fn copy_ext(path: &Path) -> String {
-    match ext(path).as_str() {
-        "doc" => "docx".into(),
-        "xls" => "xlsx".into(),
-        other => other.to_string(),
-    }
-}
-
-/// The first free "name (changed).ext" beside a file.
-pub(crate) fn copy_path(path: &Path) -> PathBuf {
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let suffix = match language() {
-        Language::English => "changed",
-        Language::Arabic => "معدل",
-    };
-    (1..)
-        .map(|n| {
-            let tag = if n == 1 {
-                suffix.to_string()
-            } else {
-                format!("{suffix} {n}")
-            };
-            dir.join(format!("{stem} ({tag}).{}", copy_ext(path)))
-        })
-        .find(|p| !p.exists())
-        .unwrap_or_else(|| dir.join(format!("{stem} ({suffix}).{}", copy_ext(path))))
-}
-
 /// Whether text reads right to left, by its first strong letter.
 fn reads_rtl(text: &str) -> bool {
     text.chars()
@@ -78,7 +44,7 @@ pub struct MdState {
 /// Opens a Markdown file: shows its text (or the unsaved draft) and asks
 /// the PDF thread to lay it out.
 pub fn open(ui: &AppWindow, path: PathBuf) {
-    let saved = match std::fs::read_to_string(&path) {
+    let mut saved = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) => {
             let text = match language() {
@@ -91,6 +57,14 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
             return;
         }
     };
+    // A recovery copy is a draft like any other.
+    if let Ok((_, copy)) = crate::recovery::read(&path)
+        && crate::recovery::opened(ui, &path)
+    {
+        let copy = String::from_utf8_lossy(&copy).into_owned();
+        with_state(|s| s.md.drafts.push((path.clone(), copy)));
+        saved = std::fs::read_to_string(&path).unwrap_or_default();
+    }
     let draft = with_state(|s| {
         s.md.saved = saved.clone();
         s.md.drafts
@@ -332,20 +306,6 @@ pub fn save(ui: &AppWindow) -> bool {
             );
             false
         }
-    }
-}
-
-/// `path` itself when it is a saved copy ("... (changed).docx"), else an
-/// empty path.
-pub(crate) fn copy_path_of(path: &Path) -> PathBuf {
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if stem.ends_with("(changed)") || stem.ends_with("(معدل)") {
-        path.to_path_buf()
-    } else {
-        PathBuf::new()
     }
 }
 

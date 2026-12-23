@@ -22,6 +22,7 @@ mod new_tools;
 mod ocr_tools;
 mod office_tools;
 mod page_tools;
+mod recover_tools;
 mod scan_tools;
 mod settings_tools;
 mod sheet_tools;
@@ -48,6 +49,8 @@ Usage:
   hc update install [FILE.msi]
                  Download a newer version, or take one already downloaded, and
                  install it (Windows, where the installer put Hypercube)
+  hc recover     Files that were not saved when the app stopped:
+                 hc recover [save N OUT | delete N|all]
   hc settings    Show the app's settings: look, language, update check
   hc settings NAME [VALUE]
                  Show or change one: theme light|dark, language en|ar,
@@ -300,6 +303,7 @@ fn run(args: &[String]) -> Result<String, String> {
             [what, file] if what == "install" => update_install(Some(Path::new(file))),
             _ => Err("usage: hc update [download [FOLDER] | install [FILE.msi]]\n".into()),
         },
+        Some("recover") => recover_tools::run(&args[1..]),
         Some("settings") => settings_tools::run(&args[1..]),
         Some("pdf") => pdf(&args[1..]),
         Some("md") => md_tools::run(&args[1..]),

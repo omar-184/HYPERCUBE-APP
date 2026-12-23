@@ -35,7 +35,7 @@ pub(crate) fn open(file: &str) -> Result<Document, String> {
     Document::open(Path::new(file)).map_err(|e| format!("{file}: {e}\n"))
 }
 
-fn same_file(a: &str, b: &str) -> bool {
+pub(crate) fn same_file(a: &str, b: &str) -> bool {
     matches!(
         (std::fs::canonicalize(a), std::fs::canonicalize(b)),
         (Ok(a), Ok(b)) if a == b

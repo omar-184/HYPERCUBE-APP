@@ -1,15 +1,15 @@
 //! `hc office word`, `pages` and `page`: Word files changed on their
 //! pages, with the same steps as the buttons above a page in the app.
 
+use crate::edit_tools::guard;
 use std::path::Path;
 
 use hc_office::steps;
 use hc_office::word::Word;
 
-use crate::edit_tools::guard;
-
 pub const HELP: &str = "\
-Word files on their pages (IN is .docx or .doc; nothing overwrites IN):
+Word files on their pages (IN is .docx or .doc; OUT may be IN itself:
+IN as it was is then kept beside it, as \"NAME (Hypercube backup)\"):
   hc office pages IN                        How many pages, their size, words
   hc office page IN PAGE OUT.png            A picture of a page, as printed
   hc office word IN OUT.docx STEP...        Does the steps in order, as keys
@@ -99,7 +99,6 @@ fn picture(input: &str, page: &str, out: &str) -> Result<String, String> {
 }
 
 fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
-    guard(out, &[input])?;
     if !Path::new(out)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
@@ -117,8 +116,9 @@ fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
         }
     }
     let bytes = w.to_docx().map_err(|e| format!("{input}: {e}\n"))?;
+    let kept = crate::recover_tools::keep_old(input, out)?;
     write(out, &bytes)?;
-    Ok(format!("{said}wrote {out}\n"))
+    Ok(format!("{said}{kept}wrote {out}\n"))
 }
 
 #[cfg(test)]
@@ -154,6 +154,15 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(said.contains("replaced sodium 2 times"), "{said}");
+        // The file itself, as Save in the app does: the old one is kept.
+        let before = std::fs::read(&b).unwrap();
+        let said = run(&["word", &b, &b, "end", "type:!"]).unwrap().unwrap();
+        assert!(said.contains("b (Hypercube backup).docx"), "{said}");
+        assert_eq!(
+            std::fs::read(p("b (Hypercube backup).docx")).unwrap(),
+            before
+        );
+        assert_ne!(std::fs::read(&b).unwrap(), before);
         let md = hc_office::docx::Docx::open(&std::fs::read(&b).unwrap())
             .unwrap()
             .markdown();
@@ -207,8 +216,7 @@ mod tests {
         assert!(open(&d).unwrap().text().starts_with("HbHb"));
 
         for wrong in [
-            &["word", &a, &a, "bold"][..],
-            &["word", &a, &b, "dance"],
+            &["word", &a, &b, "dance"][..],
             &["word", &a, &b, "find:nothing"],
             &["word", &a, &b, "tool:nothing.here"],
             &["word", &a, &b, "tool:insert.table rows=x cols=2"],

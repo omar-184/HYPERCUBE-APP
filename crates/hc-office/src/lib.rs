@@ -3,6 +3,7 @@
 
 pub mod book;
 pub mod convert;
+pub mod damage;
 pub mod deck;
 pub mod docx;
 pub mod languages;
