@@ -6,6 +6,7 @@
 //! sit in the view. This module draws the pages in view and turns presses,
 //! keys and toolbar buttons into changes.
 
+use std::cell::Cell;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -270,9 +271,43 @@ pub(crate) fn focus(ui: &AppWindow) {
     bridge.set_focus(bridge.get_focus() + 1);
 }
 
+thread_local! {
+    /// A change is made and not shown yet.
+    static UNSEEN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Shows a change once the keys that have already been pressed are dealt
+/// with. Laying a long file out takes longer than a quick typist's next
+/// letter: shown one by one, the letters would fall behind the fingers.
+fn show_soon(ui: &AppWindow) {
+    if with_state(|s| s.word.as_ref().is_some_and(|st| st.word.changed())) {
+        ui.set_md_unsaved(true);
+    }
+    if UNSEEN.replace(true) {
+        return;
+    }
+    let w = ui.as_weak();
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        if let Some(ui) = w.upgrade() {
+            settle(&ui);
+        }
+    });
+}
+
+/// Shows a change that is not shown yet, before a press is matched with the
+/// pages in view.
+fn settle(ui: &AppWindow) {
+    if UNSEEN.get() && is_open() {
+        crate::recovery::guard(ui, || show(ui, true));
+    }
+    UNSEEN.set(false);
+}
+
 /// Shows the document after a change to it, the selection or the zoom;
 /// with `follow` the caret is scrolled into view.
 pub(crate) fn show(ui: &AppWindow, follow: bool) {
+    // A change that waits is shown with this, where the caret is.
+    let follow = follow | UNSEEN.replace(false);
     let bridge = ui.global::<WordBridge>();
     let Some((size, scroll, looks, undo, redo, changed, zoom_now)) = with_state(|s| {
         let st = s.word.as_mut()?;
@@ -750,10 +785,13 @@ fn change(ui: &AppWindow, edit: &Edit) -> bool {
         return false;
     }
     let done = with_state(|s| s.word.as_mut().map(|st| st.word.edit(edit)));
-    show(ui, true);
     match done {
-        Some(Ok(())) => true,
+        Some(Ok(())) => {
+            show_soon(ui);
+            true
+        }
         Some(Err(e)) => {
+            show(ui, true);
             say(
                 ui,
                 format!("That could not be done: {e}"),
@@ -1178,6 +1216,7 @@ const THING: i32 = 2;
 /// times the paragraph. A finger only takes what is already picked; else
 /// it scrolls, and picks when it is lifted (`tap`).
 fn press(ui: &AppWindow, x: f32, y: f32, held: (bool, bool), finger: bool) -> i32 {
+    settle(ui);
     let (shift, ctrl) = held;
     let began = with_state(|s| {
         let st = s.word.as_mut()?;
@@ -1222,6 +1261,7 @@ fn press(ui: &AppWindow, x: f32, y: f32, held: (bool, bool), finger: bool) -> i3
 
 /// A finger's tap: picks the thing there, or puts the caret in the text.
 fn tap(ui: &AppWindow, x: f32, y: f32) {
+    settle(ui);
     press(ui, x, y, (false, false), false);
     with_state(|s| {
         if let Some(st) = s.word.as_mut() {

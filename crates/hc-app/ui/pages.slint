@@ -136,7 +136,7 @@ export component PageGrid inherits Rectangle {
 
     keys := FocusScope {
         height: list.height;
-        y: 0;
+        y: list.y;
         key-pressed(e) => {
             if (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
                 PagesBridge.pick(root.at + ((e.text == Key.RightArrow) == Theme.rtl ? -1 : 1));
@@ -150,13 +150,13 @@ export component PageGrid inherits Rectangle {
         }
     }
     Rectangle {
-        y: 0;
+        y: list.y;
         height: list.height;
         background: Theme.canvas;
         border-radius: 12px;
     }
     list := Flickable {
-        y: 0;
+        y: 50px;
         width: root.width;
         height: root.height - 50px;
         content-width: self.width;
@@ -213,7 +213,7 @@ export component PageGrid inherits Rectangle {
         }
     }
     Rectangle {
-        y: 0;
+        y: list.y;
         height: list.height;
         border-radius: 12px;
         border-width: keys.has-focus ? 2px : 0px;
@@ -221,7 +221,7 @@ export component PageGrid inherits Rectangle {
     }
     MoreLine {
         x: Theme.rtl ? 0px : parent.width - self.width;
-        y: 0;
+        y: list.y;
         height: list.height;
         visible: list.content-height > list.height;
         at: list.content-y;
@@ -247,7 +247,8 @@ export component PageGrid inherits Rectangle {
         }
     }
     HorizontalLayout {
-        y: list.height + 6px;
+        // Above the pages, where a short screen shows them too.
+        y: 2px;
         height: 40px;
         alignment: center;
         spacing: 6px;
@@ -274,7 +275,10 @@ export component PageGrid inherits Rectangle {
 // whole.
 export component CropBox inherits Rectangle {
     in property <length> room: 330px;
-    height: root.room + (PagesBridge.crop-count > 1 ? 46px : 0px);
+    // Other pages are reached above the page, where a short screen shows
+    // the way too.
+    property <length> above: PagesBridge.crop-count > 1 ? 46px : 0px;
+    height: root.room + root.above;
     // Which part is held: bits for left 1, top 2, right 4, bottom 8; all of
     // them move the box.
     property <int> held;
@@ -282,7 +286,7 @@ export component CropBox inherits Rectangle {
     pure function near(a: length, b: length) -> bool { return abs(a - b) <= 18px; }
 
     page := Rectangle {
-        y: 4px;
+        y: root.above + 4px;
         property <length> h: min(root.room - 8px, (root.width - 40px) / max(0.05, PagesBridge.crop-ratio));
         width: self.h * PagesBridge.crop-ratio;
         height: self.h;
@@ -375,7 +379,7 @@ export component CropBox inherits Rectangle {
         }
     }
     if PagesBridge.crop-count > 1: HorizontalLayout {
-        y: root.room + 4px;
+        y: 2px;
         height: 40px;
         alignment: center;
         spacing: 6px;
