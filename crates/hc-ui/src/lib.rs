@@ -9,6 +9,7 @@ pub mod bars;
 pub mod checks;
 pub mod form;
 pub mod grid;
+pub mod links;
 pub mod marks;
 pub mod outside;
 pub mod pages;

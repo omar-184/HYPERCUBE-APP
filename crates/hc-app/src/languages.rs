@@ -6,7 +6,7 @@ use hc_office::languages::{self, GET, SWITCH};
 use hc_ui::Language;
 
 use crate::ui::AppWindow;
-use crate::{all_tools, ask, language, save_settings, with_state};
+use crate::{all_tools, ask, language, links, reach, save_settings, with_state};
 
 fn words(english: &'static str, arabic: &'static str) -> &'static str {
     match language() {
@@ -39,8 +39,11 @@ pub fn run(ui: &AppWindow, id: &str, given: &[(String, String)]) {
     }
     let wanted = given.first().map_or("", |(_, v)| v.as_str());
     let opened = languages::find(wanted)
-        .map_err(|e| e.to_string())
-        .and_then(|pack| open_page(&pack.url));
+        .map_err(|e| match language() {
+            Language::English => e.to_string(),
+            Language::Arabic => "اختر لغة من القائمة".into(),
+        })
+        .and_then(|pack| links::open_page(&pack.url));
     match opened {
         Ok(()) => all_tools::say(
             ui,
@@ -60,18 +63,8 @@ pub fn run(ui: &AppWindow, id: &str, given: &[(String, String)]) {
     }
 }
 
-fn open_page(url: &str) -> Result<(), String> {
-    #[cfg(target_os = "android")]
-    return if crate::android::open_page(url) {
-        Ok(())
-    } else {
-        Err("no browser".into())
-    };
-    #[cfg(not(target_os = "android"))]
-    hc_platform::update::open_page(url).map_err(|e| e.to_string())
-}
-
-fn switch(ui: &AppWindow) {
+/// Turns it on or off; turning it on is asked first.
+pub fn switch(ui: &AppWindow) {
     if with_state(|s| s.settings.languages) {
         set(ui, false);
         return;
@@ -102,4 +95,5 @@ fn set(ui: &AppWindow, on: bool) {
     };
     all_tools::say(ui, text, false);
     all_tools::refresh(ui);
+    reach::show(ui);
 }

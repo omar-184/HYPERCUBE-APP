@@ -44,6 +44,12 @@ jni = "0.22"
 android_logger = { version = "0.15", default-features = false }
 log = "0.4"
 
+# Everywhere but Linux: the sound of films and sounds in presentations. On
+# Linux it would need the system's sound library to build and to start; see
+# src/sound.rs.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = "0.18"
+
 # Linux: not used here by name. The Word engine's font reader loads the
 # system's fontconfig library while running; Slint's must do the same, or
 # the two do not build together.

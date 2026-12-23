@@ -7,6 +7,8 @@
   switch that starts off: Zotero (talks to that program on this computer only), dictionary downloads
   (the user's browser fetches the file; the app checks it against a fixed checksum), and outside
   control (programs on this computer use the open file, through 127.0.0.1 and a secret).
+- Links in a slide show open in the browser, only after the app shows the address and the user agrees
+  (allowed by the owner on 2026-12-23).
 - No GPU requirement anywhere in the default app, OCR included.
 - Core crates (`hc-core`, `hc-pdf`, `hc-ocr`, `hc-imaging`, `hc-office`) hold no interface code.
 - `unsafe` is denied workspace-wide; a crate that needs it must say why in its docs.

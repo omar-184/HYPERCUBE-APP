@@ -40,7 +40,11 @@ pub fn leave(ui: &AppWindow) {
         let Some(a) = s.tabs.active() else { return };
         let word = s.word.take();
         let sheet = s.sheet.take();
-        let deck = s.deck.take();
+        let mut deck = s.deck.take();
+        // Nothing plays in a file that is out of view.
+        if let Some(d) = &mut deck {
+            d.deck.silence();
+        }
         let place = Some((s.current, s.zoom));
         let file = s.file.clone();
         if let Some(t) = s.tabs.get_mut(a) {

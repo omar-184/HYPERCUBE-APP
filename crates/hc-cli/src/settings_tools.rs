@@ -47,7 +47,7 @@ mod tests {
         };
         assert_eq!(
             hc(&[]).unwrap(),
-            "theme     light\nlanguage  en\nupdates   on\n"
+            "theme     light\nlanguage  en\nupdates   on\nzotero    off\nlanguages off\noutside   off\n"
         );
         let mut s = Settings::default();
         s.opened(Path::new("تقرير.pdf"));
@@ -56,7 +56,12 @@ mod tests {
         assert_eq!(hc(&["language", "ar"]).unwrap(), "language  ar\n");
         assert_eq!(hc(&["updates", "off"]).unwrap(), "updates   off\n");
         assert_eq!(hc(&["updates"]).unwrap(), "updates   off\n");
+        assert_eq!(hc(&["zotero", "on"]).unwrap(), "zotero    on\n");
+        assert_eq!(hc(&["languages", "on"]).unwrap(), "languages on\n");
+        assert_eq!(hc(&["outside", "on"]).unwrap(), "outside   on\n");
+        assert_eq!(hc(&["outside", "off"]).unwrap(), "outside   off\n");
         let saved = Settings::load(&file);
+        assert!(saved.zotero && saved.languages && !saved.outside);
         assert!(!saved.check_updates && saved.language.is_rtl());
         assert_eq!(saved.recent, s.recent);
 

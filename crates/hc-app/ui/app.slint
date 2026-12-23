@@ -7,14 +7,14 @@
 
 import { LineEdit, ScrollView, ListView, Palette, ComboBox, CheckBox, TextEdit } from "std-widgets.slint";
 import { Theme, Icon, IconButton, TextButton, Group, SectionHeader } from "theme.slint";
-import { SettingsSheet } from "settings.slint";
+import { SettingsSheet, ReachBridge } from "settings.slint";
 import { ToolsPanel, ToolsBridge } from "tools.slint";
 import { AskBox, AskBridge } from "ask.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView } from "sheet.slint";
 
-export { Theme, ToolsBridge, PasswordBridge, AskBridge, SheetBridge, OutsideBridge }
+export { Theme, ToolsBridge, PasswordBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge }
 
 export struct PageItem {
     image: image,
@@ -1621,6 +1621,17 @@ export struct DeckDot {
     kind: int,
 }
 
+// A film's picture over the slide, placed by parts of the slide's width and
+// height.
+export struct DeckFilm {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    turn: angle,
+    picture: image,
+}
+
 // A presentation in view: the slide being edited with what is drawn over
 // it, the list of slides, and the slide show.
 export global DeckBridge {
@@ -1694,6 +1705,17 @@ export global DeckBridge {
     in property <bool> drag-scrolls;
     in-out property <bool> showing;
     in-out property <image> show-image;
+    in-out property <[DeckFilm]> films;
+    // The sound or film with a play button under it: where it is on the
+    // slide by parts, what it does, and how far it is in seconds.
+    in-out property <bool> clip;
+    in-out property <DeckFilm> clip-at;
+    in-out property <bool> clip-playing;
+    in-out property <float> clip-time;
+    in-out property <float> clip-length;
+    in-out property <string> clip-label;
+    callback clip-toggle;
+    callback clip-seek(float);
     callback scrolled(length, length, length, length);
     // A press at a place in the content, with Shift, Ctrl, and whether a
     // finger did it. False when a finger found nothing to hold: it scrolls.
@@ -1717,6 +1739,8 @@ export global DeckBridge {
     callback save;
     callback export;
     callback show-key(string);
+    // A click in the show, by parts of the slide.
+    callback show-click(float, float);
 }
 
 component ToolButton inherits Rectangle {
@@ -1745,18 +1769,116 @@ component ToolButton inherits Rectangle {
     }
 }
 
+// The films that were started, over the slide that fills the parent.
+component FilmLayer inherits Rectangle {
+    for f in DeckBridge.films: Image {
+        x: f.x * root.width;
+        y: f.y * root.height;
+        width: f.w * root.width;
+        height: f.h * root.height;
+        source: f.picture;
+        image-fit: fill;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-rotation: f.turn;
+    }
+}
+
+// Play, hold, and how far a sound or film is. Time runs from left to right
+// in every language, as on other players.
+component ClipBar inherits Rectangle {
+    property <float> length: max(DeckBridge.clip-length, 0.001);
+    property <float> dragged: -1;
+    property <float> part: clamp(self.dragged >= 0 ? self.dragged : DeckBridge.clip-time / self.length, 0, 1);
+    height: 44px;
+    border-radius: 22px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.separator;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: #00000040;
+    TouchArea { }
+    IconButton {
+        x: 2px;
+        y: 2px;
+        icon: DeckBridge.clip-playing ? "M9 5v14 M15 5v14" : "M8 5l11 7-11 7z";
+        label: DeckBridge.clip-playing ? @tr("Pause") : @tr("Play");
+        clicked => { DeckBridge.clip-toggle(); }
+    }
+    line := Rectangle {
+        x: 50px;
+        y: 0;
+        width: max(root.width - self.x - time.width - 26px, 10px);
+        height: parent.height;
+        accessible-role: slider;
+        accessible-label: @tr("Position");
+        accessible-value: DeckBridge.clip-label;
+        accessible-action-increment => { DeckBridge.clip-seek(min(DeckBridge.clip-time + 5, root.length)); }
+        accessible-action-decrement => { DeckBridge.clip-seek(max(DeckBridge.clip-time - 5, 0)); }
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.fill3;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.part;
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+        }
+        Rectangle {
+            x: parent.width * root.part - 7px;
+            y: (parent.height - self.height) / 2;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: Theme.accent;
+        }
+        drag := TouchArea {
+            function place() { root.dragged = clamp(self.mouse-x / self.width, 0, 1); }
+            mouse-cursor: pointer;
+            moved => { if (self.pressed) { self.place(); } }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { self.place(); }
+                if (e.kind == PointerEventKind.up && root.dragged >= 0) {
+                    DeckBridge.clip-seek(root.dragged * root.length);
+                }
+                if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.dragged = -1; }
+            }
+        }
+    }
+    time := Text {
+        x: root.width - self.width - 16px;
+        height: parent.height;
+        text: DeckBridge.clip-label;
+        color: Theme.label2;
+        font-size: Theme.footnote;
+        vertical-alignment: center;
+    }
+}
+
 // The slide show: one slide filling the screen; arrows, space or a click
-// move on, Esc ends.
+// move on, Esc ends. A click on a link, a film or a shape that starts
+// something does that instead.
 component SlideShow inherits Rectangle {
     background: #000000;
+    // A question over the show had the keys.
+    property <bool> asked: AskBridge.text != "";
+    changed asked => { if (!self.asked) { keys.focus(); } }
     Image {
         source: DeckBridge.show-image;
         width: parent.width;
         height: parent.height;
         image-fit: contain;
     }
+    slide := FilmLayer {
+        width: min(parent.width, parent.height / DeckBridge.shape);
+        height: self.width * DeckBridge.shape;
+    }
     TouchArea {
-        clicked => { DeckBridge.show-key("next"); }
+        clicked => {
+            DeckBridge.show-click((self.mouse-x - slide.x) / slide.width, (self.mouse-y - slide.y) / slide.height);
+        }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { DeckBridge.show-key("prev"); }
         }
@@ -1826,6 +1948,11 @@ export struct WordPage {
     y: length,
     w: length,
     h: length,
+    // What is hidden above, and the height with all that is hidden.
+    above: length,
+    whole: length,
+    // One of several that a long page is drawn in.
+    piece: bool,
     image: image,
 }
 
@@ -1907,7 +2034,14 @@ export global WordBridge {
     // The tool in the hand, by name; "" for none.
     in-out property <string> hand;
     callback put-down();
-    in-out property <WordTrace> trace;
+    // What it draws, or the ink being drawn again.
+    in-out property <[WordTrace]> traces;
+    // The file is only being read.
+    in-out property <bool> reading;
+    // Lines that only the screen has: the drawing grid, and the edges of
+    // table cells.
+    in-out property <[WordMark]> grid;
+    in-out property <[WordMark]> cells;
     // Between two rows or columns: a press adds one.
     in-out property <bool> add;
     in-out property <length> add-x;
@@ -2403,7 +2537,8 @@ component WordView inherits Rectangle {
 
     area := Rectangle {
         x: Theme.rtl ? root.side-w : 0px;
-        y: 45px + root.bar-h;
+        // Reading, the way out stands above the text and not on it.
+        y: 45px + root.bar-h + (WordBridge.reading ? 52px : 0px);
         width: parent.width - root.side-w;
         height: parent.height - self.y - root.side-h;
         clip: true;
@@ -2432,14 +2567,30 @@ component WordView inherits Rectangle {
                     width: p.w;
                     height: p.h;
                     background: Theme.paper;
-                    drop-shadow-blur: 8px;
+                    drop-shadow-blur: p.piece ? 0px : 8px;
                     drop-shadow-color: #00000033;
+                    clip: true;
                     Image {
+                        y: -p.above;
                         width: parent.width;
-                        height: parent.height;
+                        height: p.whole;
                         source: p.image;
                         image-fit: fill;
                     }
+                }
+                for m in WordBridge.grid: Rectangle {
+                    x: m.x;
+                    y: m.y;
+                    width: m.w;
+                    height: m.h;
+                    background: #7f7f7f40;
+                }
+                for m in WordBridge.cells: Rectangle {
+                    x: m.x;
+                    y: m.y;
+                    width: m.w;
+                    height: m.h;
+                    background: Theme.accent.with-alpha(55%);
                 }
                 for m in WordBridge.marks: Rectangle {
                     x: m.x;
@@ -2485,6 +2636,8 @@ component WordView inherits Rectangle {
                         width: parent.width;
                         height: parent.height;
                         text: "\u{200b}";
+                        // No keyboard comes up on a tablet for that.
+                        read-only: WordBridge.reading;
                         color: #000000;
                         font-size: max(WordBridge.caret-h * 0.75, 8px);
                         single-line: true;
@@ -2503,7 +2656,7 @@ component WordView inherits Rectangle {
                     property <bool> lit: true;
                     property <int> moved: WordBridge.blink;
                     changed moved => { self.lit = true; blinker.restart(); }
-                    visible: field.has-focus && self.lit && !WordBridge.selected && !WordBridge.thing;
+                    visible: field.has-focus && self.lit && !WordBridge.reading && !WordBridge.selected && !WordBridge.thing;
                     x: WordBridge.caret-x - 0.75px;
                     y: WordBridge.caret-y;
                     width: 1.5px;
@@ -2543,14 +2696,14 @@ component WordView inherits Rectangle {
                     border-color: Theme.accent;
                     background: #ffffff;
                 }
-                if WordBridge.trace.path != "": Path {
+                for t in WordBridge.traces: Path {
                     width: flick.content-width;
                     height: flick.content-height;
                     viewbox-width: self.width / 1px;
                     viewbox-height: self.height / 1px;
-                    commands: WordBridge.trace.path;
-                    stroke: WordBridge.trace.ink ? WordBridge.trace.color : Theme.accent;
-                    stroke-width: WordBridge.trace.width * 1px;
+                    commands: t.path;
+                    stroke: t.ink ? t.color : Theme.accent;
+                    stroke-width: t.width * 1px;
                     stroke-line-cap: round;
                 }
                 if WordBridge.add && touch.has-hover && !touch.pressed: Rectangle {
@@ -2652,7 +2805,7 @@ component WordView inherits Rectangle {
 
     if WordBridge.hand != "": HandPill {
         x: area.x + (area.width - self.width) / 2;
-        y: area.y + 12px;
+        y: area.y + (WordBridge.reading ? -48px : 12px);
         room: area.width;
         name: WordBridge.hand;
         done => { WordBridge.put-down(); }
@@ -3085,6 +3238,10 @@ component DeckView inherits Rectangle {
                         source: DeckBridge.slide;
                         image-fit: fill;
                     }
+                    if !DeckBridge.showing: FilmLayer {
+                        width: parent.width;
+                        height: parent.height;
+                    }
                 }
                 // Keys come here; see WordView.
                 scope := FocusScope {
@@ -3293,6 +3450,14 @@ component DeckView inherits Rectangle {
             at <=> flick.content-x;
             shown: flick.width;
             total: flick.content-width;
+        }
+        // Under the clip, or as near as the view allows.
+        if DeckBridge.clip: ClipBar {
+            property <length> middle: flick.content-x + DeckBridge.slide-x + (DeckBridge.clip-at.x + DeckBridge.clip-at.w / 2) * DeckBridge.slide-w;
+            property <length> foot: flick.content-y + DeckBridge.slide-y + (DeckBridge.clip-at.y + DeckBridge.clip-at.h) * DeckBridge.slide-h;
+            width: min(360px, area.width - 24px);
+            x: clamp(self.middle - self.width / 2, 12px, max(area.width - self.width - 12px, 12px));
+            y: clamp(self.foot + 14px, 12px, max(area.height - self.height - 16px, 12px));
         }
     }
 

@@ -10,24 +10,34 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use hc_office::word::{Align, Copied, Edit, Hold, List, Move, Word};
+use hc_office::word::{Align, Copied, Edit, Hold, List, Move, Trace, Word};
 use hc_office::{OfficeError, asks_password};
 use hc_ui::bars::Edge;
-use hc_ui::pages::Stack;
+use hc_ui::pages::{GAP, PX_PER_PT, Stack};
 use hc_ui::{Language, zoom};
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{
+    ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
+};
 
 use crate::ui::{AppWindow, DeckDot, WordBridge, WordItem, WordMark, WordPage, WordTrace};
 use crate::{file_name, language, save_settings, sync_bars, with_state};
 
 /// Pages drawn beyond each side of the view, so small scrolls need no work.
 const MARGIN: f32 = 200.0;
+/// A page taller than this on screen is drawn in pieces, this tall each.
+const TALL: f32 = 6000.0;
+const PIECE: f32 = 1000.0;
 /// Presses this close in time and place are a double or triple press.
 const AGAIN: Duration = Duration::from_millis(450);
 const NEAR: f32 = 6.0;
 /// How far from a point the mouse, and a finger, still take hold of it.
 const REACH: f32 = 7.0;
 const REACH_FINGER: f32 = 20.0;
+
+thread_local! {
+    /// Moves the ink on while it is drawn again.
+    static REPLAY: Timer = Timer::default();
+}
 
 /// Whether a path is a Word file this opens.
 pub fn is_word(path: &Path) -> bool {
@@ -38,7 +48,8 @@ pub fn is_word(path: &Path) -> bool {
 /// A page as last drawn.
 struct Drawn {
     page: usize,
-    /// The document's revision and the page's width in device pixels it
+    piece: usize,
+    /// How the document looks and the page's width in device pixels it
     /// was drawn for.
     key: (u64, u32),
     image: Image,
@@ -58,6 +69,10 @@ pub struct WordState {
     pub(crate) zotero: Option<hc_office::word::zotero::Link>,
     /// Whether the person picked the zoom; until then it suits the view.
     picked: bool,
+    /// Whether the text last ran as wide as the view.
+    flowed: bool,
+    /// When the ink began to be drawn again.
+    replay: Option<Instant>,
 }
 
 impl WordState {
@@ -71,17 +86,58 @@ impl WordState {
             press: None,
             zotero: None,
             picked: false,
+            flowed: false,
+            replay: None,
         }
     }
 
-    /// Lays the pages out for the zoom and the view's width.
-    fn lay(&mut self) {
+    /// The zoom the pages show at. The reading view has its own.
+    fn shown(&self) -> f32 {
+        if self.word.reading() {
+            self.word.read_zoom()
+        } else {
+            self.zoom
+        }
+    }
+
+    /// Lays the pages out for the zoom and the view's size. Text that runs
+    /// as wide as the view keeps its place in it; true when the view must
+    /// scroll for that.
+    fn lay(&mut self) -> bool {
+        let (_, top, wide, high) = self.view;
+        let mut mark = None;
+        let flows = self.word.flows();
+        if flows && wide > 0.0 {
+            if !self.picked {
+                self.zoom = 1.0;
+            }
+            if self.flowed
+                && top > GAP
+                && let Some((page, _, y)) = self.stack.locate(0.0, top)
+            {
+                mark = self.word.mark(page, 0.0, y);
+            }
+            let room = |all: f32| (all - 2.0 * GAP) / (self.shown() * PX_PER_PT);
+            let (width, height) = (room(wide), room(high));
+            if !self.word.fit_to(width, height) {
+                mark = None;
+            }
+        }
+        self.flowed = flows;
         let sizes = self.word.pages();
         // A narrow screen shows the page's whole width.
-        if !self.picked && self.view.2 > 0.0 {
-            self.zoom = Stack::fit(&sizes, self.view.2).min(1.0);
+        if !flows && !self.picked && wide > 0.0 {
+            self.zoom = Stack::fit(&sizes, wide).min(1.0);
         }
-        self.stack = Stack::new(&sizes, self.zoom, self.view.2);
+        self.stack = Stack::new(&sizes, self.shown(), wide);
+        if let Some(bodies) = self.word.bodies() {
+            self.stack = std::mem::take(&mut self.stack).joined(&bodies);
+        }
+        let Some(at) = mark.and_then(|m| self.word.find_mark(&m)) else {
+            return false;
+        };
+        self.view.1 = self.stack.place(at.page, at.x, at.y, at.w, at.h).1;
+        true
     }
 
     /// How near counts as on a point or an edge, in points of the page.
@@ -111,11 +167,15 @@ pub fn is_open() -> bool {
     with_state(|s| s.word.is_some())
 }
 
-/// Remembers for the next files whether unknown words are underlined.
-pub fn keep_spelling() {
+/// Remembers for the next files whether unknown words are underlined, and
+/// the colour under the pages.
+pub fn keep_choices() {
     let changed = with_state(|s| {
-        let now = s.word.as_ref().is_some_and(|st| st.word.checks_spelling());
-        std::mem::replace(&mut s.settings.spelling, now) != now
+        let Some(st) = &s.word else { return false };
+        let now = (st.word.checks_spelling(), st.word.paper());
+        let changed = now != (s.settings.spelling, s.settings.paper.as_str());
+        (s.settings.spelling, s.settings.paper) = (now.0, now.1.into());
+        changed
     });
     if changed {
         save_settings();
@@ -131,7 +191,9 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
         .and_then(|b| Word::open_with(&name, &b, password.as_deref()));
     match read {
         Ok(mut word) => {
-            word.check_spelling(with_state(|s| s.settings.spelling));
+            let (spelling, paper) = with_state(|s| (s.settings.spelling, s.settings.paper.clone()));
+            word.check_spelling(spelling);
+            word.set_paper(&paper);
             resume(ui, path, WordState::new(word));
             // An old .doc file is never written; Save is ready to make
             // the .docx copy.
@@ -211,7 +273,7 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
     let bridge = ui.global::<WordBridge>();
     let Some((size, scroll, looks, undo, redo, changed, zoom_now)) = with_state(|s| {
         let st = s.word.as_mut()?;
-        st.lay();
+        let kept = st.lay();
         let caret = st.word.caret();
         let to = match caret.filter(|_| follow && st.view.3 > 0.0) {
             Some(c) => {
@@ -221,7 +283,7 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
             // Smaller pages than before must not leave the view empty.
             None => st.stack.within((st.view.0, st.view.1), st.view),
         };
-        let scroll = (to != (st.view.0, st.view.1)).then_some(to);
+        let scroll = (kept || to != (st.view.0, st.view.1)).then_some(to);
         if let Some((x, y)) = scroll {
             st.view.0 = x;
             st.view.1 = y;
@@ -233,7 +295,7 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
             st.word.can_undo(),
             st.word.can_redo(),
             st.word.changed(),
-            st.zoom,
+            st.shown(),
         ))
     }) else {
         return;
@@ -294,37 +356,79 @@ fn label(ui: &AppWindow) {
 /// caret.
 fn draw(ui: &AppWindow) {
     let ratio = ui.window().scale_factor();
-    let Some((pages, marks, doubts, caret, ends, over, hand)) = with_state(|s| {
+    let Some(Seen {
+        pages,
+        marks,
+        doubts,
+        caret,
+        ends,
+        over,
+        hand,
+        reading,
+        lines,
+    }) = with_state(|s| {
         let st = s.word.as_mut()?;
-        let seen = st
-            .stack
-            .visible(st.view.1 - MARGIN, st.view.3 + 2.0 * MARGIN);
-        let revision = st.word.revision();
+        let (from, to) = (st.view.1 - MARGIN, st.view.1 + st.view.3 + MARGIN);
+        let seen = st.stack.visible(from, to - from);
+        // On one long page most of it is out of view.
+        let near = |m: &WordMark| m.y < to && m.y + m.h > from;
+        // Before the pages: when it ends, they show the ink again.
+        let ink = replay(st);
+        let look = st.word.look();
         let mut kept = std::mem::take(&mut st.drawn);
         let mut pages = Vec::new();
         for page in seen.clone() {
             let Some((x, y, w, h)) = st.stack.page(page) else {
                 continue;
             };
-            let key = (revision, (w * ratio).round() as u32);
-            let image = match kept.iter().position(|d| d.page == page && d.key == key) {
-                Some(i) => kept.swap_remove(i).image,
-                None => {
-                    let Some(p) = st.word.draw(page, st.stack.scale() * ratio) else {
-                        continue;
-                    };
-                    let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                        &p.rgba, p.width, p.height,
-                    );
-                    Image::from_rgba8_premultiplied(pixels)
-                }
+            let key = (look, (w * ratio).round() as u32);
+            let (top, end) = st.stack.band(page);
+            let cut = h > TALL;
+            let pieces = if cut {
+                let at = |y: f32| ((y / PIECE).max(0.0)) as usize;
+                at(from - y)..at((to - y).min(h - 1.0)) + 1
+            } else {
+                0..1
             };
-            st.drawn.push(Drawn {
-                page,
-                key,
-                image: image.clone(),
-            });
-            pages.push(WordPage { x, y, w, h, image });
+            for piece in pieces {
+                let above = piece as f32 * PIECE;
+                let tall = if cut { PIECE.min(h - above) } else { h };
+                let had = |d: &Drawn| (d.page, d.piece, d.key) == (page, piece, key);
+                let image = match kept.iter().position(had) {
+                    Some(i) => kept.swap_remove(i).image,
+                    None => {
+                        let scale = st.stack.scale();
+                        let drawn = if cut {
+                            let (top, tall) = (above / scale, tall / scale);
+                            st.word.draw_part(page, top, tall, scale * ratio)
+                        } else {
+                            st.word.draw(page, scale * ratio)
+                        };
+                        let Some(p) = drawn else { continue };
+                        let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                            &p.rgba, p.width, p.height,
+                        );
+                        Image::from_rgba8_premultiplied(pixels)
+                    }
+                };
+                st.drawn.push(Drawn {
+                    page,
+                    piece,
+                    key,
+                    image: image.clone(),
+                });
+                let (top, end) = if cut { (0.0, tall) } else { (top, end) };
+                pages.push(WordPage {
+                    x,
+                    y: y + above + top,
+                    w,
+                    h: end - top,
+                    above: top,
+                    whole: tall,
+                    piece: cut,
+                    image,
+                });
+            }
         }
         let marks: Vec<WordMark> = st
             .word
@@ -335,6 +439,7 @@ fn draw(ui: &AppWindow) {
                 let (x, y, w, h) = st.stack.place(r.page, r.x, r.y, r.w, r.h);
                 WordMark { x, y, w, h }
             })
+            .filter(near)
             .collect();
         let mut doubts = (Vec::new(), Vec::new());
         for page in seen.clone() {
@@ -346,7 +451,7 @@ fn draw(ui: &AppWindow) {
                 } else {
                     &mut doubts.0
                 };
-                list.push(WordMark { x, y, w, h });
+                list.extend(Some(WordMark { x, y, w, h }).filter(near));
             }
         }
         let caret = st
@@ -361,12 +466,35 @@ fn draw(ui: &AppWindow) {
             };
             (foot(a), foot(b))
         });
-        let over = over(st, &seen);
-        let hand = st.word.hand().map(|h| h.id());
-        Some((pages, marks, doubts, caret, ends, over, hand))
-    }) else {
+        let mut lines = lines(st, &seen);
+        lines.0.retain(near);
+        lines.1.retain(near);
+        let mut over = over(st, &seen);
+        let mut hand = st.word.hand().map(|h| h.id());
+        if let Some(ink) = ink {
+            over.traces = ink;
+            hand = Some("draw.replay");
+        } else if st.word.reading() {
+            hand = Some("view.readMode");
+        }
+        Some(Seen {
+            pages,
+            marks,
+            doubts,
+            caret,
+            ends,
+            over,
+            hand,
+            reading: st.word.reading(),
+            lines,
+        })
+    })
+    else {
         return;
     };
+    if hand == Some("draw.replay") {
+        replay_on(ui);
+    }
     let bridge = ui.global::<WordBridge>();
     bridge.set_pages(ModelRc::new(VecModel::from(pages)));
     let thing = over.picked;
@@ -377,7 +505,10 @@ fn draw(ui: &AppWindow) {
     bridge.set_frame(over.frame.into());
     bridge.set_frame_soft(over.soft);
     bridge.set_dots(ModelRc::new(VecModel::from(over.dots)));
-    bridge.set_trace(over.trace);
+    bridge.set_traces(ModelRc::new(VecModel::from(over.traces)));
+    bridge.set_reading(reading);
+    bridge.set_grid(ModelRc::new(VecModel::from(lines.0)));
+    bridge.set_cells(ModelRc::new(VecModel::from(lines.1)));
     bridge.set_hand(hand.map(crate::all_tools::label).unwrap_or_default().into());
     bridge.set_guides(ModelRc::new(VecModel::from(over.guides)));
     bridge.set_doubts(ModelRc::new(VecModel::from(doubts.0)));
@@ -399,6 +530,86 @@ fn draw(ui: &AppWindow) {
     }
 }
 
+/// All that is in view.
+struct Seen {
+    pages: Vec<WordPage>,
+    marks: Vec<WordMark>,
+    /// Unknown words, and slips of grammar.
+    doubts: (Vec<WordMark>, Vec<WordMark>),
+    caret: Option<(f32, f32, f32, f32)>,
+    ends: Option<((f32, f32), (f32, f32))>,
+    over: Over,
+    /// The tool in use until it is put down.
+    hand: Option<&'static str>,
+    reading: bool,
+    /// The drawing grid, and the edges of table cells.
+    lines: (Vec<WordMark>, Vec<WordMark>),
+}
+
+/// The lines that only the screen has, a pixel thick.
+fn lines(st: &mut WordState, seen: &std::ops::Range<usize>) -> (Vec<WordMark>, Vec<WordMark>) {
+    let mut all = (Vec::new(), Vec::new());
+    for page in seen.clone() {
+        let own = st.word.screen_lines(page, st.stack.scale());
+        let mark = |r: hc_office::word::Rect| {
+            let (x, y, w, h) = st.stack.place(r.page, r.x, r.y, r.w, r.h);
+            WordMark {
+                x: x.round(),
+                y: y.round(),
+                w: w.max(1.0),
+                h: h.max(1.0),
+            }
+        };
+        all.0.extend(own.grid.into_iter().map(mark));
+        all.1.extend(own.cells.into_iter().map(mark));
+    }
+    all
+}
+
+/// The ink drawn again, as far as it got. None when none is, or when it
+/// just ended.
+fn replay(st: &mut WordState) -> Option<Vec<WordTrace>> {
+    if !st.word.replaying() {
+        st.replay = None;
+        return None;
+    }
+    let began = *st.replay.get_or_insert_with(Instant::now);
+    match st.word.replay(began.elapsed().as_secs_f32()) {
+        Some(ink) => Some(ink.iter().map(|t| path(&st.stack, t)).collect()),
+        None => {
+            st.word.stop_replay();
+            st.replay = None;
+            None
+        }
+    }
+}
+
+/// Draws the next bit of the ink soon, with the pen's point in view.
+fn replay_on(ui: &AppWindow) {
+    let w = ui.as_weak();
+    let next = move || {
+        let Some(ui) = w.upgrade() else { return };
+        let to = with_state(|s| {
+            let st = s.word.as_mut()?;
+            let ink = st.word.replay(st.replay?.elapsed().as_secs_f32())?;
+            let last = ink.last()?;
+            let (x, y) = *last.lines.last()?.last()?;
+            let at = st.stack.place(last.page, x, y, 1.0, 1.0);
+            let to = st.stack.reveal(at, st.view);
+            let moved = to != (st.view.0, st.view.1);
+            (st.view.0, st.view.1) = to;
+            moved.then_some(to)
+        });
+        if let Some((x, y)) = to {
+            let bridge = ui.global::<WordBridge>();
+            bridge.set_scroll_x(-x);
+            bridge.set_scroll_y(-y);
+        }
+        draw(&ui);
+    };
+    REPLAY.with(|t| t.start(TimerMode::SingleShot, Duration::from_millis(30), next));
+}
+
 /// What lies over the pages for a picked picture, shape or text box.
 #[derive(Default)]
 struct Over {
@@ -414,16 +625,17 @@ struct Over {
     /// Lines it falls in with, and where in the text it will land.
     guides: Vec<WordMark>,
     /// What a tool in the hand has drawn since the press.
-    trace: WordTrace,
+    traces: Vec<WordTrace>,
 }
 
 fn over(st: &mut WordState, seen: &std::ops::Range<usize>) -> Over {
     let picked = st.word.has_thing();
-    let trace = trace(st);
+    let traces = st.word.trace().map(|t| path(&st.stack, &t));
+    let traces = traces.into_iter().collect();
     let Some(f) = st.word.frame().filter(|f| seen.contains(&f.page)) else {
         return Over {
             picked,
-            trace,
+            traces,
             ..Over::default()
         };
     };
@@ -480,19 +692,16 @@ fn over(st: &mut WordState, seen: &std::ops::Range<usize>) -> Over {
         soft: f.writing,
         dots,
         guides,
-        trace,
+        traces,
     }
 }
 
-/// The stroke being drawn, as a path over the pages.
-fn trace(st: &mut WordState) -> WordTrace {
-    let Some(t) = st.word.trace() else {
-        return WordTrace::default();
-    };
+/// A stroke being drawn, as a path over the pages.
+fn path(stack: &Stack, t: &Trace) -> WordTrace {
     let mut path = String::new();
     for line in &t.lines {
         for (i, (x, y)) in line.iter().enumerate() {
-            let (x, y, ..) = st.stack.place(t.page, *x, *y, 0.0, 0.0);
+            let (x, y, ..) = stack.place(t.page, *x, *y, 0.0, 0.0);
             let to = if i == 0 { 'M' } else { 'L' };
             let _ = write!(path, "{to}{x:.2} {y:.2} ");
         }
@@ -503,14 +712,30 @@ fn trace(st: &mut WordState) -> WordTrace {
         ink: t.color.is_some(),
         color: slint::Color::from_argb_u8(if t.clear { 110 } else { 255 }, r, g, b),
         width: match t.color {
-            Some(_) => (t.width * st.stack.scale()).max(1.0),
+            Some(_) => (t.width * stack.scale()).max(1.0),
             None => 1.5,
         },
     }
 }
 
+/// Whether the file is only being read; says so where a change is asked.
+fn only_read(ui: &AppWindow) -> bool {
+    let reading = with_state(|s| s.word.as_ref().is_some_and(|st| st.word.reading()));
+    if reading {
+        say(
+            ui,
+            "Press Done to leave Read Mode, then write.".into(),
+            "اضغط «تم» للخروج من وضع القراءة، ثم اكتب.".into(),
+        );
+    }
+    reading
+}
+
 /// Makes a change and shows it, or says why it could not be made.
 fn change(ui: &AppWindow, edit: &Edit) -> bool {
+    if only_read(ui) {
+        return false;
+    }
     let done = with_state(|s| s.word.as_mut().map(|st| st.word.edit(edit)));
     show(ui, true);
     match done {
@@ -669,6 +894,9 @@ fn menu_items(kind: &str) -> Vec<WordItem> {
 /// A toolbar button, menu item or shortcut.
 fn act(ui: &AppWindow, id: &str) {
     let bridge = ui.global::<WordBridge>();
+    if matches!(id, "undo" | "redo" | "cut" | "paste" | "picture" | "draw") && only_read(ui) {
+        return;
+    }
     match id {
         "undo" => with_word(ui, true, |w| {
             w.undo();
@@ -846,6 +1074,38 @@ fn shortcut(key: &str, shift: bool) -> Option<&'static str> {
     })
 }
 
+/// In the reading view the arrows scroll, and the page keys and the space
+/// bar turn the page.
+fn read_on(ui: &AppWindow, key: &str) -> bool {
+    use slint::platform::Key;
+    const LINE: f32 = 60.0;
+    let is = |k: Key| key == slint::SharedString::from(k).as_str();
+    let to = with_state(|s| {
+        let st = s.word.as_mut().filter(|st| st.word.reading())?;
+        let page = st.view.3 - GAP;
+        let by = if is(Key::UpArrow) {
+            -LINE
+        } else if is(Key::DownArrow) {
+            LINE
+        } else if is(Key::PageUp) {
+            -page
+        } else if is(Key::PageDown) || key == " " {
+            page
+        } else if is(Key::Home) {
+            -st.stack.height()
+        } else if is(Key::End) {
+            st.stack.height()
+        } else {
+            return None;
+        };
+        Some(st.stack.within((st.view.0, st.view.1 + by), st.view).1)
+    });
+    if let Some(y) = to {
+        ui.global::<WordBridge>().set_scroll_y(-y);
+    }
+    to.is_some()
+}
+
 /// A key pressed on the page. False when it is not for the page (letters
 /// come through `typed`).
 fn key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool) -> bool {
@@ -861,6 +1121,9 @@ fn key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool) -> bool {
         (Key::PageUp, Move::PageUp, None),
         (Key::PageDown, Move::PageDown, None),
     ];
+    if !shift && !ctrl && read_on(ui, text) {
+        return true;
+    }
     if let Some((_, plain, with_ctrl)) = moves.into_iter().find(|(k, ..)| is(*k)) {
         // A picked thing that floats is moved; Ctrl moves it finely.
         let step = if ctrl { 1.0 } else { 6.0 };
@@ -1086,6 +1349,15 @@ pub fn set_zoom(ui: &AppWindow, step: impl Fn(f32) -> f32) {
     let to = with_state(|s| {
         let st = s.word.as_mut()?;
         let middle = st.view.1 + st.view.3 / 2.0;
+        if st.word.flows() {
+            // The text runs anew; its place in the view is kept with that.
+            st.picked |= !st.word.reading();
+            match st.word.reading() {
+                true => st.word.set_read_zoom(step(st.word.read_zoom())),
+                false => st.zoom = zoom::clamp(step(st.zoom)),
+            }
+            return None;
+        }
         let (page, _, py) = st.stack.locate(0.0, middle)?;
         st.zoom = zoom::clamp(step(st.zoom));
         st.picked = true;
@@ -1108,6 +1380,9 @@ pub fn set_zoom(ui: &AppWindow, step: impl Fn(f32) -> f32) {
 pub fn fit(ui: &AppWindow) {
     let zoom = with_state(|s| {
         let st = s.word.as_mut()?;
+        if st.word.flows() {
+            return Some(1.0);
+        }
         Some(Stack::fit(&st.word.pages(), st.view.2))
     });
     if let Some(z) = zoom {
@@ -1135,7 +1410,7 @@ fn replace(ui: &AppWindow, all: bool) {
     let bridge = ui.global::<WordBridge>();
     let text = bridge.get_find_text().to_string();
     let with = bridge.get_replace_text().to_string();
-    if text.is_empty() {
+    if text.is_empty() || only_read(ui) {
         return;
     }
     if !all {
@@ -1263,7 +1538,15 @@ pub fn print(ui: &AppWindow) {
 /// Connects the Word callbacks.
 /// The tool goes back: presses select text again.
 fn put_down(ui: &AppWindow) {
-    with_word(ui, false, Word::put_down);
+    with_word(ui, true, |w| {
+        if w.replaying() {
+            w.stop_replay();
+        } else if w.reading() {
+            w.stop_reading();
+        } else {
+            w.put_down();
+        }
+    });
     crate::all_tools::hush(ui);
     focus(ui);
 }

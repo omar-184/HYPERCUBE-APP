@@ -12,6 +12,10 @@ mkdir -p "$out"
 fail=0
 
 adb logcat -c
+# A slow emulator says that its own Home app "isn't responding", over
+# everything else, and nothing under it can be pressed. Such messages stay
+# away; when it is this app that stops, the log at the end still tells.
+adb shell settings put global hide_error_dialogs 1
 adb install -r "$apk" || { echo "install failed"; exit 1; }
 
 # 1. open the app and give it time to show Home
@@ -66,6 +70,18 @@ echo "the app's screen was made $times times"
 # Taps the first element on screen whose text or description matches
 # (a regular expression), as found by uiautomator; fails when none does.
 tap() {
+  look_and_tap "$1"
+  local told=$?
+  if [ "$told" = 2 ]; then
+    echo "closed a message about another app"
+    sleep 3
+    look_and_tap "$1"
+    told=$?
+  fi
+  return "$told"
+}
+
+look_and_tap() {
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   adb pull /sdcard/ui.xml "$out/ui.xml" > /dev/null 2>&1
   python3 - "$out/ui.xml" "$1" <<'PY'
@@ -75,6 +91,13 @@ try:
     root = ET.parse(sys.argv[1]).getroot()
 except Exception as e:
     print("no screen dump:", e); sys.exit(1)
+# One that was there before: let the other app be, and look again.
+if any("isn't responding" in (n.get("text") or "") and "Hypercube" not in n.get("text") for n in root.iter("node")):
+    for n in root.iter("node"):
+        if n.get("text") == "Close app":
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+            subprocess.run(["adb", "shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2)])
+            sys.exit(2)
 for n in root.iter("node"):
     label = (n.get("text") or "") + " " + (n.get("content-desc") or "")
     if want.search(label.strip()):
