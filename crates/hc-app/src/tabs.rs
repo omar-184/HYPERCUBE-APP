@@ -33,10 +33,9 @@ pub type AppTabs = Tabs<Parked>;
 /// its state in its tab.
 pub fn leave(ui: &AppWindow) {
     // What is being typed in a cell goes with its file.
-    sheet::flush(ui);
-    ui.global::<SheetBridge>().set_editing(false);
+    let half_typed = sheet::park_typing(ui);
     crate::marking::park(ui);
-    let unsaved = ui.get_md_unsaved();
+    let unsaved = ui.get_md_unsaved() || half_typed;
     let name = ui.get_file_name().to_string();
     with_state(|s| {
         let Some(a) = s.tabs.active() else { return };
@@ -149,8 +148,11 @@ pub fn home(ui: &AppWindow) {
 
 /// Closes tab `i`, asking first when it has unsaved changes.
 pub fn close(ui: &AppWindow, i: usize) {
-    sheet::flush(ui);
     let active = with_state(|s| s.tabs.active());
+    // A formula that cannot be read is put right first, or cancelled.
+    if active == Some(i) && !sheet::flush(ui) {
+        return;
+    }
     let unsaved = if active == Some(i) {
         ui.get_md_unsaved()
     } else {

@@ -789,7 +789,11 @@ fn menu_items(kind: &str) -> (Vec<WordItem>, Vec<WordItem>) {
             })
             .chain(COLORS.iter().map(|hex| WordItem {
                 color: rgb(hex),
-                ..item(format!("{what}:{hex}"), hex.to_string(), false)
+                ..item(
+                    format!("{what}:{hex}"),
+                    crate::colours::name(hex, lang),
+                    false,
+                )
             }))
             .collect()
     };

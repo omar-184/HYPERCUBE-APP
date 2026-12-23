@@ -56,6 +56,8 @@ pub struct SheetState {
     held: hands::Held,
     /// The values offered by the open filter list.
     filter: Vec<FilterValue>,
+    /// A formula that could not be read as its tab was left: it waits here.
+    half_typed: Option<String>,
     /// In a formula being typed, where the last cell pointed at was put.
     pointed: Option<usize>,
 }
@@ -77,6 +79,7 @@ impl SheetState {
             tool: None,
             held: hands::Held::Nothing,
             filter: Vec::new(),
+            half_typed: None,
             pointed: None,
         }
     }
@@ -285,6 +288,11 @@ pub fn resume(ui: &AppWindow, path: PathBuf, st: SheetState) {
         scroll(ui, x, y);
     }
     focus(ui);
+    let half_typed = with_state(|s| s.sheet.as_mut().and_then(|st| st.half_typed.take()));
+    if let Some(text) = half_typed {
+        begin(ui, Some(&text));
+        ui.global::<SheetBridge>().set_quick(false);
+    }
 }
 
 /// Leaves the spreadsheet.
@@ -799,6 +807,23 @@ pub fn flush(ui: &AppWindow) -> bool {
     put_in(ui, false)
 }
 
+/// Before the tab is left: what is being typed goes in its cell or, when it
+/// cannot, waits in the tab. True when something waits.
+pub fn park_typing(ui: &AppWindow) -> bool {
+    if flush(ui) {
+        return false;
+    }
+    let bridge = ui.global::<SheetBridge>();
+    let text = bridge.get_entry().to_string();
+    bridge.set_editing(false);
+    with_state(|s| {
+        if let Some(st) = s.sheet.as_mut() {
+            st.half_typed = Some(text);
+        }
+    });
+    true
+}
+
 fn put_in(ui: &AppWindow, everywhere: bool) -> bool {
     let bridge = ui.global::<SheetBridge>();
     if !bridge.get_editing() {
@@ -934,6 +959,8 @@ fn shortcut(key: &str, shift: bool) -> Option<&'static str> {
         ("[", _) => "run:formulas.selectPrecedents",
         ("]", _) => "run:formulas.selectDependents",
         ("p", _) => "print",
+        (";", false) => "today",
+        (":" | ";", true) => "now",
         _ => return None,
     })
 }
@@ -1777,7 +1804,7 @@ mod tests {
         let tools: Vec<&str> = Book::tools().iter().map(|t| t.id).collect();
         let actions = hc_office::book::ACTIONS;
         let own = ["copy", "cut", "paste", "select-all", "find", "print"];
-        for key in "zcxvabiueldrtkgfh190858=-.,`[]pض".chars() {
+        for key in "zcxvabiueldrtkgfh190858=-.,`[]p;:ض".chars() {
             for shift in [false, true] {
                 let Some(id) = shortcut(&key.to_string(), shift) else {
                     continue;

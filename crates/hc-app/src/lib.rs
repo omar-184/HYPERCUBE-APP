@@ -32,6 +32,7 @@ mod all_tools;
 #[cfg(target_os = "android")]
 pub mod android;
 mod clip;
+mod colours;
 mod deck;
 mod dialog;
 mod errors;

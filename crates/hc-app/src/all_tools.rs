@@ -345,7 +345,7 @@ fn hint(id: &str, lang: Language) -> &'static str {
     let (english, arabic) = match id {
         "picture.crop" => (
             "Leave all of it empty to crop by the picture's edges.",
-            "اتركها فارغة لتقص الصورة من حوافها.",
+            "اتركها فارغة لتقتص الصورة من حوافها.",
         ),
         "shape.freeform" => (
             "Freeform and Curve: click for each point, then double-click, press Enter, or click the first point. Scribble: draw in one go.",

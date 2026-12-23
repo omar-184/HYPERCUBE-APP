@@ -127,7 +127,7 @@ pub const ABOUT: &[About] = &[
         "crop",
         "M6 2v16h16 M2 6h16v16",
         "Cuts the margins. What is cut stays in the file, unseen; use Blacken to delete it.",
-        "يقص الهوامش. ما يُقص يبقى في الملف مخفيًا؛ استخدم التسويد لحذفه.",
+        "يقتص الهوامش. ما يُقتص يبقى في الملف مخفيًا؛ استخدم التسويد لحذفه.",
         "trim|cut margins|قص|هوامش",
     ),
     a(

@@ -21,10 +21,10 @@ Scanner (photos of pages; everything stays on this computer):
                                              always with --curved)
   hc scan turn IN OUT --deg 90|180|270 [--flip]
   hc scan filter IN OUT --filter F           F: original, auto, clean, brighter,
-                                             no-shadow, grey, bw, ink-saver
+                                             no-shadow, gray, bw, ink-saver
   hc scan remove-ink IN OUT [--colors blue,red,green]
                                              Coloured pen, stamps and watermarks become paper
-  hc scan remove-faint IN OUT                Faint grey marks become paper
+  hc scan remove-faint IN OUT                Faint gray marks become paper
   hc scan remove-handwriting IN OUT [--mask MASK.png]
                                              Handwriting in any pen colour (signatures,
                                              ticks, notes) becomes paper; printed text
@@ -42,7 +42,7 @@ Scanner (photos of pages; everything stays on this computer):
                                              or program contains NAME (Windows for now)
   hc scan windows                            List the windows a screenshot can take
   hc scan devices                            List the scanners and cameras (Windows for now)
-  hc scan from-scanner OUT.pdf [--scanner NAME] [--glass|--feeder] [--grey] [--dpi N]
+  hc scan from-scanner OUT.pdf [--scanner NAME] [--glass|--feeder] [--gray] [--dpi N]
                 [--filter F] [--handwriting] [--searchable]
                                              Scan with a flatbed or sheet feeder (every
                                              sheet in it) into one PDF of clean pages;

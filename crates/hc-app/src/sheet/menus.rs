@@ -271,7 +271,11 @@ fn colors(what: &str, lang: Language) -> (Vec<WordItem>, Vec<WordItem>) {
         .iter()
         .map(|hex| WordItem {
             color: swatch(u32::from_str_radix(hex, 16).unwrap_or(0)),
-            ..item(format!("{what}:{hex}"), (*hex).into(), false)
+            ..item(
+                format!("{what}:{hex}"),
+                crate::colours::name(hex, lang),
+                false,
+            )
         })
         .collect();
     let (id, english, arabic) = match what {

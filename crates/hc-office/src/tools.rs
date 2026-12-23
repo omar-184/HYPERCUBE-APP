@@ -806,7 +806,13 @@ pub(crate) fn plainly(e: OfficeError) -> OfficeError {
             rest.split_once(": ").map(|(_, why)| why)
         })
         .unwrap_or(&text);
-    OfficeError(short.replace('`', ""))
+    // `unexpected Op("*")` names the sign the engine's own way.
+    let short = short.replace('`', "").replace("Op(\"", "\"");
+    OfficeError(if text.contains("Op(\"") {
+        short.replace("\")", "\"")
+    } else {
+        short
+    })
 }
 
 /// What may be given for an ask, for people.

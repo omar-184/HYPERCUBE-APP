@@ -13,7 +13,8 @@ then kept beside it, as \"NAME (Hypercube backup)\"):
   hc office excel IN OUT STEP...            Does the steps in order. Where:
       at:B2, at:A1:D5, at:'Lab 2'!C3, find:TEXT, sheet:NAME,
       object:NUMBER (one from `hc office objects`)
-    typing: type:TEXT, type:=SUM(B1:B9), fill:TEXT (every selected cell)
+    typing: type:TEXT, type:=SUM(B1:B9), fill:TEXT (every selected cell),
+      today, now (the date or the time, which stay as they are)
     looks: bold, italic, underline, strike, font:NAME, size:12, bigger,
       smaller, color:FF0000, fill-color:FFFF00, borders:all, clear-looks
     place: left, center, right, top, middle, bottom, wrap, merge

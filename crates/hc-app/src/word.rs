@@ -639,14 +639,18 @@ fn menu_items(kind: &str) -> Vec<WordItem> {
             .iter()
             .map(|c| WordItem {
                 color: swatch(u32::from_str_radix(c, 16).unwrap_or(0)),
-                ..item(format!("color:{c}"), c.to_string(), false)
+                ..item(format!("color:{c}"), crate::colours::name(c, lang), false)
             })
             .collect(),
         "highlight" => HIGHLIGHTS
             .iter()
             .map(|(name, rgb)| WordItem {
                 color: swatch(*rgb),
-                ..item(format!("highlight:{name}"), name.to_string(), false)
+                ..item(
+                    format!("highlight:{name}"),
+                    crate::colours::name(name, lang),
+                    false,
+                )
             })
             .collect(),
         "table" if looks.table => [

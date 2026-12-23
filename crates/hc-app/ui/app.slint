@@ -1751,6 +1751,40 @@ component SlideShow inherits Rectangle {
     }
 }
 
+// Over a row of tools wider than the window: an arrow at each end that has
+// more, which moves the row on.
+component RowMore {
+    in-out property <length> at;
+    in property <length> total;
+    property <length> last: min(0px, root.width - root.total);
+    if root.at < -4px: Rectangle {
+        x: 0;
+        width: 30px;
+        height: 44px;
+        background: Theme.surface;
+        IconButton {
+            width: 30px;
+            y: (parent.height - self.height) / 2;
+            icon: "M15 6l-6 6 6 6";
+            label: @tr("More tools");
+            clicked => { root.at = min(0px, root.at + root.width * 0.7); }
+        }
+    }
+    if root.at > root.last + 4px: Rectangle {
+        x: root.width - self.width;
+        width: 30px;
+        height: 44px;
+        background: Theme.surface;
+        IconButton {
+            width: 30px;
+            y: (parent.height - self.height) / 2;
+            icon: "M9 6l6 6-6 6";
+            label: @tr("More tools");
+            clicked => { root.at = max(root.last, root.at - root.width * 0.7); }
+        }
+    }
+}
+
 // A scroll bar of the grid: drag the handle, or press beside it to go a
 // view further.
 component SheetBar inherits Rectangle {
@@ -2188,7 +2222,7 @@ component ToolMenu inherits Rectangle {
                     background: c.color;
                 }
                 // "None" is white with a line through it.
-                if c.label == "none": Icon { width: 14px; height: 14px; commands: "M4 20L20 4"; tint: #ff3b30; }
+                if c.id == "highlight:none": Icon { width: 14px; height: 14px; commands: "M4 20L20 4"; tint: #ff3b30; }
                 swatch-ta := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(c.id); } }
             }
         }
@@ -2644,6 +2678,15 @@ component WordView inherits Rectangle {
         y: 0;
         height: 45px;
         background: Theme.surface;
+        RowMore {
+            z: 1;
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: 44px;
+            at <=> bar.content-x;
+            total: bar.content-width;
+        }
         bar := Flickable {
             y: 0;
             height: 44px;
@@ -3325,6 +3368,15 @@ component DeckView inherits Rectangle {
         y: 0;
         height: 45px;
         background: Theme.surface;
+        RowMore {
+            z: 1;
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: 44px;
+            at <=> bar.content-x;
+            total: bar.content-width;
+        }
         bar := Flickable {
             y: 0;
             height: 44px;
@@ -4049,6 +4101,15 @@ component SheetView inherits Rectangle {
         y: 0;
         height: 45px;
         background: Theme.surface;
+        RowMore {
+            z: 1;
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: 44px;
+            at <=> bar.content-x;
+            total: bar.content-width;
+        }
         bar := Flickable {
             y: 0;
             height: 44px;
@@ -4161,9 +4222,11 @@ component EdgeHandle inherits Rectangle {
     in property <bool> from-left;
     callback clicked;
     property <bool> top: root.edge == 0;
+    // On phones over an Office file, whose words and cells it would cover.
+    in property <bool> slim;
     // Larger than the drawn tab, so a finger finds it.
-    width: self.top ? 96px : 40px;
-    height: self.top ? 36px : 96px;
+    width: self.top ? 96px : root.slim ? 24px : 40px;
+    height: self.top ? 36px : root.slim ? 72px : 96px;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -4171,8 +4234,8 @@ component EdgeHandle inherits Rectangle {
         // The side at the screen edge stays square.
         x: root.top ? 12px : root.from-left ? 0 : parent.width - self.width;
         y: root.top ? 0 : 8px;
-        width: root.top ? 72px : 28px;
-        height: root.top ? 22px : 80px;
+        width: root.top ? 72px : root.slim ? 14px : 28px;
+        height: root.top ? 22px : root.slim ? 56px : 80px;
         border-top-left-radius: root.top || root.from-left ? 0 : 12px;
         border-top-right-radius: root.top || !root.from-left ? 0 : 12px;
         border-bottom-left-radius: !root.top && root.from-left ? 0 : 12px;
@@ -4182,16 +4245,17 @@ component EdgeHandle inherits Rectangle {
         border-color: Theme.separator;
         drop-shadow-blur: 8px;
         drop-shadow-color: #00000033;
-        if !root.top: Icon {
+        opacity: root.slim && !root.open ? 80% : 100%;
+        if !root.top && !root.slim: Icon {
             x: (parent.width - self.width) / 2;
             y: 16px;
             commands: root.icon;
         }
         Icon {
             x: (parent.width - self.width) / 2;
-            y: root.top ? 3px : 46px;
-            width: 16px;
-            height: 16px;
+            y: root.top ? 3px : root.slim ? 21px : 46px;
+            width: root.slim ? 14px : 16px;
+            height: self.width;
             stroke-width: 2.6px;
             commands: root.top ? "M6 9l6 6 6-6" : root.from-left != root.open ? "M9 6l6 6-6 6" : "M15 6l-6 6 6 6";
         }
@@ -4785,6 +4849,38 @@ component Viewer inherits Rectangle {
         }
         }
     }
+    // Phones have no room for the page and the zoom in the toolbar: they
+    // stand at the bottom while it shows.
+    if root.narrow && ReadBridge.on && !ReadBridge.picked && !root.mark-mode && root.top-visible && !OcrBridge.picture-page: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 16px;
+        width: phone-place.preferred-width;
+        height: 48px;
+        border-radius: 24px;
+        background: Theme.sheet;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000040;
+        TouchArea { }
+        phone-place := HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            TextButton {
+                y: 4px;
+                text: root.page-label;
+                clicked => { ReadBridge.key("g", true, false); }
+            }
+            IconButton { y: 4px; icon: "M6 12h12"; label: @tr("Zoom out"); clicked => { root.zoom-out(); } }
+            Text {
+                text: root.zoom-label;
+                color: Theme.label2;
+                font-size: Theme.subhead;
+                min-width: 48px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            IconButton { y: 4px; icon: "M12 6v12 M6 12h12"; label: @tr("Zoom in"); clicked => { root.zoom-in(); } }
+        }
+    }
     // Touch screens: a handle for each menu. Not while marking a page, where
     // a drag may start at the page's edge.
     if root.touch && !root.mark-mode && !root.top-visible: EdgeHandle {
@@ -4796,6 +4892,7 @@ component Viewer inherits Rectangle {
     }
     if root.touch && !root.mark-mode && (start-strip.enabled || root.start-visible): EdgeHandle {
         edge: 1;
+        slim: root.narrow && (WordBridge.open || SheetBridge.open || DeckBridge.open);
         from-left: !Theme.rtl;
         open: root.start-visible;
         x: Theme.rtl ? start-panel.x - self.width : start-panel.x + start-panel.width;
@@ -4807,6 +4904,7 @@ component Viewer inherits Rectangle {
     // The "All tools" panel of an Office file has this edge while it is open.
     if root.touch && !root.mark-mode && (root.end-visible || !(ToolsBridge.open && (WordBridge.open || SheetBridge.open || DeckBridge.open))): EdgeHandle {
         edge: 2;
+        slim: root.narrow && (WordBridge.open || SheetBridge.open || DeckBridge.open);
         from-left: Theme.rtl;
         open: root.end-visible;
         x: Theme.rtl ? end-panel.x + end-panel.width : end-panel.x - self.width;

@@ -105,6 +105,8 @@ pub struct Sums {
 
 /// The actions [`Book::act`] knows, for the help text and the toolbar.
 pub const ACTIONS: &[&str] = &[
+    "today",
+    "now",
     "undo",
     "redo",
     "bold",
@@ -1135,6 +1137,12 @@ impl Book {
         };
         let none = json!({});
         let (id, told) = match what {
+            // Today's date, or the time, as it is now: it does not change later.
+            "today" | "now" => {
+                let now = chrono::Local::now();
+                let how = if what == "now" { "%H:%M" } else { "%Y-%m-%d" };
+                return self.enter(&now.format(how).to_string());
+            }
             "undo" => ("edit.undo", none),
             "redo" => ("edit.redo", none),
             "bold" => ("home.bold", none),

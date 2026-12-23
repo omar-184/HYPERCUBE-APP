@@ -145,7 +145,7 @@ pub fn suffix(tool: &str, lang: Language) -> &'static str {
         "extract-pages" => ("extract", "مستخرج"),
         "organize" => ("organized", "مُنظم"),
         "sort" => ("sorted", "مرتب"),
-        "crop" => ("cropped", "مقصوص"),
+        "crop" => ("cropped", "مقتص"),
         "n-up" => ("per sheet", "في كل ورقة"),
         "page-size" => ("resized", "بحجم جديد"),
         "page-numbers" => ("numbered", "مرقم"),

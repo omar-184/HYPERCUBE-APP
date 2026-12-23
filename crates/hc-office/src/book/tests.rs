@@ -632,3 +632,16 @@ fn a_long_column_is_listed_whole() {
     let b = Book::open("long.csv", format!("Name\n{text}").as_bytes(), None).unwrap();
     assert_eq!(b.filter_values().len(), 1500);
 }
+
+#[test]
+fn todays_date_and_the_time_are_values_that_stay() {
+    let mut b = Book::blank(false);
+    b.pick(0, 0);
+    b.act("today").unwrap();
+    let year = chrono::Local::now().format("%Y").to_string();
+    assert!(b.text(0, 0).ends_with(&year), "{}", b.text(0, 0));
+    assert!(!b.typed(0, 0).starts_with('='));
+    b.pick(1, 0);
+    b.act("now").unwrap();
+    assert!(b.text(1, 0).contains(':'), "{}", b.text(1, 0));
+}

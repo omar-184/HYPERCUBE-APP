@@ -129,6 +129,27 @@ pub(crate) fn told(text: impl AsRef<str>) -> SharedString {
 mod tests {
     use super::*;
 
+    /// One word for one thing, in both languages.
+    #[test]
+    fn the_shown_texts_keep_to_one_word_list() {
+        for text in [
+            include_str!("../translations/ar/LC_MESSAGES/hc-app.po"),
+            include_str!("../translations/ar/tools.txt"),
+            include_str!("../translations/ar/errors.txt"),
+            include_str!("../ui/app.slint"),
+        ] {
+            // كلمة مرور, السمة, and American spelling
+            for other in ["كلمة سر", "كلمة السر", "النسق"] {
+                assert!(!text.contains(other), "{other}");
+            }
+            for line in text.lines().filter(|l| l.contains("tr(\"")) {
+                for other in ["olour", "Grey", "Centre"] {
+                    assert!(!line.contains(other), "{line}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn errors_are_told_in_arabic() {
         assert_eq!(arabic("wrong password"), "كلمة المرور خاطئة");

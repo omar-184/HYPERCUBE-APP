@@ -962,3 +962,6 @@ msgstr "صور أو صفحات PDF. تتحول كل صورة إلى صفحة م�
 
 msgid "The first page sits on the right"
 msgstr "الصفحة الأولى على اليمين"
+
+msgid "More tools"
+msgstr "مزيد من الأدوات"

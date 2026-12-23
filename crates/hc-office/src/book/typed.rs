@@ -314,9 +314,10 @@ pub(super) fn field(f: &str, order: Order) -> Option<Field> {
 
 /// A formula with its parts divided by commas, as the engine wants. Excel
 /// divides them with `;` where the comma is the decimal sign, and Arabic
-/// keyboards type `؛` and `،`. Texts in quotes and `{1;2}` lists stay.
+/// keyboards type `؛`, `،` and their own digits. Texts in quotes and `{1;2}` lists stay.
 pub(super) fn commas(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.starts_with('=') || !text.contains([';', '؛', '،']) {
+    let foreign = |c: char| matches!(c, ';' | '؛' | '،' | '٠'..='٩' | '۰'..='۹' | '٫');
+    if !text.starts_with('=') || !text.contains(foreign) {
         return text.into();
     }
     let mut quote = None;
@@ -330,6 +331,9 @@ pub(super) fn commas(text: &str) -> std::borrow::Cow<'_, str> {
                 (None, '{') => list = true,
                 (None, '}') => list = false,
                 (None, ';' | '؛' | '،') if !list => return ',',
+                (None, '٫') => return '.',
+                (None, '٠'..='٩') => return char::from(b'0' + (c as u32 - '٠' as u32) as u8),
+                (None, '۰'..='۹') => return char::from(b'0' + (c as u32 - '۰' as u32) as u8),
                 _ => {}
             }
             c
@@ -351,6 +355,7 @@ mod tests {
             "=IF(A1=\";\",{1;2},'a;b'!A1)"
         );
         assert_eq!(commas("one; two"), "one; two");
+        assert_eq!(commas("=A١*٢٫٥&\"٣\""), "=A1*2.5&\"٣\"");
     }
 
     fn typed(text: &str) -> String {
