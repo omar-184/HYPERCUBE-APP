@@ -8,6 +8,8 @@
 //! CPU by the ONNX Runtime the OCR already ships. The page is looked at
 //! about 150 dots per inch, in overlapping squares, so memory stays small.
 
+mod print;
+
 use std::sync::Mutex;
 
 use image::{GrayImage, RgbImage, imageops};
@@ -96,12 +98,13 @@ impl Handwriting {
             wh,
             imageops::FilterType::Triangle,
         );
-        let small = GrayImage::from_fn(ww, wh, |x, y| {
+        let mut small = GrayImage::from_fn(ww, wh, |x, y| {
             let all = first.get_pixel(x, y)[0] > 0
                 && second.get_pixel(x + SHIFT.0, y + SHIFT.1)[0] > 0
                 && third.get_pixel(x, y)[0] >= 128;
             image::Luma([if all { 255 } else { 0 }])
         });
+        print::keep(&work, &mut small);
         if small.dimensions() == (w, h) {
             return Ok(small);
         }
@@ -229,6 +232,26 @@ mod tests {
         let mask = hw.find(&page).unwrap();
         assert_eq!(mask.dimensions(), (700, 900));
         assert!(mask.pixels().all(|p| p[0] == 0));
+    }
+
+    /// Signs the model takes for pen strokes (≤, ×, arrows) stay.
+    #[test]
+    fn printed_signs_are_left() {
+        let Some(m) = models() else { return };
+        let hw = Handwriting::load(&m).unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/pages/arabic-signs.png"
+        );
+        let page = image::open(path).unwrap().to_rgb8();
+        let mask = hw.find(&page).unwrap();
+        let dark = |x: u32, y: u32| page.get_pixel(x, y)[0] < 128;
+        let print = page.enumerate_pixels().filter(|(x, y, _)| dark(*x, *y));
+        let taken = (mask.enumerate_pixels())
+            .filter(|(x, y, p)| p[0] > 0 && dark(*x, *y))
+            .count();
+        // A few pixels at the edge of a dot are no loss.
+        assert!(taken * 100 < print.count(), "{taken} pixels of print taken");
     }
 
     /// A printed test page with a thick pen squiggle across its empty

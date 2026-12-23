@@ -78,6 +78,31 @@ pub struct Margins {
     pub left: f32,
 }
 
+impl Margins {
+    /// The reader's margins on the unturned page, for a page shown turned
+    /// `turn` degrees clockwise.
+    fn on_paper(self, turn: i32) -> Self {
+        let Self {
+            top,
+            right,
+            bottom,
+            left,
+        } = self;
+        let (top, right, bottom, left) = match turn {
+            90 => (right, bottom, left, top),
+            180 => (bottom, left, top, right),
+            270 => (left, top, right, bottom),
+            _ => (top, right, bottom, left),
+        };
+        Self {
+            top,
+            right,
+            bottom,
+            left,
+        }
+    }
+}
+
 impl Document {
     fn empty() -> Result<Self> {
         let doc = pdfium()?.create_new_pdf().map_err(engine)?;
@@ -184,8 +209,9 @@ impl Document {
         })
     }
 
-    /// Crops pages by margins from the page's full (media) box. Cropping
-    /// hides the edges; the content stays in the file.
+    /// Crops pages by margins from the page's full (media) box. The margins
+    /// are the reader's: "top" is the top of the page as it is shown, turned
+    /// or not. Cropping hides the edges; the content stays in the file.
     pub fn crop(&mut self, pages: &[usize], margins: Margins) -> Result<()> {
         self.check(pages)?;
         for &page in pages {
@@ -193,6 +219,7 @@ impl Document {
                 PdfPageIndex::try_from(page - 1).map_err(|e| PdfError::Render(e.to_string()))?;
             let mut p = self.doc.pages().get(index).map_err(engine)?;
             let media = p.boundaries().media().map_err(engine)?.bounds;
+            let margins = margins.on_paper(self.rotation(page)?);
             let left = media.left().value + margins.left;
             let right = media.right().value - margins.right;
             let bottom = media.bottom().value + margins.bottom;
@@ -365,6 +392,44 @@ mod tests {
         assert_eq!(again.rotation(1).unwrap(), 0);
         assert_eq!(again.rotation(2).unwrap(), 270);
         assert!(d.rotate(&[1], 45).is_err());
+    }
+
+    #[test]
+    fn crop_takes_the_side_the_reader_sees() {
+        if !crate::available() {
+            return;
+        }
+        for turn in [0, 90, 180, 270] {
+            let mut d = Document::blank(&[PageSize {
+                width: 300.0,
+                height: 400.0,
+            }])
+            .unwrap();
+            d.rotate(&[1], turn).unwrap();
+            let (w, h) = (
+                d.page_size(1).unwrap().width,
+                d.page_size(1).unwrap().height,
+            );
+            // A number at the reader's top, taken away by the crop.
+            let number = crate::edit::Numbering {
+                position: crate::edit::Position::TopLeft,
+                ..Default::default()
+            };
+            d.number_pages(&[1], number).unwrap();
+            let ink = |d: &Document| {
+                let b = d.render(1, 300).unwrap();
+                b.rgba.chunks_exact(4).filter(|p| p[0] < 128).count()
+            };
+            assert!(ink(&d) > 0, "{turn}");
+            let top = Margins {
+                top: 72.0,
+                ..Default::default()
+            };
+            d.crop(&[1], top).unwrap();
+            assert_eq!(ink(&d), 0, "{turn}");
+            let now = d.page_size(1).unwrap();
+            assert!((now.width - w).abs() < 0.5 && (now.height - h + 72.0).abs() < 0.5);
+        }
     }
 
     #[test]

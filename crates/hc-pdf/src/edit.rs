@@ -227,6 +227,25 @@ impl Frame {
         };
         (self.left + dx, self.bottom + dy)
     }
+
+    /// A box in page space (left, bottom, right, top) as the reader sees
+    /// it: left, top, right and bottom as fractions of the visible page,
+    /// from its top-left corner.
+    pub(crate) fn seen(&self, [x0, y0, x1, y1]: [f32; 4]) -> [f32; 4] {
+        let (vw, vh) = self.visible();
+        let at = |x: f32, y: f32| {
+            let (dx, dy) = (x - self.left, y - self.bottom);
+            let (u, v) = match self.turn {
+                90 => (dy, self.width - dx),
+                180 => (self.width - dx, self.height - dy),
+                270 => (self.height - dy, dx),
+                _ => (dx, dy),
+            };
+            (u / vw.max(1.0), 1.0 - v / vh.max(1.0))
+        };
+        let ((a, b), (c, d)) = (at(x0, y0), at(x1, y1));
+        [a.min(c), b.min(d), a.max(c), b.max(d)]
+    }
 }
 
 /// Places `text` so that, as the reader sees it, it is turned `angle`
@@ -318,6 +337,9 @@ impl Document {
         let total = n.start + pages.len() - 1;
         for (i, &page) in pages.iter().enumerate() {
             let mut p = self.page_mut(page)?;
+            // Written once at the end: rebuilding the page after every small
+            // step took minutes on long files.
+            p.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
             let frame = Frame::of(&p)?;
             let (vw, vh) = frame.visible();
             let text = n.format.text(n.start + i, total);
@@ -345,6 +367,7 @@ impl Document {
                 },
                 0.0,
             )?;
+            p.regenerate_content().map_err(engine)?;
         }
         Ok(())
     }
@@ -363,6 +386,7 @@ impl Document {
         let [r, g, b] = mark.color;
         for &page in pages {
             let mut p = self.page(page)?;
+            p.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
             let frame = Frame::of(&p)?;
             let (vw, vh) = frame.visible();
             let (x, y) = frame.to_page(vw / 2.0, vh / 2.0);
@@ -374,6 +398,7 @@ impl Document {
                 PdfColor::new(r, g, b, alpha),
             )?;
             line.centre_at(mark.size * 0.7, mark.angle + frame.turn as f32, x, y)?;
+            p.regenerate_content().map_err(engine)?;
         }
         Ok(())
     }
@@ -459,9 +484,7 @@ impl Document {
     /// when the file name ends in .jpg or .jpeg.
     pub fn page_to_image(&self, page: usize, dpi: u32, out: &Path) -> Result<(u32, u32)> {
         let size = self.page_size(page)?;
-        let turned = self.rotation(page)? % 180 != 0;
-        let visible_width = if turned { size.height } else { size.width };
-        let width = (visible_width * dpi.clamp(36, 600) as f32 / 72.0).round() as u32;
+        let width = (size.width * dpi.clamp(36, 600) as f32 / 72.0).round() as u32;
         let bmp = self.render(page, width)?;
         let jpeg = out
             .extension()
@@ -503,6 +526,20 @@ mod tests {
             }
         }
         n
+    }
+
+    #[test]
+    fn a_turned_page_gets_the_dots_asked_for() {
+        if !crate::available() {
+            return;
+        }
+        let mut doc = a4(1);
+        doc.rotate(&[1], 90).unwrap();
+        let dir = std::env::temp_dir().join(format!("hc-pdf-dpi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = doc.page_to_image(1, 144, &dir.join("p.png")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((w, h), (1684, 1190));
     }
 
     /// A JPEG 40 wide and 20 high whose left half is black, noted as

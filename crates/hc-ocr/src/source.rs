@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use hc_imaging::ImagingError;
 use hc_pdf::Document;
 use hc_pdf::hidden::HiddenLine;
 
@@ -30,18 +31,9 @@ impl Picture {
     /// Open a JPG, PNG, TIFF, WebP or BMP file, turned the way its camera
     /// says (EXIF orientation).
     pub fn open(path: &Path) -> Result<Self, OcrError> {
-        use image::ImageDecoder;
-        let bad = |e: image::ImageError| OcrError::Picture(format!("{}: {e}", path.display()));
-        let mut dec = image::ImageReader::open(path)
-            .map_err(|e| OcrError::Picture(format!("{}: {e}", path.display())))?
-            .with_guessed_format()
-            .map_err(|e| OcrError::Picture(format!("{}: {e}", path.display())))?
-            .into_decoder()
-            .map_err(bad)?;
-        let turn = dec.orientation().map_err(bad)?;
-        let mut img = image::DynamicImage::from_decoder(dec).map_err(bad)?;
-        img.apply_orientation(turn);
-        let rgb = img.to_rgb8();
+        let rgb = hc_imaging::open(path).map_err(|e| match e {
+            ImagingError::Open(e) | ImagingError::Save(e) => OcrError::Picture(e),
+        })?;
         Ok(Self {
             width: rgb.width(),
             height: rgb.height(),
@@ -76,23 +68,76 @@ impl Picture {
     }
 }
 
-/// Whether a PDF page has no text of its own: a picture of a page.
+/// Whether a PDF page is a picture of a page ([`Document::is_scan`]).
 pub fn is_picture_page(doc: &Document, page: usize) -> bool {
-    doc.page_text(page)
-        .map(|t| t.trim().is_empty())
-        .unwrap_or(false)
+    doc.is_scan(page).unwrap_or(false)
 }
 
-/// The page's lines as an invisible text layer, in fractions of the page.
+/// The invisible text layer for `page` as OCR read it, without what the
+/// PDF page itself says there already (its page number, a stamp), which
+/// would be found twice.
+pub fn missing_lines(doc: &Document, number: usize, page: &Page) -> Vec<HiddenLine> {
+    let own: Vec<[f32; 4]> = (doc.letters(number).unwrap_or_default().iter())
+        .filter(|l| !l.c.is_whitespace())
+        .filter_map(|l| l.area)
+        .collect();
+    let mut lines = hidden_lines(page);
+    lines.retain(|l| {
+        let (xs, ys) = (l.quad.map(|p| p[0]), l.quad.map(|p| p[1]));
+        let low = |v: [f32; 4]| v.into_iter().fold(f32::MAX, f32::min);
+        let high = |v: [f32; 4]| v.into_iter().fold(f32::MIN, f32::max);
+        let letters = l.text.chars().filter(|c| !c.is_whitespace()).count();
+        let there = (own.iter())
+            .map(|a| ((a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0))
+            .filter(|&(x, y)| x > low(xs) && x < high(xs) && y > low(ys) && y < high(ys))
+            .count();
+        there * 2 < letters.max(1)
+    });
+    lines
+}
+
+/// Pages tilted by less than this many degrees get upright hidden words.
+const SLIGHT_TILT: f32 = 10.0;
+
+/// The page's lines as an invisible text layer, in fractions of the page
+/// and in reading order.
+///
+/// On a slightly tilted page each word is laid upright in its own place:
+/// PDF readers take a tilted line apart letter by letter ("T e s t").
 pub fn hidden_lines(page: &Page) -> Vec<HiddenLine> {
     let (w, h) = (page.width.max(1.0), page.height.max(1.0));
-    page.lines
-        .iter()
-        .map(|l| HiddenLine {
-            text: l.text.clone(),
-            quad: l.quad.map(|[x, y]| [x / w, y / h]),
-        })
-        .collect()
+    let tilted = page.turn != 0.0 && page.turn.abs() < SLIGHT_TILT;
+    let mut out = Vec::new();
+    for i in page.reading_order() {
+        let l = &page.lines[i];
+        let whole = l.words.len() == l.text.split_whitespace().count();
+        if !tilted || !whole || l.words.is_empty() {
+            out.push(HiddenLine {
+                text: l.text.clone(),
+                quad: l.quad.map(|[x, y]| [x / w, y / h]),
+            });
+            continue;
+        }
+        // The line's own height, and its middle under each word.
+        let [a, b, c, d] = l.quad;
+        let tall = (d[0] - a[0]).hypot(d[1] - a[1]);
+        let from = [(a[0] + d[0]) / 2.0, (a[1] + d[1]) / 2.0];
+        let to = [(b[0] + c[0]) / 2.0, (b[1] + c[1]) / 2.0];
+        let slope = (to[1] - from[1]) / (to[0] - from[0]).abs().max(1.0);
+        for word in &l.words {
+            let [x0, _, x1, _] = word.bbox;
+            let y = from[1] + slope * ((x0 + x1) / 2.0 - from[0]);
+            let (top, bottom) = ((y - tall / 2.0) / h, (y + tall / 2.0) / h);
+            // Boxes of neighbours touch; readers need to see a gap.
+            let gap = (0.12 * tall).min((x1 - x0) / 4.0);
+            let (left, right) = ((x0 + gap) / w, (x1 - gap) / w);
+            out.push(HiddenLine {
+                text: word.text.clone(),
+                quad: [[left, top], [right, top], [right, bottom], [left, bottom]],
+            });
+        }
+    }
+    out
 }
 
 /// What happened to one page of a PDF.
@@ -124,7 +169,8 @@ pub fn make_searchable(
             continue;
         }
         let page = Picture::from_pdf(doc, p)?.read(rec)?;
-        doc.add_hidden_text(p, &hidden_lines(&page))
+        let lines = missing_lines(doc, p, &page);
+        doc.add_hidden_text(p, &lines)
             .map_err(|e| OcrError::Engine(e.to_string()))?;
         out.push((p, PageResult::Read(page)));
     }

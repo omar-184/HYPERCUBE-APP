@@ -7,7 +7,7 @@ use hc_pdf::Document;
 
 use crate::layout::Page;
 use crate::numbers::numbers;
-use crate::source::{hidden_lines, not_checked_note};
+use crate::source::{missing_lines, not_checked_note};
 
 /// What to write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,8 +168,8 @@ pub fn searchable_pdf(
 ) -> Result<Vec<u8>, String> {
     let mut doc = Document::open(source).map_err(|e| e.to_string())?;
     for (n, p) in pages {
-        doc.add_hidden_text(*n, &hidden_lines(p))
-            .map_err(|e| e.to_string())?;
+        let lines = missing_lines(&doc, *n, p);
+        doc.add_hidden_text(*n, &lines).map_err(|e| e.to_string())?;
     }
     let mut bytes = doc.to_bytes().map_err(|e| e.to_string())?;
     let only: Vec<&Page> = pages.iter().map(|(_, p)| *p).collect();

@@ -405,6 +405,15 @@ impl Page {
             .collect()
     }
 
+    /// Which of [`Page::lines`] to read one after the other: row by row
+    /// from the top, each row in its reading direction.
+    pub fn reading_order(&self) -> Vec<usize> {
+        rows_of(place(&self.lines, self.turn), self.rtl)
+            .iter()
+            .flat_map(|r| r.cells.iter().map(|c| c.index))
+            .collect()
+    }
+
     /// The tables on this page.
     pub fn tables(&self) -> impl Iterator<Item = &Table> {
         self.blocks.iter().filter_map(|b| match b {

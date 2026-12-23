@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use pdfium_render::prelude::*;
 
 use crate::reading::{Drawn, read, turns};
-use crate::tables::{self, Letter};
+use crate::tables;
 use crate::{Document, PdfError, Result};
 
 fn engine(e: PdfiumError) -> PdfError {
@@ -65,6 +65,22 @@ struct Line {
     /// ends, in the order PDFium lists them.
     cells: Vec<(f32, f32, String)>,
 }
+
+/// A letter, space or line end of a page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Letter {
+    /// The letter; line ends are `\n`.
+    pub c: char,
+    /// Left, top, right and bottom as fractions of the page as the reader
+    /// sees it, from its top-left corner. Line ends and some spaces have no
+    /// place of their own.
+    pub area: Option<[f32; 4]>,
+}
+
+/// A scan has no more letters of its own than this.
+const FEW_LETTERS: usize = 200;
+/// The share of the page a scan's pictures cover.
+const MOST_OF_THE_PAGE: f32 = 0.6;
 
 /// What stands between the lines of a page, by its distance from the top.
 #[derive(Debug, Clone)]
@@ -310,12 +326,21 @@ impl Document {
 
     /// The text of a page (from 1), in reading order as PDFium finds it.
     pub fn page_text(&self, page: usize) -> Result<String> {
+        Ok(self.letters(page)?.iter().map(|l| l.c).collect())
+    }
+
+    /// The letters of a page (from 1) in reading order, each with its place
+    /// on the page as the reader sees it.
+    pub fn letters(&self, page: usize) -> Result<Vec<Letter>> {
         let p = self.page(page)?;
+        let frame = crate::edit::Frame::of(&p)?;
         let text = p.text().map_err(engine)?;
         let chars = text.chars();
-        let mut out = String::new();
+        let mut out: Vec<Letter> = Vec::new();
+        let bare = |c| Letter { c, area: None };
         let mut last_box: Option<(f32, f32)> = None;
         let mut pending_space = false;
+        let mut returned = false;
         for c in as_read(&chars) {
             let Some(ch) = c.unicode_char() else { continue };
             // Zero-width spaces stand for marks drawn apart from their
@@ -326,24 +351,99 @@ impl Document {
             if ch == '\r' || ch == '\n' {
                 pending_space = false;
                 last_box = None;
-                out.push(ch);
+                // "\r\n" is one line end.
+                if !(ch == '\n' && std::mem::take(&mut returned)) {
+                    out.push(bare('\n'));
+                }
+                returned = ch == '\r';
                 continue;
             }
+            returned = false;
             if ch.is_whitespace() && spurious_space(&c) {
                 pending_space = true;
                 continue;
             }
             if std::mem::take(&mut pending_space) && !touches(&c, last_box) {
-                out.push(' ');
+                out.push(bare(' '));
             }
-            if !ch.is_whitespace()
-                && let Ok(b) = c.loose_bounds()
-            {
-                last_box = Some((b.left().value, b.right().value));
+            let mut area = None;
+            if let Ok(b) = c.loose_bounds() {
+                let (left, right) = (b.left().value, b.right().value);
+                if !ch.is_whitespace() {
+                    last_box = Some((left, right));
+                }
+                area = Some(frame.seen([left, b.bottom().value, right, b.top().value]));
             }
-            out.push(ch);
+            out.push(Letter { c: ch, area });
         }
-        Ok(out.replace("\r\n", "\n").replace('\r', "\n"))
+        Ok(out)
+    }
+
+    /// The text whose letters lie inside `[x, y, w, h]`, fractions of the
+    /// page as the reader sees it from its top-left corner.
+    pub fn text_inside(&self, page: usize, [x, y, w, h]: [f32; 4]) -> Result<String> {
+        let mut out = String::new();
+        // The space or line end passed since the last letter taken.
+        let mut gap: Option<char> = None;
+        for l in self.letters(page)? {
+            let inside = l.area.is_some_and(|[x0, y0, x1, y1]| {
+                let (u, v) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                u >= x && u <= x + w && v >= y && v <= y + h
+            });
+            if l.c.is_whitespace() {
+                gap = if l.c == '\n' {
+                    Some('\n')
+                } else {
+                    gap.or(Some(' '))
+                };
+            } else if inside {
+                if let Some(g) = gap.take().filter(|_| !out.is_empty()) {
+                    out.push(g);
+                }
+                out.push(l.c);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether a page is a scan: it has no text of its own, or a picture
+    /// covers most of it and there is no more text than a page number, a
+    /// stamp or the line some scanners print. A page with an invisible text
+    /// layer was read already.
+    pub fn is_scan(&self, page: usize) -> Result<bool> {
+        let letters = self.letters(page)?;
+        let count = letters.iter().filter(|l| !l.c.is_whitespace()).count();
+        if count == 0 {
+            return Ok(true);
+        }
+        if count > FEW_LETTERS {
+            return Ok(false);
+        }
+        let p = self.page(page)?;
+        let frame = crate::edit::Frame::of(&p)?;
+        let mut covered = 0f32;
+        for object in p.objects().iter() {
+            if let Some(t) = object.as_text_object()
+                && t.render_mode() == PdfPageTextRenderMode::Invisible
+            {
+                return Ok(false);
+            }
+            if object.as_image_object().is_some()
+                && let Ok(b) = object.bounds()
+            {
+                let [x0, y0, x1, y1] = frame
+                    .seen([
+                        b.left().value,
+                        b.bottom().value,
+                        b.right().value,
+                        b.top().value,
+                    ])
+                    .map(|v| v.clamp(0.0, 1.0));
+                // Some scanners cut the page into strips.
+                covered += (x1 - x0) * (y1 - y0);
+            }
+        }
+        Ok(covered >= MOST_OF_THE_PAGE)
     }
 
     /// The text of the given pages, pages separated by a form feed.
@@ -362,12 +462,12 @@ impl Document {
         let height = p.height().value;
         let text = p.text().map_err(engine)?;
         let chars = text.chars();
-        let letters: Vec<Letter> = as_read(&chars)
+        let letters: Vec<tables::Letter> = as_read(&chars)
             .into_iter()
             .filter_map(|c| {
                 let ch = c.unicode_char().filter(|&ch| ch != '\u{200B}')?;
                 let b = c.loose_bounds().ok()?;
-                Some(Letter {
+                Some(tables::Letter {
                     ch,
                     left: b.left().value,
                     right: b.right().value,
@@ -396,7 +496,7 @@ impl Document {
                     .ok()
                     .zip(c.origin_y().ok())
                     .is_some_and(|(b, y)| {
-                        let l = Letter {
+                        let l = tables::Letter {
                             ch: ' ',
                             left: b.left().value,
                             right: b.right().value,

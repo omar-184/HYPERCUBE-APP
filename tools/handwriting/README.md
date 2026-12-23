@@ -32,20 +32,21 @@ remover leaves a clean page alone and, after drawing handwriting on it,
 removes the handwriting without taking printed ink. A model ships only
 if every page passes. `sweep.py` tries other cut-offs on check.py's output.
 
-Version 0.2.0 model, all six pages pass, on the sharp page and as the
+The 0.2.0 model with the guards below: all six pages pass, on the sharp page and as the
 app's Scan screen sees it (preview size, resampled):
 
 | Page | Print painted (clean page) | Handwriting removed | Print lost | App: removed | App: print lost |
 |---|---|---|---|---|---|
 | lab-en clean | 0.00% | 97.4% | 0.00% | 100.0% | 0.00% |
-| lab-ar clean | 0.00% | 96.7% | 0.00% | 96.9% | 0.00% |
-| lab-en photo | 0.05% | 89.9% | 0.05% | 82.9% | 0.01% |
-| lab-ar photo | 0.01% | 98.3% | 0.01% | 99.8% | 0.06% |
+| lab-ar clean | 0.00% | 95.0% | 0.00% | 95.5% | 0.00% |
+| lab-en photo | 0.02% | 89.9% | 0.02% | 82.9% | 0.00% |
+| lab-ar photo | 0.00% | 98.3% | 0.00% | 99.8% | 0.05% |
 | lab-en noisy | 0.00% | 83.2% | 0.00% | 89.4% | 0.00% |
 | lab-ar 200 dpi | 0.00% | 97.1% | 0.00% | 99.9% | 0.00% |
 
-Two guards in the Rust code made these numbers: the page is looked at
+Three guards in the Rust code made these numbers: the page is looked at
 three times (as is, moved 7 by 5 pixels, a tenth bigger) and only
 pixels found every time count, and printed table rules are protected in `hc_imaging::marks::paint_paper`:
 without that, the noisy page lost 0.69% of its print where a pen line
-crossed a rule.
+crossed a rule. The third (`handwriting/print.rs`) keeps single printed signs the
+model never met (≤, ×, arrows), which it took for pen strokes.

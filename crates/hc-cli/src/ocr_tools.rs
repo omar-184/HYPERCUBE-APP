@@ -132,6 +132,9 @@ fn write_out(pages: &[(usize, &Page)], out: &str, input: &str) -> Result<String,
             "{input}: every page already has its own text; use --all to read them anyway\n"
         ));
     }
+    if pages.iter().all(|(_, p)| p.is_empty()) {
+        return Err(format!("{input}: no text was found\n"));
+    }
     let bytes = export::bytes(pages, format, false).map_err(|e| format!("{input}: {e}\n"))?;
     let msg = write_bytes(&bytes, out, &[input])?;
     if format == Format::Excel {
@@ -158,10 +161,23 @@ fn area(input: &str, page: &str, r: &str) -> Result<String, String> {
         .parse()
         .map_err(|_| format!("`{page}` is not a page number\n"))?;
     let mut r = rect(r)?;
-    let rec = engine()?;
     let read = if ext(input) == "pdf" {
         let doc = open_pdf(input)?;
         let size = doc.page_size(page).map_err(|e| format!("{e}\n"))?;
+        // The page's own letters are exact; only scans need reading.
+        if !source::is_picture_page(&doc, page) {
+            let part = [
+                r[0] / size.width,
+                r[1] / size.height,
+                r[2] / size.width,
+                r[3] / size.height,
+            ];
+            let own = doc.text_inside(page, part).map_err(|e| format!("{e}\n"))?;
+            if !own.trim().is_empty() {
+                return Ok(own + "\n");
+            }
+        }
+        let rec = engine()?;
         let pic = Picture::from_pdf(&doc, page).map_err(|e| format!("{e}\n"))?;
         // points to pixels
         let k = pic.width as f32 / size.width;
@@ -171,6 +187,7 @@ fn area(input: &str, page: &str, r: &str) -> Result<String, String> {
         if page != 1 {
             return Err(format!("{input}: a picture has one page\n"));
         }
+        let rec = engine()?;
         Picture::open(Path::new(input)).and_then(|p| p.read(&rec))
     }
     .map_err(|e| format!("{input}: {e}\n"))?;
@@ -377,6 +394,38 @@ mod tests {
         let meta =
             hc_pdf::secure::metadata(&std::fs::read(p("scan (searchable).pdf")).unwrap()).unwrap();
         assert!(meta.iter().any(|(k, _)| k == NOT_CHECKED_KEY), "{meta:?}");
+        // page numbers do not stop a scan from being read, and are not
+        // found twice
+        let mut numbered = Document::open(Path::new(&p("scan.pdf"))).unwrap();
+        let number = hc_pdf::edit::Numbering {
+            format: hc_pdf::edit::NumberFormat::Dashes,
+            start: 7,
+            ..Default::default()
+        };
+        numbered.number_pages(&[1], number).unwrap();
+        assert!(source::is_picture_page(&numbered, 1));
+        numbered.save(Path::new(&p("numbered.pdf"))).unwrap();
+        let said = run(&s(&[
+            "pdf",
+            &p("numbered.pdf"),
+            &p("numbered (searchable).pdf"),
+            "--pages",
+            "1",
+        ]))
+        .unwrap();
+        assert!(said.contains("1 pages read"), "{said}");
+        let again = Document::open(Path::new(&p("numbered (searchable).pdf"))).unwrap();
+        let text = again.page_text(1).unwrap();
+        assert!(text.contains("Potassium"), "{text}");
+        assert_eq!(text.matches("- 7 -").count(), 1, "{text}");
+        // the exact letters of a page with text, without OCR
+        let own = run(&s(&[
+            "area",
+            &p("numbered (searchable).pdf"),
+            "1",
+            "0,0,10000,10000",
+        ]));
+        assert_eq!(own.unwrap().trim_end(), text.trim_end());
         // running it again finds nothing left to read
         let again = run(&s(&["pdf", &p("scan (searchable).pdf"), &p("again.pdf")])).unwrap();
         assert!(

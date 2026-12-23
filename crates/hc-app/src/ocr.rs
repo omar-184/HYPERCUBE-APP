@@ -237,6 +237,12 @@ fn work(
             (Language::Arabic, false) => "كل الصفحات فيها نص بالفعل، فلا شيء للقراءة.".into(),
         });
     }
+    if read.iter().all(|(_, page, _)| page.is_empty()) {
+        return Err(match lang {
+            Language::English => "No text was found.".into(),
+            Language::Arabic => "لم يُعثر على أي نص.".into(),
+        });
+    }
     let output = match kind {
         Output::Searchable => copy_path_as(&source, suffix("ocr", lang), Some("pdf")),
         Output::File(f) => copy_path_as(&source, suffix("ocr-text", lang), Some(f.ext())),
@@ -480,8 +486,18 @@ pub fn read_area(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32)) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let result = (|| {
-            let rec = engine(lang)?;
             let doc = Document::open(&file).map_err(|e| e.to_string())?;
+            // The page's own letters are exact; only scans need reading.
+            if !is_picture_page(&doc, page) {
+                let (x, y, w, h) = rect;
+                let own = doc.text_inside(page, [x, y, w, h]);
+                if let Ok(own) = own
+                    && !own.trim().is_empty()
+                {
+                    return Ok(own);
+                }
+            }
+            let rec = engine(lang)?;
             let pic = Picture::from_pdf(&doc, page).map_err(|e| e.to_string())?;
             let read = pic.read(rec.as_ref()).map_err(|e| e.to_string())?;
             let (w, h) = (pic.width as f32, pic.height as f32);
@@ -514,14 +530,6 @@ pub fn read_area(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32)) {
             ui.set_mark_status(status.into());
         });
     });
-}
-
-/// Which pages of an open PDF are pictures (checked up to a limit, so
-/// large files open quickly).
-pub fn picture_pages(doc: &Document) -> Vec<bool> {
-    (1..=doc.page_count().min(300))
-        .map(|p| is_picture_page(doc, p))
-        .collect()
 }
 
 /// Connects the bridge's callbacks.

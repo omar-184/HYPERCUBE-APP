@@ -88,8 +88,6 @@ enum Job {
 /// What the PDF thread found when it opened a file.
 struct Opened {
     sizes: Vec<(f32, f32)>,
-    /// Which pages are pictures with no text (PDF files only).
-    picture: Vec<bool>,
     title: Option<String>,
     refresh: bool,
 }
@@ -130,7 +128,7 @@ struct State {
     sheet: Option<sheet::SheetState>,
     /// The open presentation, if any.
     deck: Option<deck::DeckState>,
-    /// Which pages of the open PDF are pictures with no text.
+    /// Which pages of the open PDF are scans, as far as they were drawn.
     picture: Vec<bool>,
     /// The open files, one tab each.
     tabs: tabs::AppTabs,
@@ -1137,7 +1135,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             with_state(|s| {
                 s.note_opened(&path);
                 s.sizes = found.sizes;
-                s.picture = found.picture;
+                s.picture.clear();
                 s.asked = vec![0; s.sizes.len()];
                 s.current = 0;
                 s.scroll = 0.0;
@@ -1181,18 +1179,31 @@ fn rendered(
     page: usize,
     width: u32,
     pixels: SharedPixelBuffer<Rgba8Pixel>,
+    picture: Option<bool>,
 ) {
-    let _ = ui;
-    with_state(|s| {
-        if generation != s.generation || s.asked.get(page) != Some(&width) {
-            return;
+    let here = with_state(|s| {
+        if generation != s.generation {
+            return false;
+        }
+        if let Some(picture) = picture {
+            if s.picture.len() <= page {
+                s.picture.resize(page + 1, false);
+            }
+            s.picture[page] = picture;
+        }
+        if s.asked.get(page) != Some(&width) {
+            return false;
         }
         if let Some(mut item) = s.pages.row_data(page) {
             item.image = Image::from_rgba8(pixels);
             item.loaded = true;
             s.pages.set_row_data(page, item);
         }
+        picture.is_some() && page == s.current
     });
+    if here {
+        update_page_label(ui);
+    }
 }
 
 /// Logical width every page is shown at, for the current window and zoom.
@@ -1375,6 +1386,9 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
     let mut doc: Option<hc_pdf::Document> = None;
     let mut generation = 0;
     let mut queue: Vec<(usize, u32)> = Vec::new();
+    // Pages of a PDF file not yet looked at for being a scan: that is done
+    // when a page is first drawn, so long files open quickly.
+    let mut unlooked = std::collections::HashSet::new();
     loop {
         // Take everything waiting; block only when there is nothing to do.
         let mut jobs = Vec::new();
@@ -1408,11 +1422,10 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                                 .collect::<Result<Vec<_>, _>>()
                                 .map_err(|e| e.to_string())?;
                             let title = d.title();
-                            let picture = ocr::picture_pages(&d);
                             doc = Some(d);
+                            unlooked = (0..sizes.len()).collect();
                             Ok(Opened {
                                 sizes,
-                                picture,
                                 title,
                                 refresh: false,
                             })
@@ -1427,6 +1440,7 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                 } => {
                     generation = g;
                     queue.clear();
+                    unlooked.clear();
                     let laid = hc_office::convert::markdown_to_pdf(&text, base.as_deref())
                         .map_err(|e| e.to_string());
                     let result = laid.and_then(|d| {
@@ -1437,7 +1451,6 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                         doc = Some(d);
                         Ok(Opened {
                             sizes,
-                            picture: Vec::new(),
                             title: None,
                             refresh,
                         })
@@ -1467,7 +1480,12 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                     bitmap.height,
                 );
                 let g = generation;
-                let _ = ui.upgrade_in_event_loop(move |ui| rendered(&ui, g, page, width, pixels));
+                let picture = unlooked
+                    .remove(&page)
+                    .then(|| hc_ocr::source::is_picture_page(d, page + 1));
+                let _ = ui.upgrade_in_event_loop(move |ui| {
+                    rendered(&ui, g, page, width, pixels, picture)
+                });
             }
             Err(e) => eprintln!("page {}: {e}", page + 1),
         }
