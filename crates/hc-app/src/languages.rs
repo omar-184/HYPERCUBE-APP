@@ -6,7 +6,7 @@ use hc_office::languages::{self, GET, SWITCH};
 use hc_ui::Language;
 
 use crate::ui::AppWindow;
-use crate::{all_tools, ask, language, save_settings, with_state};
+use crate::{all_tools, ask, language, reach, save_settings, with_state};
 
 fn words(english: &'static str, arabic: &'static str) -> &'static str {
     match language() {
@@ -80,7 +80,8 @@ pub(crate) fn open_link(url: &str) -> Result<(), String> {
     hc_platform::update::open_link(url).map_err(|e| e.to_string())
 }
 
-fn switch(ui: &AppWindow) {
+/// Turns it on or off; turning it on is asked first.
+pub fn switch(ui: &AppWindow) {
     if with_state(|s| s.settings.languages) {
         set(ui, false);
         return;
@@ -111,4 +112,5 @@ fn set(ui: &AppWindow, on: bool) {
     };
     all_tools::say(ui, text, false);
     all_tools::refresh(ui);
+    reach::show(ui);
 }

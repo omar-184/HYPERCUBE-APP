@@ -11,10 +11,13 @@ pub const MAX_RECENT: usize = 10;
 
 /// The choices of the Settings menu, by their names in the settings file,
 /// each with the values it takes.
-pub const CHOICES: [(&str, &[&str]); 3] = [
+pub const CHOICES: [(&str, &[&str]); 6] = [
     ("theme", &["light", "dark"]),
     ("language", &["en", "ar"]),
     ("updates", &["on", "off"]),
+    ("zotero", &["on", "off"]),
+    ("languages", &["on", "off"]),
+    ("outside", &["on", "off"]),
 ];
 
 /// Where the settings file is, given the system's settings folder.
@@ -115,7 +118,10 @@ impl Settings {
         match name {
             "theme" => Some(self.theme.code()),
             "language" => Some(self.language.code()),
-            "updates" => Some(if self.check_updates { "on" } else { "off" }),
+            "updates" => Some(on_off(self.check_updates)),
+            "zotero" => Some(on_off(self.zotero)),
+            "languages" => Some(on_off(self.languages)),
+            "outside" => Some(on_off(self.outside)),
             _ => None,
         }
     }
@@ -128,8 +134,14 @@ impl Settings {
             ("language", _) => Language::from_code(value)
                 .map(|l| self.language = l)
                 .is_some(),
-            ("updates", "on" | "off") => {
-                self.check_updates = value == "on";
+            ("updates" | "zotero" | "languages" | "outside", "on" | "off") => {
+                let switch = match name {
+                    "updates" => &mut self.check_updates,
+                    "zotero" => &mut self.zotero,
+                    "languages" => &mut self.languages,
+                    _ => &mut self.outside,
+                };
+                *switch = value == "on";
                 true
             }
             _ => false,

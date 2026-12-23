@@ -54,7 +54,7 @@ nobody has tried it by hand yet.
 - **Offline.** No accounts, no telemetry, no cloud. Only updates go online: each time
   the app opens it reads the latest release number from this repository (switch it off in
   Settings, the gear on the Home screen), and it downloads the new version only when you press
-  Update. Three Office features that reach outside the app start switched off: citations from
+  Update. Three Office features that reach outside the app start switched off, each with its own switch in Settings: citations from
   Zotero, dictionary downloads, and control by other programs such as an AI assistant.
 - **Light.** Runs well on a 4 GB RAM laptop and a low-end Android phone. No GPU needed, including OCR.
 - **English and Arabic** first, with a full right-to-left interface.
