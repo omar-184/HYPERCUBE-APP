@@ -26,6 +26,7 @@ pub mod scan;
 mod scrub;
 pub mod secure;
 pub mod structure;
+mod tables;
 pub mod textedit;
 pub mod typeset;
 mod writing;

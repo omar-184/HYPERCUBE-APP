@@ -1142,6 +1142,17 @@ impl Docx {
     /// [`Docx::markdown`]). Pictures added in the text are read from
     /// `base` (the folder of the file).
     pub fn with_markdown(&self, md: &str, base: Option<&Path>) -> Result<Vec<u8>> {
+        self.with_markdown_and(md, base, HashMap::new())
+    }
+
+    /// Like [`Docx::with_markdown`], with pictures that are in no file: the
+    /// data by the link used in the text, and the width in points.
+    pub(crate) fn with_markdown_and(
+        &self,
+        md: &str,
+        base: Option<&Path>,
+        given: HashMap<String, (Vec<u8>, f32)>,
+    ) -> Result<Vec<u8>> {
         let new = markdown::units(md);
         let new_text: Vec<String> = new
             .iter()
@@ -1160,6 +1171,7 @@ impl Docx {
             pkg: self.pkg.clone(),
             part: self.part.clone(),
             base: base.map(Path::to_path_buf),
+            given,
             heading_ids: self.heading_styles(),
             numbering: self.numbering(),
             bullet_id: None,
@@ -1310,6 +1322,8 @@ struct Writer {
     pkg: Package,
     part: String,
     base: Option<PathBuf>,
+    /// Pictures that are in no file, by their link, with their width.
+    given: HashMap<String, (Vec<u8>, f32)>,
     heading_ids: HashMap<String, u8>,
     numbering: HashMap<(String, u8), bool>,
     bullet_id: Option<String>,
@@ -1577,7 +1591,10 @@ impl Writer {
             Some(b) => b.join(source),
             None => PathBuf::from(source),
         };
-        let data = std::fs::read(&path).ok();
+        let (data, width) = match self.given.remove(source) {
+            Some((data, width)) => (Some(data), Some(width)),
+            None => (std::fs::read(&path).ok(), None),
+        };
         let kind = data.as_deref().and_then(picture_size);
         let (Some(data), Some((ext, px_w, px_h))) = (data, kind) else {
             // Not a picture we can read: keep the words of the line.
@@ -1609,6 +1626,12 @@ impl Writer {
         let emu = 9525u64;
         let most = 6 * 914_400u64;
         let (mut cx, mut cy) = (u64::from(px_w) * emu, u64::from(px_h) * emu);
+        if let Some(width) = width {
+            // As wide as it was: 12700 to a point.
+            let wide = (f64::from(width) * 12_700.0) as u64;
+            cy = cy * wide / cx.max(1);
+            cx = wide;
+        }
         if cx > most {
             cy = cy * most / cx.max(1);
             cx = most;

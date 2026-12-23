@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use pdfium_render::prelude::*;
 
+use crate::tables::{self, Letter};
 use crate::{Document, PdfError, Result};
 
 fn engine(e: PdfiumError) -> PdfError {
@@ -63,12 +64,71 @@ struct Line {
     cells: Vec<(f32, f32, String)>,
 }
 
+/// What stands between the lines of a page, by its distance from the top.
+#[derive(Debug, Clone)]
+enum Extra {
+    /// A table drawn with lines, its rows in reading order.
+    Table(Vec<Vec<String>>),
+    /// A picture, by the link it is given.
+    Picture(String),
+}
+
+/// A page's text in reading order, with its tables and pictures.
+#[derive(Debug, Clone, Default)]
+struct Page {
+    lines: Vec<Line>,
+    extras: Vec<(f32, Extra)>,
+}
+
+/// A picture of a page, taken along into another kind of file.
+#[derive(Debug, Clone)]
+pub struct Picture {
+    /// The file as it is to be saved: a JPEG or a PNG.
+    pub data: Vec<u8>,
+    /// How wide it is on the page, in points.
+    pub width: f32,
+}
+
 /// A space PDFium made up (where it saw a gap) or found with no width
 /// (next to a mark): kept only when the letters around it do not touch.
 fn spurious_space(c: &PdfPageTextChar) -> bool {
     c.is_generated().unwrap_or(false)
         || c.loose_bounds()
             .is_ok_and(|b| b.right().value - b.left().value < 0.01)
+}
+
+/// The letters of a page. Two Arabic letters drawn as one shape (بر, لا)
+/// come from PDFium the wrong way round, because it turns the whole line
+/// about; here they are in the order they are read.
+fn in_order<'a>(chars: &'a PdfPageTextChars<'a>) -> Vec<PdfPageTextChar<'a>> {
+    let mut all: Vec<PdfPageTextChar> = chars.iter().collect();
+    let places: Vec<Option<(f32, f32)>> = all
+        .iter()
+        .map(|c| {
+            let ch = c.unicode_char()?;
+            matches!(
+                unicode_bidi::bidi_class(ch),
+                unicode_bidi::BidiClass::AL
+                    | unicode_bidi::BidiClass::R
+                    | unicode_bidi::BidiClass::NSM
+            )
+            .then_some((c.origin_x().ok()?.value, c.origin_y().ok()?.value))
+        })
+        .collect();
+    let mut from = 0;
+    while from < all.len() {
+        let mut to = from + 1;
+        if let Some((x, y)) = places[from] {
+            while to < all.len()
+                && places[to].is_some_and(|(a, b)| (a - x).abs() < 0.01 && (b - y).abs() < 0.01)
+            {
+                to += 1;
+            }
+            all[from..to].reverse();
+        }
+        from = to;
+    }
+    all
 }
 
 /// Whether `c` touches the letter before it, whose left and right ends
@@ -124,10 +184,11 @@ impl Document {
     pub fn page_text(&self, page: usize) -> Result<String> {
         let p = self.page(page)?;
         let text = p.text().map_err(engine)?;
+        let chars = text.chars();
         let mut out = String::new();
         let mut last_box: Option<(f32, f32)> = None;
         let mut pending_space = false;
-        for c in text.chars().iter() {
+        for c in in_order(&chars) {
             let Some(ch) = c.unicode_char() else { continue };
             // Zero-width spaces stand for marks drawn apart from their
             // letter (see `writing`); they are not text.
@@ -166,13 +227,61 @@ impl Document {
         Ok(out.join("\n\u{000C}\n"))
     }
 
-    fn lines(&self, page: usize) -> Result<Vec<Line>> {
+    /// The lines of a page and the tables drawn on it; what stands in a
+    /// table is not among the lines.
+    fn read(&self, page: usize) -> Result<Page> {
         let p = self.page(page)?;
         let height = p.height().value;
         let text = p.text().map_err(engine)?;
+        let chars = text.chars();
+        let letters: Vec<Letter> = in_order(&chars)
+            .into_iter()
+            .filter_map(|c| {
+                let ch = c.unicode_char().filter(|&ch| ch != '\u{200B}')?;
+                let b = c.loose_bounds().ok()?;
+                Some(Letter {
+                    ch,
+                    left: b.left().value,
+                    right: b.right().value,
+                    base: c.origin_y().ok()?.value,
+                    size: c.scaled_font_size().value.max(1.0),
+                    made_up: spurious_space(&c),
+                })
+            })
+            .collect();
+        let mut ruled = tables::find(&p);
+        let mut extras = Vec::new();
+        ruled.retain(|t| {
+            let Some(mut rows) = t.rows(&letters) else {
+                return false;
+            };
+            // An Arabic table begins at the right.
+            if right_to_left(rows.iter().flatten().flat_map(|c| c.chars())) {
+                rows.iter_mut().for_each(|r| r.reverse());
+            }
+            extras.push((height - t.top(), Extra::Table(rows)));
+            true
+        });
+        let in_table = |c: &PdfPageTextChar| {
+            !ruled.is_empty()
+                && c.loose_bounds()
+                    .ok()
+                    .zip(c.origin_y().ok())
+                    .is_some_and(|(b, y)| {
+                        let l = Letter {
+                            ch: ' ',
+                            left: b.left().value,
+                            right: b.right().value,
+                            base: y.value,
+                            size: c.scaled_font_size().value.max(1.0),
+                            made_up: false,
+                        };
+                        ruled.iter().any(|t| t.holds(&l))
+                    })
+        };
         let mut lines = Vec::new();
         let mut current = String::new();
-        let (mut sizes, mut bold, mut chars, mut top) = (0.0f32, 0usize, 0usize, None::<f32>);
+        let (mut sizes, mut bold, mut count, mut top) = (0.0f32, 0usize, 0usize, None::<f32>);
         let (mut left, mut right) = (f32::MAX, f32::MIN);
         let mut columns = false;
         let mut last_right: Option<f32> = None;
@@ -183,7 +292,7 @@ impl Document {
         let mut flush = |current: &mut String,
                          sizes: &mut f32,
                          bold: &mut usize,
-                         chars: &mut usize,
+                         count: &mut usize,
                          top: &mut Option<f32>,
                          left: &mut f32,
                          right: &mut f32,
@@ -195,11 +304,11 @@ impl Document {
             }
             *cell = (f32::MAX, f32::MIN, String::new());
             let t = current.trim();
-            if !t.is_empty() && *chars > 0 {
+            if !t.is_empty() && *count > 0 {
                 lines.push(Line {
                     text: t.to_string(),
-                    size: *sizes / *chars as f32,
-                    bold: *bold * 2 > *chars,
+                    size: *sizes / *count as f32,
+                    bold: *bold * 2 > *count,
                     top: top.unwrap_or(0.0),
                     left: if *left == f32::MAX { 0.0 } else { *left },
                     right: if *right == f32::MIN { 0.0 } else { *right },
@@ -211,20 +320,20 @@ impl Document {
             current.clear();
             *sizes = 0.0;
             *bold = 0;
-            *chars = 0;
+            *count = 0;
             *top = None;
             *left = f32::MAX;
             *right = f32::MIN;
             *columns = false;
         };
-        for c in text.chars().iter() {
+        for c in in_order(&chars) {
             let Some(ch) = c.unicode_char() else { continue };
             if ch == '\n' || ch == '\r' {
                 flush(
                     &mut current,
                     &mut sizes,
                     &mut bold,
-                    &mut chars,
+                    &mut count,
                     &mut top,
                     &mut left,
                     &mut right,
@@ -242,6 +351,9 @@ impl Document {
             if ch == '\u{200B}' {
                 continue;
             }
+            if in_table(&c) {
+                continue;
+            }
             if ch.is_whitespace() && spurious_space(&c) {
                 pending_space = true;
                 continue;
@@ -257,7 +369,9 @@ impl Document {
                 let (l, r) = (b.left().value, b.right().value);
                 // A wide gap either way splits the cell, so right-to-left
                 // runs split too.
-                let gap = last_box.is_some_and(|(pl, pr)| (l - pr).max(pl - r) > size * 1.5);
+                // Small gaps are kept as cells only where a column of them
+                // runs down the page (see `align`).
+                let gap = last_box.is_some_and(|(pl, pr)| (l - pr).max(pl - r) > size * 0.6);
                 if gap && !cell.2.trim().is_empty() {
                     cells.push((cell.0, cell.1, cell.2.trim().to_string()));
                     cell = (f32::MAX, f32::MIN, String::new());
@@ -270,7 +384,7 @@ impl Document {
             current.push(ch);
             if !ch.is_whitespace() {
                 sizes += c.scaled_font_size().value;
-                chars += 1;
+                count += 1;
                 if is_bold(&c) {
                     bold += 1;
                 }
@@ -294,7 +408,7 @@ impl Document {
             &mut current,
             &mut sizes,
             &mut bold,
-            &mut chars,
+            &mut count,
             &mut top,
             &mut left,
             &mut right,
@@ -302,17 +416,53 @@ impl Document {
             &mut cells,
             &mut cell,
         );
-        Ok(lines)
+        align(&mut lines);
+        Ok(Page { lines, extras })
     }
 
     /// The text of the given pages as Markdown: headings guessed from font
-    /// size, lines joined into paragraphs, bullets kept as list items.
+    /// size, lines joined into paragraphs, bullets kept as list items and
+    /// tables as tables.
     pub fn to_markdown(&self, pages: &[usize]) -> Result<String> {
         let mut all = Vec::new();
         for &n in pages {
-            all.push(self.lines(n)?);
+            all.push(self.read(n)?);
         }
         Ok(markdown(&all))
+    }
+
+    /// Like [`Document::to_markdown`], with the pages' pictures: each is
+    /// linked in the text by its number, from 0, as `picture-0`.
+    pub fn to_markdown_with_pictures(&self, pages: &[usize]) -> Result<(String, Vec<Picture>)> {
+        let mut all = Vec::new();
+        let mut pictures = Vec::new();
+        for &n in pages {
+            let mut read = self.read(n)?;
+            let page = self.page(n)?;
+            let height = page.height().value;
+            for object in page.objects().iter() {
+                collect_images(&object, &mut |img| {
+                    let Ok(b) = img.bounds() else { return Ok(()) };
+                    let (w, h) = (
+                        b.right().value - b.left().value,
+                        b.top().value - b.bottom().value,
+                    );
+                    // Dots and lines are not pictures.
+                    if w < 12.0 || h < 12.0 {
+                        return Ok(());
+                    }
+                    if let Some((data, _)) = image_file(img)? {
+                        let link = format!("picture-{}", pictures.len());
+                        read.extras
+                            .push((height - b.top().value, Extra::Picture(link)));
+                        pictures.push(Picture { data, width: w });
+                    }
+                    Ok(())
+                })?;
+            }
+            all.push(read);
+        }
+        Ok((markdown(&all), pictures))
     }
 
     /// A page's text as rows of cells for a spreadsheet: each line is a
@@ -321,25 +471,91 @@ impl Document {
     /// page's reading direction, so on a mostly right-to-left page the
     /// first column is the right-most one.
     pub fn table(&self, page: usize) -> Result<Vec<Vec<String>>> {
-        Ok(grid(&self.lines(page)?))
+        let page = self.read(page)?;
+        let mut rows: Vec<(f32, Vec<Vec<String>>)> = grid(&page.lines)
+            .into_iter()
+            .zip(&page.lines)
+            .filter(|(row, _)| !row.is_empty())
+            .map(|(row, line)| (line.top, vec![row]))
+            .collect();
+        for (top, extra) in page.extras {
+            let Extra::Table(table) = extra else { continue };
+            let at = rows
+                .iter()
+                .position(|(t, _)| *t > top)
+                .unwrap_or(rows.len());
+            rows.insert(at, (top, table));
+        }
+        Ok(rows.into_iter().flat_map(|(_, r)| r).collect())
     }
 }
 
-/// Puts lines' cells in shared columns (see [`Document::table`]).
-fn grid(lines: &[Line]) -> Vec<Vec<String>> {
-    let rtl = {
-        let (mut r, mut l) = (0usize, 0usize);
-        for line in lines {
-            for ch in line.text.chars() {
-                match unicode_bidi::bidi_class(ch) {
-                    unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => r += 1,
-                    unicode_bidi::BidiClass::L => l += 1,
-                    _ => {}
-                }
+/// Whether most letters are written from the right.
+fn right_to_left(text: impl Iterator<Item = char>) -> bool {
+    let (mut r, mut l) = (0usize, 0usize);
+    for ch in text {
+        match unicode_bidi::bidi_class(ch) {
+            unicode_bidi::BidiClass::R | unicode_bidi::BidiClass::AL => r += 1,
+            unicode_bidi::BidiClass::L => l += 1,
+            _ => {}
+        }
+    }
+    r > l
+}
+
+/// Joins again what was split at a small gap, unless the same gap runs
+/// through at least three lines in a row: then it parts two columns.
+fn align(lines: &mut [Line]) {
+    let mut from = 0;
+    while from < lines.len() {
+        let mut to = from;
+        while to < lines.len() && lines[to].cells.len() > 1 {
+            to += 1;
+        }
+        let run = &mut lines[from..to];
+        let mut taken: Vec<(f32, f32)> = run
+            .iter()
+            .flat_map(|l| l.cells.iter().map(|c| (c.0, c.1)))
+            .collect();
+        taken.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut spans: Vec<(f32, f32)> = Vec::new();
+        for (l, r) in taken {
+            match spans.last_mut() {
+                Some(last) if l <= last.1 => last.1 = last.1.max(r),
+                _ => spans.push((l, r)),
             }
         }
-        r > l
-    };
+        let shared = run.len() >= 3;
+        for line in run {
+            let wide = line.size * 1.5;
+            let mut cells: Vec<(f32, f32, String)> = Vec::new();
+            for cell in std::mem::take(&mut line.cells) {
+                let column =
+                    |c: &(f32, f32, String)| spans.iter().position(|s| s.0 <= c.0 && c.1 <= s.1);
+                match cells.last_mut() {
+                    Some(last)
+                        if (cell.0 - last.1).max(last.0 - cell.1) <= wide
+                            && !(shared && column(last) != column(&cell)) =>
+                    {
+                        last.0 = last.0.min(cell.0);
+                        last.1 = last.1.max(cell.1);
+                        last.2.push(' ');
+                        last.2.push_str(&cell.2);
+                    }
+                    _ => cells.push(cell),
+                }
+            }
+            line.columns |= cells.len() > 1;
+            line.cells = cells;
+        }
+        from = to + 1;
+    }
+}
+
+/// Puts lines' cells in shared columns (see [`Document::table`]): a row for
+/// each line, empty for a line that went into the row of its neighbour.
+fn grid(lines: &[Line]) -> Vec<Vec<String>> {
+    let rtl = right_to_left(lines.iter().flat_map(|l| l.text.chars()));
     // Columns are the page's spans that cells of table-like lines cover:
     // cells that overlap side to side share a column.
     let mut spans: Vec<(f32, f32)> = lines
@@ -392,7 +608,53 @@ fn grid(lines: &[Line]) -> Vec<Vec<String>> {
         }
         rows.push(row);
     }
+    // A name on two lines with its result between them: the result's line
+    // has no name, and the name's lines are nearer than lines of text are.
+    let name = |i: usize, rows: &[Vec<String>]| {
+        lines[i].cells.len() <= 1
+            && rows[i].len() == 1
+            && columns
+                .first()
+                .is_some_and(|c| lines[i].left < c.1 && lines[i].right > c.0)
+    };
+    for i in 0..rows.len() {
+        if rows[i].len() < 2 || !rows[i][0].is_empty() {
+            continue;
+        }
+        let near: Vec<usize> = (i.saturating_sub(2)..(i + 3).min(rows.len()))
+            .filter(|&j| {
+                j != i
+                    && name(j, &rows)
+                    && (lines[j].top - lines[i].top).abs() < lines[i].size * 0.95
+            })
+            .collect();
+        let words: Vec<String> = near
+            .iter()
+            .map(|&j| std::mem::take(&mut rows[j]).concat())
+            .collect();
+        rows[i][0] = words.join(" ");
+    }
     rows
+}
+
+/// Rows as a Markdown table, the first as its head.
+fn markdown_table(rows: &[Vec<String>]) -> String {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut out = String::new();
+    for (i, row) in rows.iter().enumerate() {
+        out.push('|');
+        for c in 0..columns {
+            let cell = row.get(c).map_or("", String::as_str);
+            out.push_str(&format!(" {} |", cell.replace('|', "\\|")));
+        }
+        out.push('\n');
+        if i == 0 {
+            out.push('|');
+            out.push_str(&"---|".repeat(columns));
+            out.push('\n');
+        }
+    }
+    out
 }
 
 fn collect_images(
@@ -409,25 +671,33 @@ fn collect_images(
     Ok(())
 }
 
-fn save_image(img: &PdfPageImageObject, base: &Path) -> Result<Option<PathBuf>> {
+/// A picture as a file, and the ending of its name. JPEG pictures stay as
+/// they are; None for one that cannot be decoded (JBIG2 and the like).
+fn image_file(img: &PdfPageImageObject) -> Result<Option<(Vec<u8>, &'static str)>> {
     let filters: Vec<String> = img.filters().iter().map(|f| f.name().to_string()).collect();
     let cmyk = matches!(img.color_space(), Ok(PdfColorSpace::DeviceCMYK));
     if filters.len() == 1 && filters[0] == "DCTDecode" && !cmyk {
         let data = img.get_raw_image_data().map_err(engine)?;
         if image::guess_format(&data).is_ok_and(|f| f == image::ImageFormat::Jpeg) {
-            let path = base.with_extension("jpg");
-            hc_core::files::write(&path, data).map_err(|e| PdfError::Render(e.to_string()))?;
-            return Ok(Some(path));
+            return Ok(Some((data, "jpg")));
         }
     }
     let Ok(picture) = img.get_raw_image() else {
-        // Pictures PDFium cannot decode (JBIG2 and the like) are skipped.
         return Ok(None);
     };
-    let path = base.with_extension("png");
+    let mut out = std::io::Cursor::new(Vec::new());
     picture
-        .save_with_format(&path, image::ImageFormat::Png)
+        .write_to(&mut out, image::ImageFormat::Png)
         .map_err(|e| PdfError::Render(e.to_string()))?;
+    Ok(Some((out.into_inner(), "png")))
+}
+
+fn save_image(img: &PdfPageImageObject, base: &Path) -> Result<Option<PathBuf>> {
+    let Some((data, ext)) = image_file(img)? else {
+        return Ok(None);
+    };
+    let path = base.with_extension(ext);
+    hc_core::files::write(&path, data).map_err(|e| PdfError::Render(e.to_string()))?;
     Ok(Some(path))
 }
 
@@ -447,10 +717,10 @@ fn ends_sentence(text: &str) -> bool {
     text.ends_with(['.', ',', ';', ':', '،', '؛'])
 }
 
-fn markdown(pages: &[Vec<Line>]) -> String {
+fn markdown(pages: &[Page]) -> String {
     // The body size is the size most characters have.
     let mut sizes: Vec<(i32, usize)> = Vec::new();
-    for line in pages.iter().flatten() {
+    for line in pages.iter().flat_map(|p| &p.lines) {
         let key = (line.size * 2.0).round() as i32;
         let weight = line.text.chars().count();
         match sizes.iter_mut().find(|(k, _)| *k == key) {
@@ -473,7 +743,18 @@ fn markdown(pages: &[Vec<Line>]) -> String {
             paragraph.clear();
         }
     };
-    for (i, lines) in pages.iter().enumerate() {
+    for (i, page) in pages.iter().enumerate() {
+        let lines = &page.lines;
+        let mut extras = page.extras.clone();
+        extras.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut extras = extras.into_iter().peekable();
+        let show = |out: &mut String, extra: Extra| {
+            match extra {
+                Extra::Table(rows) => out.push_str(&markdown_table(&rows)),
+                Extra::Picture(link) => out.push_str(&format!("![]({link})\n")),
+            }
+            out.push('\n');
+        };
         if i > 0 {
             end_paragraph(&mut out, &mut paragraph);
         }
@@ -486,7 +767,26 @@ fn markdown(pages: &[Vec<Line>]) -> String {
             width <= 0.0 || (l.right - l.left) >= width * 0.8
         };
         let mut previous: Option<&Line> = None;
-        for line in lines {
+        let mut next = 0;
+        while let Some(line) = lines.get(next) {
+            while let Some((_, extra)) = extras.next_if(|(top, _)| *top < line.top) {
+                end_paragraph(&mut out, &mut paragraph);
+                show(&mut out, extra);
+                previous = None;
+            }
+            // Three lines or more in columns are a table without lines.
+            let rows = lines[next..]
+                .iter()
+                .take_while(|l| l.cells.len() > 1)
+                .count();
+            if rows >= 3 {
+                end_paragraph(&mut out, &mut paragraph);
+                show(&mut out, Extra::Table(grid(&lines[next..next + rows])));
+                previous = None;
+                next += rows;
+                continue;
+            }
+            next += 1;
             let ratio = line.size / body;
             let short = line.text.chars().count() < 90 && !ends_sentence(&line.text);
             let heading = if ratio >= 1.6 {
@@ -542,6 +842,10 @@ fn markdown(pages: &[Vec<Line>]) -> String {
             paragraph.push_str(&line.text);
             previous = Some(line);
         }
+        for (_, extra) in extras {
+            end_paragraph(&mut out, &mut paragraph);
+            show(&mut out, extra);
+        }
     }
     end_paragraph(&mut out, &mut paragraph);
     out.trim_end().to_string() + "\n"
@@ -575,7 +879,13 @@ mod tests {
             short("Row 2: 12.1", 112.0),
             line("x", 10.0, 124.0),
         ];
-        assert_eq!(markdown(&[page]), "Row 1: 12.0  \nRow 2: 12.1  \nx\n");
+        assert_eq!(
+            markdown(&[Page {
+                lines: page,
+                extras: Vec::new()
+            }]),
+            "Row 1: 12.0  \nRow 2: 12.1  \nx\n"
+        );
         let row = |t: &str, top: f32| Line {
             columns: true,
             ..line(t, 10.0, top)
@@ -585,7 +895,10 @@ mod tests {
             row("Na   140   mmol/L", 112.0),
         ];
         assert_eq!(
-            markdown(&[table]),
+            markdown(&[Page {
+                lines: table,
+                extras: Vec::new()
+            }]),
             "Hb   12.0   g/dL  \nNa   140   mmol/L\n"
         );
     }
@@ -602,7 +915,10 @@ mod tests {
             line("A new para-", 10.0, 200.0),
             line("graph here.", 10.0, 212.0),
         ];
-        let md = markdown(&[page]);
+        let md = markdown(&[Page {
+            lines: page,
+            extras: Vec::new(),
+        }]);
         assert_eq!(
             md,
             "# Annual report\n\nThis is the first line of a paragraph that goes on.\n\n\

@@ -688,20 +688,14 @@ impl Setter<'_> {
         let widths: Vec<f32> = if total <= room {
             natural
         } else {
-            let even = room / cols as f32;
-            // Narrow columns keep their width; the rest share what is left.
-            let narrow: f32 = natural.iter().filter(|&&w| w <= even).sum();
-            let wide: f32 = natural.iter().filter(|&&w| w > even).sum();
-            natural
-                .iter()
-                .map(|&w| {
-                    if w <= even {
-                        w
-                    } else {
-                        w / wide * (room - narrow)
-                    }
+            // What each column needs so that no word crosses its border.
+            let least: Vec<f32> = (0..cols)
+                .map(|c| {
+                    let longest = cells.iter().map(|row| self.longest_word(&row[c]));
+                    longest.fold(0.0, f32::max) + 2.0 * pad + 0.1
                 })
-                .collect()
+                .collect();
+            share(&natural, &least, room)
         };
         let table_width: f32 = widths.iter().sum();
         let rtl = cells
@@ -822,6 +816,19 @@ impl Setter<'_> {
         done
     }
 
+    /// The width of the longest part of a text that is never broken.
+    fn longest_word(&self, words: &[Word]) -> f32 {
+        let (mut longest, mut now) = (0.0_f32, 0.0);
+        for w in words {
+            now += w.width;
+            longest = longest.max(now);
+            if w.space_after || w.newline {
+                now = 0.0;
+            }
+        }
+        longest
+    }
+
     fn break_lines(&self, words: &[Word], room: f32) -> Vec<Vec<Word>> {
         let mut lines = Vec::new();
         let mut line: Vec<Word> = Vec::new();
@@ -879,6 +886,49 @@ impl Setter<'_> {
         }
         self.at.y += h;
         Ok(true)
+    }
+}
+
+/// Shares `room` between the columns of a table that is too wide: narrow ones
+/// keep their width, the rest share what is left, and none becomes narrower
+/// than its longest word, as long as those fit at all.
+fn share(natural: &[f32], least: &[f32], room: f32) -> Vec<f32> {
+    let needed: f32 = least.iter().sum();
+    if needed >= room {
+        return least.iter().map(|w| w / needed * room).collect();
+    }
+    let even = room / natural.len() as f32;
+    let mut set: Vec<Option<f32>> = natural.iter().map(|&w| (w <= even).then_some(w)).collect();
+    loop {
+        let taken: f32 = set.iter().flatten().sum();
+        let wide: f32 = (natural.iter().zip(&set))
+            .filter(|(_, s)| s.is_none())
+            .map(|(w, _)| w)
+            .sum();
+        let part = |i: usize| natural[i] / wide * (room - taken);
+        let short: Vec<usize> = (0..set.len())
+            .filter(|&i| set[i].is_none() && part(i) < least[i])
+            .collect();
+        if short.is_empty() {
+            return (0..set.len())
+                .map(|i| set[i].unwrap_or_else(|| part(i)))
+                .collect();
+        }
+        if short.len() == set.iter().filter(|s| s.is_none()).count() {
+            // The narrow columns took too much: everyone gives some.
+            let spare = room - needed;
+            let wish: f32 = natural
+                .iter()
+                .zip(least)
+                .map(|(n, l)| (n - l).max(0.0))
+                .sum();
+            return (natural.iter().zip(least))
+                .map(|(n, l)| l + (n - l).max(0.0) / wish.max(0.01) * spare)
+                .collect();
+        }
+        for i in short {
+            set[i] = Some(least[i]);
+        }
     }
 }
 
@@ -1528,6 +1578,27 @@ mod tests {
                 assert!(o.bounds().unwrap().bottom().value >= bottom);
             }
         }
+    }
+
+    #[test]
+    fn columns_hold_their_longest_word() {
+        let widths = share(&[130.0, 400.0, 40.0], &[125.0, 60.0, 40.0], 400.0);
+        assert!(
+            (widths.iter().sum::<f32>() - 400.0).abs() < 0.1,
+            "{widths:?}"
+        );
+        assert!(widths[0] >= 125.0 && widths[2] >= 40.0, "{widths:?}");
+        // The narrow columns must give some for the last one's long word.
+        let widths = share(
+            &[95.0, 95.0, 95.0, 300.0],
+            &[20.0, 20.0, 20.0, 250.0],
+            400.0,
+        );
+        assert!(
+            (widths.iter().sum::<f32>() - 400.0).abs() < 0.1,
+            "{widths:?}"
+        );
+        assert!(widths[3] >= 250.0, "{widths:?}");
     }
 
     #[test]

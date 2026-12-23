@@ -115,13 +115,18 @@ mod file_tests {
     }
 }
 
-/// The text of PDF pages as a Word file: headings, paragraphs and lists
-/// as [`Document::to_markdown`] finds them.
+/// PDF pages as a Word file: headings, paragraphs, lists and tables as
+/// [`Document::to_markdown`] finds them, and the pictures.
 pub fn pdf_to_docx(doc: &Document, pages: &[usize]) -> crate::Result<Vec<u8>> {
-    let md = doc
-        .to_markdown(pages)
+    let (md, pictures) = doc
+        .to_markdown_with_pictures(pages)
         .map_err(|e| crate::OfficeError(e.to_string()))?;
-    Docx::blank().with_markdown(&md, None)
+    let given = pictures
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| (format!("picture-{i}"), (p.data, p.width)))
+        .collect();
+    Docx::blank().with_markdown_and(&md, None, given)
 }
 
 /// The text of PDF pages as a workbook, one sheet per page named by
@@ -168,6 +173,33 @@ mod pdf_tests {
         assert!(all.starts_with("# Page 1\n"), "{all}");
         // Each value sits in the column after its name.
         assert!(all.contains("\nSodium\t140\n"), "{all}");
+    }
+
+    #[test]
+    fn tables_and_pictures_reach_word() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let name = "Haemoglobin measured in the morning blood sample of the ward";
+        let md = format!(
+            "| ID | Test | Value | Range |\n|---|---|---|---|\n\
+             | 12345678901234567890 | {name} | 9.8 | 12-16 |\n| 1E5 | Sodium | 140 | 135-145 |\n"
+        );
+        let pdf = markdown_to_pdf(&md, None).unwrap();
+        // The long name wraps in its cell and stays one name.
+        let rows = pdf.table(1).unwrap();
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[1], ["12345678901234567890", name, "9.8", "12-16"]);
+        let word = Docx::open(&pdf_to_docx(&pdf, &[1]).unwrap()).unwrap();
+        let text = word.markdown();
+        assert!(text.contains("| 1E5 | Sodium | 140 | 135-145 |"), "{text}");
+
+        let photo = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../hc-imaging/tests/data/tilted-photo.jpg"
+        ));
+        let pdf = Document::from_images(&[photo], None, 0.0).unwrap();
+        let docx = pdf_to_docx(&pdf, &[1]).unwrap();
+        let has = |b: &[u8]| docx.windows(b.len()).any(|w| w == b);
+        assert!(has(b"word/media/hc_picture"), "the picture is left out");
     }
 
     #[test]
