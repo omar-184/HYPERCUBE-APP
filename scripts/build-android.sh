@@ -33,7 +33,8 @@ ort_sum=d4d50660300ed2c4f38ffdfd5ab5bfa3a22f995f282dda24f42ea3ea55467b49
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 fetch() { # url file sha
   if [ -f "$2" ] && [ "$(sha "$2")" = "$3" ]; then return; fi
-  curl -fsSL --retry 6 --retry-delay 20 -o "$2.part" "$1"
+  echo "downloading $1"
+  curl -fsSL --retry 10 --retry-delay 30 -o "$2.part" "$1"
   if [ "$(sha "$2.part")" != "$3" ]; then
     echo "checksum mismatch: $1" >&2
     rm -f "$2.part"
