@@ -15,6 +15,7 @@ use std::process::ExitCode;
 use hc_core::ComponentInfo;
 
 mod all_tools;
+mod clean_tools;
 mod edit_tools;
 mod excel_tools;
 mod form_tools;
@@ -60,10 +61,17 @@ Usage:
   hc settings    Show the app's settings: look, language, update check
                  and what may reach outside the app
   hc settings NAME [VALUE]
-                 Show or change one: theme light|dark, language en|ar,
-                 updates on|off, zotero on|off, languages on|off
+                 Show or change one: theme system|light|dark, language
+                 system|en|ar, dates system|day-first|month-first (what 3/4
+                 means), name YOUR-NAME (on comments and changes in Office
+                 files), updates on|off, zotero on|off, languages on|off
                  (dictionary downloads), outside on|off (other programs
                  may change the open file); close the app first
+  hc clean recent
+                 Empty the list of recent files; the files stay
+  hc clean temporary
+                 Delete what the app left in temporary folders: scans, copies
+                 for printing, downloaded updates
   hc licences [NAME]
                  The licences of everything inside Hypercube, and the limits
                  on using the OCR models at work
@@ -364,6 +372,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some("licences" | "licenses") => licence_tools::run(&args[1..]),
         Some("recover") => recover_tools::run(&args[1..]),
         Some("settings") => settings_tools::run(&args[1..]),
+        Some("clean") => clean_tools::run(&args[1..]),
         Some("pdf") => pdf(&args[1..]),
         Some("md") => md_tools::run(&args[1..]),
         Some("new") => new_tools::run(&args[1..]),
@@ -435,7 +444,13 @@ pub fn main(args: impl Iterator<Item = String>) -> ExitCode {
     }
     // before any thread starts: keeps ONNX Runtime from reporting usage
     hc_ocr::offline();
-    hc_office::book::set_month_first(hc_platform::region::month_first());
+    let settings = dirs::config_dir()
+        .map(|dir| hc_ui::settings::Settings::load(&hc_ui::settings::file_in(&dir)))
+        .unwrap_or_default();
+    hc_office::book::set_month_first(
+        (settings.month_first).unwrap_or_else(hc_platform::region::month_first),
+    );
+    hc_office::author::set(&settings.name);
     if let Some(dir) = language_tools::folder() {
         hc_office::languages::use_folder(&dir);
     }

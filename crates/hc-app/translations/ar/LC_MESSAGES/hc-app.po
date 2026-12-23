@@ -1055,3 +1055,48 @@ msgstr "إيقاف مؤقت"
 
 msgid "Position"
 msgstr "الموضع"
+
+msgid "System"
+msgstr "مثل النظام"
+
+msgid "OFFICE FILES"
+msgstr "ملفات أوفيس"
+
+msgid "Dates you type"
+msgstr "التواريخ التي تكتبها"
+
+msgid "What 3/4 means in an Excel cell."
+msgstr "ماذا تعني ‎3/4‎ في خلية Excel."
+
+msgid "3 April"
+msgstr "3 أبريل"
+
+msgid "4 March"
+msgstr "4 مارس"
+
+msgid "On your comments and changes, for others to see who wrote them."
+msgstr "على تعليقاتك وتغييراتك، ليعرف الآخرون من كتبها."
+
+msgid "ON THIS DEVICE"
+msgstr "على هذا الجهاز"
+
+msgid "Recent files"
+msgstr "الملفات الأخيرة"
+
+msgid "Empty the list on Home. The files stay."
+msgstr "إفراغ القائمة في الصفحة الرئيسية. تبقى الملفات."
+
+msgid "Temporary files"
+msgstr "الملفات المؤقتة"
+
+msgid "Scans, copies and downloaded updates that the app no longer needs."
+msgstr "صور المسح والنسخ والتحديثات المنزّلة التي لم يعد التطبيق يحتاجها."
+
+msgid "What is your name?"
+msgstr "ما اسمك؟"
+
+msgid "It goes on your comments and changes, so that others see who wrote them. It is saved in the file. You can change it in Settings."
+msgstr "يظهر على تعليقاتك وتغييراتك ليعرف الآخرون من كتبها، ويُحفظ في الملف. يمكنك تغييره في الإعدادات."
+
+msgid "Continue"
+msgstr "متابعة"

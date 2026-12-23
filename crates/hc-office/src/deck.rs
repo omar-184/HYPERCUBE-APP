@@ -399,7 +399,7 @@ impl Deck {
         // It would change words as they are typed (1/2, two capitals), and
         // knows no medical ones.
         s.prefs.autocorrect = false;
-        s.prefs.author = "Hypercube".into();
+        s.prefs.author = crate::author::name();
         s.mac_keys = cfg!(target_os = "macos");
         let mut deck = Self {
             s,

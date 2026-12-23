@@ -17,6 +17,9 @@ What changed for the people who use Hypercube. The full notes of each release ar
 - Scan: file name, page size and expected size before saving; drag pages into order.
 - Markdown: the headings listed beside the pages.
 - A Settings menu, updates from inside the app, and menu handles on phones and tablets.
+- Look and language follow the system unless you choose. Settings also has the order of typed
+  dates, your name on comments and changes, and clearing of recent and temporary files
+  (`hc clean`).
 - The licences of everything inside the app, in Settings and with `hc licences`.
 
 ### Changed

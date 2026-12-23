@@ -1,8 +1,9 @@
 // The Settings menu, opened by the gear on Home. A setting that is on or off
-// is a `SettingSwitch`, one with a few named values a `SettingChoice`; both
-// go in a `Group` under a `SectionHeader`.
+// is a `SettingSwitch`, one with a few named values a `SettingChoice`, and
+// something done once a `SettingAction`; all go in a `Group` under a `SectionHeader`.
 
-import { Theme, IconButton, Group, SectionHeader, Icon, ButtonKeys } from "theme.slint";
+import { Theme, IconButton, TextButton, Group, SectionHeader, Icon, ButtonKeys } from "theme.slint";
+import { ChoicesBridge, NameField } from "choices.slint";
 
 // What may reach outside the app. Each is off until the person agrees to
 // the question that a press on its switch asks.
@@ -105,7 +106,6 @@ component Segment inherits Rectangle {
     in property <string> text;
     in property <bool> on;
     callback clicked;
-    width: 76px;
     height: 36px;
     border-radius: 8px;
     background: root.on ? Theme.accent : ta.has-hover ? Theme.fill4 : transparent;
@@ -128,46 +128,65 @@ component Segment inherits Rectangle {
     }
 }
 
-// A setting with two named values, side by side. `picked` asks for the
-// second value (true) or the first.
+// A setting with a few named values, side by side under its title: that
+// fits the narrowest phone in either language. `picked` asks for one.
 export component SettingChoice inherits Rectangle {
     in property <string> title;
-    in property <string> one;
-    in property <string> two;
-    in property <bool> second;
+    in property <string> detail;
+    in property <[string]> choices;
+    in property <int> chosen;
     in property <bool> first;
-    callback picked(bool);
+    callback picked(int);
+    if !root.first: RowLine { y: 0; }
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 12px;
+        spacing: 8px;
+        SettingText { title: root.title; detail: root.detail; }
+        box := Rectangle {
+            property <length> each: (self.width - 4px) / max(1, root.choices.length);
+            height: 40px;
+            border-radius: 10px;
+            background: Theme.fill3;
+            for choice[i] in root.choices: Segment {
+                x: 2px + box.each * (Theme.rtl ? root.choices.length - 1 - i : i);
+                y: 2px;
+                width: box.each;
+                text: choice;
+                on: i == root.chosen;
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+}
+
+// Something that is done once, with a button at the end of the row.
+component SettingAction inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> action;
+    in property <bool> enabled;
+    in property <bool> first;
+    callback clicked;
     min-height: 56px;
     if !root.first: RowLine { y: 0; }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
-        padding-top: 8px;
-        padding-bottom: 8px;
+        padding-top: 10px;
+        padding-bottom: 10px;
         spacing: 12px;
-        if !Theme.rtl: SettingText { title: root.title; }
-        VerticalLayout {
+        if Theme.rtl: VerticalLayout {
             alignment: center;
-            Rectangle {
-                width: 156px;
-                height: 40px;
-                border-radius: 10px;
-                background: Theme.fill3;
-                Segment {
-                    x: Theme.rtl ? 78px : 2px;
-                    text: root.one;
-                    on: !root.second;
-                    clicked => { root.picked(false); }
-                }
-                Segment {
-                    x: Theme.rtl ? 2px : 78px;
-                    text: root.two;
-                    on: root.second;
-                    clicked => { root.picked(true); }
-                }
-            }
+            TextButton { text: root.action; enabled: root.enabled; clicked => { root.clicked(); } }
         }
-        if Theme.rtl: SettingText { title: root.title; }
+        SettingText { title: root.title; detail: root.detail; }
+        if !Theme.rtl: VerticalLayout {
+            alignment: center;
+            TextButton { text: root.action; enabled: root.enabled; clicked => { root.clicked(); } }
+        }
     }
 }
 
@@ -210,8 +229,6 @@ export component SettingsSheet inherits Rectangle {
     in property <bool> can-check-updates;
     in property <bool> check-updates;
     in property <string> version;
-    callback toggle-theme;
-    callback toggle-language;
     callback set-check-updates(bool);
     callback show-licences;
     callback close;
@@ -274,19 +291,70 @@ export component SettingsSheet inherits Rectangle {
                         SettingChoice {
                             title: @tr("Appearance");
                             first: true;
-                            one: @tr("Light");
-                            two: @tr("Dark");
-                            second: Theme.dark;
-                            picked(dark) => { if (dark != Theme.dark) { root.toggle-theme(); } }
+                            choices: [@tr("System"), @tr("Light"), @tr("Dark")];
+                            chosen: ChoicesBridge.look;
+                            picked(i) => { ChoicesBridge.pick-look(i); }
                         }
                         // Each language is named in itself, to be found from
                         // the other one.
                         SettingChoice {
                             title: @tr("Language");
-                            one: "English";
-                            two: "العربية";
-                            second: Theme.rtl;
-                            picked(arabic) => { if (arabic != Theme.rtl) { root.toggle-language(); } }
+                            choices: [@tr("System"), "English", "العربية"];
+                            chosen: ChoicesBridge.language;
+                            picked(i) => { ChoicesBridge.pick-language(i); }
+                        }
+                    }
+                }
+                Rectangle { height: 8px; }
+                SectionHeader { text: @tr("OFFICE FILES"); }
+                Group {
+                    VerticalLayout {
+                        SettingChoice {
+                            title: @tr("Dates you type");
+                            detail: @tr("What 3/4 means in an Excel cell.");
+                            first: true;
+                            choices: [@tr("System"), @tr("3 April"), @tr("4 March")];
+                            chosen: ChoicesBridge.dates;
+                            picked(i) => { ChoicesBridge.pick-dates(i); }
+                        }
+                        Rectangle {
+                            RowLine { y: 0; }
+                            VerticalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                padding-top: 10px;
+                                padding-bottom: 12px;
+                                spacing: 8px;
+                                SettingText {
+                                    title: @tr("Your name");
+                                    detail: @tr("On your comments and changes, for others to see who wrote them.");
+                                }
+                                NameField {
+                                    text: ChoicesBridge.name;
+                                    edited(name) => { ChoicesBridge.set-name(name); }
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 8px; }
+                SectionHeader { text: @tr("ON THIS DEVICE"); }
+                Group {
+                    VerticalLayout {
+                        SettingAction {
+                            title: @tr("Recent files");
+                            detail: @tr("Empty the list on Home. The files stay.");
+                            first: true;
+                            action: @tr("Clear");
+                            enabled: ChoicesBridge.recent > 0;
+                            clicked => { ChoicesBridge.clear-recent(); }
+                        }
+                        SettingAction {
+                            title: @tr("Temporary files");
+                            detail: @tr("Scans, copies and downloaded updates that the app no longer needs.") + " " + ChoicesBridge.temporary;
+                            action: @tr("Delete");
+                            enabled: ChoicesBridge.can-delete;
+                            clicked => { ChoicesBridge.delete-temporary(); }
                         }
                     }
                 }

@@ -31,6 +31,7 @@ mod ui {
 mod all_tools;
 #[cfg(target_os = "android")]
 pub mod android;
+mod choices;
 mod clip;
 mod colours;
 mod deck;
@@ -125,6 +126,8 @@ struct Opened {
 /// State of the open window, owned by the interface thread.
 struct State {
     settings: Settings,
+    /// What the computer or phone speaks.
+    system_language: Language,
     settings_path: Option<PathBuf>,
     /// Programs outside may come in while this is here.
     outside: Option<outside::Listening>,
@@ -178,6 +181,11 @@ struct State {
 }
 
 impl State {
+    /// The app's language: the one chosen, or the system's.
+    fn language(&self) -> Language {
+        self.settings.language.unwrap_or(self.system_language)
+    }
+
     /// Puts a file at the top of the recent list, unless it is a new file
     /// not saved anywhere yet.
     fn note_opened(&mut self, path: &Path) {
@@ -200,7 +208,7 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
 }
 
 fn language() -> Language {
-    with_state(|s| s.settings.language)
+    with_state(|s| s.language())
 }
 
 /// Writes where the app went wrong to `path`, so that a stop on Windows
@@ -237,7 +245,6 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         Some(single::Start::Alone) | None => None,
     };
     let ui = AppWindow::new()?;
-    hc_office::book::set_month_first(hc_platform::region::month_first());
     scratch::start();
     #[cfg(target_os = "android")]
     android::note("window made");
@@ -255,16 +262,13 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
         hc_core::raw::keep_in(app.join("errors.log"));
         hc_office::languages::use_folder(&hc_ui::settings::languages_folder(app));
     }
-    let settings = match settings_path.as_deref() {
-        Some(file) if file.exists() => Settings::load(file),
-        // The first start speaks the language of the system.
-        _ => Settings {
-            language: match hc_platform::region::arabic() {
-                true => Language::Arabic,
-                false => Language::English,
-            },
-            ..Settings::default()
-        },
+    let settings = settings_path
+        .as_deref()
+        .map(Settings::load)
+        .unwrap_or_default();
+    let system_language = match hc_platform::region::arabic() {
+        true => Language::Arabic,
+        false => Language::English,
     };
 
     let place = window::load(settings_path.as_deref());
@@ -280,6 +284,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     STATE.with(|s| {
         *s.borrow_mut() = Some(State {
             settings,
+            system_language,
             settings_path,
             outside: None,
             outside_copy: None,
@@ -319,6 +324,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     #[cfg(not(target_os = "android"))]
     dialog::set_parent(&ui);
     apply_look(&ui);
+    choices::apply();
     show_recent(&ui);
     show_tools(&ui, "");
     sync_bars(&ui);
@@ -404,6 +410,7 @@ fn wire(ui: &AppWindow) {
     password::wire(ui);
     updates::wire(ui);
     reach::wire(ui);
+    choices::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {
         use hc_office::kinds::{MARKDOWN, SHEET, SLIDES, WORD};
@@ -485,33 +492,10 @@ fn wire(ui: &AppWindow) {
     });
 
     let w = ui.as_weak();
-    ui.on_toggle_theme(move || {
-        let ui = w.unwrap();
-        with_state(|s| {
-            s.settings.theme = match s.settings.theme {
-                UiTheme::Light => UiTheme::Dark,
-                UiTheme::Dark => UiTheme::Light,
-            };
-        });
-        save_settings();
-        apply_look(&ui);
-    });
+    ui.on_toggle_theme(move || choices::other_look(&w.unwrap()));
 
     let w = ui.as_weak();
-    ui.on_toggle_language(move || {
-        let ui = w.unwrap();
-        with_state(|s| {
-            s.settings.language = match s.settings.language {
-                Language::English => Language::Arabic,
-                Language::Arabic => Language::English,
-            };
-        });
-        save_settings();
-        apply_look(&ui);
-        let query = ui.get_tool_query();
-        show_tools(&ui, &query);
-        update_page_label(&ui);
-    });
+    ui.on_toggle_language(move || choices::other_language(&w.unwrap()));
 
     let w = ui.as_weak();
     ui.on_go_home(move || {
@@ -1183,9 +1167,11 @@ fn save_settings() {
 
 /// Applies the theme and the language (text and mirroring).
 fn apply_look(ui: &AppWindow) {
-    let (theme, lang) = with_state(|s| (s.settings.theme, s.settings.language));
+    let (theme, lang) = with_state(|s| (s.settings.theme, s.language()));
     let look = ui.global::<Theme>();
-    look.set_dark(theme == UiTheme::Dark);
+    look.set_follow(theme.is_none());
+    look.set_chosen_dark(theme == Some(UiTheme::Dark));
+    ui.invoke_take_look();
     look.set_rtl(lang.is_rtl());
     let code = match lang {
         Language::English => "",

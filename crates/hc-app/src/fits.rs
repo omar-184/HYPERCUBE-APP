@@ -8,9 +8,9 @@ use slint::{
 };
 
 use crate::ui::{
-    AppWindow, AskBridge, ContentsItem, FormRow, LicencesBridge, OcrBridge, PageItem, PageTile,
-    PagesBridge, PasswordBridge, ReadBridge, RecentItem, ScanBridge, ScanLook, ScanThumb, TabItem,
-    Theme,
+    AppWindow, AskBridge, ChoicesBridge, ContentsItem, FormRow, LicencesBridge, OcrBridge,
+    PageItem, PageTile, PagesBridge, PasswordBridge, ReadBridge, RecentItem, ScanBridge, ScanLook,
+    ScanThumb, TabItem, Theme,
 };
 
 /// Small and usual phones upright and sideways, a tablet, a small laptop.
@@ -39,8 +39,7 @@ fn picture(width: u32, height: u32) -> Image {
     Image::from_rgba8(buffer)
 }
 
-/// Runs `check` on a fresh window at every size, in English and Arabic.
-fn everywhere(name: &str, open: fn(&AppWindow), check: impl Fn(&AppWindow, &str)) {
+fn prepare() {
     let backend = TestingBackend::new(TestingBackendOptions {
         mock_time: true,
         renderer_name: Some("software".into()),
@@ -48,6 +47,11 @@ fn everywhere(name: &str, open: fn(&AppWindow), check: impl Fn(&AppWindow, &str)
     });
     // Each test has its own thread, and each thread its own windows.
     let _ = slint::platform::set_platform(Box::new(backend));
+}
+
+/// Runs `check` on a fresh window at every size, in English and Arabic.
+fn everywhere(name: &str, open: fn(&AppWindow), check: impl Fn(&AppWindow, &str)) {
+    prepare();
     for arabic in [false, true] {
         for (w, h) in SIZES {
             let ui = AppWindow::new().unwrap();
@@ -277,6 +281,35 @@ fn settings_and_licences_fit() {
         },
         |ui, place| all_in_view(ui, place, "LicencesSheet", "IconButton", 2),
     );
+}
+
+#[test]
+fn the_question_for_a_name_fits() {
+    everywhere(
+        "name",
+        |ui| ui.global::<ChoicesBridge>().set_ask_name(true),
+        |ui, place| {
+            all_in_view(ui, place, "Sheet", "TextButton", 2);
+            all_in_view(ui, place, "Sheet", "NameField", 1);
+        },
+    );
+}
+
+#[test]
+fn the_look_follows_the_system_until_one_is_chosen() {
+    prepare();
+    let ui = AppWindow::new().unwrap();
+    let theme = ui.global::<Theme>();
+    theme.set_chosen_dark(true);
+    ui.invoke_take_look();
+    assert!(theme.get_dark());
+    // The testing system is light.
+    theme.set_follow(true);
+    ui.invoke_take_look();
+    assert!(!theme.get_dark());
+    theme.set_follow(false);
+    ui.invoke_take_look();
+    assert!(theme.get_dark());
 }
 
 #[test]

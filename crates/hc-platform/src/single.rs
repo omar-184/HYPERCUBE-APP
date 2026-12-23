@@ -83,6 +83,11 @@ pub fn start(folder: &Path, files: &[PathBuf]) -> Start {
     Start::Alone
 }
 
+/// Whether the app is open with that folder. Nothing is passed to it.
+pub fn is_open(folder: &Path) -> bool {
+    system::is_open(folder)
+}
+
 /// The files, whole paths, each ended by a zero. `None` when a name cannot
 /// be written that way.
 fn pack(files: &[PathBuf]) -> Option<Vec<u8>> {
@@ -177,6 +182,11 @@ mod system {
         }))
     }
 
+    pub fn is_open(folder: &Path) -> bool {
+        File::open(folder.join("window.lock"))
+            .is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)))
+    }
+
     pub fn knock(folder: &Path) -> io::Result<UnixStream> {
         UnixStream::connect(folder.join("window.sock"))
     }
@@ -205,7 +215,7 @@ mod system {
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
     use std::path::Path;
 
-    use windows::Win32::Foundation::{ERROR_PIPE_CONNECTED, HANDLE};
+    use windows::Win32::Foundation::{ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE};
     use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_REJECT_REMOTE_CLIENTS,
@@ -256,6 +266,20 @@ mod system {
         }
         // SAFETY: the handle was just made, is valid, and has no other owner.
         Ok(Some(Door(unsafe { File::from_raw_handle(pipe.0) })))
+    }
+
+    pub fn is_open(folder: &Path) -> bool {
+        // The pipe is there for as long as the app. Without a look at it
+        // that takes no turn, this comes to the door and leaves again.
+        match File::options()
+            .read(true)
+            .write(true)
+            .security_qos_flags(IDENTIFY)
+            .open(name(folder))
+        {
+            Ok(_) => true,
+            Err(e) => e.raw_os_error() == Some(ERROR_PIPE_BUSY.0.cast_signed()),
+        }
     }
 
     pub fn knock(folder: &Path) -> io::Result<File> {
@@ -314,6 +338,7 @@ mod tests {
     #[test]
     fn a_later_start_passes_its_files_on() {
         let dir = folder("pass");
+        assert!(!is_open(&dir));
         let Start::First(door) = start(&dir, &[]) else {
             panic!("the first start is the first");
         };
@@ -327,6 +352,11 @@ mod tests {
             assert!(matches!(start(&dir, &files), Start::Handed));
             assert_eq!(hear.recv_timeout(PATIENCE).unwrap(), files);
         }
+        // Looking whether it is open hands nothing over, and later starts
+        // still find it.
+        assert!(is_open(&dir));
+        assert!(matches!(start(&dir, &[]), Start::Handed));
+        assert_eq!(hear.recv_timeout(PATIENCE).unwrap(), Vec::<PathBuf>::new());
         // A start with another folder is apart.
         let other = folder("other");
         assert!(matches!(start(&other, &[]), Start::First(_)));

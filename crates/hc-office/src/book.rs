@@ -252,7 +252,7 @@ impl Book {
 
     fn of(name: &str, wb: Workbook, trust: Trust) -> Self {
         let mut s = Session::new();
-        s.prefs.user_name = "Hypercube".into();
+        s.prefs.user_name = crate::author::name();
         // How dates look, and how formulas read them.
         let region = if month_first() { "en-US" } else { "en-GB" };
         s.set_region(region).ok();

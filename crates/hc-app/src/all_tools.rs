@@ -575,6 +575,15 @@ fn run(ui: &AppWindow, tool: &'static Tool, given: &[(String, String)]) {
         crate::languages::run(ui, tool.id, given);
         return;
     }
+    if hc_office::author::signs(tool.id) {
+        let given = given.to_vec();
+        crate::choices::signed(ui, move |ui| run_on_file(ui, tool, &given));
+        return;
+    }
+    run_on_file(ui, tool, given);
+}
+
+fn run_on_file(ui: &AppWindow, tool: &'static Tool, given: &[(String, String)]) {
     // What is being typed in a cell goes there first.
     if sheet::is_open() && !sheet::flush(ui) {
         return;

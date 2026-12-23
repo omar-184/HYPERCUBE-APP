@@ -14,11 +14,12 @@ import { ToolsPanel, ToolsBridge } from "tools.slint";
 import { Question, AskBox, AskBridge } from "ask.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
+import { AskName, ChoicesBridge } from "choices.slint";
 import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
 import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView } from "sheet.slint";
 
-export { Theme, LicencesBridge, ToolsBridge, PasswordBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile }
+export { Theme, LicencesBridge, ToolsBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile }
 
 export struct PageItem {
     image: image,
@@ -6444,6 +6445,8 @@ export component AppWindow inherits Window {
     callback open-file;
     callback remove-recent(int);
     callback clear-recent;
+    // Settings opened (true) or closed.
+    callback settings-changed(bool);
     callback open-recent(int);
     callback toggle-theme;
     callback toggle-language;
@@ -6496,15 +6499,27 @@ export component AppWindow inherits Window {
     changed form-open => { root.sheet-closed(); }
     changed settings-open => {
         if (!self.settings-open) { LicencesBridge.open = false; }
+        root.settings-changed(self.settings-open);
         root.sheet-closed();
     }
     changed tab-list-open => { root.sheet-closed(); }
     // Leaving markup mode (saved, cancelled) gives the keys back to the window.
     changed mark-mode => { if (!self.mark-mode) { root.page-keys(); } }
 
-    // The standard widgets (search box, scroll bars) follow the theme.
-    property <bool> dark: Theme.dark;
-    changed dark => { Palette.color-scheme = self.dark ? ColorScheme.dark : ColorScheme.light; }
+    // The standard widgets (search box, scroll bars) follow the theme. When
+    // the theme follows the system, it is their palette that knows how dark
+    // the system is, and says so again when that changes.
+    property <color> ground: Palette.background;
+    changed ground => { root.take-look(); }
+    public function take-look() {
+        if (Theme.follow) {
+            Palette.color-scheme = ColorScheme.unknown;
+            Theme.dark = Palette.background.to-hsv().value < 0.5;
+        } else {
+            Theme.dark = Theme.chosen-dark;
+            Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+        }
+    }
 
     // Phones and tablets: keep clear of the status and navigation bars.
     keys := FocusScope {
@@ -6832,8 +6847,6 @@ export component AppWindow inherits Window {
             can-check-updates: UpdateBridge.available;
             check-updates: UpdateBridge.check;
             version: root.app-version;
-            toggle-theme => { root.toggle-theme(); }
-            toggle-language => { root.toggle-language(); }
             set-check-updates(on) => { UpdateBridge.set-check(on); }
             show-licences => { LicencesBridge.part = -1; LicencesBridge.open = true; }
             close => { root.settings-open = false; root.page-keys(); }
@@ -6852,6 +6865,9 @@ export component AppWindow inherits Window {
         if root.quit-open: AskQuit {
             names: root.quit-names;
             chose(c) => { root.quit-answer(c); root.page-keys(); }
+        }
+        if ChoicesBridge.ask-name: AskName {
+            done => { root.sheet-closed(); }
         }
         if PasswordBridge.name != "": AskPassword {
             done => { root.page-keys(); }

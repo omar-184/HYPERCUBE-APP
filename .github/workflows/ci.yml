@@ -155,7 +155,7 @@ jobs:
           dotnet tool install --global wix --version 5.0.2
           wix extension add -g WixToolset.UI.wixext/5.0.2
           wix build installer/hypercube.wxs -ext WixToolset.UI.wixext -arch x64 -d "SourceDir=$(cygpath -w "$PWD/$HC_OUT")" -d "Version=$HC_VERSION" -o "$HC_OUT.msi"
-          ls -la "$HC_OUT.msi"
+          scripts/check-size.sh "$HC_OUT.msi" 70
       - name: Install, check and uninstall it
         shell: pwsh
         run: |
@@ -303,6 +303,7 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           echo "HC_DMG=Hypercube-$version-mac-arm64-preview.dmg" >> "$GITHUB_ENV"
           scripts/build-mac.sh .pdfium ocr-models mac-out
+          scripts/check-size.sh "mac-out/Hypercube-$version-mac-arm64-preview.dmg" 100
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.HC_DMG }}
@@ -411,7 +412,7 @@ jobs:
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           mkdir -p out
           cp android/app/build/outputs/apk/release/app-release.apk "out/Hypercube-$version-android-arm64.apk"
-          ls -l out
+          scripts/check-size.sh "out/Hypercube-$version-android-arm64.apk" 90
       - uses: actions/upload-artifact@v4
         with:
           name: Hypercube-android-arm64

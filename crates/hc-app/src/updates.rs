@@ -44,10 +44,16 @@ fn with_update<R>(f: impl FnOnce(&mut Update) -> R) -> R {
 fn folder() -> PathBuf {
     // on Android the temporary folder is the app's own cache
     #[cfg(target_os = "android")]
-    let base = std::env::temp_dir();
+    let cache = None;
     #[cfg(not(target_os = "android"))]
-    let base = dirs::cache_dir().unwrap_or_else(std::env::temp_dir);
-    base.join("Hypercube").join("updates")
+    let cache = dirs::cache_dir();
+    hc_ui::leftovers::updates(cache)
+}
+
+/// The downloaded updates, unless one is on its way or waits for its
+/// installation.
+pub fn leftover() -> Option<PathBuf> {
+    with_update(|u| u.stop.is_none() && u.ready.is_none()).then(folder)
 }
 
 /// Shows the switch, wires it, and starts the check when it is on.

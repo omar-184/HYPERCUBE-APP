@@ -529,6 +529,49 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     }
 
     /**
+     * The copies in the "Opened" folder that may go, one a line: unchanged
+     * since they and their document were the same, the document still there,
+     * and not among {@code open} (one a line). What is known about copies
+     * that are gone is forgotten.
+     */
+    public String finishedCopies(String open) {
+        List<String> inUse = java.util.Arrays.asList(open.split("\n"));
+        List<String> out = new ArrayList<>();
+        SharedPreferences.Editor forget = homes().edit();
+        for (Map.Entry<String, ?> e : homes().getAll().entrySet()) {
+            String path = e.getKey();
+            String stampThen = homes().getString(STAMP + path, null);
+            if (stampThen == null || !(e.getValue() instanceof String)) {
+                continue;
+            }
+            File copy = new File(path);
+            if (!copy.exists()) {
+                forget.remove(path).remove(STAMP + path);
+            } else if ("Opened".equals(copy.getParentFile().getName())
+                    && !inUse.contains(path)
+                    && stamp(copy).equals(stampThen)
+                    && isThere(Uri.parse((String) e.getValue()))) {
+                out.add(path);
+            }
+        }
+        forget.apply();
+        return String.join("\n", out);
+    }
+
+    /** Whether a document still exists, as far as its app tells. */
+    private boolean isThere(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            return c != null && c.moveToFirst();
+        } catch (SecurityException e) {
+            // Its app let this one read it only once: it was handed over,
+            // and nothing says that it went away.
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
      * A file in the app's folder was saved: writes it to the document it is
      * a copy of. Without one, asks where to put it when {@code ask}. The
      * answer goes to {@link #onSavedBack}.

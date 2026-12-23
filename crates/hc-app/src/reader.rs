@@ -316,7 +316,7 @@ fn show(ui: &AppWindow) {
 /// "3 of 17" beside the search box.
 fn count_text() -> String {
     with_state(|s| {
-        let lang = s.settings.language;
+        let lang = s.language();
         let r = &s.reading;
         if r.what.trim().is_empty() {
             return String::new();

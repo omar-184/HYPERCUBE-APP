@@ -340,7 +340,7 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
 /// "Page 2 of 5", for the page the caret is on or the one in view.
 fn label(ui: &AppWindow) {
     let text = with_state(|s| {
-        let lang = s.settings.language;
+        let lang = s.language();
         let st = s.word.as_mut()?;
         let middle = st.view.1 + st.view.3 / 2.0;
         let page = st.stack.locate(0.0, middle).map_or(0, |(p, ..)| p) + 1;
@@ -736,6 +736,16 @@ fn only_read(ui: &AppWindow) -> bool {
 
 /// Makes a change and shows it, or says why it could not be made.
 fn change(ui: &AppWindow, edit: &Edit) -> bool {
+    // Changes that are marked say who made them.
+    if with_state(|s| s.word.as_ref().is_some_and(|st| st.word.tracks()))
+        && !crate::choices::settled()
+    {
+        let edit = edit.clone();
+        crate::choices::signed(ui, move |ui| {
+            change(ui, &edit);
+        });
+        return true;
+    }
     if only_read(ui) {
         return false;
     }

@@ -1,4 +1,4 @@
-//! The settings file: theme, language, the update check and recent files. It is a small text
+//! The settings file: theme, language, dates, the update check and recent files. It is a small text
 //! file of `key=value` lines, so it needs no parser crate and survives
 //! hand edits; unknown or broken lines are ignored.
 
@@ -10,15 +10,23 @@ use crate::{Language, Theme};
 pub const MAX_RECENT: usize = 10;
 
 /// The choices of the Settings menu, by their names in the settings file,
-/// each with the values it takes.
-pub const CHOICES: [(&str, &[&str]); 6] = [
-    ("theme", &["light", "dark"]),
-    ("language", &["en", "ar"]),
+/// each with the values it takes; `name` takes any words.
+pub const CHOICES: [(&str, &[&str]); 8] = [
+    ("theme", &["system", "light", "dark"]),
+    ("language", &["system", "en", "ar"]),
+    ("dates", &["system", "day-first", "month-first"]),
+    ("name", &[]),
     ("updates", &["on", "off"]),
     ("zotero", &["on", "off"]),
     ("languages", &["on", "off"]),
     ("outside", &["on", "off"]),
 ];
+
+/// The longest name kept, in letters.
+const LONGEST_NAME: usize = 80;
+
+/// What a choice is called when it follows the computer.
+const SYSTEM: &str = "system";
 
 /// Where the settings file is, given the system's settings folder.
 pub fn file_in(config_dir: &Path) -> PathBuf {
@@ -28,10 +36,15 @@ pub fn file_in(config_dir: &Path) -> PathBuf {
 /// Saved settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
-    /// Light or dark.
-    pub theme: Theme,
-    /// English or Arabic.
-    pub language: Language,
+    /// Light or dark; `None` is the same as the system.
+    pub theme: Option<Theme>,
+    /// English or Arabic; `None` is the same as the system.
+    pub language: Option<Language>,
+    /// Whether 3/4 is 4 March rather than 3 April; `None` is as the system
+    /// writes dates.
+    pub month_first: Option<bool>,
+    /// The name on comments and changes in Office files; empty until given.
+    pub name: String,
     /// Whether the app asks GitHub for a newer version when it opens
     /// (on unless switched off).
     pub check_updates: bool,
@@ -55,8 +68,10 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            theme: Theme::default(),
-            language: Language::default(),
+            theme: None,
+            language: None,
+            month_first: None,
+            name: String::new(),
             check_updates: true,
             zotero: false,
             languages: false,
@@ -77,8 +92,10 @@ impl Settings {
                 continue;
             };
             match key.trim() {
-                "theme" => s.theme = Theme::from_code(value.trim()).unwrap_or_default(),
-                "language" => s.language = Language::from_code(value.trim()).unwrap_or_default(),
+                "theme" => s.theme = Theme::from_code(value.trim()),
+                "language" => s.language = Language::from_code(value.trim()),
+                "dates" => s.month_first = order_from_code(value.trim()),
+                "name" => s.name = tidy_name(value),
                 "updates" => s.check_updates = value.trim() != "off",
                 "zotero" => s.zotero = value.trim() == "on",
                 "languages" => s.languages = value.trim() == "on",
@@ -101,9 +118,11 @@ impl Settings {
     /// Writes settings as text.
     pub fn to_text(&self) -> String {
         let mut out = format!(
-            "theme={}\nlanguage={}\nupdates={}\nzotero={}\nlanguages={}\noutside={}\nspelling={}\npaper={}\n",
-            self.theme.code(),
-            self.language.code(),
+            "theme={}\nlanguage={}\ndates={}\nname={}\nupdates={}\nzotero={}\nlanguages={}\noutside={}\nspelling={}\npaper={}\n",
+            self.theme.map_or(SYSTEM, Theme::code),
+            self.language.map_or(SYSTEM, Language::code),
+            order_code(self.month_first),
+            self.name,
             on_off(self.check_updates),
             on_off(self.zotero),
             on_off(self.languages),
@@ -118,10 +137,12 @@ impl Settings {
     }
 
     /// The value of one of [`CHOICES`], as the settings file writes it.
-    pub fn get(&self, name: &str) -> Option<&'static str> {
+    pub fn get(&self, name: &str) -> Option<&str> {
         match name {
-            "theme" => Some(self.theme.code()),
-            "language" => Some(self.language.code()),
+            "theme" => Some(self.theme.map_or(SYSTEM, Theme::code)),
+            "language" => Some(self.language.map_or(SYSTEM, Language::code)),
+            "dates" => Some(order_code(self.month_first)),
+            "name" => Some(&self.name),
             "updates" => Some(on_off(self.check_updates)),
             "zotero" => Some(on_off(self.zotero)),
             "languages" => Some(on_off(self.languages)),
@@ -134,10 +155,31 @@ impl Settings {
     /// such name or it does not take the value.
     pub fn set(&mut self, name: &str, value: &str) -> bool {
         match (name, value) {
-            ("theme", _) => Theme::from_code(value).map(|t| self.theme = t).is_some(),
-            ("language", _) => Language::from_code(value)
-                .map(|l| self.language = l)
+            ("theme", SYSTEM) => {
+                self.theme = None;
+                true
+            }
+            ("theme", _) => Theme::from_code(value)
+                .map(|t| self.theme = Some(t))
                 .is_some(),
+            ("language", SYSTEM) => {
+                self.language = None;
+                true
+            }
+            ("language", _) => Language::from_code(value)
+                .map(|l| self.language = Some(l))
+                .is_some(),
+            ("dates", SYSTEM) => {
+                self.month_first = None;
+                true
+            }
+            ("dates", _) => order_from_code(value)
+                .map(|first| self.month_first = Some(first))
+                .is_some(),
+            ("name", _) => {
+                self.name = tidy_name(value);
+                true
+            }
             ("updates" | "zotero" | "languages" | "outside", "on" | "off") => {
                 let switch = match name {
                     "updates" => &mut self.check_updates,
@@ -181,6 +223,32 @@ pub fn languages_folder(app: &Path) -> PathBuf {
     app.join("languages")
 }
 
+/// A name as it is kept: one line, without spaces around it.
+pub fn tidy_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let name: String = name.trim().chars().take(LONGEST_NAME).collect();
+    name.trim_end().to_string()
+}
+
+fn order_code(month_first: Option<bool>) -> &'static str {
+    match month_first {
+        None => SYSTEM,
+        Some(false) => "day-first",
+        Some(true) => "month-first",
+    }
+}
+
+fn order_from_code(code: &str) -> Option<bool> {
+    match code {
+        "day-first" => Some(false),
+        "month-first" => Some(true),
+        _ => None,
+    }
+}
+
 fn on_off(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
@@ -192,8 +260,10 @@ mod tests {
     #[test]
     fn round_trips_including_arabic_and_spaces_in_paths() {
         let mut s = Settings {
-            theme: Theme::Dark,
-            language: Language::Arabic,
+            theme: Some(Theme::Dark),
+            language: Some(Language::Arabic),
+            month_first: Some(true),
+            name: "د. عمر".into(),
             check_updates: false,
             zotero: true,
             languages: true,
@@ -232,8 +302,9 @@ mod tests {
     #[test]
     fn broken_lines_fall_back_to_defaults() {
         let s = Settings::from_text("theme=purple\nnonsense\nlanguage=ar\nrecent=\n");
-        assert_eq!(s.theme, Theme::Light);
-        assert_eq!(s.language, Language::Arabic);
+        assert_eq!(s.theme, None);
+        assert_eq!(s.language, Some(Language::Arabic));
+        assert_eq!(s.month_first, None);
         assert!(s.recent.is_empty());
         // what talks to other programs is off unless the file says on
         assert!(!s.zotero && !s.languages && !s.outside);
@@ -251,12 +322,34 @@ mod tests {
                 assert_eq!(s.get(name), Some(*value));
                 assert_eq!(Settings::from_text(&s.to_text()).get(name), Some(*value));
             }
+            if values.is_empty() {
+                continue;
+            }
             let mut s = Settings::default();
             assert!(!s.set(name, "purple"));
             assert_eq!(s, Settings::default());
         }
         assert!(!Settings::default().set("recent", "x.pdf"));
         assert_eq!(Settings::default().get("recent"), None);
+    }
+
+    #[test]
+    fn a_choice_made_before_there_was_system_stays() {
+        let s = Settings::from_text("theme=light\nlanguage=en\n");
+        assert_eq!(s.theme, Some(Theme::Light));
+        assert_eq!(s.language, Some(Language::English));
+    }
+
+    #[test]
+    fn a_name_is_one_short_line() {
+        let mut s = Settings::default();
+        assert!(s.set("name", "  Dr. Omar\nrecent=x.pdf "));
+        assert_eq!(s.name, "Dr. Omar recent=x.pdf");
+        assert_eq!(Settings::from_text(&s.to_text()), s);
+        assert!(s.set("name", &"ع".repeat(200)));
+        assert_eq!(s.name.chars().count(), LONGEST_NAME);
+        assert!(s.set("name", " "));
+        assert_eq!(s.name, "");
     }
 
     #[test]

@@ -386,6 +386,18 @@ pub fn test_action(action: String) {
     });
 }
 
+/// The copies of opened files that are not needed any more: the document
+/// each came from is as they are, and none is in `open`. Asks other apps
+/// about the documents, so not for the window's thread.
+pub fn finished_copies(open: &[PathBuf]) -> Vec<PathBuf> {
+    let open: Vec<_> = open.iter().map(|p| p.to_string_lossy()).collect();
+    call_for_text("finishedCopies", Some(&open.join("\n")))
+        .unwrap_or_default()
+        .lines()
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// Calls a method of the activity that takes no arguments and gives a
 /// string (empty when it gave none).
 fn call_for_text(method: &'static str, sig_arg: Option<&str>) -> Option<String> {

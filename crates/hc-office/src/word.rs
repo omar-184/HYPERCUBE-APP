@@ -447,6 +447,17 @@ impl Word {
         Ok(w)
     }
 
+    /// Signs what is written from now on with the person's name as it is
+    /// now ([`crate::author`]).
+    pub fn sign(&mut self) {
+        self.s.author = crate::author::name();
+    }
+
+    /// Whether changes to the file are marked, with who made them.
+    pub fn tracks(&self) -> bool {
+        self.s.doc.settings.track_changes
+    }
+
     /// Whether the file is saved with a password.
     pub fn locked(&self) -> bool {
         self.s.password.is_some()
@@ -454,7 +465,7 @@ impl Word {
 
     fn from_doc(doc: Document) -> Self {
         let mut s = Session::new(doc);
-        s.author = "Hypercube".into();
+        s.author = crate::author::name();
         // The spelling check is this module's own, off until switched on:
         // without added dictionaries there is only English.
         s.view.proofing = false;

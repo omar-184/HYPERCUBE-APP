@@ -4,6 +4,9 @@
 
 export global Theme {
     in-out property <bool> dark;
+    // Dark or light as the system is; otherwise as chosen.
+    in-out property <bool> follow;
+    in-out property <bool> chosen-dark;
     in-out property <bool> rtl;
     // Used with fingers, without a keyboard.
     in-out property <bool> touch;
