@@ -1,95 +1,111 @@
-# Temporary: finds out which step of the installer checks loses GitHub's
-# machine. Removed before this branch is merged.
+# Temporary: tries the installer checks of ci.yml on 16 machines. Removed
+# before this branch is merged.
 name: Installer trial
 on:
   pull_request:
 permissions:
   contents: read
   actions: read
-concurrency:
-  group: installer-trial-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   trial:
-    name: Trial ${{ matrix.way }} ${{ matrix.n }}
-    runs-on: ${{ matrix.way == 'older' && 'windows-2022' || 'windows-latest' }}
-    timeout-minutes: 15
+    name: Trial ${{ matrix.n }}
+    runs-on: windows-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        way: [same, norestartmanager]
         n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     env:
-      EXTRA: ${{ matrix.way == 'norestartmanager' && 'MSIRESTARTMANAGERCONTROL=Disable' || '' }}
+      HC_VERSION: 0.3.0
+      HC_OUT: Hypercube-0.3.0-windows-x64
       GH_TOKEN: ${{ github.token }}
-    defaults:
-      run:
-        shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch the installer main made
+      - name: Fetch what main built
+        shell: pwsh
         run: |
-          gh run download 51346865223 -n Hypercube-0.3.0-windows-x64-installer -D got
-          Copy-Item (Get-ChildItem got -Recurse -Filter *.msi).FullName h.msi
-          Get-PSDrive C, D -ErrorAction SilentlyContinue | Format-Table Name, Free
-          Get-CimInstance Win32_OperatingSystem | Format-List FreePhysicalMemory, TotalVisibleMemorySize
-      - name: 1 install
-        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA").ExitCode'
-      - name: 1 use
+          gh run download 51346865223 -n "$env:HC_OUT-installer" -D .
+          gh run download 51346865223 -n $env:HC_OUT -D $env:HC_OUT
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+      - name: Keep Restart Manager out of the installer checks
+        # Windows Installer asks Restart Manager which programs use the files.
+        # On GitHub's machines that often cuts the machine off, and the whole
+        # job is lost: 13 of 16 trial machines with it, none of 16 without.
+        # The policy is for this machine only; the installer is not changed.
+        shell: pwsh
         run: |
+          $key = "HKLM:\Software\Policies\Microsoft\Windows\Installer"
+          New-Item $key -Force | Out-Null
+          New-ItemProperty $key -Name DisableAutomaticApplicationShutdown -Value 1 -PropertyType DWord -Force | Out-Null
+      - name: Install, check and uninstall it
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path "$env:HC_OUT.msi").Path
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /l*v install.log"
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 60; throw "install failed: $($p.ExitCode)" }
+          $dir = "$env:ProgramFiles\Hypercube"
+          & "$dir\hc.exe" doctor
+          if ($LASTEXITCODE -ne 0) { throw "hc doctor failed" }
+          # in a text window of its own, as when a person types it: writing
+          # there must work, or the command ends with an error
+          $p = Start-Process "$dir\hc.exe" -ArgumentList doctor -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "hc doctor failed in a text window: $($p.ExitCode)" }
+          & "$dir\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
+          if ($LASTEXITCODE -ne 0) { throw "OCR from the installed folder failed" }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Hypercube.lnk")) { throw "no Start menu entry" }
+          if (Test-Path "$env:PUBLIC\Desktop\Hypercube.lnk") { throw "a desktop shortcut nobody asked for" }
+          $cmd = (Get-ItemProperty "HKLM:\Software\Classes\Hypercube.File\shell\open\command").'(default)'
+          if ($cmd -notlike "*hypercube.exe*") { throw "Open with is not registered: $cmd" }
+          if (-not (Get-ItemProperty "HKLM:\Software\Classes\.pdf\OpenWithProgids" -Name "Hypercube.File" -ErrorAction SilentlyContinue)) { throw ".pdf does not offer Hypercube" }
+          $path = [Environment]::GetEnvironmentVariable("PATH", "Machine")
+          if ($path -notlike "*Hypercube*") { throw "not on PATH" }
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x `"$msi`" /qn /l*v uninstall.log"
+          if ($p.ExitCode -ne 0) { Get-Content uninstall.log -Tail 60; throw "uninstall failed: $($p.ExitCode)" }
+          if (Test-Path "$dir\hc.exe") { throw "files left after uninstall" }
+          if (Test-Path "HKLM:\Software\Classes\Hypercube.File") { throw "registry left after uninstall" }
+          Write-Output "installer checked: install, Start menu, Open with, PATH, uninstall"
+      - name: Update an installed copy the way the app does
+        # Newer versions are the same files numbered 99.0.0 and 99.0.1. The
+        # first is installed by the installed hc (which closes meanwhile);
+        # the second by the app's own helper, which opens the app again.
+        shell: pwsh
+        run: |
+          $src = (Resolve-Path $env:HC_OUT).Path
+          $dir = (New-Item -ItemType Directory "$env:RUNNER_TEMP\update folder").FullName
+          foreach ($v in "99.0.0", "99.0.1") {
+            wix build installer/hypercube.wxs -ext WixToolset.UI.wixext -arch x64 -d "SourceDir=$src" -d "Version=$v" -o "$dir\$v.msi"
+            if ($LASTEXITCODE -ne 0) { throw "could not build the newer installer" }
+          }
+          $msi = (Resolve-Path "$env:HC_OUT.msi").Path
+          # with the desktop shortcut, which the updates must keep
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn DESKTOPSHORTCUT=1"
+          if ($p.ExitCode -ne 0) { throw "install failed: $($p.ExitCode)" }
+          $app = "$env:ProgramFiles\Hypercube\hypercube.exe"
+          function Installed { (Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object DisplayName -eq "Hypercube").DisplayVersion }
+          function WaitFor($v) {
+            for ($i = 0; $i -lt 60 -and "$(Installed)" -ne $v; $i++) { Start-Sleep 2 }
+            if ("$(Installed)" -ne $v) { throw "version $(Installed) is installed, not $v" }
+            Write-Output "version $v is installed"
+          }
+          WaitFor $env:HC_VERSION
+          & "$env:ProgramFiles\Hypercube\hc.exe" update install "$dir\99.0.0.msi"
+          if ($LASTEXITCODE -ne 0) { throw "hc update install failed" }
+          WaitFor "99.0.0"
+          # Windows Installer finishes its clean-up before the next one starts
+          for ($i = 0; $i -lt 30 -and (Get-Process hypercube-update -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          Copy-Item $app "$dir\hypercube-update.exe"
+          New-Item -ItemType File "$dir\empty.txt" | Out-Null
+          Start-Process "$dir\hypercube-update.exe" -RedirectStandardInput "$dir\empty.txt" -ArgumentList "--finish-update `"$dir\99.0.1.msi`" $((Get-FileHash "$dir\99.0.1.msi" -Algorithm SHA256).Hash) `"$app`""
+          WaitFor "99.0.1"
+          for ($i = 0; $i -lt 30 -and -not (Get-Process hypercube -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          $running = Get-Process hypercube -ErrorAction SilentlyContinue
+          if (-not $running) { throw "the app did not open again" }
+          if ($running.Path -ne $app) { throw "the wrong copy opened: $($running.Path)" }
+          $running | Stop-Process -Force
+          if (-not (Test-Path "$env:PUBLIC\Desktop\Hypercube.lnk")) { throw "the desktop shortcut is gone after the update" }
           & "$env:ProgramFiles\Hypercube\hc.exe" doctor
-          (Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode
-          & "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
-      - name: 1 uninstall
-        run: |
-          (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v u.log").ExitCode
-          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-RestartManager'; StartTime=(Get-Date).AddMinutes(-1)} -ErrorAction SilentlyContinue | ForEach-Object { "RM $($_.Id) $($_.Message)" }
-          Get-Content u.log | Select-String "in use|being held|Info 16|Note: 1: 1[67]" | ForEach-Object { "USE $_" }
-      - name: 2 install
-        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA").ExitCode'
-      - name: 2 use
-        run: |
-          & "$env:ProgramFiles\Hypercube\hc.exe" doctor
-          (Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode
-          & "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
-      - name: 2 uninstall
-        run: |
-          (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v u.log").ExitCode
-          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-RestartManager'; StartTime=(Get-Date).AddMinutes(-1)} -ErrorAction SilentlyContinue | ForEach-Object { "RM $($_.Id) $($_.Message)" }
-          Get-Content u.log | Select-String "in use|being held|Info 16|Note: 1: 1[67]" | ForEach-Object { "USE $_" }
-      - name: 3 install
-        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA").ExitCode'
-      - name: 3 use
-        run: |
-          & "$env:ProgramFiles\Hypercube\hc.exe" doctor
-          (Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode
-          & "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
-      - name: 3 uninstall
-        run: |
-          (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v u.log").ExitCode
-          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-RestartManager'; StartTime=(Get-Date).AddMinutes(-1)} -ErrorAction SilentlyContinue | ForEach-Object { "RM $($_.Id) $($_.Message)" }
-          Get-Content u.log | Select-String "in use|being held|Info 16|Note: 1: 1[67]" | ForEach-Object { "USE $_" }
-      - name: 4 install
-        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA").ExitCode'
-      - name: 4 use
-        run: |
-          & "$env:ProgramFiles\Hypercube\hc.exe" doctor
-          (Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode
-          & "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
-      - name: 4 uninstall
-        run: |
-          (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v u.log").ExitCode
-          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-RestartManager'; StartTime=(Get-Date).AddMinutes(-1)} -ErrorAction SilentlyContinue | ForEach-Object { "RM $($_.Id) $($_.Message)" }
-          Get-Content u.log | Select-String "in use|being held|Info 16|Note: 1: 1[67]" | ForEach-Object { "USE $_" }
-      - name: 5 install
-        run: '(Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i h.msi /qn /norestart $env:EXTRA").ExitCode'
-      - name: 5 use
-        run: |
-          & "$env:ProgramFiles\Hypercube\hc.exe" doctor
-          (Start-Process "$env:ProgramFiles\Hypercube\hc.exe" -ArgumentList doctor -Wait -PassThru).ExitCode
-          & "$env:ProgramFiles\Hypercube\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
-      - name: 5 uninstall
-        run: |
-          (Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x h.msi /qn /norestart $env:EXTRA /l*v u.log").ExitCode
-          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Microsoft-Windows-RestartManager'; StartTime=(Get-Date).AddMinutes(-1)} -ErrorAction SilentlyContinue | ForEach-Object { "RM $($_.Id) $($_.Message)" }
-          Get-Content u.log | Select-String "in use|being held|Info 16|Note: 1: 1[67]" | ForEach-Object { "USE $_" }
+          if ($LASTEXITCODE -ne 0) { throw "hc doctor failed after the update" }
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x `"$dir\99.0.1.msi`" /qn"
+          if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }
+          Write-Output "update checked: replaced twice, reopened, uninstalled"
