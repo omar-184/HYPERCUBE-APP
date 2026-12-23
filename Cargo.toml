@@ -28,6 +28,7 @@ wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", rev = "485b2
 
 # The PowerPoint editor's engine (DeckCraft, MIT or Apache-2.0), pinned the
 # same way.
+deckcraft-anim = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
 deckcraft-engine = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
 deckcraft-fonts = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
 deckcraft-text = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }

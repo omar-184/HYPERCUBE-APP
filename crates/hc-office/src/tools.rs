@@ -211,6 +211,11 @@ const FIXES: &[(&str, &str, &str)] = &[
     ("W:para.bullets", "kind", "text"),
     ("W:references.caption", "label", "text"),
     ("W:select.text", "text", "text"),
+    // On when it was off, and the other way round.
+    ("W:view.hideWhiteSpace", "value", "-"),
+    ("W:view.gridlines", "value", "-"),
+    ("W:table.viewGridlines", "value", "-"),
+    ("W:draw.replay", "value", "-"),
     (
         "W:table.cellAlign",
         "value",
@@ -955,7 +960,6 @@ pub(crate) const WORD_LEFT_OUT: LeftOut = &[
     ("draw.highlighter", Why::Pointer),
     ("draw.addPen", Why::Program),
     ("draw.removePen", Why::Program),
-    ("draw.replay", Why::Later),
     ("shape.connect", Why::Pointer),
     ("shape.link", Why::Pointer),
     ("arrange.copyTo", Why::Pointer),
@@ -1033,12 +1037,8 @@ pub(crate) const WORD_LEFT_OUT: LeftOut = &[
     ("equation.delete", Why::OwnWay),
     ("equation.deleteSurrounding", Why::OwnWay),
     ("equation.enter", Why::OwnWay),
-    ("view.markdownSource*", Why::Later),
-    ("view.read*", Why::Later),
-    ("view.paperColor", Why::Later),
-    ("view.hideWhiteSpace", Why::Later),
-    ("view.gridlines", Why::Later),
-    ("table.viewGridlines", Why::Later),
+    // Markdown files open in their own editor, which shows their source.
+    ("view.markdownSource*", Why::OwnWay),
     ("caret.pastCitation", Why::OwnWay),
 ];
 
@@ -1126,12 +1126,6 @@ pub(crate) const DECK_LEFT_OUT: LeftOut = &[
     ("smartArt.nodes", Why::Program),
     ("design.ideas", Why::Program),
     ("media.info", Why::Program),
-    ("media.seek", Why::Later),
-    ("media.play", Why::Later),
-    ("media.pause", Why::Later),
-    ("media.toggle", Why::Later),
-    ("media.stop", Why::Later),
-    ("media.gifPlay", Why::Later),
 ];
 
 /// Asks that say which one in a row, counted from 0 by the engines.
@@ -2103,6 +2097,12 @@ const NEWS: [&str; 12] = [
 /// the caret now is. After a change (`changed`) most answers are the names of
 /// new things, which the page shows better.
 pub(crate) fn tell(answer: &Value, changed: bool) -> String {
+    // What a switch says: how it stands now.
+    if let Some(map) = answer.as_object().filter(|m| m.len() == 1)
+        && let Some(on) = map.get("value").and_then(Value::as_bool)
+    {
+        return if on { "On" } else { "Off" }.into();
+    }
     if changed {
         let news: Map<String, Value> = answer
             .as_object()
@@ -2249,6 +2249,8 @@ pub(crate) mod tests {
                         matches!(a.key.as_str(), "id" | "ids") || tool.id == "chart.shapeOutline"
                     })
             })
+            // Our own spelling check corrects the cell in view.
+            .filter(|n| !(tool.id == "review.changeSpelling" && n == "cell"))
             // `2–8,760` is a number, not a name.
             .filter(|n| n.parse::<f64>().is_err())
             .filter(|n| {

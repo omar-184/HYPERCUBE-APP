@@ -4,6 +4,19 @@
 
 import { Theme, IconButton, Group, SectionHeader } from "theme.slint";
 
+// What may reach outside the app. Each is off until the person agrees to
+// the question that a press on its switch asks.
+export global ReachBridge {
+    // Whether other programs can be reached on this system.
+    in-out property <bool> programs;
+    in-out property <bool> zotero;
+    in-out property <bool> languages;
+    in-out property <bool> outside;
+    callback press-zotero();
+    callback press-languages();
+    callback press-outside();
+}
+
 // The words of a row: a title and, below it, a line that explains it.
 component SettingText inherits VerticalLayout {
     in property <string> title;
@@ -246,6 +259,31 @@ export component SettingsSheet inherits Rectangle {
                             first: true;
                             on: root.check-updates;
                             toggled(on) => { root.set-check-updates(on); }
+                        }
+                    }
+                }
+                Rectangle { height: 8px; }
+                SectionHeader { text: @tr("OUTSIDE THE APP"); }
+                Group {
+                    VerticalLayout {
+                        SettingSwitch {
+                            title: @tr("Dictionary downloads");
+                            detail: @tr("Get spelling dictionaries for other languages.");
+                            first: true;
+                            on: ReachBridge.languages;
+                            toggled => { ReachBridge.press-languages(); }
+                        }
+                        if ReachBridge.programs: SettingSwitch {
+                            title: @tr("Zotero citations");
+                            detail: @tr("Let Word files take citations from the Zotero program on this computer.");
+                            on: ReachBridge.zotero;
+                            toggled => { ReachBridge.press-zotero(); }
+                        }
+                        if ReachBridge.programs: SettingSwitch {
+                            title: @tr("Outside control");
+                            detail: @tr("Let programs on this computer, such as AI assistants, read and change the open Office file. They connect by running \"hc mcp\" from Hypercube's folder.");
+                            on: ReachBridge.outside;
+                            toggled => { ReachBridge.press-outside(); }
                         }
                     }
                 }

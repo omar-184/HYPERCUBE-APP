@@ -6,7 +6,7 @@ use hc_ui::Language;
 use slint::ComponentHandle;
 
 use crate::ui::AppWindow;
-use crate::{all_tools, ask, language, save_settings, with_state, word};
+use crate::{all_tools, ask, language, reach, save_settings, with_state, word};
 
 fn words(english: &'static str, arabic: &'static str) -> &'static str {
     match language() {
@@ -69,7 +69,8 @@ pub fn run(ui: &AppWindow, id: &str) {
     }
 }
 
-fn switch(ui: &AppWindow) {
+/// Turns it on or off; turning it on is asked first.
+pub fn switch(ui: &AppWindow) {
     if with_state(|s| s.settings.zotero) {
         set(ui, false);
         return;
@@ -105,6 +106,7 @@ fn set(ui: &AppWindow, on: bool) {
     };
     all_tools::say(ui, text, false);
     all_tools::refresh(ui);
+    reach::show(ui);
 }
 
 /// Does what Zotero asked for in the open file.

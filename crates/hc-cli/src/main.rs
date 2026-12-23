@@ -49,9 +49,12 @@ Usage:
                  Download a newer version, or take one already downloaded, and
                  install it (Windows, where the installer put Hypercube)
   hc settings    Show the app's settings: look, language, update check
+                 and what may reach outside the app
   hc settings NAME [VALUE]
                  Show or change one: theme light|dark, language en|ar,
-                 updates on|off (close the app first)
+                 updates on|off, zotero on|off, languages on|off
+                 (dictionary downloads), outside on|off (other programs
+                 may change the open file); close the app first
   hc --version   Print the version
   hc --help      Print this help
 ";

@@ -32,17 +32,20 @@ mod deck;
 mod dialog;
 mod files;
 mod languages;
+mod links;
 mod markdown;
 mod marking;
 mod ocr;
 mod outside;
 mod password;
+mod reach;
 mod run_tool;
 mod scan;
 #[cfg(not(target_os = "android"))]
 mod scan_devices;
 mod scratch;
 mod sheet;
+mod sound;
 mod tabs;
 mod updates;
 mod word;
@@ -322,6 +325,7 @@ fn wire(ui: &AppWindow) {
     outside::wire(ui);
     password::wire(ui);
     updates::wire(ui);
+    reach::wire(ui);
     let w = ui.as_weak();
     ui.on_open_file(move || {
         let ui = w.unwrap();

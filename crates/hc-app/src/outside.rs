@@ -18,7 +18,9 @@ use hc_ui::outside::Door;
 use slint::ComponentHandle;
 
 use crate::ui::{AppWindow, OutsideBridge};
-use crate::{all_tools, ask, deck, file_name, language, save_settings, sheet, with_state, word};
+use crate::{
+    all_tools, ask, deck, file_name, language, reach, save_settings, sheet, with_state, word,
+};
 
 /// The longest line a program may send.
 const LONGEST: u64 = 4 << 20;
@@ -82,7 +84,17 @@ fn set(ui: &AppWindow, on: bool) {
     }
     save_settings();
     match (started, on) {
-        (Err(e), _) => all_tools::say(ui, &e.to_string(), true),
+        (Err(e), _) => {
+            // Seen in the settings menu too, where no panel is open.
+            let title = words("Outside control did not start", "تعذّر تشغيل التحكم الخارجي");
+            ask::ask(
+                ui,
+                title,
+                &e.to_string(),
+                &[words("OK", "موافق")],
+                |_, _| {},
+            );
+        }
         (_, true) => all_tools::say(
             ui,
             words(
@@ -98,6 +110,7 @@ fn set(ui: &AppWindow, on: bool) {
         ),
     }
     all_tools::refresh(ui);
+    reach::show(ui);
 }
 
 pub fn wire(ui: &AppWindow) {

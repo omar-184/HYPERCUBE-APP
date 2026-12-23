@@ -10,6 +10,8 @@
 
 mod cells;
 mod draw;
+mod pages;
+mod spelling;
 
 use std::sync::{Arc, OnceLock};
 
@@ -25,7 +27,8 @@ use crate::{OfficeError, Result};
 pub use crate::sheet::Area;
 pub use crate::tools::grid::FORMATS;
 pub use cells::{Border, Line, Shown, Side, Upright};
-pub use draw::Object;
+pub use draw::{Note, Object};
+pub use pages::{Page, Paging, Paper, Words};
 
 /// The most rows a sheet has.
 pub const ROWS: u32 = gridcraft_core::MAX_ROWS;
@@ -901,6 +904,7 @@ impl Book {
                 }),
                 tools::grid::LEFT_OUT,
             );
+            spelling::simplify(&mut all);
             all.extend(crate::outside::tool());
             all
         })
@@ -974,6 +978,9 @@ impl Book {
     pub fn use_tool(&mut self, id: &str, given: &[(String, String)]) -> Result<String> {
         let tool = tools::find(Self::tools(), id)?;
         let mut params = tools::params(tool, given)?;
+        if let Some(done) = self.check_words(id, &params) {
+            return done;
+        }
         self.complete(id, &mut params);
         let before = self.revision();
         let answer = self.run(id, params).map_err(tools::plainly)?;

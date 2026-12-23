@@ -10,6 +10,8 @@
 
 mod hands;
 mod ink;
+mod media;
+mod show;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Once, OnceLock};
@@ -31,6 +33,8 @@ use crate::word::{Align, Copied, List, Picture, base64};
 use crate::{OfficeError, Result};
 
 pub use hands::{Hand, Paint, Points};
+pub use media::{Clip, Shot, SoundOut};
+pub use show::{Beat, Go, Went};
 
 /// A place on the slide, in points: across, down.
 pub type Spot = (f32, f32);
@@ -301,6 +305,10 @@ pub struct Deck {
     wiped: Spot,
     /// The line the table pen draws in a table.
     ruled: Option<(Spot, Spot)>,
+    /// The sounds, films and moving pictures.
+    playing: media::Playing,
+    /// The slide show, while it is on.
+    show: Option<show::Show>,
 }
 
 fn fail(e: impl std::fmt::Display) -> OfficeError {
@@ -358,6 +366,8 @@ impl Deck {
             rubbed: false,
             wiped: (0.0, 0.0),
             ruled: None,
+            playing: media::Playing::default(),
+            show: None,
         };
         deck.mark_saved();
         Ok(deck)
@@ -423,8 +433,9 @@ impl Deck {
 
     fn run(&mut self, id: &str, params: Value) -> Result<Value> {
         let done = self.s.execute(id, &params).map_err(fail);
-        // Requests to open the engine's own windows mean nothing here.
-        self.s.ui_requests.clear();
+        // Of what it asks of its own window only playing means something
+        // here.
+        self.asked_to_play();
         // Only its own window would play these back.
         self.s.journal.clear();
         done
@@ -611,6 +622,7 @@ impl Deck {
         let st = self.state();
         st.doc.slides.get(i)?;
         let typing = st.selection.text.as_ref().filter(|t| !t.notes);
+        let gif_times = self.turned(i);
         let r = render_slide(
             &st.doc,
             i,
@@ -618,6 +630,7 @@ impl Deck {
                 scale: f64::from(scale),
                 edit: prompt.is_some(),
                 prompt,
+                gif_times: &gif_times,
                 editing_text: typing.filter(|_| i == st.selection.slide).map(|t| t.shape),
                 ..RenderOpts::default()
             },
@@ -657,7 +670,7 @@ impl Deck {
                 ..PointerEvent::default()
             })
             .ok();
-        self.s.ui_requests.clear();
+        self.asked_to_play();
         self.s.journal.clear();
     }
 
@@ -721,7 +734,7 @@ impl Deck {
             return true;
         }
         let done = self.s.key(key, held.mods());
-        self.s.ui_requests.clear();
+        self.asked_to_play();
         self.s.journal.clear();
         done.is_ok_and(|v| v["handled"].as_bool() == Some(true))
     }

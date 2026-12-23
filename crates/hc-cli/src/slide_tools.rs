@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use hc_office::deck::Deck;
+use hc_office::deck::{Deck, Go, Went};
 use hc_office::steps::{deck as deck_step, rect, slide, stem, thing};
 
 use crate::edit_tools::guard;
@@ -24,6 +24,12 @@ OUT is a .pptx file):
   hc office picture-move IN N ID X Y W H OUT  Move and size anything on slide N;
                                               points from its top-left corner
   hc office notes IN N                        A slide's speaker notes
+  hc office show IN SLIDE CLICKS SECONDS OUT.png
+                                              A picture of the slide show: from
+                                              SLIDE, after so many clicks, and so
+                                              long after the last one
+  hc office clips IN [FOLDER]                 The sounds and films on the slides;
+                                              copies of them into FOLDER
   hc office to-pdf|to-text IN OUT             All slides as pages or text
   hc convert IN OUT.pdf|OUT.txt|OUT.pptx
   hc office deck IN OUT STEP...               Does the steps in order, as the
@@ -208,6 +214,67 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
         ["notes", input, n] => {
             let d = open(input)?;
             Ok(format!("{}\n", d.notes(slide(&d, n)?)))
+        }
+        ["show", input, n, clicks, seconds, out] => {
+            guard(out, &[input])?;
+            let mut d = open(input)?;
+            let clicks: u32 = clicks
+                .parse()
+                .map_err(|_| format!("{clicks}: give a number of clicks\n"))?;
+            let seconds = seconds
+                .parse()
+                .ok()
+                .filter(|s| (0.0..=86_400.0).contains(s))
+                .ok_or(format!("{seconds}: give a number of seconds\n"))?;
+            let from = slide(&d, n)?;
+            d.show_start(from);
+            let ended = || format!("{input}: the show is over by then\n");
+            for _ in 0..clicks {
+                // Each click finds the last one played out.
+                d.show_skip(600.0);
+                if d.show_tick().over || d.show_go(Go::Next) == Went::Over {
+                    return Err(ended());
+                }
+            }
+            d.show_skip(seconds);
+            if d.show_tick().over {
+                return Err(ended());
+            }
+            let at = d.show_at().map_or(1, |i| i + 1);
+            let drawn = d
+                .show_picture(150.0 / 72.0)
+                .ok_or(format!("{input}: slide {at} could not be drawn\n"))?;
+            write(out, &drawn.to_png())?;
+            Ok(format!("wrote {out} (slide {at})\n"))
+        }
+        ["clips", input, folder @ ..] if folder.len() < 2 => {
+            let d = open(input)?;
+            let mut said = String::new();
+            for i in 0..d.count() {
+                for c in d.clips(i) {
+                    said.push_str(&format!(
+                        "slide {}: {} {} ({}), {:.1} s\n",
+                        i + 1,
+                        if c.film { "film" } else { "sound" },
+                        c.id,
+                        c.name,
+                        c.length
+                    ));
+                    if let Some(folder) = folder.first() {
+                        // The name comes from the file: only its last part.
+                        let name = c.name.rsplit(['/', '\\']).next().unwrap_or_default();
+                        let to = Path::new(folder).join(format!("{}-{}-{name}", i + 1, c.id));
+                        let to = to.to_string_lossy();
+                        guard(&to, &[input])?;
+                        write(&to, &d.clip_file(i, c.id).unwrap_or_default())?;
+                        said.push_str(&format!("  wrote {to}\n"));
+                    }
+                }
+            }
+            if said.is_empty() {
+                said.push_str("no sounds or films\n");
+            }
+            Ok(said)
         }
         ["to-text", input, out] => {
             guard(out, &[input])?;
@@ -400,6 +467,48 @@ mod tests {
         convert(&old, &p("d.pptx")).unwrap().unwrap();
         assert!(r(&["info", &p("d.pptx")]).unwrap().contains(" slides, "));
         assert!(r(&["slide", &old, "add", "1", &p("e.ppt")]).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_show_and_its_clips() {
+        let dir = std::env::temp_dir().join(format!("hc-show-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let r = |a: &[&str]| run(a).unwrap();
+        std::fs::write(p("a.pptx"), Deck::blank(false).unwrap().to_pptx().unwrap()).unwrap();
+        assert_eq!(r(&["clips", &p("a.pptx")]).unwrap(), "no sounds or films\n");
+        let film = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../hc-office/tests/data/film.mp4"
+        );
+        r(&[
+            "deck",
+            &p("a.pptx"),
+            &p("b.pptx"),
+            &format!("tool:insert.video path=\"{film}\""),
+            "tool:animation.add effect=fade",
+            "add",
+        ])
+        .unwrap();
+        let said = r(&["clips", &p("b.pptx"), &p("")]).unwrap();
+        assert!(
+            said.starts_with("slide 1: film ") && said.contains("2.0 s"),
+            "{said}"
+        );
+        let copy = said
+            .lines()
+            .find_map(|l| l.strip_prefix("  wrote "))
+            .unwrap();
+        assert_eq!(std::fs::read(copy).unwrap(), std::fs::read(film).unwrap());
+        let show =
+            |clicks: &str, out: &str| r(&["show", &p("b.pptx"), "1", clicks, "0.1", &p(out)]);
+        assert!(show("0", "0.png").unwrap().contains("(slide 1)"));
+        assert!(show("1", "1.png").unwrap().contains("(slide 1)"));
+        assert!(show("2", "2.png").unwrap().contains("(slide 2)"));
+        assert!(show("3", "3.png").unwrap_err().contains("over"));
+        let png = |n: &str| std::fs::read(p(n)).unwrap();
+        assert!(png("0.png") != png("1.png"), "the film came with no fade");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

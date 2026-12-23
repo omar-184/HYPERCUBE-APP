@@ -7,12 +7,15 @@
 //! slides and the slide show, and turns presses, keys and toolbar buttons
 //! into changes.
 
+mod media;
+
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use hc_office::deck::{Deck, Grip, Hand, Held, Looks, Press, SHAPES, Seen, Spot};
+use hc_office::deck::{Deck, Go, Grip, Hand, Held, Looks, Press, SHAPES, Seen, Spot, Went};
 use hc_office::word::{Align, Copied, List, Picture, Trace};
 use hc_ui::bars::Edge;
 use hc_ui::stage::Stage;
@@ -49,8 +52,9 @@ pub fn is_slides(path: &Path) -> bool {
 }
 
 /// What the slide's picture was drawn from: the slide, its width in device
-/// pixels, and whether its text is being typed (which hides the prompts).
-type Key = (Seen, u32, bool);
+/// pixels, whether its text is being typed (which hides the prompts), and
+/// which of their pictures the moving ones show.
+type Key = (Seen, u32, bool, Vec<usize>);
 
 /// The open presentation.
 pub struct DeckState {
@@ -69,10 +73,16 @@ pub struct DeckState {
     tool: String,
     /// The slide on screen in the slide show.
     show_at: usize,
+    /// How much coarser the show draws while something moves on it, so that
+    /// the pictures keep up: 1 for not at all.
+    coarse: f32,
+    /// The links the user agreed to open while the file is open.
+    agreed: HashSet<String>,
 }
 
 impl DeckState {
-    fn new(deck: Deck) -> Self {
+    fn new(mut deck: Deck) -> Self {
+        deck.set_sound(Some(crate::sound::speakers()));
         let stage = Stage::new(deck.size(), (0.0, 0.0), None);
         Self {
             deck,
@@ -84,6 +94,8 @@ impl DeckState {
             press: None,
             tool: String::new(),
             show_at: 0,
+            coarse: 1.0,
+            agreed: HashSet::new(),
         }
     }
 
@@ -95,6 +107,30 @@ impl DeckState {
     ) -> hc_office::Result<()> {
         self.tool.clear();
         self.deck.pick_up(id, given)
+    }
+
+    /// The slide being edited drawn anew, if it is another picture than the
+    /// last one, with the words in empty boxes in Arabic if asked.
+    fn draw(&mut self, ratio: f32, arabic: bool) -> Option<Image> {
+        let current = self.deck.current();
+        let typing = self.deck.looks().typing;
+        let width = (self.stage.slide.2 * ratio).round() as u32;
+        let (turned, _) = self.deck.moving();
+        let key = self
+            .deck
+            .seen(current)
+            .map(|seen| (seen, width, typing, turned));
+        if self.view.2 <= 0.0 || key == self.drawn {
+            return None;
+        }
+        let same = |words: &str| words.to_string();
+        let drawn = self.deck.draw_editing(
+            current,
+            self.stage.scale * ratio,
+            if arabic { &prompt } else { &same },
+        );
+        self.drawn = key;
+        drawn.as_ref().map(image)
     }
 
     fn lay(&mut self) {
@@ -197,6 +233,7 @@ pub fn close(ui: &AppWindow) {
     bridge.set_open(false);
     bridge.set_slide(Image::default());
     bridge.set_show_image(Image::default());
+    media::clear(ui);
     THUMBS.with(|(rows, timer)| {
         timer.stop();
         rows.set_vec(Vec::new());
@@ -269,21 +306,7 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
         (st.view.0, st.view.1) = to;
         let looks = st.deck.full_looks();
         let current = st.deck.current();
-        let width = (st.stage.slide.2 * ratio).round() as u32;
-        let key = st
-            .deck
-            .seen(current)
-            .map(|seen| (seen, width, looks.typing));
-        let mut slide = None;
-        if st.view.2 > 0.0 && key != st.drawn {
-            let scale = st.stage.scale * ratio;
-            let same = |words: &str| words.to_string();
-            let drawn = st
-                .deck
-                .draw_editing(current, scale, if arabic { &prompt } else { &same });
-            slide = drawn.as_ref().map(image);
-            st.drawn = key;
-        }
+        let slide = st.draw(ratio, arabic);
         Some(Now {
             stage: st.stage,
             scroll,
@@ -349,6 +372,7 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
     label(ui);
     thumbs_later(ui);
     crate::all_tools::refresh(ui);
+    media::beat(ui);
 }
 
 /// Path commands of closed shapes with these corners.
@@ -1444,78 +1468,82 @@ pub fn print(ui: &AppWindow) {
 // ----------------------------------------------------------------------
 // Slide show
 
-/// The slides the show goes through: all but the hidden ones.
-fn shown_slides() -> Vec<usize> {
-    with_state(|s| {
-        let d = &s.deck.as_ref()?.deck;
-        Some((0..d.count()).filter(|i| !d.hidden(*i)).collect())
-    })
-    .unwrap_or_default()
-}
-
 fn start_show(ui: &AppWindow) {
-    let list = shown_slides();
-    let current = with_state(|s| s.deck.as_ref().map_or(0, |st| st.deck.current()));
-    let Some(&first) = list.iter().find(|i| **i >= current).or(list.first()) else {
+    let begun = with_state(|s| {
+        let st = s.deck.as_mut()?;
+        let current = st.deck.current();
+        let list = st.deck.show_order();
+        let first = *list.iter().find(|i| **i >= current).or(list.first())?;
+        st.show_at = first;
+        st.deck.show_start(first).then_some(())
+    });
+    if begun.is_none() {
         return;
-    };
+    }
+    media::clear(ui);
     ui.window().set_fullscreen(true);
     ui.global::<DeckBridge>().set_showing(true);
-    show_slide(ui, first);
-}
-
-fn show_slide(ui: &AppWindow, i: usize) {
-    let size = ui.window().size();
-    let drawn = with_state(|s| {
-        let st = s.deck.as_mut()?;
-        st.show_at = i;
-        let (w, h) = st.deck.size();
-        // As large as the screen allows.
-        let scale = (size.width as f32 / w).min(size.height as f32 / h);
-        st.deck.draw(i, scale.max(0.1)).as_ref().map(image)
-    });
-    ui.global::<DeckBridge>()
-        .set_show_image(drawn.unwrap_or_default());
+    media::beat(ui);
 }
 
 /// The window changed its size: the slide on screen is drawn to fit it.
 pub fn show_again(ui: &AppWindow) {
-    if ui.global::<DeckBridge>().get_showing()
-        && let Some(at) = with_state(|s| s.deck.as_ref().map(|st| st.show_at))
-    {
-        show_slide(ui, at);
+    if ui.global::<DeckBridge>().get_showing() {
+        media::draw_show(ui, false);
     }
 }
 
 fn end_show(ui: &AppWindow) {
+    let at = with_state(|s| {
+        let st = s.deck.as_mut()?;
+        st.deck.show_end();
+        Some(st.show_at)
+    });
     let bridge = ui.global::<DeckBridge>();
+    media::clear(ui);
     bridge.set_showing(false);
     bridge.set_show_image(Image::default());
     ui.window().set_fullscreen(false);
-    if let Some(at) = with_state(|s| s.deck.as_ref().map(|st| st.show_at)) {
+    if let Some(at) = at {
         go(ui, at);
     }
+    show(ui, false);
     focus(ui);
 }
 
-/// Where a key takes the show from the slide `at`; None ends it.
-fn show_step(key: &str, at: usize, list: &[usize]) -> Option<usize> {
-    let pos = list.iter().position(|i| *i == at).unwrap_or(0);
-    match key {
-        // Past the last slide the show ends.
-        "next" => list.get(pos + 1).copied(),
-        "prev" => list.get(pos.saturating_sub(1)).copied(),
-        "first" => list.first().copied(),
-        "last" => list.last().copied(),
-        _ => None,
-    }
+fn show_key(ui: &AppWindow, key: &str) {
+    let to = match key {
+        "next" => Go::Next,
+        "prev" => Go::Back,
+        "first" => Go::First,
+        "last" => Go::Last,
+        _ => return end_show(ui),
+    };
+    let went = with_state(|s| s.deck.as_mut().map(|st| st.deck.show_go(to)));
+    went_on(ui, went);
 }
 
-fn show_key(ui: &AppWindow, key: &str) {
-    let at = with_state(|s| s.deck.as_ref().map_or(0, |st| st.show_at));
-    match show_step(key, at, &shown_slides()) {
-        Some(i) => show_slide(ui, i),
-        None => end_show(ui),
+/// A click in the show, at a place told as parts of the slide.
+fn show_click(ui: &AppWindow, x: f32, y: f32) {
+    let went = with_state(|s| {
+        let d = &mut s.deck.as_mut()?.deck;
+        let (w, h) = d.size();
+        Some(d.show_click((x * w, y * h)))
+    });
+    went_on(ui, went);
+}
+
+fn went_on(ui: &AppWindow, went: Option<Went>) {
+    match went {
+        Some(Went::On) => media::beat(ui),
+        Some(Went::Open(url)) => {
+            // The browser comes in front; the show waits behind it.
+            let agreed = with_state(|s| s.deck.as_ref().is_some_and(|d| d.agreed.contains(&url)));
+            crate::links::open(ui, &url, agreed, |url| {
+                with_state(|s| s.deck.as_mut().map(|d| d.agreed.insert(url)));
+            });
+        }
+        Some(Went::Over) | None => end_show(ui),
     }
 }
 
@@ -1654,6 +1682,9 @@ pub fn wire(ui: &AppWindow) {
     bridge.on_export(move || export(&w.unwrap()));
     let w = ui.as_weak();
     bridge.on_show_key(move |key| show_key(&w.unwrap(), &key));
+    let w = ui.as_weak();
+    bridge.on_show_click(move |x, y| show_click(&w.unwrap(), x, y));
+    media::wire(ui);
 }
 
 #[cfg(test)]
@@ -1715,17 +1746,11 @@ mod tests {
     }
 
     #[test]
-    fn keys_go_through_the_slides_and_the_show() {
+    fn keys_go_through_the_slides() {
         assert_eq!(turn("ArrowDown", 0, 3), Some(1));
         assert_eq!(turn("PageDown", 2, 3), Some(2));
         assert_eq!(turn("End", 0, 3), Some(2));
         assert_eq!(turn("Tab", 0, 3), None);
-        // Slide 1 is hidden.
-        let list = [0, 2, 3];
-        assert_eq!(show_step("next", 0, &list), Some(2));
-        assert_eq!(show_step("prev", 0, &list), Some(0));
-        assert_eq!(show_step("next", 3, &list), None);
-        assert_eq!(show_step("end", 2, &list), None);
     }
 
     #[test]

@@ -583,18 +583,9 @@ pub(crate) const LEFT_OUT: LeftOut = &[
     ("macro.save", Why::Program),
     ("pivot.fields", Why::Program),
     ("macro.debug", Why::Later),
-    ("review.showNote", Why::Later),
-    ("review.showAllNotes", Why::Later),
-    ("view.normal", Why::Later),
-    ("view.pageLayout", Why::Later),
-    ("view.pageBreakPreview", Why::Later),
-    ("view.showPageBreaks", Why::Later),
     ("view.ruler", Why::Later),
-    // The engine's own word list is the computer's, which Windows and
-    // Android do not have: they come with the dictionaries.
-    ("review.spelling", Why::Later),
-    ("review.addToDictionary", Why::Later),
-    ("review.changeSpelling", Why::Later),
+    // The engine's is a list of words that start alike, from the
+    // computer's own list, which Windows and Android do not have.
     ("review.thesaurus", Why::Later),
     // The app has no Python to run the code with.
     ("python.*", Why::Later),

@@ -368,6 +368,14 @@ jobs:
           printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/hypercube.p12"
           echo "HC_ANDROID_KEYSTORE=$RUNNER_TEMP/hypercube.p12" >> "$GITHUB_ENV"
           echo "HC_ANDROID_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+      - name: Cache the Android downloads
+        # PDFium, ONNX Runtime and the OCR models: a busy download site
+        # must not stop a build. Their checksums are checked every time.
+        uses: actions/cache@v4
+        with:
+          path: target/android-downloads
+          key: android-downloads-arm64-${{ hashFiles('scripts/build-android.sh', 'scripts/fetch-ocr-models.sh') }}
+          restore-keys: android-downloads-arm64-
       - name: Build the APK
         run: scripts/build-android.sh
       - name: Show who signed the APK
@@ -417,6 +425,14 @@ jobs:
           echo "installing $ndk"
           yes | "$sdk" --install "$ndk" > /dev/null
           ls "$ANDROID_HOME/ndk"
+      - name: Cache the Android downloads
+        # PDFium, ONNX Runtime and the OCR models: a busy download site
+        # must not stop a build. Their checksums are checked every time.
+        uses: actions/cache@v4
+        with:
+          path: target/android-downloads
+          key: android-downloads-x86_64-${{ hashFiles('scripts/build-android.sh', 'scripts/fetch-ocr-models.sh') }}
+          restore-keys: android-downloads-x86_64-
       - name: Build the APK for the x86_64 emulator
         run: HC_ABI=x86_64 scripts/build-android.sh
       - name: Let the emulator use KVM (and make screenshots small for the log)
