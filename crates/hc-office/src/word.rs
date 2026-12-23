@@ -391,6 +391,7 @@ pub(crate) fn own_fonts() -> Vec<(Vec<u8>, String)> {
         }
     }
     files.push((hc_pdf::arabic_font().to_vec(), "Noto Sans Arabic".into()));
+    files.push((hc_pdf::signs_font().to_vec(), "Hypercube Signs".into()));
     files
 }
 
@@ -431,18 +432,30 @@ impl Word {
     /// is missing or wrong.
     pub fn open_with(name: &str, bytes: &[u8], password: Option<&str>) -> Result<Self> {
         fonts();
+        crate::package::check_size(bytes)?;
         let (doc, locked) = io::open_bytes_with(name, bytes, password).map_err(|e| {
             if io::needs_password(&e) {
                 OfficeError(NEEDS_PASSWORD.into())
             } else if io::wrong_password(&e) {
                 OfficeError(WRONG_PASSWORD.into())
             } else {
-                OfficeError(e)
+                crate::unreadable(&e)
             }
         })?;
         let mut w = Self::from_doc(doc);
         w.s.password = password.filter(|_| locked).map(io::Password::new);
         Ok(w)
+    }
+
+    /// Signs what is written from now on with the person's name as it is
+    /// now ([`crate::author`]).
+    pub fn sign(&mut self) {
+        self.s.author = crate::author::name();
+    }
+
+    /// Whether changes to the file are marked, with who made them.
+    pub fn tracks(&self) -> bool {
+        self.s.doc.settings.track_changes
     }
 
     /// Whether the file is saved with a password.
@@ -452,7 +465,7 @@ impl Word {
 
     fn from_doc(doc: Document) -> Self {
         let mut s = Session::new(doc);
-        s.author = "Hypercube".into();
+        s.author = crate::author::name();
         // The spelling check is this module's own, off until switched on:
         // without added dictionaries there is only English.
         s.view.proofing = false;
@@ -477,7 +490,8 @@ impl Word {
 
     /// The pages as a PDF file.
     pub fn to_pdf(&self) -> Result<Vec<u8>> {
-        io::save_bytes("document.pdf", &self.s.doc).map_err(OfficeError)
+        let pdf = io::save_bytes("document.pdf", &self.s.doc).map_err(OfficeError)?;
+        hc_pdf::name_joined_shapes(pdf).map_err(|e| OfficeError(e.to_string()))
     }
 
     /// The text, a paragraph a line.

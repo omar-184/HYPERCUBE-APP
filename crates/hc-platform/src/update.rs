@@ -567,22 +567,25 @@ pub fn open_page(url: &str) -> std::io::Result<()> {
     if !url.starts_with("https://") {
         return Err(std::io::Error::other("only https pages are opened"));
     }
-    start(url)
+    hand_over(url)
 }
 
-/// Opens a link the user clicked in a file: a web page, or a new message
-/// to an address. Nothing else, as the file may come from anyone.
-pub fn open_link(url: &str) -> std::io::Result<()> {
-    let kind = url.split(':').next().unwrap_or_default().to_lowercase();
-    if !matches!(kind.as_str(), "https" | "http" | "mailto") || url.contains(char::is_control) {
-        return Err(std::io::Error::other(
-            "only web pages and mail addresses are opened",
-        ));
+/// Opens a link the user pressed in a file: a web page in the browser, or a
+/// mail address in the mail program. Nothing else, since a file could hold
+/// an address that starts a program.
+pub fn open_link(address: &str) -> std::io::Result<()> {
+    let low = address.to_lowercase();
+    if !["https://", "http://", "mailto:"]
+        .iter()
+        .any(|k| low.starts_with(k))
+        || address.chars().any(|c| c.is_control() || c == '"')
+    {
+        return Err(std::io::Error::other("only web and mail links are opened"));
     }
-    start(url)
+    hand_over(address)
 }
 
-fn start(url: &str) -> std::io::Result<()> {
+fn hand_over(url: &str) -> std::io::Result<()> {
     #[cfg(windows)]
     let mut cmd = std::process::Command::new("explorer");
     #[cfg(target_os = "macos")]

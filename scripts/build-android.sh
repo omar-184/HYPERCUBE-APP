@@ -17,16 +17,13 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 app="$root/android/app/src/main"
 abi="${HC_ABI:-arm64-v8a}"
 case "$abi" in
-  arm64-v8a) pdfium_asset=pdfium-android-arm64.tgz
-             pdfium_sum=e74f8d3deb968dcf7e09a15152f19393df932ffc4e519149e61e8e0ee15c9753 ;;
-  x86_64) pdfium_asset=pdfium-android-x64.tgz
-          pdfium_sum=fd7f3afdae094549e77b44a95e88ff00cb59e84ba5eb5fc79470ccf10c85ccf9 ;;
+  arm64-v8a) pdfium=android-arm64 ;;
+  x86_64) pdfium=android-x64 ;;
   *) echo "HC_ABI must be arm64-v8a or x86_64" >&2; exit 1 ;;
 esac
 rm -rf "$app/jniLibs"
 libs="$app/jniLibs/$abi"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
-pdfium_release="chromium/8179"
 ort_version=1.31.1
 ort_sum=d4d50660300ed2c4f38ffdfd5ab5bfa3a22f995f282dda24f42ea3ea55467b49
 
@@ -66,6 +63,8 @@ CXXSTDLIB=c++_shared \
 RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-lc++_shared" \
   cargo ndk --target "$abi" --platform 29 --output-dir "$app/jniLibs" --link-libcxx-shared \
   build -p hc-android --release --locked
+# pdfium-render also comes out as a library of its own, which nothing opens
+rm -f "$libs"/libpdfium_render*.so
 # ... and that NDK's runtime itself, next to the app
 case "$abi" in arm64-v8a) triple=aarch64-linux-android ;; x86_64) triple=x86_64-linux-android ;; esac
 cp "$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/"
@@ -95,11 +94,8 @@ for f in onPicked onFrame onPhoto onTest onInstall; do
 done
 
 # 2. PDFium for Android
-fetch "https://github.com/bblanchon/pdfium-binaries/releases/download/${pdfium_release/\//%2F}/$pdfium_asset" \
-  "$dl/$pdfium_asset" "$pdfium_sum"
-rm -rf "$dl/lib"
-tar -xzf "$dl/$pdfium_asset" -C "$dl" lib/libpdfium.so
-cp "$dl/lib/libpdfium.so" "$libs/libpdfium.so"
+"$root/scripts/fetch-pdfium.sh" "$pdfium" "$dl/$pdfium"
+cp "$dl/$pdfium/lib/libpdfium.so" "$libs/libpdfium.so"
 
 # 3. ONNX Runtime for Android (only the library; its Java part is not used)
 fetch "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$ort_version/onnxruntime-android-$ort_version.aar" \

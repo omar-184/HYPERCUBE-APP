@@ -23,7 +23,9 @@ fn is_md(path: &str) -> bool {
 }
 
 fn read(path: &str) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}\n"))
+    std::fs::read(path)
+        .map(|b| hc_core::text::decode(&b).into_owned())
+        .map_err(|e| format!("{path}: {e}\n"))
 }
 
 /// Writes a Markdown file as a web page or a PDF, by `out`'s extension.
@@ -40,7 +42,7 @@ pub fn render(input: &str, out: &str) -> Result<String, String> {
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            std::fs::write(out, markdown::to_html(&md, &title))
+            hc_core::files::write(out, markdown::to_html(&md, &title))
                 .map_err(|e| format!("{out}: {e}\n"))?;
             Ok(format!("wrote {out}\n"))
         }
@@ -50,8 +52,8 @@ pub fn render(input: &str, out: &str) -> Result<String, String> {
             doc.save(Path::new(out))
                 .map_err(|e| format!("{out}: {e}\n"))?;
             Ok(format!(
-                "wrote {out} ({} pages)\n{}",
-                doc.page_count(),
+                "wrote {out} ({})\n{}",
+                crate::many(doc.page_count(), "page"),
                 crate::missing_note(&doc)
             ))
         }
@@ -114,7 +116,7 @@ mod tests {
                 .contains("<h2 dir=\"auto\">الخلاصة</h2>")
         );
         let said = convert(&args(&[&md, &pdf])).unwrap().unwrap();
-        assert!(said.contains("1 pages"), "{said}");
+        assert!(said.contains("1 page"), "{said}");
         let text = Document::open(Path::new(&pdf))
             .unwrap()
             .page_text(1)

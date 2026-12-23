@@ -1,18 +1,19 @@
 //! Office documents and Markdown: read, edit, and convert to and from PDF.
 //! Markdown, Word, Excel, CSV and PowerPoint are read and edited.
 
+pub mod author;
 pub mod book;
-pub mod chart;
 pub mod convert;
+pub mod damage;
 pub mod deck;
 pub mod docx;
+pub mod kinds;
 pub mod languages;
 pub mod legacy;
 pub mod markdown;
 pub mod new;
 pub mod outside;
 pub mod package;
-pub mod sheet;
 pub mod steps;
 pub mod tools;
 pub mod word;
@@ -47,6 +48,30 @@ pub fn asks_password(error: &OfficeError) -> Option<bool> {
     }
 }
 
+/// A file that could not be read, from what its engine said. The engines
+/// speak of zip archives and streams; people are told what it means, and
+/// the engine's words go to the log.
+fn unreadable(engine: &str) -> OfficeError {
+    const RAW: [&str; 7] = [
+        "zip",
+        "compound file",
+        "EOCD",
+        "XML",
+        "xml",
+        "DeckCraft",
+        "not an RTF",
+    ];
+    if RAW.iter().any(|r| engine.contains(r)) {
+        // Which kind of trouble, never the file's name.
+        let what = engine.rsplit(": ").next().unwrap_or_default();
+        hc_core::raw::note(what);
+        return OfficeError(DAMAGED.into());
+    }
+    OfficeError(engine.into())
+}
+
+const DAMAGED: &str = "The file is damaged, or it is of another kind than its name says.";
+
 use hc_core::{ComponentInfo, Readiness};
 
 /// This component's description, shown by `hc doctor`.
@@ -54,7 +79,6 @@ pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-office",
         purpose: "Markdown, Word, Excel, CSV and PowerPoint: read, edit, convert",
-        phase: 6,
         readiness: Readiness::Beta,
     }
 }

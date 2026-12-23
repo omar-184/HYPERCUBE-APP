@@ -5,19 +5,26 @@
 
 use hc_core::{ComponentInfo, Readiness};
 
+pub mod arrange;
 pub mod bars;
 pub mod checks;
+pub mod counted;
 pub mod form;
 pub mod grid;
+pub mod leftovers;
 pub mod links;
 pub mod marks;
 pub mod outside;
 pub mod pages;
+pub mod place;
+pub mod recovery;
 pub mod scan;
 pub mod settings;
 pub mod stage;
 pub mod tabs;
+pub mod tool_words;
 pub mod tools;
+pub mod undo;
 pub mod zoom;
 
 /// This component's description, shown by `hc doctor`.
@@ -25,7 +32,6 @@ pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-ui",
         purpose: "interface state, settings, recent files and the tool catalogue",
-        phase: 1,
         readiness: Readiness::Beta,
     }
 }

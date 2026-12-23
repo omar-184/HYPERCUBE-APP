@@ -90,15 +90,13 @@ impl Tool {
                         let n = u32::from_str_radix(hex, 16)
                             .ok()
                             .filter(|_| hex.len() == 6)
-                            .ok_or_else(|| OfficeError("color must be a colour, RRGGBB".into()))?;
+                            .ok_or_else(|| OfficeError("color must be a color, RRGGBB".into()))?;
                         [(n >> 16) as u8, (n >> 8) as u8, n as u8]
                     }
                 },
                 width: match said("width") {
                     None => 2.0,
-                    Some(w) => w
-                        .parse::<f32>()
-                        .ok()
+                    Some(w) => hc_core::digits::number::<f32>(w)
                         .filter(|w| (0.5..=50.0).contains(w))
                         .ok_or_else(|| OfficeError("width must be 0.5 to 50".into()))?,
                 },
@@ -404,7 +402,7 @@ fn point(ui: &AppWindow, from: (u32, u32), to: (u32, u32)) {
         Some(at)
     });
     let Some(start) = start else { return };
-    let name = hc_office::sheet::formula::cell_name;
+    let name = hc_office::book::cell_name;
     let (a, z) = (
         (from.0.min(to.0), from.1.min(to.1)),
         (from.0.max(to.0), from.1.max(to.1)),
@@ -747,7 +745,7 @@ fn paint(ui: &AppWindow) {
         }
         st.tool = None;
         let b = st.book.block();
-        let name = hc_office::sheet::formula::cell_name;
+        let name = hc_office::book::cell_name;
         Some(format!(
             "{}:{}",
             name(b.top, b.left),
@@ -783,9 +781,12 @@ fn release(ui: &AppWindow, _x: f32, _y: f32) {
                 show_selection(ui);
                 return;
             }
-            change(ui, |b| {
-                let to = shifted(b.block(), from, now);
-                b.move_to(to.top, to.left)
+            let to =
+                with_state(|s| (s.sheet.as_ref()).map(|st| shifted(st.book.block(), from, now)));
+            let Some(to) = to else { return };
+            let lost = super::lost_by(|b| b.move_deletes(to.top, to.left));
+            super::ask_to_delete(ui, &lost, move |ui| {
+                change(ui, |b| b.move_to(to.top, to.left));
             });
         }
         Some(Held::Object {

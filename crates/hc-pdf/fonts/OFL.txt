@@ -1,4 +1,4 @@
-Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
+Copyright 2015 Google Inc. All Rights Reserved. (Noto Sans Arabic 2.000)
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic, https://github.com/notofonts/math, https://github.com/notofonts/symbols)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

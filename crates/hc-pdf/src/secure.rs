@@ -9,12 +9,12 @@ use lopdf::{EncryptionState, EncryptionVersion, Object, Permissions};
 
 use crate::{PdfError, Result};
 
-fn fail(e: impl std::fmt::Display) -> PdfError {
-    PdfError::Render(e.to_string())
+fn fail(e: impl Into<Box<dyn std::error::Error>>) -> PdfError {
+    crate::told::working(e)
 }
 
 fn load(bytes: &[u8]) -> Result<lopdf::Document> {
-    lopdf::Document::load_mem(bytes).map_err(|e| PdfError::Open(e.to_string()))
+    lopdf::Document::load_mem(bytes).map_err(crate::told::opening)
 }
 
 fn write(mut doc: lopdf::Document) -> Result<Vec<u8>> {
@@ -54,12 +54,29 @@ pub fn is_protected(bytes: &[u8]) -> bool {
 
 /// Protects a file with AES-256. `open` is asked for when the file is
 /// opened (empty: anyone can open it but only do what `allow` says);
-/// `owner` unlocks everything (empty: the same as `open`).
+/// `owner` unlocks everything (empty: the same as `open`, or, when
+/// something is not allowed, a random one nobody knows: a reader given the
+/// owner's password lifts every limit).
 pub fn protect(bytes: &[u8], open: &str, owner: &str, allow: Allow) -> Result<Vec<u8>> {
     if open.is_empty() && owner.is_empty() {
         return Err(fail("give a password"));
     }
-    let owner = if owner.is_empty() { open } else { owner };
+    let limits = !(allow.print && allow.copy && allow.edit);
+    let mut unknown = String::new();
+    if limits && owner.is_empty() {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|e| fail(e.to_string()))?;
+        unknown = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    } else if limits && owner == open {
+        return Err(fail(
+            "the two passwords must differ, or whoever opens the file may do everything",
+        ));
+    }
+    let owner = match (owner.is_empty(), unknown.is_empty()) {
+        (false, _) => owner,
+        (true, false) => &unknown,
+        (true, true) => open,
+    };
     let mut doc = load(bytes)?;
     if doc.is_encrypted() {
         return Err(fail("the file already has a password; unlock it first"));
@@ -78,7 +95,7 @@ pub fn protect(bytes: &[u8], open: &str, owner: &str, allow: Allow) -> Result<Ve
             | Permissions::ASSEMBLABLE;
     }
     let mut key = [0u8; 32];
-    getrandom::fill(&mut key).map_err(fail)?;
+    getrandom::fill(&mut key).map_err(|e| fail(e.to_string()))?;
     let filter: Arc<dyn CryptFilter> = Arc::new(Aes256CryptFilter);
     let state = EncryptionState::try_from(EncryptionVersion::V5 {
         encrypt_metadata: true,
@@ -104,11 +121,39 @@ pub fn protect(bytes: &[u8], open: &str, owner: &str, allow: Allow) -> Result<Ve
     write(doc)
 }
 
+/// What the owner of a file asks its readers not to do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// Not to copy its text and pictures.
+    pub no_copy: bool,
+    /// Not to change it.
+    pub no_edit: bool,
+}
+
+/// The limits of a file that opens without a password.
+pub fn limits(bytes: &[u8]) -> Limits {
+    lopdf::Document::load_mem(bytes)
+        .ok()
+        .and_then(|doc| doc.encryption_state.as_ref().map(|s| s.permissions()))
+        .map_or_else(Limits::default, |p| Limits {
+            no_copy: !p.contains(Permissions::COPYABLE),
+            no_edit: !p.contains(Permissions::MODIFIABLE),
+        })
+}
+
 /// Removes the password, given either the open or the owner password.
 pub fn unlock(bytes: &[u8], password: &str) -> Result<Vec<u8>> {
     let mut doc =
         lopdf::Document::load_mem_with_options(bytes, lopdf::LoadOptions::with_password(password))
-            .map_err(|e| PdfError::Open(format!("wrong password or damaged file ({e})")))?;
+            .map_err(|e| {
+                hc_core::raw::note(&format!("{e:?}"));
+                PdfError::Open("the password is wrong, or it is damaged".into())
+            })?;
+    if !doc.was_encrypted() && !doc.is_encrypted() {
+        return Err(fail(
+            "the file has no password, so there is nothing to unlock",
+        ));
+    }
     if doc.trailer.get(b"Encrypt").is_ok() {
         doc.decrypt(password)
             .map_err(|_| PdfError::Open("wrong password".into()))?;
@@ -147,7 +192,8 @@ pub fn metadata(bytes: &[u8]) -> Result<Vec<(String, String)>> {
         .collect())
 }
 
-/// Sets document information fields; an empty value removes the field.
+/// Sets document information fields; an empty value removes the field. The
+/// file's second copy of them (XMP) goes, since it would keep the old ones.
 pub fn set_metadata(bytes: &[u8], fields: &[(&str, &str)]) -> Result<Vec<u8>> {
     let mut doc = load(bytes)?;
     let id = info_id(&mut doc);
@@ -161,6 +207,12 @@ pub fn set_metadata(bytes: &[u8], fields: &[(&str, &str)]) -> Result<Vec<u8>> {
         } else {
             dict.set(*key, lopdf::text_string(value));
         }
+    }
+    if fields.iter().any(|(key, _)| FIELDS.contains(key))
+        && let Ok(catalog) = doc.catalog_mut()
+        && catalog.remove(b"Metadata").is_some()
+    {
+        doc.prune_objects();
     }
     write(doc)
 }
@@ -194,6 +246,13 @@ mod tests {
         let plain = sample();
         assert!(!is_protected(&plain));
         assert!(protect(&plain, "سر-123", "", Allow::default()).is_err());
+        // Nothing to unlock is said, not passed over.
+        assert!(
+            unlock(&plain, "x")
+                .unwrap_err()
+                .to_string()
+                .contains("no password")
+        );
         let locked = protect(&plain, "كلمة1سر", "owner", Allow::default()).unwrap();
         assert!(is_protected(&locked));
         assert!(Document::from_bytes(locked.clone()).is_err());
@@ -204,6 +263,39 @@ mod tests {
         assert!(!is_protected(&back));
         assert_eq!(Document::from_bytes(back).unwrap().page_count(), 2);
         assert!(protect(&locked, "a", "", Allow::default()).is_err());
+    }
+
+    #[test]
+    fn limits_hold_with_one_password() {
+        let no_printing = Allow {
+            print: false,
+            ..Allow::default()
+        };
+        let locked = protect(&sample(), "open", "", no_printing).unwrap();
+        // The open password must not count as the owner's.
+        let doc = lopdf::Document::load_mem(&locked).unwrap();
+        assert!(doc.is_encrypted());
+        assert!(doc.authenticate_user_password("open").is_ok());
+        assert!(doc.authenticate_owner_password("open").is_err());
+        assert!(protect(&sample(), "same", "same", no_printing).is_err());
+        assert_eq!(
+            Document::from_bytes(unlock(&locked, "open").unwrap())
+                .unwrap()
+                .page_count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_new_author_leaves_no_old_one() {
+        let mut doc = load(&sample()).unwrap();
+        let xmp = b"<x:xmpmeta><dc:creator>Old Name</dc:creator></x:xmpmeta>".to_vec();
+        let id = doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, xmp));
+        doc.catalog_mut()
+            .unwrap()
+            .set("Metadata", Object::Reference(id));
+        let bytes = set_metadata(&write(doc).unwrap(), &[("Author", "New Name")]).unwrap();
+        assert!(!bytes.windows(8).any(|w| w == b"Old Name"));
     }
 
     #[test]

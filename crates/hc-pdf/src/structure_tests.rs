@@ -1,7 +1,7 @@
 //! Tests that need PDFium for the [`structure`](crate::structure) and
 //! [`extract`](crate::extract) tools.
 
-use crate::edit::{Numbering, Watermark};
+use crate::edit::{Numbering, PictureMark, Watermark};
 use crate::extract::repair;
 use crate::structure::*;
 use crate::{Document, PageSize};
@@ -45,8 +45,10 @@ fn bookmarks_round_trip_and_can_be_removed() {
         Document::from_bytes(marked.clone()).unwrap().page_count(),
         4
     );
-    // Replacing keeps only the new list; past the end opens the last page.
-    let again = set_bookmarks(&marked, &parse_bookmarks("9 End").unwrap()).unwrap();
+    // Replacing keeps only the new list; there is no page past the end.
+    let past = set_bookmarks(&marked, &parse_bookmarks("9 End").unwrap()).unwrap_err();
+    assert!(past.to_string().contains("page 9"), "{past}");
+    let again = set_bookmarks(&marked, &parse_bookmarks("4 End").unwrap()).unwrap();
     let read = bookmarks(&again).unwrap();
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].page, 4);
@@ -55,6 +57,54 @@ fn bookmarks_round_trip_and_can_be_removed() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn bookmarks_that_go_elsewhere_stay_as_they_were() {
+    use lopdf::{Object, dictionary};
+    let list = parse_bookmarks("1 Here\n0 Web\n3 Place\n2\n").unwrap();
+    let made = set_bookmarks(&a4(4).to_bytes().unwrap(), &list).unwrap();
+    // One goes to a web page, one to the middle of its page.
+    let mut doc = lopdf::Document::load_mem(&made).unwrap();
+    let page = doc.get_pages()[&3];
+    let named = |doc: &lopdf::Document, name: &[u8]| {
+        let found = doc.objects.iter().find(|(_, o)| {
+            o.as_dict().is_ok_and(|d| {
+                d.get(b"Title")
+                    .is_ok_and(|t| t.as_str().is_ok_and(|t| t == name))
+            })
+        });
+        *found.unwrap().0
+    };
+    let web = named(&doc, b"Web");
+    let item = doc.get_dictionary_mut(web).unwrap();
+    item.set(
+        "A",
+        dictionary! { "S" => "URI", "URI" => Object::string_literal("https://example.org") },
+    );
+    let place = named(&doc, b"Place");
+    let item = doc.get_dictionary_mut(place).unwrap();
+    item.set(
+        "Dest",
+        vec![page.into(), "XYZ".into(), 0.into(), 400.into(), 0.into()],
+    );
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+
+    let text = format_bookmarks(&bookmarks(&bytes).unwrap());
+    assert_eq!(text, "1 Here\n0 Web\n3 Place\n2 \n");
+    // A new one comes first, and the web one gets another name.
+    let list = parse_bookmarks(&format!("4 New\n{}", text.replace("Web", "Site"))).unwrap();
+    let out = set_bookmarks(&bytes, &list).unwrap();
+    assert_eq!(bookmarks(&out).unwrap(), list);
+    let doc = lopdf::Document::load_mem(&out).unwrap();
+    let site = doc.get_dictionary(named(&doc, b"Site")).unwrap();
+    assert!(site.get(b"Dest").is_err());
+    let action = site.get(b"A").unwrap().as_dict().unwrap();
+    assert!(action.get(b"URI").is_ok());
+    let place = doc.get_dictionary(named(&doc, b"Place")).unwrap();
+    let dest = place.get(b"Dest").unwrap().as_array().unwrap();
+    assert_eq!(dest[3], Object::Integer(400));
 }
 
 #[test]
@@ -190,6 +240,53 @@ fn overlay_puts_a_page_on_top_or_underneath() {
     let mut under = a4(1);
     under.overlay(&stamp, 1, &[1], true).unwrap();
     assert!(ink(&reopen(&under), 1, 0.3, 0.3, 0.7, 0.7) > 0);
+}
+
+#[test]
+fn a_picture_watermark_is_in_the_middle_of_every_page() {
+    let file = std::env::temp_dir().join(format!("hc-mark-{}.png", std::process::id()));
+    let noise = image::RgbaImage::from_fn(300, 150, |x, y| {
+        let v = (x.wrapping_mul(7919) ^ y.wrapping_mul(104_729)) as u8;
+        image::Rgba([v / 2, v / 3, 40, 255])
+    });
+    noise.save(&file).unwrap();
+    let marked = |count: usize| {
+        let mut d = a4(count);
+        if count > 1 {
+            d.rotate(&[2], 90).unwrap();
+        }
+        let pages: Vec<usize> = (1..=count).collect();
+        d.watermark_picture(&pages, &file, PictureMark::default())
+            .unwrap();
+        d.to_bytes().unwrap()
+    };
+    let d = Document::from_bytes(marked(2)).unwrap();
+    for page in 1..=2 {
+        assert!(ink(&d, page, 0.4, 0.45, 0.6, 0.55) > 0, "page {page}");
+        assert_eq!(ink(&d, page, 0.0, 0.0, 0.15, 0.15), 0, "page {page}");
+    }
+    // The picture is kept once, not once a page.
+    let (two, forty) = (marked(2).len(), marked(40).len());
+    assert!(forty < two * 2, "{two} bytes, then {forty}");
+    assert!(
+        a4(1)
+            .watermark_picture(
+                &[1],
+                std::path::Path::new("none.png"),
+                PictureMark::default()
+            )
+            .is_err()
+    );
+    std::fs::remove_file(&file).unwrap();
+}
+
+#[test]
+fn one_page_twice_can_be_turned_once() {
+    let mut d = a4(3);
+    d.rotate(&[3], 90).unwrap();
+    let out = reopen(&d.arrange(&[(3, 90), (1, 0), (1, 270), (3, 0)]).unwrap());
+    let turns: Vec<i32> = (1..=4).map(|p| out.rotation(p).unwrap()).collect();
+    assert_eq!(turns, [180, 0, 270, 90]);
 }
 
 #[test]
@@ -542,6 +639,55 @@ fn new_text_made_of_letters_already_there_is_saved() {
         assert_eq!(read(&d), want);
         let mut d = with(line);
         d.retype(Area::parse("1:0.05,0.05,0.9,0.12").unwrap(), want)
+            .unwrap();
+        assert_eq!(read(&d), want, "retyped");
+    }
+}
+
+/// Right-to-left lines keep their spaces, their numbers and the side they
+/// begin at.
+#[test]
+fn arabic_lines_are_changed_in_place() {
+    let area = Area::parse("1:0.1,0.1,0.8,0.02").unwrap();
+    let with = |text: &str| {
+        let mut d = a4(1);
+        d.add_text(area, text, [0, 0, 0]).unwrap();
+        reopen(&d)
+    };
+    let read = |d: &Document| reopen(d).page_text(1).unwrap().trim().to_string();
+    // How far the ink reaches: left and right, in parts of the page.
+    let ink = |d: &Document| {
+        let page = reopen(d).render(1, 600).unwrap();
+        let dark: Vec<u32> = (page.rgba.chunks(4).enumerate())
+            .filter(|(_, p)| p[0] < 128)
+            .map(|(i, _)| i as u32 % page.width)
+            .collect();
+        let part = |x: Option<&u32>| *x.unwrap() as f32 / page.width as f32;
+        (part(dark.iter().min()), part(dark.iter().max()))
+    };
+    for (line, old, new) in [
+        ("تقرير المريضة سارة", "المريضة", "المريض"),
+        ("تم الفحص يوم 3/4/2026 في الجناح", "الفحص", "الاختبار"),
+        ("المعدل الطبيعي 12-16 للنساء", "للنساء", "للرجال"),
+        ("نتيجة Vitamin D طبيعية", "Vitamin D", "Vitamin B12"),
+        ("النتيجة 9.8 أقل", "9.8", "10.8"),
+    ] {
+        let want = line.replace(old, new);
+        let mut d = with(line);
+        assert_eq!(read(&d), line, "as written");
+        let before = ink(&d);
+        assert_eq!(d.replace_text(&[1], old, new, true).unwrap(), 1, "{line}");
+        assert_eq!(read(&d), want);
+        let after = ink(&d);
+        assert!((before.1 - after.1).abs() < 0.01, "{before:?} {after:?}");
+        assert!(after.0 > 0.0, "off the page: {after:?}");
+
+        // A second change finds what the first one wrote.
+        assert_eq!(d.replace_text(&[1], new, old, true).unwrap(), 1);
+        assert_eq!(read(&d), line);
+
+        let mut d = with(line);
+        d.retype(Area::parse("1:0.02,0.05,0.96,0.12").unwrap(), &want)
             .unwrap();
         assert_eq!(read(&d), want, "retyped");
     }

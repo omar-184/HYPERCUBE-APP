@@ -786,6 +786,26 @@ fn things_are_picked_by_name_and_put_in_order() {
     assert!(d.marks().rulers.is_empty());
 }
 
+#[test]
+fn a_file_with_a_password_keeps_it() {
+    let mut d = Deck::open("a.pptx", include_bytes!("../../tests/data/deck.pptx")).unwrap();
+    d.set_password(Some("s3cret"));
+    assert!(d.changed() && d.locked());
+    let locked = d.to_pptx().unwrap();
+    let no = Deck::open("a.pptx", &locked).err().unwrap();
+    assert_eq!(crate::asks_password(&no), Some(false), "{no}");
+    let no = Deck::open_with("a.pptx", &locked, Some("no"))
+        .err()
+        .unwrap();
+    assert_eq!(crate::asks_password(&no), Some(true), "{no}");
+    let mut again = Deck::open_with("a.pptx", &locked, Some("s3cret")).unwrap();
+    assert_eq!(again.count(), d.count());
+    assert!(!again.changed());
+    assert!(Deck::open("a.pptx", &again.to_pptx().unwrap()).is_err());
+    again.set_password(None);
+    assert!(Deck::open("a.pptx", &again.to_pptx().unwrap()).is_ok());
+}
+
 const FILM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/film.mp4");
 const MOVING: &[u8] = include_bytes!("../../tests/data/moving.gif");
 

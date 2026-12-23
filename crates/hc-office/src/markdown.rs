@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use hc_core::flow::{Block, Span};
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 fn options() -> Options {
     Options::ENABLE_TABLES
@@ -79,11 +79,151 @@ pub fn outline_text(md: &str) -> String {
         .collect()
 }
 
+/// Web tags in the text that only change its look. They are kept without
+/// what is written inside them (`onclick`, `style`).
+const KEPT_TAGS: &[&str] = &[
+    "b", "br", "del", "details", "div", "em", "hr", "i", "ins", "kbd", "mark", "p", "s", "small",
+    "strong", "sub", "summary", "sup", "u",
+];
+
+/// The text's events with nothing in them that could run or load something
+/// in a browser: a note may come from anyone, and its web page is opened
+/// with trust. Scripts and styles go with all that is in them.
+fn safe<'a>(events: impl Iterator<Item = Event<'a>>) -> impl Iterator<Item = Event<'a>> {
+    // Tags come line by line; one may go over several.
+    let mut whole: Vec<Event> = Vec::new();
+    for event in events {
+        match (whole.last_mut(), event) {
+            (Some(Event::Html(before)), Event::Html(line)) => {
+                *before = format!("{before}{line}").into();
+            }
+            (_, event) => whole.push(event),
+        }
+    }
+    // The tag whose content is being left out.
+    let mut hidden: Option<String> = None;
+    whole.into_iter().filter_map(move |event| match event {
+        Event::Html(t) => Some(Event::Html(safe_tags(&t, &mut hidden).into())),
+        Event::InlineHtml(t) => Some(Event::InlineHtml(safe_tags(&t, &mut hidden).into())),
+        Event::Text(_) | Event::Code(_) if hidden.is_some() => None,
+        // A line of its own ends what an unclosed tag would hide.
+        Event::End(TagEnd::Paragraph | TagEnd::HtmlBlock) => {
+            hidden = None;
+            Some(event)
+        }
+        Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => Some(Event::Start(Tag::Link {
+            link_type,
+            dest_url: safe_address(dest_url, false),
+            title,
+            id,
+        })),
+        Event::Start(Tag::Image {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => Some(Event::Start(Tag::Image {
+            link_type,
+            dest_url: safe_address(dest_url, true),
+            title,
+            id,
+        })),
+        other => Some(other),
+    })
+}
+
+/// An address, or `#` for one that is a program (`javascript:`) and not a
+/// place.
+fn safe_address(address: CowStr<'_>, picture: bool) -> CowStr<'_> {
+    // Browsers skip spaces and control letters in the word before the colon.
+    let plain: String = (address.chars())
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect::<String>()
+        .to_lowercase();
+    let word = plain.split(['/', '?', '#']).next().unwrap_or_default();
+    let fine = match word.split_once(':') {
+        None => true,
+        Some(("http" | "https" | "mailto" | "tel" | "file", _)) => true,
+        // `C:\pictures\a.png`
+        Some((drive, _)) if drive.len() == 1 => true,
+        Some(("data", kind)) => picture && kind.starts_with("image"),
+        Some(_) => false,
+    };
+    if fine { address } else { "#".into() }
+}
+
+/// The tags of `html` that are in [`KEPT_TAGS`], bare, and the words between
+/// tags. `hidden` is the script or style that is still open.
+fn safe_tags(html: &str, hidden: &mut Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while !rest.is_empty() {
+        let Some(at) = rest.find('<') else {
+            if hidden.is_none() {
+                out.push_str(rest);
+            }
+            break;
+        };
+        if hidden.is_none() {
+            out.push_str(&rest[..at]);
+        }
+        rest = &rest[at + 1..];
+        if let Some(note) = rest.strip_prefix("!--") {
+            rest = note.split_once("-->").map_or("", |(_, after)| after);
+            continue;
+        }
+        let closing = rest.starts_with('/');
+        let name: String = (rest.trim_start_matches('/').chars())
+            .take_while(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_lowercase();
+        rest = after_tag(rest);
+        match hidden {
+            Some(open) => {
+                if closing && *open == name {
+                    *hidden = None;
+                }
+            }
+            None if KEPT_TAGS.contains(&name.as_str()) => {
+                out.push_str(if closing { "</" } else { "<" });
+                out.push_str(&name);
+                out.push('>');
+            }
+            None if !closing
+                && matches!(name.as_str(), "script" | "style" | "iframe" | "object") =>
+            {
+                *hidden = Some(name);
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+/// What follows the `>` that ends a tag; one inside quotes does not.
+fn after_tag(tag: &str) -> &str {
+    let mut quote = None;
+    for (i, c) in tag.char_indices() {
+        match (quote, c) {
+            (None, '>') => return &tag[i + 1..],
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(q), _) if q == c => quote = None,
+            _ => {}
+        }
+    }
+    ""
+}
+
 /// A whole web page for a Markdown text, with its own simple style (light
-/// and dark), titled `title`.
+/// and dark), titled `title`. Scripts in the text are left out.
 pub fn to_html(md: &str, title: &str) -> String {
     let mut body = String::new();
-    pulldown_cmark::html::push_html(&mut body, Parser::new_ext(md, options()));
+    pulldown_cmark::html::push_html(&mut body, safe(Parser::new_ext(md, options())));
     for tag in [
         "p",
         "h1",
@@ -597,6 +737,42 @@ mod tests {
                 "---"
             ]
         );
+    }
+
+    #[test]
+    fn a_web_page_runs_nothing_from_the_text() {
+        let md = "One<br>two, H<sub onclick=\"steal()\">2</sub>O <script>inline()</script> end\n\n\
+                  <script>\nsteal();\n\nafter();\n</script>\n\n\
+                  <img src=x\n  onerror=steal()>\n\n\
+                  <div title=\"a>b\" style='x'>\n\nin a box\n\n</div>\n\n\
+                  [a](javascript:steal()) [b](https://a.org/x:y) [c](JaVa&#10;script:steal()) \
+                  ![d](data:image/png;base64,AA) [e](notes.md) [f](data:text/html,x)\n\n\
+                  `<script>` as code\n";
+        let html = to_html(md, "t");
+        let body = html.split_once("<body>").unwrap().1.to_lowercase();
+        for bad in [
+            "steal",
+            "inline()",
+            "onerror",
+            "onclick",
+            "<img src=x",
+            "data:text",
+            "after()",
+        ] {
+            assert!(!body.contains(bad), "{bad}: {body}");
+        }
+        for good in [
+            "one<br>two, h<sub>2</sub>o",
+            " end",
+            "<div>",
+            "in a box",
+            "https://a.org/x:y",
+            "data:image/png",
+            "href=\"notes.md\"",
+            "&lt;script&gt;",
+        ] {
+            assert!(body.contains(good), "{good}: {body}");
+        }
     }
 
     #[test]

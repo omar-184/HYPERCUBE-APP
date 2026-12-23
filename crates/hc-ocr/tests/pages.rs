@@ -91,6 +91,31 @@ fn recall(truth: &str, text: &str) -> f64 {
     want.iter().filter(|w| got.contains(*w)).count() as f64 / want.len() as f64
 }
 
+/// The signs the Arabic reader has no letters for: half a tablet must not
+/// become a tablet, and what cannot be read has to say so.
+fn signs_in_arabic_lines(engine: &Ocria) {
+    let img = image::open(data().join("pages/arabic-signs.png"))
+        .unwrap()
+        .to_rgb8();
+    let page = hc_ocr::read_picture(engine, img.as_raw(), img.width(), img.height()).unwrap();
+    let text = page.text();
+    let half = text.contains("1/2 قرص") || text.contains("½ قرص");
+    assert!(half, "{text}");
+    for part in ["≤ 5", "≥ 10", "120/80", "± ", "× 10⁹/L"] {
+        assert!(text.contains(part), "{part} is not in {text}");
+    }
+    // Arrows are not read, and say so; the numbers beside them are flagged.
+    // One processor made "† 5.6" and "4 128" of them.
+    for part in ["[?] 5.6", "[?] 128"] {
+        assert!(text.contains(part), "{part} is not in {text}");
+    }
+    for n in hc_ocr::numbers(&page) {
+        if ["5.6", "128"].contains(&n.text.as_str()) {
+            assert!(!n.flags.is_empty(), "{n:?}");
+        }
+    }
+}
+
 #[test]
 fn spike_pass_marks() {
     let Some(dir) = std::env::var_os("HC_OCR_MODELS") else {
@@ -110,6 +135,7 @@ fn spike_pass_marks() {
         eprintln!("{model}");
     }
     let engine = Ocria::load(&Models::in_dir(dir), 0).expect("models load");
+    signs_in_arabic_lines(&engine);
     let mut report = Vec::new();
     for doc in DOCS {
         let truth = std::fs::read_to_string(data().join(format!("truth/{doc}.txt"))).unwrap();
@@ -155,10 +181,9 @@ fn spike_pass_marks() {
     assert!(en.1 >= 108, "English numbers {} < 108/112", en.1);
     assert!(en.2 >= 0.99, "English words {:.3}", en.2);
     assert!(ar.1 >= 88, "Arabic numbers {} < 88/112", ar.1);
-    // Arabic words read 0.937 on most machines but 0.907 on some CI
-    // processors (same models, same pages: the maths kernels differ), so the
-    // mark sits just under the lowest reading seen.
-    assert!(ar.2 >= 0.90, "Arabic words {:.3} < 0.90", ar.2);
+    // 0.937 with and without VNNI. Those without it read 0.897 before
+    // the models ran there with exact sums (see `open` in ocria/pool.rs).
+    assert!(ar.2 >= 0.93, "Arabic words {:.3} < 0.93", ar.2);
     assert!(mixed.2 >= 0.88, "mixed words {:.3} < 0.88", mixed.2);
     assert_eq!(en.3 + ar.3, 14, "all 14 lab tables");
 }

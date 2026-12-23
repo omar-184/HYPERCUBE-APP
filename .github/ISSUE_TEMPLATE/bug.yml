@@ -1,0 +1,38 @@
+name: Bug report
+description: Something in Hypercube does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Do not attach or describe a real document that holds someone's personal or medical details; a made-up file that shows the same problem is enough.
+        If the problem could expose someone's files, [report it privately](https://github.com/omar-184/HYPERCUBE-APP/security/advisories/new) instead.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      placeholder: |
+        1. Opened a Word file
+        2. Pressed ...
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Where?
+      options: [Windows, Android phone, Android tablet, Mac, Linux]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: At the bottom of Settings (the gear on Home).
+    validations:
+      required: true

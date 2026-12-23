@@ -1,10 +1,44 @@
 # Third-party notices
 
+The code, fonts and icons that Hypercube took from other projects. The rest is in
+[`licences/`](licences): the packages the programs are built from, the engines of the Office
+editors, PDFium, ONNX Runtime and the OCR models. Every copy of the app shows all of it in
+Settings, Licences, and with `hc licences`.
+
+## Reading text in pictures (OCR)
+
+The OCR models are OCRia-nano 1.5.1 by LlamaIndex, Inc.
+(https://huggingface.co/llamaindex/OCRia-nano), unchanged, under the OCRia-nano Model License
+(`licences/ocr-models.txt`). It is not an open-source licence. Nobody may use the models, or the
+text they read, at work when their employer earned more than 2 million US dollars in the last
+year or raised more than that in total, except for personal use or research; nor in a product
+that competes with LlamaIndex's own document tools; nor in any way that breaks the law. These
+limits apply to everyone who gets a copy of Hypercube.
+
+The code that runs them, `crates/hc-ocr/src/ocria/`, is adapted from LiteParse 2.25.0
+(https://github.com/run-llama/liteparse), Copyright LlamaIndex, Inc., under the Apache License
+2.0, whose words are in `licences/packages.txt`. The changes are listed at the top of
+`crates/hc-ocr/src/ocria/mod.rs`.
+
+The handwriting model `crates/hc-ocr/models/handwriting.onnx` is Hypercube's own.
+
+## Parts of one system only
+
+On Android the app also contains AndroidX (core, lifecycle and camera; Copyright The Android Open
+Source Project) and Kotlin's standard library, under the Apache License 2.0, and the C++ runtime
+of the Android NDK (the LLVM project, Apache License 2.0 with LLVM exceptions). The Windows
+folder contains Microsoft's Visual C++ runtime, which Microsoft allows to be passed on with a
+program.
+
+## Office editors
+
 Hypercube's Word editing is built on WordCraft (https://github.com/storytold/wordcraft),
 its PowerPoint editing on DeckCraft (https://github.com/storytold/deckcraft), and both on
 craft-libs (https://github.com/storytold/craft-libs), used here under the MIT License.
-`vendor/deckcraft-pptx` is DeckCraft's own file reader and writer, slightly changed. `vendor/craft-font-store` is our own stand-in for their font downloader and
-never goes online. `vendor/unicode-bidi-mirroring` (https://github.com/RazrFalcon/unicode-bidi-mirroring,
+`vendor/deckcraft-pptx` is DeckCraft's own file reader and writer, slightly changed.
+`vendor/gridcraft-pdf` is the PDF writer of GridCraft (https://github.com/storytold/gridcraft),
+on which the Excel editing is built, changed to carry its fonts, also under the MIT License.
+`vendor/craft-font-store` is our own stand-in for their font downloader and never goes online. `vendor/unicode-bidi-mirroring` (https://github.com/RazrFalcon/unicode-bidi-mirroring,
 MIT License, Copyright (c) 2020 Yevhenii Reizner) is that library with one repair.
 
 The fonts that come with WordCraft (Inter, Source Sans 3, Source Serif 4 and JetBrains

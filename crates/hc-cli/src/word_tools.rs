@@ -1,15 +1,16 @@
 //! `hc office word`, `pages` and `page`: Word files changed on their
 //! pages, with the same steps as the buttons above a page in the app.
 
+use crate::edit_tools::guard;
 use std::path::Path;
 
 use hc_office::steps;
 use hc_office::word::Word;
 
-use crate::edit_tools::guard;
-
 pub const HELP: &str = "\
-Word files on their pages (IN is .docx or .doc; nothing overwrites IN):
+Word files on their pages (IN is .docx, .doc,
+.rtf, .odt or .txt; OUT may be IN itself:
+IN as it was is then kept beside it, as \"NAME (Hypercube backup)\"):
   hc office pages IN                        How many pages, their size, words
   hc office page IN PAGE OUT.png            A picture of a page, as printed
   hc office word IN OUT.docx STEP...        Does the steps in order, as keys
@@ -35,15 +36,16 @@ fn open(path: &str) -> Result<Word, String> {
 
 fn open_with(path: &str, password: Option<&str>) -> Result<Word, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}\n"))?;
-    let lower = path.to_lowercase();
-    if !lower.ends_with(".docx") && !lower.ends_with(".doc") {
-        return Err(format!("{path}: not a Word file (.docx or .doc)\n"));
+    if !hc_office::kinds::is_word(Path::new(path)) {
+        return Err(format!(
+            "{path}: this kind of file cannot be opened here; Word files are .docx, .doc, .docm, .dotx, .rtf, .odt and .txt\n"
+        ));
     }
     Word::open_with(path, &bytes, password).map_err(|e| format!("{path}: {e}\n"))
 }
 
 fn write(out: &str, data: &[u8]) -> Result<(), String> {
-    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))
+    hc_core::files::write(out, data).map_err(|e| format!("{out}: {e}\n"))
 }
 
 /// Writes the pages of a Word file as a PDF.
@@ -52,7 +54,10 @@ pub fn to_pdf(input: &str, out: &str) -> Result<String, String> {
     let mut w = open(input)?;
     let pdf = w.to_pdf().map_err(|e| format!("{input}: {e}\n"))?;
     write(out, &pdf)?;
-    Ok(format!("wrote {out} ({} pages)\n", w.pages().len()))
+    Ok(format!(
+        "wrote {out} ({})\n",
+        crate::many(w.pages().len(), "page")
+    ))
 }
 
 /// Runs the commands above; `None` for other commands.
@@ -69,7 +74,11 @@ fn pages(input: &str) -> Result<String, String> {
     let mut w = open(input)?;
     let sizes = w.pages();
     let mm = |pt: f32| pt / 72.0 * 25.4;
-    let mut out = format!("{input}: {} pages, {} words\n", sizes.len(), w.words());
+    let mut out = format!(
+        "{input}: {}, {}\n",
+        crate::many(sizes.len(), "page"),
+        crate::many(w.words(), "word")
+    );
     for (i, (width, height)) in sizes.iter().enumerate() {
         out.push_str(&format!(
             "  {}: {:.0} x {:.0} mm\n",
@@ -99,12 +108,13 @@ fn picture(input: &str, page: &str, out: &str) -> Result<String, String> {
 }
 
 fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
-    guard(out, &[input])?;
     if !Path::new(out)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("docx"))
     {
-        return Err(format!("{out}: Word files are written as .docx\n"));
+        return Err(format!(
+            "{out}: Word files are written as .docx; the other kinds, such as .docm with its macros, are only read\n"
+        ));
     }
     let password = steps.first().and_then(|s| s.strip_prefix("password:"));
     let steps = &steps[usize::from(password.is_some())..];
@@ -117,8 +127,9 @@ fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
         }
     }
     let bytes = w.to_docx().map_err(|e| format!("{input}: {e}\n"))?;
+    let kept = crate::recover_tools::keep_old(input, out)?;
     write(out, &bytes)?;
-    Ok(format!("{said}wrote {out}\n"))
+    Ok(format!("{said}{kept}wrote {out}\n"))
 }
 
 #[cfg(test)]
@@ -154,6 +165,15 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(said.contains("replaced sodium 2 times"), "{said}");
+        // The file itself, as Save in the app does: the old one is kept.
+        let before = std::fs::read(&b).unwrap();
+        let said = run(&["word", &b, &b, "end", "type:!"]).unwrap().unwrap();
+        assert!(said.contains("b (Hypercube backup).docx"), "{said}");
+        assert_eq!(
+            std::fs::read(p("b (Hypercube backup).docx")).unwrap(),
+            before
+        );
+        assert_ne!(std::fs::read(&b).unwrap(), before);
         let md = hc_office::docx::Docx::open(&std::fs::read(&b).unwrap())
             .unwrap()
             .markdown();
@@ -179,10 +199,10 @@ mod tests {
         .unwrap();
         assert!(said.starts_with("review.wordCount: "), "{said}");
         let said = run(&["pages", &b]).unwrap().unwrap();
-        assert!(said.contains("1 pages"), "{said}");
+        assert!(said.contains("1 page"), "{said}");
         run(&["page", &b, "1", &p("b.png")]).unwrap().unwrap();
         assert!(image::open(p("b.png")).unwrap().width() > 1000);
-        assert!(to_pdf(&b, &p("b.pdf")).unwrap().contains("(1 pages)"));
+        assert!(to_pdf(&b, &p("b.pdf")).unwrap().contains("(1 page)"));
 
         // Copied, pasted and locked; it opens only with its password.
         let d = p("d.docx");
@@ -207,8 +227,7 @@ mod tests {
         assert!(open(&d).unwrap().text().starts_with("HbHb"));
 
         for wrong in [
-            &["word", &a, &a, "bold"][..],
-            &["word", &a, &b, "dance"],
+            &["word", &a, &b, "dance"][..],
             &["word", &a, &b, "find:nothing"],
             &["word", &a, &b, "tool:nothing.here"],
             &["word", &a, &b, "tool:insert.table rows=x cols=2"],

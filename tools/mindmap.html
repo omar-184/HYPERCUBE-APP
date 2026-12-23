@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- The picture in the README of what the app does. After a change, make
+     docs/assets/mindmap.png and mindmap-dark.png again:
+       node tools/mindmap.js
+     (needs Playwright with Chromium). -->
+<html lang="en">
+<meta charset="utf-8">
+<title>What Hypercube does</title>
+<style>
+  :root { --bg: #f7f8fa; --card: #fff; --line: #c9ced6; --ink: #14171c; --soft: #5a6370; --blue: #0a66d6; }
+  :root.dark { --bg: #0d1117; --card: #171c24; --line: #3a424e; --ink: #eef1f5; --soft: #a3adba; --blue: #6cb0ff; }
+  body { margin: 0; width: 1200px; background: var(--bg); color: var(--ink); font: 17px/1.42 Inter, "Noto Sans", sans-serif; }
+  main { position: relative; padding: 32px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 56px 36px; }
+  section { position: relative; z-index: 1; background: var(--card); border: 1.5px solid var(--line); border-radius: 16px; padding: 18px 22px 20px; }
+  h2 { margin: 0 0 8px; font-size: 20px; color: var(--blue); }
+  ul { margin: 0; padding: 0; list-style: none; }
+  li { padding: 3px 0; }
+  .core { background: var(--blue); border-color: var(--blue); color: #fff; display: flex; flex-direction: column; justify-content: center; text-align: center; }
+  .dark .core { color: #0d1117; }
+  .core h1 { margin: 0 0 6px; font-size: 32px; }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  path { fill: none; stroke: var(--line); stroke-width: 2.5; }
+</style>
+<main>
+  <svg></svg>
+  <section><h2>PDF</h2><ul>
+    <li>Read, search, copy text, contents</li><li>Merge, split, organize, crop, compress</li>
+    <li>Sign, mark up, fill in forms, change text</li><li>Protect, redact, compare, repair</li></ul></section>
+  <section><h2>Reading text in pictures</h2><ul>
+    <li>English and Arabic, on the processor</li><li>Searchable PDF, Word, Excel, text</li>
+    <li>Tables come out as tables</li><li>Doubtful numbers are flagged to check</li></ul></section>
+  <section><h2>Scan</h2><ul>
+    <li>Camera, photos, webcam, scanner</li><li>Finds the page, flattens and cleans it</li>
+    <li>Removes handwriting</li><li>ID cards, screenshots on Windows</li></ul></section>
+  <section><h2>Office</h2><ul>
+    <li>Word, Excel and PowerPoint editors</li><li>Old .doc, .xls and .ppt files open too</li>
+    <li>Save keeps a backup beside the file</li><li>Unsaved work comes back after a crash</li></ul></section>
+  <section class="core"><h1>Hypercube</h1><div>One offline app, written in Rust.<br>No account, no cloud, no graphics card.</div></section>
+  <section><h2>Markdown and conversion</h2><ul>
+    <li>Edit Markdown beside its pages</li><li>PDF, Word, Excel, pictures and text,<br>from one to the other</li>
+    <li>PDF pages to pictures and back</li></ul></section>
+  <section><h2>Interface</h2><ul>
+    <li>English and Arabic, right to left</li><li>Light and dark</li>
+    <li>Tabs, one search box for all tools</li></ul></section>
+  <section><h2>Where it runs</h2><ul>
+    <li>Windows</li><li>Android phones and tablets</li>
+    <li>Mac with Apple silicon (preview)</li><li>Linux, built from source</li></ul></section>
+  <section><h2>For a terminal</h2><ul>
+    <li>Every tool is also an <b>hc</b> command</li><li>Batches and scripts, without the app</li>
+    <li>hc mcp: other programs can edit the<br>open file, if you switch it on</li></ul></section>
+</main>
+<script>
+  if (location.hash === "#dark") document.documentElement.classList.add("dark");
+  const boxes = [...document.querySelectorAll("section")];
+  const middle = (e) => [e.offsetLeft + e.offsetWidth / 2, e.offsetTop + e.offsetHeight / 2];
+  const [cx, cy] = middle(document.querySelector(".core"));
+  document.querySelector("svg").innerHTML = boxes.map((b) => {
+    const [x, y] = middle(b);
+    return `<path d="M${cx} ${cy}C${cx} ${(cy + y) / 2} ${x} ${(cy + y) / 2} ${x} ${y}"/>`;
+  }).join("");
+</script>
+</html>

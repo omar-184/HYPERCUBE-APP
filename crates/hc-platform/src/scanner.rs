@@ -16,6 +16,8 @@ pub enum ScannerError {
     NoScanner(String),
     /// The scanner has no sheet feeder (or no glass) for this scan.
     NoSource,
+    /// No sheet lies in the feeder.
+    NoPaper,
     /// The scanner or the system refused or failed.
     Failed(String),
 }
@@ -27,6 +29,7 @@ impl std::fmt::Display for ScannerError {
             ScannerError::NoScanner(s) if s.is_empty() => write!(f, "no scanner is connected"),
             ScannerError::NoScanner(s) => write!(f, "no connected scanner matches `{s}`"),
             ScannerError::NoSource => write!(f, "this scanner cannot scan that way"),
+            ScannerError::NoPaper => write!(f, "there is no paper in the scanner's feeder"),
             ScannerError::Failed(e) => write!(f, "the scan failed: {e}"),
         }
     }
@@ -159,7 +162,13 @@ mod system {
     use windows::Storage::StorageFolder;
     use windows::core::HSTRING;
 
+    /// `WIA_ERROR_PAPER_EMPTY`: no sheet lies in the feeder.
+    const PAPER_EMPTY: i32 = 0x8021_0003_u32 as i32;
+
     fn failed(e: windows::core::Error) -> ScannerError {
+        if e.code().0 == PAPER_EMPTY {
+            return ScannerError::NoPaper;
+        }
         ScannerError::Failed(e.message().to_string())
     }
 
@@ -197,6 +206,30 @@ mod system {
             .map_err(failed)?
             .join()
             .map_err(|_| ScannerError::NoScanner(id.to_string()))?;
+        if s.source != Source::Auto {
+            return scan_from(&scanner, s, s.source);
+        }
+        // The scanner's own "auto" takes no dots per inch and no grey, so
+        // the choice is made here: the feeder when it holds paper, else the
+        // glass.
+        let has = |source| scanner.IsScanSourceSupported(source).unwrap_or(false);
+        let glass = has(ImageScannerScanSource::Flatbed);
+        if has(ImageScannerScanSource::Feeder) {
+            match scan_from(&scanner, s, Source::Feeder) {
+                Err(ScannerError::NoPaper) if glass => {}
+                Ok(scan) if scan.pages.is_empty() && glass => {}
+                done => return done,
+            }
+        }
+        let source = if glass { Source::Glass } else { Source::Auto };
+        scan_from(&scanner, s, source)
+    }
+
+    fn scan_from(
+        scanner: &ImageScanner,
+        s: &ScanSettings,
+        source: Source,
+    ) -> Result<Scan, ScannerError> {
         let dpi = ImageScannerResolution {
             DpiX: s.dpi as f32,
             DpiY: s.dpi as f32,
@@ -206,7 +239,7 @@ mod system {
         } else {
             ImageScannerColorMode::Color
         };
-        let source = match s.source {
+        let source = match source {
             Source::Auto => ImageScannerScanSource::Default,
             Source::Glass => ImageScannerScanSource::Flatbed,
             Source::Feeder => ImageScannerScanSource::Feeder,

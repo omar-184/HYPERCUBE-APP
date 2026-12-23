@@ -32,7 +32,9 @@ fn ext(path: &str) -> String {
 
 fn open(path: &str) -> Result<Docx, String> {
     if ext(path) != "docx" {
-        return Err(format!("{path}: not a Word file (.docx)\n"));
+        return Err(format!(
+            "{path}: this kind of file cannot be opened here; see `hc office`\n"
+        ));
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}\n"))?;
     Docx::open(&bytes).map_err(|e| format!("{path}: {e}\n"))
@@ -40,7 +42,7 @@ fn open(path: &str) -> Result<Docx, String> {
 
 fn write(out: &str, data: &[u8], inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
-    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, data).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!("wrote {out}\n"))
 }
 
@@ -71,8 +73,8 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let md = d.markdown();
             let kept: Vec<&str> = md.lines().filter(|l| l.starts_with("[[keep ")).collect();
             let mut out = format!(
-                "{input}: {} blocks, {} kept as they are\n",
-                hc_office::markdown::units(&md).len(),
+                "{input}: {}, {} kept as they are\n",
+                crate::many(hc_office::markdown::units(&md).len(), "block"),
                 kept.len()
             );
             if let Some((w, h, m)) = d.page() {
@@ -211,7 +213,7 @@ mod tests {
         let said = convert(&args(&[&p("c.docx"), &p("c.pdf")]))
             .unwrap()
             .unwrap();
-        assert!(said.contains("1 pages"), "{said}");
+        assert!(said.contains("1 page"), "{said}");
         let text = Document::open(Path::new(&p("c.pdf")))
             .unwrap()
             .page_text(1)

@@ -124,6 +124,27 @@ fi
 sleep 12
 adb exec-out screencap -p > "$out/4-picked.png"
 
+# ... and Save reaches the chosen file itself, not only the app's copy
+printf '# Notes\n' > "$out/notes.md"
+adb push "$out/notes.md" /sdcard/Download/notes.md
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/notes.md > /dev/null
+adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test open
+sleep 8
+if ! tap '^notes'; then
+  tap 'Show roots|Downloads' && sleep 3 && tap '^Downloads' ; sleep 3
+  tap '^notes' || { echo "could not choose the notes in the picker"; fail=1; }
+fi
+sleep 10
+adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test save
+sleep 8
+adb exec-out screencap -p > "$out/4b-saved.png"
+if adb shell cat /sdcard/Download/notes.md | grep -q checked; then
+  echo "Save changed the file that was opened"
+else
+  echo "Save did not reach the file that was opened"
+  fail=1
+fi
+
 # 4. Scan photos, then the camera (with the camera permission granted
 # the way a person would)
 adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test scan
@@ -166,7 +187,7 @@ adb exec-out screencap -p > "$out/8-updated.png"
 
 # small copies of the screenshots in the log, for reading where the
 # artifacts cannot be downloaded
-for f in "$out"/1-home.png "$out"/2-pdf.png "$out"/3-picker.png "$out"/4-picked.png "$out"/5-scan.png "$out"/6-camera.png "$out"/7-update.png "$out"/8-updated.png; do
+for f in "$out"/1-home.png "$out"/2-pdf.png "$out"/3-picker.png "$out"/4-picked.png "$out"/4b-saved.png "$out"/5-scan.png "$out"/6-camera.png "$out"/7-update.png "$out"/8-updated.png; do
   if command -v convert > /dev/null && [ -s "$f" ]; then
     echo "--- $(basename "$f") (JPEG, base64)"
     convert "$f" -resize 360x -quality 60 jpg:- | base64 -w0

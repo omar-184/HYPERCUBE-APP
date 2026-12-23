@@ -604,7 +604,7 @@ pub fn col_heads(st: &SheetState, cols: Range<usize>) -> Vec<SheetHead> {
             SheetHead {
                 pos,
                 size,
-                label: hc_office::sheet::formula::col_name(c).into(),
+                label: hc_office::book::col_name(c).into(),
                 on: picked.iter().any(|a| (a.left..=a.right).contains(&c)),
             }
         })

@@ -8,12 +8,12 @@ use lopdf::{Dictionary, Object, ObjectId, SaveOptions};
 
 use crate::{PdfError, Result};
 
-pub(crate) fn fail(e: impl std::fmt::Display) -> PdfError {
-    PdfError::Render(e.to_string())
+pub(crate) fn fail(e: impl Into<Box<dyn std::error::Error>>) -> PdfError {
+    crate::told::working(e)
 }
 
 pub(crate) fn load(bytes: &[u8]) -> Result<lopdf::Document> {
-    let doc = lopdf::Document::load_mem(bytes).map_err(|e| PdfError::Open(e.to_string()))?;
+    let doc = lopdf::Document::load_mem(bytes).map_err(crate::told::opening)?;
     if doc.is_encrypted() {
         return Err(PdfError::Open(
             "the file has a password; unlock it first".into(),
@@ -77,9 +77,14 @@ pub fn bookmarks(bytes: &[u8]) -> Result<Vec<Bookmark>> {
         .into_iter()
         .map(|(n, id)| (id, n as usize))
         .collect();
+    Ok(items(&doc, &pages).into_iter().map(|(_, b)| b).collect())
+}
+
+/// The outline's entries with their objects, as [`bookmarks`] lists them.
+fn items(doc: &lopdf::Document, pages: &BTreeMap<ObjectId, usize>) -> Vec<(ObjectId, Bookmark)> {
     let mut out = Vec::new();
     let Ok(catalog) = doc.catalog() else {
-        return Ok(out);
+        return out;
     };
     let Some(first) = catalog
         .get(b"Outlines")
@@ -89,11 +94,11 @@ pub fn bookmarks(bytes: &[u8]) -> Result<Vec<Bookmark>> {
         .and_then(|d| d.get(b"First").ok())
         .and_then(|o| o.as_reference().ok())
     else {
-        return Ok(out);
+        return out;
     };
     let mut seen = HashSet::new();
-    walk(&doc, &pages, first, 1, &mut seen, &mut out);
-    Ok(out)
+    walk(doc, pages, first, 1, &mut seen, &mut out);
+    out
 }
 
 fn walk(
@@ -102,7 +107,7 @@ fn walk(
     first: ObjectId,
     level: usize,
     seen: &mut HashSet<ObjectId>,
-    out: &mut Vec<Bookmark>,
+    out: &mut Vec<(ObjectId, Bookmark)>,
 ) {
     if level > MAX_DEPTH {
         return;
@@ -122,11 +127,12 @@ fn walk(
             .and_then(|(_, t)| t.as_str().ok())
             .map(text_string)
             .unwrap_or_default();
-        out.push(Bookmark {
+        let mark = Bookmark {
             level,
             title: title.trim().to_string(),
             page: target_page(doc, pages, item).unwrap_or(0),
-        });
+        };
+        out.push((id, mark));
         if let Ok(child) = item.get(b"First").and_then(Object::as_reference) {
             walk(doc, pages, child, level + 1, seen, out);
         }
@@ -162,7 +168,11 @@ pub(crate) fn target_page(
 }
 
 /// Follows a named destination (a name or string) to its array.
-fn resolve_named<'a>(doc: &'a lopdf::Document, dest: &'a Object, depth: u8) -> Option<&'a Object> {
+pub(crate) fn resolve_named<'a>(
+    doc: &'a lopdf::Document,
+    dest: &'a Object,
+    depth: u8,
+) -> Option<&'a Object> {
     if depth > 4 {
         return None;
     }
@@ -215,9 +225,10 @@ fn find_in_name_tree<'a>(
     None
 }
 
-/// Replaces the bookmark list. An empty list removes all bookmarks.
-/// Bookmarks pointing past the last page open the last page; levels that
-/// jump (1 then 3) are treated as one step deeper.
+/// Replaces the bookmark list. An empty list removes all bookmarks. Those
+/// that were there before keep where exactly they go: a place in the page,
+/// a web page, or nowhere (page 0). Levels that jump (1 then 3) are treated
+/// as one step deeper.
 pub fn set_bookmarks(bytes: &[u8], list: &[Bookmark]) -> Result<Vec<u8>> {
     let mut doc = load(bytes)?;
     let pages = doc.get_pages();
@@ -225,6 +236,19 @@ pub fn set_bookmarks(bytes: &[u8], list: &[Bookmark]) -> Result<Vec<u8>> {
     if last == 0 {
         return Err(fail("the file has no pages"));
     }
+    if let Some(b) = list.iter().find(|b| b.page > last) {
+        return Err(PdfError::NoSuchPage {
+            page: b.page,
+            pages: last,
+        });
+    }
+    let numbers: BTreeMap<ObjectId, usize> =
+        pages.iter().map(|(n, id)| (*id, *n as usize)).collect();
+    let mut before: Vec<Option<(Bookmark, Dictionary)>> = items(&doc, &numbers)
+        .into_iter()
+        .filter_map(|(id, b)| Some(Some((b, doc.get_dictionary(id).ok()?.clone()))))
+        .collect();
+    let kept = keep(&mut before, list);
     doc.catalog_mut().map_err(fail)?.remove(b"Outlines");
     // Parents on the way down: (level, lopdf's bookmark id).
     let mut stack: Vec<(usize, u32)> = Vec::new();
@@ -232,8 +256,7 @@ pub fn set_bookmarks(bytes: &[u8], list: &[Bookmark]) -> Result<Vec<u8>> {
         while stack.last().is_some_and(|&(level, _)| level >= b.level) {
             stack.pop();
         }
-        let page = b.page.clamp(1, last) as u32;
-        let page_id = pages[&page];
+        let page_id = pages[&(b.page.max(1) as u32)];
         let entry = lopdf::Bookmark::new(b.title.trim().to_string(), [0.0; 3], 0, page_id);
         let id = doc.add_bookmark(entry, stack.last().map(|&(_, id)| id));
         stack.push((b.level, id));
@@ -244,23 +267,55 @@ pub fn set_bookmarks(bytes: &[u8], list: &[Bookmark]) -> Result<Vec<u8>> {
         if catalog.get(b"PageMode").is_err() {
             catalog.set("PageMode", Object::Name(b"UseOutlines".to_vec()));
         }
+        let made: Vec<ObjectId> = items(&doc, &numbers)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        for ((id, b), old) in made.into_iter().zip(list).zip(kept) {
+            let item = doc.get_dictionary_mut(id).map_err(fail)?;
+            if old.is_some() || b.page == 0 {
+                item.remove(b"Dest");
+                item.remove(b"A");
+            }
+            for key in [&b"Dest"[..], b"A", b"C", b"F"] {
+                if let Some(value) = old.as_ref().and_then(|o| o.get(key).ok()) {
+                    item.set(key, value.clone());
+                }
+            }
+        }
     }
     doc.prune_objects();
     write(&mut doc)
 }
 
-fn western_digits(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
-            '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (c as u32 - 0x06F0) as u8),
-            _ => c,
-        })
-        .collect()
+/// The old entry each new one stands for: the same words and page, else,
+/// for one that goes to no page, the next such one.
+fn keep(
+    before: &mut [Option<(Bookmark, Dictionary)>],
+    list: &[Bookmark],
+) -> Vec<Option<Dictionary>> {
+    let mut take = |fits: &dyn Fn(&Bookmark) -> bool| {
+        before
+            .iter_mut()
+            .find(|o| o.as_ref().is_some_and(|(old, _)| fits(old)))
+            .and_then(Option::take)
+            .map(|(_, item)| item)
+    };
+    let mut kept: Vec<Option<Dictionary>> = list
+        .iter()
+        .map(|b| take(&|old| old.page == b.page && old.title == b.title.trim()))
+        .collect();
+    for (b, kept) in list.iter().zip(&mut kept) {
+        if b.page == 0 && kept.is_none() {
+            *kept = take(&|old| old.page == 0);
+        }
+    }
+    kept
 }
 
 /// Writes bookmarks as editable text: one per line, the page number, a
 /// space, then the title; two spaces of indent per level below the top.
+/// Page 0 is one that goes elsewhere, such as to a web page.
 pub fn format_bookmarks(list: &[Bookmark]) -> String {
     let mut out = String::new();
     for b in list {
@@ -288,13 +343,10 @@ pub fn parse_bookmarks(text: &str) -> std::result::Result<Vec<Bookmark>, String>
         }
         let body = line.trim();
         let (number, title) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
-        let page: usize = western_digits(number)
+        let page: usize = hc_core::digits::western(number)
             .parse()
             .map_err(|_| format!("line {}: start with the page number, then the title", n + 1))?;
         let title = title.trim();
-        if title.is_empty() {
-            return Err(format!("line {}: the bookmark has no title", n + 1));
-        }
         out.push(Bookmark {
             level: indent / 2 + 1,
             title: title.to_string(),
@@ -621,7 +673,9 @@ pub fn compress(bytes: &[u8], strength: Strength) -> Result<(Vec<u8>, CompressRe
         let longest = largest_page_side(&doc).unwrap_or(842.0);
         let max_px = (longest / 72.0 * dpi).round().max(256.0) as u32;
         let ids: Vec<ObjectId> = doc.objects.keys().copied().collect();
-        for id in ids {
+        let all = ids.len();
+        for (i, id) in ids.into_iter().enumerate() {
+            crate::step(i, all)?;
             if let Some(Object::Stream(stream)) = doc.objects.get_mut(&id)
                 && shrink_picture(stream, quality, max_px)
             {
@@ -811,7 +865,7 @@ mod tests {
         assert_eq!(parsed[0].page, 12);
         assert_eq!(parsed[1].level, 2);
         assert!(parse_bookmarks("Intro 3").is_err());
-        assert!(parse_bookmarks("3").is_err());
+        assert_eq!(parse_bookmarks("3").unwrap()[0].title, "");
     }
 
     #[test]

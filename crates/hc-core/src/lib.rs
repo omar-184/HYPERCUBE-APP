@@ -5,7 +5,14 @@
 //! common: how a long job reports progress, how it is cancelled, and how a
 //! component describes its own readiness.
 
+pub mod claim;
+pub mod digits;
+pub mod files;
 pub mod flow;
+pub mod job;
+pub mod licences;
+pub mod raw;
+pub mod text;
 
 use std::fmt;
 use std::sync::Arc;
@@ -45,8 +52,6 @@ pub struct ComponentInfo {
     pub name: &'static str,
     /// What the component is for, in one line.
     pub purpose: &'static str,
-    /// The roadmap phase that delivers it.
-    pub phase: u8,
     /// Where it stands today.
     pub readiness: Readiness,
 }
@@ -56,7 +61,6 @@ pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-core",
         purpose: "jobs, progress, cancellation, component status",
-        phase: 0,
         readiness: Readiness::Ready,
     }
 }

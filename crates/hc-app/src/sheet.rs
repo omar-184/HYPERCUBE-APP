@@ -17,26 +17,20 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use hc_office::asks_password;
-use hc_office::book::{Area, Book, Object, Page, Paging, Paper, Side, Typing};
+use hc_office::book::{Area, Book, FilterValue, Lost, Object, Page, Paging, Paper, Side, Typing};
 use hc_ui::bars::Edge;
 use hc_ui::grid::Grid;
 use hc_ui::{Language, zoom};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::deck::key_name;
+use crate::keys::latin;
 use crate::ui::{AppWindow, SheetBridge, SheetLine, SheetTab, SheetTrace, SheetWords};
-use crate::word::{copied, latin, size_label};
+use crate::word::{copied, size_label};
 use crate::{all_tools, file_name, language, save_settings, sync_bars, with_state};
 
 /// Whether a path is a spreadsheet this opens.
-pub fn is_sheet(path: &Path) -> bool {
-    path.extension().is_some_and(|e| {
-        matches!(
-            e.to_string_lossy().to_lowercase().as_str(),
-            "xlsx" | "xlsm" | "csv" | "tsv" | "xls" | "ods"
-        )
-    })
-}
+pub use hc_office::kinds::is_sheet;
 
 /// The open workbook.
 pub struct SheetState {
@@ -67,7 +61,9 @@ pub struct SheetState {
     tool: Option<hands::Tool>,
     held: hands::Held,
     /// The values offered by the open filter list.
-    filter: Vec<(String, bool)>,
+    filter: Vec<FilterValue>,
+    /// A formula that could not be read as its tab was left: it waits here.
+    half_typed: Option<String>,
     /// In a formula being typed, where the last cell pointed at was put.
     pointed: Option<usize>,
 }
@@ -92,6 +88,7 @@ impl SheetState {
             tool: None,
             held: hands::Held::Nothing,
             filter: Vec::new(),
+            half_typed: None,
             pointed: None,
         }
     }
@@ -218,7 +215,7 @@ fn say(ui: &AppWindow, english: String, arabic: String) {
         Language::English => english,
         Language::Arabic => arabic,
     };
-    ui.set_page_label(text.into());
+    ui.set_page_label(crate::errors::told(text));
 }
 
 fn cannot(ui: &AppWindow, why: &str) {
@@ -244,15 +241,20 @@ pub fn is_open() -> bool {
 pub fn open(ui: &AppWindow, path: PathBuf) {
     let name = file_name(&path);
     let password = crate::password::take(&path);
-    let read = std::fs::read(&path)
+    let mut lost = Vec::new();
+    let read = crate::recovery::read(&path)
         .map_err(|e| hc_office::OfficeError(e.to_string()))
-        .and_then(|b| Book::open(&name, &b, password.as_deref()));
+        .and_then(|(name, b)| {
+            lost = hc_office::damage::find(&b);
+            crate::recovery::read_with(|| Book::open(&name, &b, password.as_deref()))
+        });
     match read {
         Ok(book) => {
-            resume(ui, path, SheetState::new(book));
+            resume(ui, path.clone(), SheetState::new(book));
             // An old .xls file is never written; Save is ready to make the
-            // .xlsx copy.
+            // .xlsx file.
             ui.set_md_unsaved(name.to_lowercase().ends_with(".xls"));
+            crate::tabs::opened(ui, &path, &lost);
         }
         Err(e) => {
             if let Some(wrong) = asks_password(&e) {
@@ -265,7 +267,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
                 Language::English => format!("Could not open {name}: {e}"),
                 Language::Arabic => format!("تعذّر فتح {name}: {e}"),
             };
-            ui.set_message(text.into());
+            ui.set_message(crate::errors::told(text));
             crate::tabs::failed(ui);
             ui.set_viewing(false);
         }
@@ -307,6 +309,11 @@ pub fn resume(ui: &AppWindow, path: PathBuf, st: SheetState) {
         scroll(ui, x, y);
     }
     focus(ui);
+    let half_typed = with_state(|s| s.sheet.as_mut().and_then(|st| st.half_typed.take()));
+    if let Some(text) = half_typed {
+        begin(ui, Some(&text));
+        ui.global::<SheetBridge>().set_quick(false);
+    }
 }
 
 /// Leaves the spreadsheet.
@@ -751,9 +758,14 @@ fn show_note(ui: &AppWindow, over: Option<(u32, u32)>) {
 /// Changes the workbook and shows it. False when it could not be done,
 /// after saying why.
 fn change(ui: &AppWindow, f: impl FnOnce(&mut Book) -> hc_office::Result<()>) -> bool {
-    let done = with_state(|s| s.sheet.as_mut().map(|st| f(&mut st.book)));
-    let Some(done) = done else { return false };
-    show(ui, false);
+    let done = crate::recovery::guard(ui, || {
+        let done = with_state(|s| s.sheet.as_mut().map(|st| f(&mut st.book)));
+        show(ui, false);
+        done
+    });
+    let Some(done) = done.flatten() else {
+        return false;
+    };
     match done {
         Ok(()) => true,
         Err(e) => {
@@ -761,6 +773,49 @@ fn change(ui: &AppWindow, f: impl FnOnce(&mut Book) -> hc_office::Result<()>) ->
             false
         }
     }
+}
+
+/// The values a step would delete from the workbook in view.
+pub(crate) fn lost_by(step: impl FnOnce(&Book) -> Vec<Lost>) -> Vec<Lost> {
+    with_state(|s| s.sheet.as_ref().map_or_else(Vec::new, |st| step(&st.book)))
+}
+
+/// Does a step, after a question when it deletes values.
+pub(crate) fn ask_to_delete(
+    ui: &AppWindow,
+    lost: &[Lost],
+    step: impl FnOnce(&AppWindow) + 'static,
+) {
+    if lost.is_empty() {
+        step(ui);
+        return;
+    }
+    let mut cells: Vec<String> = (lost.iter().take(5))
+        .map(|(cell, text)| format!("{cell}: {}", text.chars().take(40).collect::<String>()))
+        .collect();
+    if lost.len() > cells.len() {
+        cells.push(format!("+ {}", lost.len() - cells.len()));
+    }
+    let cells = cells.join("\n");
+    let (title, text, answers) = match language() {
+        Language::English => (
+            "Delete these values?",
+            format!("This deletes what is in these cells:\n{cells}"),
+            ["Cancel", "Delete them"],
+        ),
+        Language::Arabic => (
+            "حذف هذه القيم؟",
+            format!("سيُحذف ما في هذه الخلايا:\n{cells}"),
+            ["إلغاء", "حذفها"],
+        ),
+    };
+    crate::ask::ask(ui, title, &text, &answers, move |ui, answer| {
+        if answer == 1 {
+            step(ui);
+        } else {
+            focus(ui);
+        }
+    });
 }
 
 // ----------------------------------------------------------------------
@@ -819,6 +874,23 @@ pub(crate) fn go_on_typing(ui: &AppWindow) -> bool {
 /// formula that cannot be read): the cell stays open to put it right.
 pub fn flush(ui: &AppWindow) -> bool {
     put_in(ui, false)
+}
+
+/// Before the tab is left: what is being typed goes in its cell or, when it
+/// cannot, waits in the tab. True when something waits.
+pub fn park_typing(ui: &AppWindow) -> bool {
+    if flush(ui) {
+        return false;
+    }
+    let bridge = ui.global::<SheetBridge>();
+    let text = bridge.get_entry().to_string();
+    bridge.set_editing(false);
+    with_state(|s| {
+        if let Some(st) = s.sheet.as_mut() {
+            st.half_typed = Some(text);
+        }
+    });
+    true
 }
 
 fn put_in(ui: &AppWindow, everywhere: bool) -> bool {
@@ -956,6 +1028,8 @@ fn shortcut(key: &str, shift: bool) -> Option<&'static str> {
         ("[", _) => "run:formulas.selectPrecedents",
         ("]", _) => "run:formulas.selectDependents",
         ("p", _) => "print",
+        (";", false) => "today",
+        (":" | ";", true) => "now",
         _ => return None,
     })
 }
@@ -1290,13 +1364,15 @@ fn open_filter(ui: &AppWindow) {
 fn filter_press(ui: &AppWindow, id: &str) -> bool {
     let stays = with_state(|s| {
         let st = s.sheet.as_mut()?;
-        if id == "filter-all" {
-            let all = st.filter.iter().all(|v| v.1);
-            st.filter.iter_mut().for_each(|v| v.1 = !all);
+        if id == "filter-more" {
+            // Says something, does nothing.
+        } else if id == "filter-all" {
+            let all = st.filter.iter().all(|v| v.on);
+            st.filter.iter_mut().for_each(|v| v.on = !all);
         } else {
             let i: usize = id.strip_prefix("filter-value:")?.parse().ok()?;
             let one = st.filter.get_mut(i)?;
-            one.1 = !one.1;
+            one.on = !one.on;
         }
         Some(st.filter.clone())
     });
@@ -1364,17 +1440,18 @@ pub(crate) fn act(ui: &AppWindow, id: &str) {
         "close-bar" => bridge.set_bar("".into()),
         "print" => print(ui),
         "filter-done" => {
-            let picked: Vec<String> = with_state(|s| {
-                let all = s.sheet.as_ref().map(|st| st.filter.clone());
-                let all = all.unwrap_or_default();
-                // All of them is no filter.
-                if all.iter().all(|v| v.1) {
-                    Vec::new()
-                } else {
-                    all.into_iter().filter(|v| v.1).map(|v| v.0).collect()
-                }
+            let marked = with_state(|s| {
+                (s.sheet.as_mut()).map_or_else(Vec::new, |st| std::mem::take(&mut st.filter))
             });
-            change(ui, |b| b.filter(&picked));
+            if marked.iter().any(|v| v.on) {
+                change(ui, |b| b.filter_marked(&marked));
+            } else {
+                say(
+                    ui,
+                    "Mark at least one value first.".into(),
+                    "حدّد قيمة واحدة على الأقل أولًا.".into(),
+                );
+            }
         }
         "sheet-copy" | "sheet-before" | "sheet-after" => move_sheet(ui, id),
         "sheet-add" => {
@@ -1384,8 +1461,21 @@ pub(crate) fn act(ui: &AppWindow, id: &str) {
         }
         _ => {
             if let Some(tool) = id.strip_prefix("run:") {
-                change(ui, |b| b.use_tool(tool, &[]).map(|_| ()));
-                go_on_typing(ui);
+                let lost = lost_by(|b| b.tool_deletes(tool, &[]));
+                let tool = tool.to_string();
+                ask_to_delete(ui, &lost, move |ui| {
+                    change(ui, |b| b.use_tool(&tool, &[]).map(|_| ()));
+                    go_on_typing(ui);
+                });
+                return;
+            }
+            let lost = lost_by(|b| b.act_deletes(id));
+            if !lost.is_empty() {
+                let id = id.to_string();
+                ask_to_delete(ui, &lost, move |ui| {
+                    change(ui, |b| b.act(&id));
+                    focus(ui);
+                });
                 return;
             }
             if let Some(text) = id.strip_prefix("give:") {
@@ -1569,8 +1659,8 @@ fn plain(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("tsv"))
 }
 
-/// Saves the workbook, a copy the first time (later saves go to the same
-/// copy). A CSV keeps the sheet in view. False when not saved.
+/// Saves the workbook ([`crate::tabs::save_office`]). A CSV keeps the sheet
+/// in view. False when not saved.
 pub fn save(ui: &AppWindow) -> bool {
     if !flush(ui) {
         return false;
@@ -1578,54 +1668,31 @@ pub fn save(ui: &AppWindow) -> bool {
     let Some(file) = with_state(|s| s.sheet.as_ref().and(s.file.clone())) else {
         return false;
     };
-    // `copy_path` reads the language, so it runs outside the state borrow.
-    let usual = if file == crate::markdown::copy_path_of(&file) {
-        file.clone()
-    } else {
-        crate::markdown::copy_path(&file)
+    let sheets = with_state(|s| s.sheet.as_ref().map_or(1, |st| st.book.tabs().len()));
+    let make = |name: &str| {
+        with_state(|s| s.sheet.as_ref().map(|st| st.book.to_bytes(name)))
+            .unwrap_or_else(|| Ok(Vec::new()))
+            .map_err(|e| e.0)
     };
-    let Some(path) = crate::tabs::save_target(&file, usual) else {
+    let done = || {
+        with_state(|s| {
+            if let Some(st) = s.sheet.as_mut() {
+                st.book.mark_saved();
+            }
+        });
+    };
+    let Some(path) = crate::tabs::save_office(ui, &file, make, done) else {
         return false;
     };
-    let name = file_name(&path);
-    let sheets = with_state(|s| s.sheet.as_ref().map_or(1, |st| st.book.tabs().len()));
-    let written = with_state(|s| s.sheet.as_ref().map(|st| st.book.to_bytes(&name)))
-        .unwrap_or_else(|| Ok(Vec::new()))
-        .map_err(|e| e.0)
-        .and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string()));
-    match written {
-        Ok(()) => {
-            with_state(|s| {
-                if let Some(st) = s.sheet.as_mut() {
-                    st.book.mark_saved();
-                }
-                s.file = Some(path.clone());
-                s.settings.opened(&path);
-            });
-            save_settings();
-            crate::tabs::saved_as(ui, &file, &path);
-            ui.set_file_name(name.clone().into());
-            ui.set_md_unsaved(false);
-            if plain(&path) && sheets > 1 {
-                say(
-                    ui,
-                    format!("Saved {name} (a CSV file keeps one sheet: this one)"),
-                    format!("حُفظ {name} (ملف CSV يحفظ ورقة واحدة: هذه)"),
-                );
-            } else {
-                say(ui, format!("Saved {name}"), format!("حُفظ {name}"));
-            }
-            true
-        }
-        Err(e) => {
-            say(
-                ui,
-                format!("Could not save: {e}"),
-                format!("تعذّر الحفظ: {e}"),
-            );
-            false
-        }
+    if plain(&path) && sheets > 1 {
+        let name = file_name(&path);
+        say(
+            ui,
+            format!("Saved {name} (a CSV file keeps one sheet: this one)"),
+            format!("حُفظ {name} (ملف CSV يحفظ ورقة واحدة: هذه)"),
+        );
     }
+    true
 }
 
 /// Exports as PDF, or as the other spreadsheet type (CSV or Excel).
@@ -1654,7 +1721,10 @@ pub fn export(ui: &AppWindow) {
     };
     let name = file_name(&out);
     match write_copy(&out) {
-        Ok(()) => say(ui, format!("Exported {name}"), format!("صُدّر {name}")),
+        Ok(()) => {
+            say(ui, format!("Exported {name}"), format!("صُدّر {name}"));
+            crate::dialog::written(&out, true);
+        }
         Err(e) => say(
             ui,
             format!("Could not export: {e}"),
@@ -1680,7 +1750,7 @@ fn write_copy(out: &Path) -> Result<(), String> {
     })
     .ok_or("no file is open")?
     .map_err(|e| e.0)?;
-    std::fs::write(out, bytes).map_err(|e| e.to_string())
+    hc_core::files::write(out, bytes).map_err(|e| e.to_string())
 }
 
 /// Prints every sheet, through a PDF in the temporary folder.
@@ -1803,7 +1873,7 @@ mod tests {
         let tools: Vec<&str> = Book::tools().iter().map(|t| t.id).collect();
         let actions = hc_office::book::ACTIONS;
         let own = ["copy", "cut", "paste", "select-all", "find", "print"];
-        for key in "zcxvabiueldrtkgfh190858=-.,`[]pض".chars() {
+        for key in "zcxvabiueldrtkgfh190858=-.,`[]p;:ض".chars() {
             for shift in [false, true] {
                 let Some(id) = shortcut(&key.to_string(), shift) else {
                     continue;

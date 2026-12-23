@@ -8,15 +8,21 @@
 //! new text only uses letters the old run already had; otherwise it is
 //! written with the closest built-in font (sans, serif or fixed width,
 //! bold or not); Arabic is written with the bundled Arabic font, joined.
+//!
+//! A run that holds Arabic is read by where its letters stand (see
+//! `reading`), and keeps the side it begins at: a line that reads right to
+//! left grows to the left.
 
 use pdfium_render::prelude::*;
 
 use crate::edit::standard_font_can_write;
+use crate::extract::in_order;
 use crate::markup::{Area, Frame};
+use crate::reading::{Drawn, Reading, read, turns};
 use crate::{Document, PdfError, Result};
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// One piece of text on a page: a stretch of one drawn text object
@@ -54,13 +60,86 @@ struct Glyph {
     origin: (f32, f32),
     /// The middle of its box, in page space.
     centre: (f32, f32),
+    /// Extent along the writing direction.
+    start: f32,
+    end: f32,
+    /// Its place in the order the page lists its letters.
+    order: usize,
 }
 
 /// A change to a page's text: the pieces that go, and what is written
 /// in their place (with the look of the given piece, at the given place).
 struct Edit {
     parts: Vec<(usize, usize)>,
-    writes: Vec<(Piece, String)>,
+    writes: Vec<Write>,
+}
+
+/// Text to be written with the look of a piece.
+struct Write {
+    look: Piece,
+    text: String,
+    /// For a line that holds Arabic: its direction, and where it ends on
+    /// the right (along the writing). Others begin where the piece does.
+    held: Option<(bool, f32)>,
+}
+
+impl Write {
+    fn new(look: &Piece, text: String) -> Write {
+        Write {
+            look: look.clone(),
+            text,
+            held: None,
+        }
+    }
+
+    /// `text` in place of `run`, which reads in the direction `rtl`.
+    fn held(run: &[Piece], text: String, rtl: bool) -> Write {
+        // The most common look of the run, not that of a stray sign.
+        let look = run
+            .iter()
+            .max_by_key(|p| p.glyphs.len())
+            .expect("runs are never empty");
+        let mut look = look.clone();
+        let start = run.iter().map(|p| p.start).fold(f32::MAX, f32::min);
+        let along = unit(look.matrix.a(), look.matrix.b());
+        let o = look.origin;
+        let back = start - (o.0 * along.0 + o.1 * along.1);
+        look.origin = (o.0 + along.0 * back, o.1 + along.1 * back);
+        look.start = start;
+        Write {
+            look,
+            text,
+            held: Some((rtl, run.iter().map(|p| p.end).fold(f32::MIN, f32::max))),
+        }
+    }
+}
+
+/// Reads a run that holds letters written right to left. None for any
+/// other run; an error when its order cannot be told for certain.
+fn read_run(run: &[Piece]) -> Option<Result<(Reading, Vec<Glyph>)>> {
+    let glyphs: Vec<Glyph> = run
+        .iter()
+        .flat_map(|p| p.glyphs.iter().filter(|g| g.c != ' ').copied())
+        .collect();
+    if !glyphs.iter().any(|g| turns(g.c)) {
+        return None;
+    }
+    let drawn: Vec<Drawn> = glyphs
+        .iter()
+        .map(|g| Drawn {
+            c: g.c,
+            start: g.start,
+            end: g.end,
+            order: g.order,
+        })
+        .collect();
+    let size = run.iter().map(|p| p.size).fold(0.0, f32::max);
+    Some(match read(&drawn, 0.15 * size) {
+        Some(reading) => Ok((reading, glyphs)),
+        None => Err(PdfError::Invalid(
+            "this line mixes Arabic and other text in a way that cannot be changed safely".into(),
+        )),
+    })
 }
 
 /// The built-in font closest to a piece's own.
@@ -155,11 +234,14 @@ fn pieces(page: &PdfPage) -> Result<Vec<Piece>> {
         };
         let mut parts: Vec<Piece> = Vec::new();
         // PDFium lists a line's letters right to left when the line
-        // holds Arabic, even letters of a Latin object; a Latin object's
-        // letters are put back in the order they are drawn.
+        // holds Arabic, even letters of a Latin object; here they stand in
+        // the order they are drawn, and `read_run` reads Arabic.
         let mut letters = Vec::new();
         if let Ok(chars) = text_page.chars_for_object(t) {
-            for ch in chars.iter() {
+            // The places in the page's list, for letters whose order
+            // `in_order` puts right.
+            let listed: Vec<usize> = chars.iter().map(|c| c.index()).collect();
+            for (ch, order) in in_order(&chars).into_iter().zip(listed) {
                 if ch.is_generated().unwrap_or(false) {
                     continue;
                 }
@@ -172,32 +254,32 @@ fn pieces(page: &PdfPage) -> Result<Vec<Piece>> {
                     b.right().value,
                     b.top().value,
                 ];
-                let start = [rect[0], rect[2]]
-                    .iter()
-                    .flat_map(|&x| {
-                        [
-                            x * along.0 + rect[1] * along.1,
-                            x * along.0 + rect[3] * along.1,
-                        ]
-                    })
-                    .fold(f32::MAX, f32::min);
+                let ends = [rect[0], rect[2]].into_iter().flat_map(|x| {
+                    [
+                        x * along.0 + rect[1] * along.1,
+                        x * along.0 + rect[3] * along.1,
+                    ]
+                });
+                let start = ends.clone().fold(f32::MAX, f32::min);
+                let end = ends.fold(f32::MIN, f32::max);
                 // Spaces only show as gaps: a gap of about one space is
                 // a word break, a wider one starts a new piece (a column).
                 if c.is_whitespace() {
                     continue;
                 }
-                letters.push((c, (ox.value, oy.value), rect, start));
+                letters.push((c, (ox.value, oy.value), rect, (start, end), order));
             }
         }
-        if !letters.iter().any(|l| crate::writing::is_rtl(l.0)) {
-            letters.sort_by(|a, b| a.3.total_cmp(&b.3));
-        }
+        letters.sort_by(|a, b| a.3.0.total_cmp(&b.3.0));
         {
-            for (c, (ox, oy), rect, start) in letters {
+            for (c, (ox, oy), rect, (start, end), order) in letters {
                 let glyph = Glyph {
                     c,
                     origin: (ox, oy),
                     centre: ((rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0),
+                    start,
+                    end,
+                    order,
                 };
                 match parts.last_mut() {
                     Some(last) if start - last.end < 0.55 * size => {
@@ -348,9 +430,10 @@ impl Document {
         let mut redo: Vec<Edit> = Vec::new();
         let mut in_place_edits: Vec<Edit> = Vec::new();
         for edit in edits {
-            if let ([(index, _)], [(piece, text)]) = (edit.parts.as_slice(), edit.writes.as_slice())
-            {
-                let in_place = parts_of(*index) == 1
+            if let ([(index, _)], [write]) = (edit.parts.as_slice(), edit.writes.as_slice()) {
+                let (piece, text) = (&write.look, &write.text);
+                let in_place = write.held.is_none()
+                    && parts_of(*index) == 1
                     && piece.index == *index
                     && piece.origin
                         == all
@@ -385,7 +468,7 @@ impl Document {
                     .filter(|p| p.index == index)
                     .map(|p| plain(&p.text))
                     .collect();
-                if reads != plain(&edit.writes[0].1) {
+                if reads != plain(&edit.writes[0].text) {
                     redo.push(edit);
                 }
             }
@@ -397,25 +480,44 @@ impl Document {
         touched.sort_unstable();
         touched.dedup();
         let edited = |p: &Piece| redo.iter().any(|e| e.parts.contains(&(p.index, p.part)));
-        let mut writes: Vec<(Piece, String)> = all
+        let mut writes = Vec::new();
+        for p in all
             .iter()
             .filter(|p| touched.contains(&p.index) && !edited(p))
-            .map(|p| (p.clone(), p.text.clone()))
-            .collect();
+        {
+            writes.push(match read_run(std::slice::from_ref(p)) {
+                Some(read) => {
+                    let (reading, _) = read?;
+                    Write::held(std::slice::from_ref(p), reading.text, reading.rtl)
+                }
+                None => Write::new(p, p.text.clone()),
+            });
+        }
         for e in redo {
             writes.extend(e.writes);
         }
-        if let Some((_, text)) = writes
-            .iter()
-            .find(|(_, text)| !crate::writing::can_write(text))
-        {
-            return Err(crate::writing::cannot_write(text));
+        if let Some(w) = (writes.iter()).find(|w| !crate::writing::can_write(&w.text)) {
+            return Err(crate::writing::cannot_write(&w.text));
         }
+        // How far a line may reach: the page's margins, taken as equal.
+        let level = |p: &Piece| unit(p.matrix.a(), p.matrix.b()).0 > 0.999;
+        let wide = pg.width().value;
+        let turned = pg
+            .rotation()
+            .is_ok_and(|r| r != PdfPageRenderRotation::None);
+        let first = (all.iter().filter(|p| level(p)))
+            .map(|p| p.start)
+            .fold(wide, f32::min);
+        let last = (all.iter().filter(|p| level(p)))
+            .map(|p| p.end)
+            .fold(0.0, f32::max);
+        let (first, last) = (first.min(wide - last), last.max(wide - first));
         // Remove from the highest index down so the others stay valid.
         for &i in touched.iter().rev() {
             pg.objects_mut().remove_object_at_index(i).map_err(engine)?;
         }
-        for (p, text) in writes {
+        for w in writes {
+            let (p, text) = (w.look, w.text);
             if text.trim().is_empty() {
                 continue;
             }
@@ -424,8 +526,30 @@ impl Document {
             // is the piece's first letter.
             let m = p.matrix;
             let scale = (m.a().powi(2) + m.b().powi(2)).sqrt().max(1e-3);
-            let mut line = self.write_line(&mut pg, &text, p.size / scale, font, p.color)?;
-            let place = PdfMatrix::new(m.a(), m.b(), m.c(), m.d(), p.origin.0, p.origin.1);
+            let base = w.held.map(|(rtl, _)| rtl);
+            let size = p.size / scale;
+            let mut line = self.write_line_in(&mut pg, &text, base, size, font, p.color)?;
+            let mut width = line.width * scale;
+            // A line that grew past the margin is drawn a little narrower.
+            let mut squeeze = 1.0;
+            if level(&p) && !turned {
+                let room = match w.held {
+                    Some((true, end)) => end - first,
+                    _ => last - p.start,
+                };
+                if room > 0.0 && width > room + 0.5 {
+                    squeeze = (room / width).max(0.6);
+                    width *= squeeze;
+                }
+            }
+            let mut at = p.origin;
+            if let Some((true, end)) = w.held {
+                let along = unit(m.a(), m.b());
+                let back = end - width - p.start;
+                at = (at.0 + along.0 * back, at.1 + along.1 * back);
+            }
+            let (a, b) = (m.a() * squeeze, m.b() * squeeze);
+            let place = PdfMatrix::new(a, b, m.c(), m.d(), at.0, at.1);
             line.each(|o| o.apply_matrix(place))?;
         }
         Ok(())
@@ -447,17 +571,32 @@ impl Document {
         let mut changed = 0;
         for &page in pages {
             let all = pieces(&self.page(page)?)?;
-            let edits: Vec<Edit> = runs(all.clone())
-                .into_iter()
-                .filter_map(|run| {
-                    let text = run_text(&run);
-                    let changed = replaced(&text, old, new, whole)?;
-                    Some(Edit {
+            let mut edits: Vec<Edit> = Vec::new();
+            for run in runs(all.clone()) {
+                let write = match read_run(&run) {
+                    Some(Ok((reading, _))) => replaced(&reading.text, old, new, whole)
+                        .map(|text| Write::held(&run, text, reading.rtl)),
+                    // Only a line that would be changed has to be certain.
+                    Some(Err(e)) => {
+                        let mut listed: Vec<Glyph> =
+                            run.iter().flat_map(|p| p.glyphs.clone()).collect();
+                        listed.sort_by_key(|g| g.order);
+                        let plain: String = listed.iter().map(|g| g.c).collect();
+                        if plain.replace(' ', "").contains(&old.replace(' ', "")) {
+                            return Err(e);
+                        }
+                        None
+                    }
+                    None => replaced(&run_text(&run), old, new, whole)
+                        .map(|text| Write::new(&run[0], text)),
+                };
+                if let Some(write) = write {
+                    edits.push(Edit {
                         parts: run.iter().map(|p| (p.index, p.part)).collect(),
-                        writes: vec![(run[0].clone(), changed)],
-                    })
-                })
-                .collect();
+                        writes: vec![write],
+                    });
+                }
+            }
             changed += edits.len();
             self.rewrite(page, &all, edits)?;
         }
@@ -474,6 +613,38 @@ impl Document {
         let [l, b, r, t] = Frame::of(&page)?.corners(&area);
         let inside = |(x, y): (f32, f32)| (l..=r).contains(&x) && (b..=t).contains(&y);
         let all = pieces(&page)?;
+        // A line that holds Arabic is read as a whole, and the letters from
+        // the first to the last one inside the box make way for the text.
+        for run in runs(all.clone()) {
+            let hit = |g: &Glyph| g.c != ' ' && inside(g.centre);
+            if !run.iter().any(|p| p.glyphs.iter().any(hit)) {
+                continue;
+            }
+            let Some(read) = read_run(&run) else { continue };
+            let (reading, glyphs) = read?;
+            let hits: Vec<usize> = (reading.from.iter().enumerate())
+                .filter(|(_, g)| g.is_some_and(|g| hit(&glyphs[g])))
+                .map(|(i, _)| i)
+                .collect();
+            let (Some(&from), Some(&to)) = (hits.first(), hits.last()) else {
+                continue;
+            };
+            let letters: Vec<char> = reading.text.chars().collect();
+            let before: String = letters[..from].iter().collect();
+            let after: String = letters[to + 1..].iter().collect();
+            let line = format!("{before}{}{after}", text.trim());
+            // A line of its own takes the direction of its new text.
+            let rtl = if before.is_empty() && after.is_empty() {
+                (line.chars().find(|c| c.is_alphabetic())).map_or(reading.rtl, turns)
+            } else {
+                reading.rtl
+            };
+            let edit = Edit {
+                parts: run.iter().map(|p| (p.index, p.part)).collect(),
+                writes: vec![Write::held(&run, line, rtl)],
+            };
+            return self.rewrite(area.page, &all, vec![edit]);
+        }
         let touched: Vec<Piece> = runs(
             all.iter()
                 .filter(|p| {
@@ -514,14 +685,14 @@ impl Document {
         let new = text.trim();
         let mut writes = Vec::new();
         if touched.len() == 1 {
-            writes.push((first.clone(), format!("{before}{new}{after}")));
+            writes.push(Write::new(first, format!("{before}{new}{after}")));
         } else {
-            writes.push((first.clone(), format!("{before}{new}")));
+            writes.push(Write::new(first, format!("{before}{new}")));
             let rest = after.trim_start();
             if let Some(g) = last.glyphs[after_from..].iter().find(|g| g.c != ' ') {
                 let mut tail = last.clone();
                 tail.origin = g.origin;
-                writes.push((tail, rest.to_string()));
+                writes.push(Write::new(&tail, rest.to_string()));
             }
         }
         let edit = Edit {

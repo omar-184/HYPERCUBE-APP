@@ -1,0 +1,160 @@
+// The licences of everything inside the app, opened from Settings: a list
+// of the parts, and the words of the one that was chosen.
+
+import { ListView } from "std-widgets.slint";
+import { Theme, IconButton, Group, Icon, ButtonKeys } from "theme.slint";
+
+export global LicencesBridge {
+    in-out property <bool> open;
+    // The part being read, in the order of hc_core::licences::ALL; -1 is
+    // the list.
+    in-out property <int> part: -1;
+    // Its words, a line each. They are English and never mirrored.
+    in property <[string]> lines;
+    // The app fills `lines`.
+    callback read(int);
+    public function pick(i: int) {
+        self.part = i;
+        self.read(i);
+    }
+    // One step out: from the words to the list, from the list to Settings.
+    public function back() {
+        if (self.part >= 0) { self.part = -1; } else { self.open = false; }
+    }
+}
+
+component PartRow inherits Rectangle {
+    in property <string> title;
+    in property <bool> first;
+    callback clicked;
+    min-height: 52px;
+    background: ta.pressed ? Theme.fill3 : ta.has-hover ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+    if !root.first: Rectangle {
+        x: Theme.rtl ? 0 : 16px;
+        y: 0;
+        width: parent.width - 16px;
+        height: 0.5px;
+        background: Theme.separator;
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        Text {
+            text: root.title;
+            font-size: 16px;
+            color: Theme.label;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+    ButtonKeys {
+        press => { root.clicked(); }
+    }
+}
+
+export component LicencesSheet inherits Rectangle {
+    callback close;
+    property <[string]> parts: [
+        @tr("Hypercube itself"),
+        @tr("The models that read text in pictures"),
+        @tr("Fonts, icons and code from other projects"),
+        @tr("The Word, Excel and PowerPoint editors"),
+        @tr("PDFium, which reads PDF files"),
+        @tr("ONNX Runtime, which runs the models"),
+        @tr("The packages the app is built from"),
+    ];
+    background: Theme.scrim;
+    TouchArea {
+        clicked => { root.close(); }
+    }
+    Rectangle {
+        width: min(parent.width - 32px, LicencesBridge.part < 0 ? 480px : 760px);
+        height: LicencesBridge.part < 0 ? min(parent.height - 32px, 64px + rows.preferred-height) : parent.height - 32px;
+        border-radius: 18px;
+        background: Theme.bg;
+        border-width: Theme.dark ? 1px : 0px;
+        border-color: Theme.separator;
+        clip: true;
+        TouchArea { }
+        FocusScope {
+            width: 0px;
+            focus-on-tab-navigation: false;
+            init => { self.focus(); }
+        }
+        IconButton {
+            x: Theme.rtl ? parent.width - self.width - 12px : 12px;
+            y: 12px;
+            icon: "M15 5l-7 7 7 7";
+            flip: Theme.rtl;
+            label: @tr("Back");
+            clicked => { LicencesBridge.back(); }
+        }
+        Text {
+            x: 60px;
+            y: 12px;
+            width: parent.width - 120px;
+            height: 40px;
+            text: LicencesBridge.part < 0 ? @tr("Licences") : root.parts[LicencesBridge.part];
+            font-size: LicencesBridge.part < 0 ? 22px : 16px;
+            font-weight: 700;
+            color: Theme.label;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        IconButton {
+            x: Theme.rtl ? 12px : parent.width - self.width - 12px;
+            y: 12px;
+            icon: "M6 6l12 12 M18 6L6 18";
+            label: @tr("Close");
+            clicked => { root.close(); }
+        }
+        Flickable {
+            visible: LicencesBridge.part < 0;
+            y: 60px;
+            height: parent.height - 60px;
+            content-width: self.width;
+            content-height: rows.preferred-height;
+            rows := VerticalLayout {
+                width: parent.width;
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 4px;
+                padding-bottom: 20px;
+                Group {
+                    VerticalLayout {
+                        for title[i] in root.parts: PartRow {
+                            title: title;
+                            first: i == 0;
+                            clicked => { LicencesBridge.pick(i); }
+                        }
+                    }
+                }
+            }
+        }
+        if LicencesBridge.part >= 0: ListView {
+            x: 16px;
+            y: 60px;
+            width: parent.width - 20px;
+            height: parent.height - 60px;
+            for line in LicencesBridge.lines: Text {
+                width: parent.width - 16px;
+                text: line;
+                font-size: Theme.footnote;
+                color: Theme.label;
+                wrap: word-wrap;
+                horizontal-alignment: left;
+            }
+        }
+    }
+}

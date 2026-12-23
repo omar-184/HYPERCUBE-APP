@@ -236,10 +236,7 @@ fn add(ui: &AppWindow) {
                 Language::English => "Pictures and PDF",
                 Language::Arabic => "الصور و PDF",
             },
-            &[
-                "jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "JPG", "JPEG", "PNG", "pdf",
-                "PDF",
-            ],
+            &["jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "pdf"],
         )
         .pick_files(move |paths| {
             if let Some(ui) = w.upgrade() {
@@ -252,7 +249,14 @@ fn add_picked(ui: &AppWindow, paths: Vec<PathBuf>) {
     let (pdfs, pictures): (Vec<PathBuf>, Vec<PathBuf>) = paths
         .into_iter()
         .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
+    let (pictures, other): (Vec<PathBuf>, Vec<PathBuf>) = pictures
+        .into_iter()
+        .partition(|p| hc_ui::scan::is_picture(p));
     add_paths(ui, pictures);
+    if let Some(other) = other.first() {
+        ui.global::<ScanBridge>()
+            .set_status(crate::files::cannot_open(other).into());
+    }
     for pdf in pdfs {
         add_pdf(ui, pdf);
     }
@@ -307,20 +311,34 @@ pub(crate) fn outline(frame: &RgbImage) -> String {
     format!("M {} L {} L {} L {} Z", p(0), p(1), p(2), p(3))
 }
 
-/// A preview frame from the camera (RGBA): shown, with the page outline.
+/// A preview frame from the camera (RGBA) made ready to show: its picture
+/// and the page outline. Finding the page takes a while on a slow phone, so
+/// this is for the camera's thread, not the interface's.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) fn camera_frame(ui: &AppWindow, rgba: Vec<u8>, width: u32, height: u32) {
-    let b = ui.global::<ScanBridge>();
-    if !b.get_camera_on() || rgba.len() != (width * height * 4) as usize {
-        return;
+pub(crate) fn look_at_frame(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Option<(SharedPixelBuffer<Rgb8Pixel>, String)> {
+    if rgba.len() != width as usize * height as usize * 4 {
+        return None;
     }
-    let rgb = RgbImage::from_fn(width, height, |x, y| {
-        let i = ((y * width + x) * 4) as usize;
-        image::Rgb([rgba[i], rgba[i + 1], rgba[i + 2]])
-    });
-    b.set_camera_outline(outline(&rgb).into());
+    let rgb: Vec<u8> = (rgba.chunks_exact(4))
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    let rgb = RgbImage::from_raw(width, height, rgb)?;
     let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(rgb.as_raw(), width, height);
-    b.set_camera_frame(Image::from_rgb8(buf));
+    Some((buf, outline(&rgb)))
+}
+
+/// Shows a frame [`look_at_frame`] made ready.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn camera_frame(ui: &AppWindow, frame: SharedPixelBuffer<Rgb8Pixel>, outline: String) {
+    let b = ui.global::<ScanBridge>();
+    if b.get_camera_on() {
+        b.set_camera_outline(outline.into());
+        b.set_camera_frame(Image::from_rgb8(frame));
+    }
 }
 
 /// A photo the camera took (its path, or a message starting with `!`):
@@ -405,7 +423,7 @@ fn add_pdf(ui: &AppWindow, pdf: PathBuf) {
         let pages = work_dir().and_then(|dir| pdf_pages(&pdf, &dir));
         let _ = weak.upgrade_in_event_loop(move |ui| match pages {
             Ok(files) => add_kept(&ui, files),
-            Err(e) => ui.global::<ScanBridge>().set_status(e.into()),
+            Err(e) => ui.global::<ScanBridge>().set_status(crate::errors::told(e)),
         });
     });
 }
@@ -475,7 +493,7 @@ fn paste(ui: &AppWindow) {
     })();
     match got {
         Ok(files) => add_paths(ui, files),
-        Err(e) => ui.global::<ScanBridge>().set_status(e.into()),
+        Err(e) => ui.global::<ScanBridge>().set_status(crate::errors::told(e)),
     }
 }
 
@@ -510,7 +528,7 @@ fn screenshot(ui: &AppWindow) {
                         show(&ui);
                         load_in_background(&ui, vec![job]);
                     }
-                    Err(e) => ui.global::<ScanBridge>().set_status(e.into()),
+                    Err(e) => ui.global::<ScanBridge>().set_status(crate::errors::told(e)),
                 }
             });
         });
@@ -614,7 +632,7 @@ fn loaded(ui: &AppWindow, i: usize, path: PathBuf, done: Result<Loaded, String>)
             }
         }
         Err(e) => {
-            ui.global::<ScanBridge>().set_status(e.into());
+            ui.global::<ScanBridge>().set_status(crate::errors::told(e));
             with(|s| {
                 if let Some(at) = s.session.pages().iter().position(|p| p.path == path) {
                     s.session.drop_unreadable(at);
@@ -896,7 +914,98 @@ fn pdf_page(done: &hc_imaging::Scanned) -> ScanPage {
         picture,
         width: points.0,
         height: points.1,
+        paper: None,
     }
+}
+
+/// How a scan is saved.
+#[derive(Clone)]
+struct Save {
+    /// As pictures, not as a PDF.
+    pictures: bool,
+    searchable: bool,
+    /// Each two pages on one A4 page.
+    id_card: bool,
+    /// The paper of every page; the page's own size without it.
+    paper: Option<hc_pdf::PageSize>,
+    /// The file's name without its ending.
+    name: String,
+}
+
+impl Save {
+    fn read(ui: &AppWindow, pictures: bool, pages: usize) -> Save {
+        use hc_pdf::pages::Paper;
+        let b = ui.global::<ScanBridge>();
+        let papers = [Paper::A4, Paper::A5, Paper::Letter];
+        let paper = usize::try_from(b.get_paper() - 1).ok();
+        Save {
+            pictures,
+            searchable: !pictures && b.get_searchable(),
+            id_card: pages > 1 && b.get_id_card(),
+            paper: paper.and_then(|i| papers.get(i)).map(|p| p.size()),
+            name: hc_ui::scan::save_name(&b.get_save_name(), language()),
+        }
+    }
+}
+
+/// Counts the estimates, so that one for an older state stops.
+static ESTIMATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Says about how large the PDF will be. The working copies are cleaned as
+/// they would be saved; one page of each kind (colour, grey, black and
+/// white) is done in full to see how much larger the real pages are.
+fn estimate(ui: &AppWindow) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let turn = ESTIMATE.fetch_add(1, SeqCst) + 1;
+    let b = ui.global::<ScanBridge>();
+    b.set_size(slint::SharedString::new());
+    if !b.get_save_open() {
+        return;
+    }
+    let pages: Vec<(PathBuf, Settings, Option<Preview>)> = with(|s| {
+        let pages = s.session.pages().iter();
+        pages
+            .map(|p| {
+                let preview = s.previews.get(&p.path).cloned();
+                (p.path.clone(), p.settings.clone(), preview)
+            })
+            .collect()
+    });
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let bytes = |done: &hc_imaging::Scanned| {
+            scan_pdf(&[pdf_page(done)]).map_or(0.0, |pdf| pdf.len() as f64)
+        };
+        let mut larger: HashMap<std::mem::Discriminant<Page>, f64> = HashMap::new();
+        let mut total = 0.0;
+        for (path, settings, preview) in pages {
+            if ESTIMATE.load(SeqCst) != turn {
+                return;
+            }
+            let Some(preview) = preview else { return };
+            let small = hc_imaging::scan(&preview.picture, &for_preview(&settings, &preview));
+            let size = bytes(&small);
+            let kind = std::mem::discriminant(&small.page);
+            let times = match larger.get(&kind) {
+                Some(&times) => times,
+                None => {
+                    let Ok(photo) = hc_imaging::open(&path) else {
+                        return;
+                    };
+                    let times = bytes(&hc_imaging::scan(&photo, &settings)) / size.max(1.0);
+                    larger.insert(kind, times);
+                    times
+                }
+            };
+            total += size * times;
+        }
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if ESTIMATE.load(SeqCst) == turn {
+                let size = crate::file_size(total as u64);
+                ui.global::<ScanBridge>().set_size(size.into());
+            }
+        });
+    });
 }
 
 fn save(ui: &AppWindow, pictures: bool) {
@@ -911,20 +1020,16 @@ fn save(ui: &AppWindow, pictures: bool) {
     if pages.is_empty() {
         return;
     }
+    let how = Save::read(ui, pictures, pages.len());
     let target = if pictures {
         crate::dialog::FileDialog::new().pick_folder()
     } else {
         crate::dialog::FileDialog::new()
             .add_filter("PDF", &["pdf"])
-            .set_file_name(match lang {
-                Language::English => "Scan.pdf",
-                Language::Arabic => "مسح ضوئي.pdf",
-            })
+            .set_file_name(format!("{}.pdf", how.name))
             .save_file()
     };
     let Some(target) = target else { return };
-    let searchable = !pictures && ui.global::<ScanBridge>().get_searchable();
-    let id_card = pages.len() > 1 && ui.global::<ScanBridge>().get_id_card();
     let b = ui.global::<ScanBridge>();
     b.set_saving(true);
     b.set_status("".into());
@@ -934,7 +1039,7 @@ fn save(ui: &AppWindow, pictures: bool) {
             let _ = weak
                 .upgrade_in_event_loop(move |ui| ui.global::<ScanBridge>().set_status(text.into()));
         };
-        let result = write_scan(&pages, &target, pictures, searchable, id_card, lang, &say);
+        let result = write_scan(&pages, &target, &how, lang, &say);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let b = ui.global::<ScanBridge>();
             b.set_saving(false);
@@ -943,7 +1048,8 @@ fn save(ui: &AppWindow, pictures: bool) {
                     b.set_save_open(false);
                     b.set_open(false);
                     clear(&ui);
-                    crate::open(&ui, pdf);
+                    crate::open(&ui, pdf.clone());
+                    crate::dialog::written(&pdf, true);
                 }
                 Ok(None) => {
                     // They stay on the screen until it is left, to save them
@@ -957,7 +1063,7 @@ fn save(ui: &AppWindow, pictures: bool) {
                         .into(),
                     );
                 }
-                Err(e) => b.set_status(e.into()),
+                Err(e) => b.set_status(crate::errors::told(e)),
             }
         });
     });
@@ -967,52 +1073,58 @@ fn save(ui: &AppWindow, pictures: bool) {
 fn write_scan(
     pages: &[(PathBuf, Settings)],
     target: &Path,
-    pictures: bool,
-    searchable: bool,
-    id_card: bool,
+    how: &Save,
     lang: Language,
     say: &dyn Fn(String),
 ) -> Result<Option<PathBuf>, String> {
     let total = pages.len();
-    let mut done_pages = Vec::new();
-    for (i, (path, settings)) in pages.iter().enumerate() {
-        say(match lang {
-            Language::English => format!("Page {} of {total}…", i + 1),
-            Language::Arabic => format!("صفحة {} من {total}…", i + 1),
-        });
-        let photo = hc_imaging::open(path).map_err(|e| e.to_string())?;
-        done_pages.push(hc_imaging::scan(&photo, settings));
-    }
-    // ID cards: each two pages (front, back) on one A4 page.
-    if id_card {
-        done_pages = done_pages
-            .chunks(2)
-            .map(|pair| hc_imaging::layout::id_card(&pair[0].page, pair.get(1).map(|b| &b.page)))
-            .collect();
-    }
     let mut out = Vec::new();
-    for (i, done) in done_pages.into_iter().enumerate() {
-        if pictures {
+    let mut files: Vec<PathBuf> = Vec::new();
+    // One page (or the two sides of a card) at a time: only its small, saved
+    // form is kept, or a phone runs out of memory on a long scan.
+    let each = if how.id_card { 2 } else { 1 };
+    for (at, sheet) in pages.chunks(each).enumerate() {
+        let mut sides = Vec::new();
+        for (i, (path, settings)) in sheet.iter().enumerate() {
+            let page = at * each + i + 1;
+            say(match lang {
+                Language::English => format!("Page {page} of {total}…"),
+                Language::Arabic => format!("صفحة {page} من {total}…"),
+            });
+            let photo = hc_imaging::open(path).map_err(|e| e.to_string());
+            let photo = photo.inspect_err(|_| remove(&files))?;
+            sides.push(hc_imaging::scan(&photo, settings));
+        }
+        // ID cards: each two pages (front, back) on one A4 page.
+        let done = if how.id_card {
+            hc_imaging::layout::id_card(&sides[0].page, sides.get(1).map(|b| &b.page))
+        } else {
+            sides.remove(0)
+        };
+        if how.pictures {
             let ext = if matches!(done.page, Page::Bits(_)) {
                 "png"
             } else {
                 "jpg"
             };
-            let name = match lang {
-                Language::English => format!("Scan {:02}.{ext}", i + 1),
-                Language::Arabic => format!("مسح {:02}.{ext}", i + 1),
-            };
+            let name = format!("{} {:02}.{ext}", how.name, at + 1);
             let file = unused(&target.join(name));
-            done.page.save(&file).map_err(|e| e.to_string())?;
+            files.push(file.clone());
+            let saved = done.page.save(&file).map_err(|e| e.to_string());
+            saved.inspect_err(|_| remove(&files))?;
         } else {
-            out.push(pdf_page(&done));
+            out.push(ScanPage {
+                // A card's sheet is A4 already, at real size.
+                paper: how.paper.filter(|_| !how.id_card),
+                ..pdf_page(&done)
+            });
         }
     }
-    if pictures {
+    if how.pictures {
         return Ok(None);
     }
     let mut bytes = scan_pdf(&out).map_err(|e| e.to_string())?;
-    if searchable {
+    if how.searchable {
         say(match lang {
             Language::English => "Reading the text…".into(),
             Language::Arabic => "قراءة النص…".into(),
@@ -1024,28 +1136,19 @@ fn write_scan(
     } else {
         target.to_path_buf()
     };
-    std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
+    hc_core::files::write(&target, bytes).map_err(|e| e.to_string())?;
     Ok(Some(target))
 }
 
-/// `path`, or `path (2)` and so on when it exists.
-pub(crate) fn unused(path: &Path) -> PathBuf {
-    if !path.exists() {
-        return path.to_path_buf();
+/// Takes away the pictures of a scan that could not be finished: saved again,
+/// they would be there twice.
+fn remove(files: &[PathBuf]) {
+    for file in files {
+        std::fs::remove_file(file).ok();
     }
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    (2..)
-        .map(|n| path.with_file_name(format!("{stem} ({n}).{ext}")))
-        .find(|p| !p.exists())
-        .unwrap_or_else(|| path.to_path_buf())
 }
+
+pub(crate) use hc_core::files::unused;
 
 pub(crate) fn wire(ui: &AppWindow) {
     let b = ui.global::<ScanBridge>();
@@ -1188,10 +1291,25 @@ pub(crate) fn wire(ui: &AppWindow) {
                     show(&ui);
                 }
             }
+            "size" => estimate(&ui),
             "save-pdf" => save(&ui, false),
             "save-pictures" => save(&ui, true),
             _ => {}
         }
+    });
+    let w = ui.as_weak();
+    b.on_move(move |from, gap| {
+        let Some(ui) = w.upgrade() else { return };
+        with(|s| {
+            let (from, gap) = (from.max(0) as usize, gap.max(0) as usize);
+            if let Some(to) = s.session.move_to(from, gap)
+                && from < s.thumbs.row_count()
+            {
+                let thumb = s.thumbs.remove(from);
+                s.thumbs.insert(to.min(s.thumbs.row_count()), thumb);
+            }
+        });
+        show(&ui);
     });
     let w = ui.as_weak();
     b.on_erase_box(move |x, y, bw, bh| {
@@ -1268,12 +1386,20 @@ mod tests {
         let say = |t: String| said.borrow_mut().push(t);
         // OCR only where the models are present.
         let searchable = hc_ocr::Models::find().is_ok();
+        let how = Save {
+            pictures: false,
+            searchable: false,
+            id_card: false,
+            paper: None,
+            name: "Scan".into(),
+        };
         let pdf = write_scan(
             &pages,
             &dir.join("Scan"),
-            false,
-            searchable,
-            false,
+            &Save {
+                searchable,
+                ..how.clone()
+            },
             Language::English,
             &say,
         )
@@ -1294,15 +1420,32 @@ mod tests {
             assert!(doc.page_text(1).unwrap().contains("Hypercube test page"));
         }
         assert_eq!(said.borrow()[0], "Page 1 of 2…");
-        write_scan(&pages, &dir, true, false, false, Language::English, &say).unwrap();
+        let pictures = Save {
+            pictures: true,
+            ..how.clone()
+        };
+        write_scan(&pages, &dir, &pictures, Language::English, &say).unwrap();
         assert!(dir.join("Scan 01.jpg").exists());
         assert!(dir.join("Scan 02.png").exists());
         // As an ID card: both sides on one A4 page.
         let card = dir.join("Card.pdf");
-        write_scan(&pages, &card, false, false, true, Language::English, &say).unwrap();
+        let both = Save {
+            id_card: true,
+            paper: Some(hc_pdf::pages::Paper::A5.size()),
+            ..how.clone()
+        };
+        write_scan(&pages, &card, &both, Language::English, &say).unwrap();
         let doc = hc_pdf::Document::open(&card).unwrap();
         assert_eq!(doc.page_count(), 1);
         assert!((doc.page_size(1).unwrap().width - 595.3).abs() < 1.5);
+        // On the paper asked for.
+        let small = Save {
+            id_card: false,
+            ..both
+        };
+        write_scan(&pages[..1], &card, &small, Language::English, &say).unwrap();
+        let doc = hc_pdf::Document::open(&card).unwrap();
+        assert!((doc.page_size(1).unwrap().width - 419.5).abs() < 0.5);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

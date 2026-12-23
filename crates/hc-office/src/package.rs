@@ -28,9 +28,56 @@ pub struct Rel {
 
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
+/// The most a file may unpack to, and the most one text part may: a small
+/// file made to fill the memory stops here. Real ones stay far below.
+const MOST: u64 = if cfg!(target_os = "android") {
+    600 << 20
+} else {
+    2 << 30
+};
+const MOST_TEXT: u64 = MOST / 6;
+/// Refuses a zip package that unpacks to an absurd size. Other files, and
+/// damaged ones, are left to who reads them.
+pub fn check_size(bytes: &[u8]) -> Result<()> {
+    check(bytes, MOST, MOST_TEXT)
+}
+
+fn check(bytes: &[u8], most: u64, most_text: u64) -> Result<()> {
+    if !bytes.starts_with(b"PK") {
+        return Ok(());
+    }
+    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(bytes)) else {
+        return Ok(());
+    };
+    let too_big = || {
+        Err(OfficeError(
+            "This file unpacks to far more than any real document. It was not opened.".into(),
+        ))
+    };
+    let mut total = 0u64;
+    for i in 0..zip.len() {
+        let Ok(part) = zip.by_index(i) else { continue };
+        let text = part
+            .name()
+            .is_ok_and(|n| n.ends_with(".xml") || n.ends_with(".rels"));
+        let room = most
+            .saturating_sub(total)
+            .min(if text { most_text } else { most });
+        // Reading stops with an error where a part is larger than the file
+        // says it is, so what it says is enough.
+        let size = part.size();
+        if size > room {
+            return too_big();
+        }
+        total += size;
+    }
+    Ok(())
+}
+
 impl Package {
     /// Reads a package from the bytes of a file.
     pub fn read(bytes: &[u8]) -> Result<Self> {
+        check_size(bytes)?;
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
             .map_err(|e| OfficeError(format!("not an office file: {e}")))?;
         let mut parts = Vec::new();
@@ -298,5 +345,27 @@ mod tests {
             "ppt/media/i.png"
         );
         assert_eq!(escape("a<b & \"c\""), "a&lt;b &amp; &quot;c&quot;");
+    }
+
+    #[test]
+    fn a_small_file_that_unpacks_to_gigabytes_is_refused() {
+        let mut p = Package::default();
+        p.set("word/document.xml", vec![b' '; 4 << 20]);
+        p.set("word/media/a.bin", vec![0; 4 << 20]);
+        let file = p.write().unwrap();
+        assert!(file.len() < 1 << 20);
+        assert!(check(&file, 16 << 20, 8 << 20).is_ok());
+        assert!(check(&file, 6 << 20, 6 << 20).is_err());
+        assert!(check(&file, 16 << 20, 2 << 20).is_err());
+        // One that lies about it: the sizes are in the list at its end.
+        let mut liar = file.clone();
+        let real = (4u32 << 20).to_le_bytes();
+        for at in 0..liar.len() - 4 {
+            if liar[at..at + 4] == real {
+                liar[at..at + 4].copy_from_slice(&100u32.to_le_bytes());
+            }
+        }
+        assert!(Package::read(&liar).is_err());
+        assert!(check(b"no zip", 1, 1).is_ok());
     }
 }

@@ -1,5 +1,8 @@
 # Beta milestone 1: the app shell
 
+> **History.** This is the plan as it was approved then, with what was built noted in it. The app
+> has moved on: see the [README](../../README.md) and the [changelog](../../CHANGELOG.md).
+
 Status: building (Omar asked on 2026-12-16 to start the real beta; review in the PR).
 
 ## What Omar asked for
@@ -12,7 +15,7 @@ Status: building (Omar asked on 2026-12-16 to start the real beta; review in the
 ## Home
 
 - Centre: the app mark, one large **Open File** area (click or Ctrl+O), the five most recent files, and an **All Tools** button.
-- Top corner: theme (light/dark), language (English/العربية) and, since 0.4, a gear that opens **Settings** (also Ctrl+,): the same two choices, the update check switch and the version. Nothing else.
+- Top corner: theme (light/dark), language (English/العربية) and, since 0.4, a gear that opens **Settings** (also Ctrl+,): look and language (each can follow the system), how typed dates are read, the name on comments, clearing recent and temporary files, what may reach outside the app, the update check, the version and the licences. Nothing else.
 - **All Tools** opens a sheet with every tool in a grid and a search field (Ctrl+K). Tools not built yet are shown greyed with the milestone that brings them.
 
 ## Viewer

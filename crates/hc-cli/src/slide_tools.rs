@@ -10,8 +10,9 @@ use hc_office::steps::{deck as deck_step, rect, slide, stem, thing};
 use crate::edit_tools::guard;
 
 pub const HELP: &str = "\
-Presentations, .pptx or old .ppt (nothing overwrites IN; slides count from 1;
-OUT is a .pptx file):
+Presentations, .pptx or old .ppt (nothing overwrites IN, but `deck` may be
+given IN as OUT: IN as it was is then kept beside it; slides count from 1; OUT is
+a .pptx file):
   hc office info IN                           Slides and what stands on them
   hc office page IN SLIDE OUT.png             A picture of a slide
   hc office text IN SLIDE ID 'TEXT' OUT       Set the text of a box (ID is from
@@ -54,11 +55,13 @@ OUT is a .pptx file):
       background:1F3864, background:none
     more: replace:OLD=>NEW (everywhere), undo, tool:NAME (any other
       tool, see `hc office tools powerpoint`)
+    a locked file: password:TEXT as the first step; the result keeps it.
+      lock:TEXT puts a password on it, unlock takes it off
 ";
 
 /// File types handled here.
 pub fn is_slides(path: &str) -> bool {
-    matches!(ext(path).as_str(), "pptx" | "ppt")
+    hc_office::kinds::is_slides(Path::new(path))
 }
 
 fn ext(path: &str) -> String {
@@ -69,12 +72,16 @@ fn ext(path: &str) -> String {
 }
 
 fn open(path: &str) -> Result<Deck, String> {
+    open_with(path, None)
+}
+
+fn open_with(path: &str, password: Option<&str>) -> Result<Deck, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}\n"))?;
-    Deck::open(path, &bytes).map_err(|e| format!("{path}: {e}\n"))
+    Deck::open_with(path, &bytes, password).map_err(|e| format!("{path}: {e}\n"))
 }
 
 fn write(out: &str, data: &[u8]) -> Result<(), String> {
-    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))
+    hc_core::files::write(out, data).map_err(|e| format!("{out}: {e}\n"))
 }
 
 fn save(d: &Deck, out: &str, inputs: &[&str]) -> Result<String, String> {
@@ -83,7 +90,10 @@ fn save(d: &Deck, out: &str, inputs: &[&str]) -> Result<String, String> {
         return Err(format!("{out}: write a .pptx file\n"));
     }
     write(out, &d.to_pptx().map_err(|e| format!("{out}: {e}\n"))?)?;
-    Ok(format!("wrote {out} ({} slides)\n", d.count()))
+    Ok(format!(
+        "wrote {out} ({})\n",
+        crate::many(d.count(), "slide")
+    ))
 }
 
 /// Runs a presentation `hc office ...` command; None when the file is not
@@ -101,8 +111,8 @@ fn info(input: &str) -> Result<String, String> {
     let (w, h) = d.size();
     let mm = |pt: f32| pt / 72.0 * 25.4;
     let mut out = format!(
-        "{input}: {} slides, {:.0} x {:.0} mm\n",
-        d.count(),
+        "{input}: {}, {:.0} x {:.0} mm\n",
+        crate::many(d.count(), "slide"),
         mm(w),
         mm(h)
     );
@@ -147,7 +157,9 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
         }
         ["deck", input, out, steps @ ..] if !steps.is_empty() => {
             guard(out, &[input])?;
-            let mut d = open(input)?;
+            let password = steps.first().and_then(|s| s.strip_prefix("password:"));
+            let steps = &steps[usize::from(password.is_some())..];
+            let mut d = open_with(input, password)?;
             let mut said = String::new();
             for s in steps {
                 if let Some(line) = deck_step(&mut d, s).map_err(|e| format!("{s}: {e}\n"))? {
@@ -155,7 +167,17 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
                     said.push('\n');
                 }
             }
-            save(&d, out, &[input]).map(|s| said + &s)
+            // Like Save in the app: the file itself may be changed.
+            let made = d.to_pptx().map_err(|e| format!("{out}: {e}\n"))?;
+            if ext(out) != "pptx" {
+                return Err(format!("{out}: write a .pptx file\n"));
+            }
+            let kept = crate::recover_tools::keep_old(input, out)?;
+            write(out, &made)?;
+            Ok(format!(
+                "{said}{kept}wrote {out} ({})\n",
+                crate::many(d.count(), "slide")
+            ))
         }
         ["text", input, n, id, text, out] => {
             let mut d = open(input)?;
@@ -287,7 +309,7 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
             let pdf = d.to_pdf().map_err(|e| format!("{input}: {e}\n"))?;
             write(out, &pdf)?;
             let pages = (0..d.count()).filter(|i| !d.hidden(*i)).count();
-            Ok(format!("wrote {out} ({pages} pages)\n"))
+            Ok(format!("wrote {out} ({})\n", crate::many(pages, "page")))
         }
         ["to-pptx", input, out] => save(&open(input)?, out, &[input]),
         _ => Err(format!("wrong arguments for `hc office`\n\n{HELP}")),

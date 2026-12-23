@@ -1,0 +1,23 @@
+# GridCraft's PDF writer, from https://github.com/storytold/gridcraft at
+# 0c0490b28ffa4d5755fe4a50892eae231bf97e2a (MIT or Apache-2.0), with
+# src/arabic.rs changed: Arabic, and signs such as ≥, µ or α, are always
+# drawn from the two fonts in crates/hc-pdf/fonts and put in the file. The
+# original looks for Noto Sans Arabic on the computer and leaves Arabic out
+# without it, and names a Chinese font for the signs that most readers lack.
+# Arabic is also written without ActualText, so that it can be searched.
+# Its tests and build script are left out. Drop this copy, and its lines in
+# the root Cargo.toml, once GridCraft can be handed fonts.
+[package]
+name = "gridcraft-pdf"
+description = "GridCraft PDF 1.7 writer with shaped Arabic text, vector drawing and RGBA images"
+version = "0.20.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+craft-pdf = { git = "https://github.com/storytold/craft-libs", rev = "d525cf04982a102cd219b437c96f4823b831d436", version = "0.1.0", default-features = false }
+craft-stream-codecs = { git = "https://github.com/storytold/craft-libs", rev = "d525cf04982a102cd219b437c96f4823b831d436", version = "0.1.0" }
+harfrust = "=0.12.0"
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+unicode-bidi = "=0.3.18"

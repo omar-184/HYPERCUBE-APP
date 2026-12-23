@@ -8,6 +8,8 @@
 //! CPU by the ONNX Runtime the OCR already ships. The page is looked at
 //! about 150 dots per inch, in overlapping squares, so memory stays small.
 
+mod print;
+
 use std::sync::Mutex;
 
 use image::{GrayImage, RgbImage, imageops};
@@ -96,12 +98,13 @@ impl Handwriting {
             wh,
             imageops::FilterType::Triangle,
         );
-        let small = GrayImage::from_fn(ww, wh, |x, y| {
+        let mut small = GrayImage::from_fn(ww, wh, |x, y| {
             let all = first.get_pixel(x, y)[0] > 0
                 && second.get_pixel(x + SHIFT.0, y + SHIFT.1)[0] > 0
                 && third.get_pixel(x, y)[0] >= 128;
             image::Luma([if all { 255 } else { 0 }])
         });
+        print::keep(&work, &mut small);
         if small.dimensions() == (w, h) {
             return Ok(small);
         }
@@ -192,14 +195,16 @@ impl Handwriting {
 /// ships ([`Models::find`]), loaded on first use; `None` when they are
 /// missing or the model failed. Fits `hc_imaging::marks::set_handwriting_finder`.
 pub fn find_bundled(page: &RgbImage) -> Option<GrayImage> {
-    static LOADED: std::sync::OnceLock<Option<Handwriting>> = std::sync::OnceLock::new();
-    let hw = LOADED.get_or_init(|| {
-        Models::find()
+    static LOADED: std::sync::OnceLock<Handwriting> = std::sync::OnceLock::new();
+    // Only a success is kept: a phone unpacks the models on its first start.
+    if LOADED.get().is_none() {
+        let hw = Models::find()
             .and_then(|m| Handwriting::load(&m))
             .map_err(|e| eprintln!("handwriting remover: {e}"))
-            .ok()
-    });
-    hw.as_ref()?.find(page).ok()
+            .ok()?;
+        LOADED.set(hw).ok();
+    }
+    LOADED.get()?.find(page).ok()
 }
 
 #[cfg(test)]
@@ -227,6 +232,26 @@ mod tests {
         let mask = hw.find(&page).unwrap();
         assert_eq!(mask.dimensions(), (700, 900));
         assert!(mask.pixels().all(|p| p[0] == 0));
+    }
+
+    /// Signs the model takes for pen strokes (≤, ×, arrows) stay.
+    #[test]
+    fn printed_signs_are_left() {
+        let Some(m) = models() else { return };
+        let hw = Handwriting::load(&m).unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/pages/arabic-signs.png"
+        );
+        let page = image::open(path).unwrap().to_rgb8();
+        let mask = hw.find(&page).unwrap();
+        let dark = |x: u32, y: u32| page.get_pixel(x, y)[0] < 128;
+        let print = page.enumerate_pixels().filter(|(x, y, _)| dark(*x, *y));
+        let taken = (mask.enumerate_pixels())
+            .filter(|(x, y, p)| p[0] > 0 && dark(*x, *y))
+            .count();
+        // A few pixels at the edge of a dot are no loss.
+        assert!(taken * 100 < print.count(), "{taken} pixels of print taken");
     }
 
     /// A printed test page with a thick pen squiggle across its empty

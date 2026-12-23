@@ -1,0 +1,398 @@
+// A file's pages as pictures: putting them in order (Organize PDF), and the
+// box that says what stays of a page (Crop PDF).
+
+import { Theme, Icon, IconButton } from "theme.slint";
+import { MoreLine } from "sheets.slint";
+
+export struct PageTile {
+    // The page's number in the file, from 1.
+    page: int,
+    picture: image,
+    ready: bool,
+}
+
+export global PagesBridge {
+    in property <[PageTile]> tiles;
+    // The place of the page picked, from 0.
+    in property <int> at;
+    in property <bool> can-undo;
+    // "left", "right", "earlier", "later", "delete" or "undo".
+    callback action(string);
+    callback pick(int);
+    // Moves a page into the gap before another place.
+    callback move(int, int);
+    // The places in view, first and last: their pictures are wanted.
+    callback seen(int, int);
+    callback typed(string);
+
+    in property <image> crop-picture;
+    in property <bool> crop-ready;
+    // Width over height of the page.
+    in property <float> crop-ratio: 0.7;
+    in property <int> crop-page: 1;
+    in property <int> crop-count;
+    // What is cut at each side, as shares of the page.
+    in-out property <float> cut-left;
+    in-out property <float> cut-top;
+    in-out property <float> cut-right;
+    in-out property <float> cut-bottom;
+    // The box was moved.
+    callback cut;
+    callback crop-step(int);
+    // A page or the box is being dragged: the sheet does not scroll.
+    in-out property <bool> holding;
+    // The sheet closed.
+    callback close;
+}
+
+component TileView inherits Rectangle {
+    in property <PageTile> tile;
+    in property <int> place;
+    in property <bool> on;
+    in property <bool> held;
+    accessible-role: button;
+    accessible-label: @tr("Page {}", root.tile.page);
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { PagesBridge.pick(root.place); }
+    opacity: root.held ? 40% : 100%;
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: 8px;
+        background: root.on ? Theme.accent-tint : transparent;
+        border-width: root.on ? 2px : 0px;
+        border-color: Theme.accent;
+    }
+    Image {
+        x: 10px;
+        y: 10px;
+        width: parent.width - 20px;
+        height: parent.height - 34px;
+        source: root.tile.picture;
+        image-fit: contain;
+        visible: root.tile.ready;
+    }
+    if !root.tile.ready: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 10px;
+        width: self.height * 0.7;
+        height: parent.height - 34px;
+        background: Theme.fill4;
+        border-radius: 2px;
+    }
+    Text {
+        y: parent.height - 22px;
+        width: parent.width;
+        text: root.tile.page;
+        font-size: Theme.caption;
+        font-weight: root.on ? 700 : 400;
+        color: root.on ? Theme.link : Theme.label2;
+        horizontal-alignment: center;
+    }
+}
+
+// The pages in rows. A page is dragged with the mouse, or with a finger
+// held on it for a moment, because a moving finger pulls the list.
+export component PageGrid inherits Rectangle {
+    in property <length> room: 330px;
+    property <int> count: PagesBridge.tiles.length;
+    property <int> cols: max(2, floor(root.width / 116px));
+    property <int> rows: ceil(root.count / root.cols);
+    property <length> pitch-w: root.width / root.cols;
+    property <length> pitch-h: 152px;
+    property <int> at: PagesBridge.at;
+    // The page dragged, and the gap it would drop in: a row and a column.
+    property <int> dragged: -1;
+    property <int> gap-row;
+    property <int> gap-col;
+    // A finger rests on this page.
+    property <int> resting: -1;
+    // The pointer in the part of the list that is in view.
+    property <length> px;
+    property <length> py;
+    height: min(root.room, max(1, root.rows) * root.pitch-h) + 50px;
+
+    pure function across(col: int) -> length {
+        return Theme.rtl ? root.width - (col + 1) * root.pitch-w : col * root.pitch-w;
+    }
+    function aim() {
+        root.gap-row = clamp(floor((root.py - list.content-y) / root.pitch-h), 0, root.rows - 1);
+        root.gap-col = clamp(round((Theme.rtl ? root.width - root.px : root.px) / root.pitch-w), 0, min(root.cols, root.count - root.gap-row * root.cols));
+    }
+    function look() {
+        PagesBridge.seen(floor(-list.content-y / root.pitch-h) * root.cols, ceil((list.height - list.content-y) / root.pitch-h) * root.cols);
+    }
+    function reveal() {
+        list.content-y = clamp(clamp(list.content-y, list.height - (floor(root.at / root.cols) + 1) * root.pitch-h, -floor(root.at / root.cols) * root.pitch-h), min(list.height - list.content-height, 0px), 0px);
+    }
+    changed dragged => { PagesBridge.holding = root.dragged >= 0; }
+    changed at => { root.reveal(); }
+    changed count => { root.look(); }
+    changed cols => { root.look(); }
+    init => { root.look(); }
+
+    keys := FocusScope {
+        height: list.height;
+        y: list.y;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                PagesBridge.pick(root.at + ((e.text == Key.RightArrow) == Theme.rtl ? -1 : 1));
+                return accept;
+            }
+            if (e.text == Key.UpArrow) { PagesBridge.pick(root.at - root.cols); return accept; }
+            if (e.text == Key.DownArrow) { PagesBridge.pick(root.at + root.cols); return accept; }
+            if (e.text == Key.Delete) { PagesBridge.action("delete"); return accept; }
+            if (e.modifiers.control && (e.text == "z" || e.text == "Z")) { PagesBridge.action("undo"); return accept; }
+            reject
+        }
+    }
+    Rectangle {
+        y: list.y;
+        height: list.height;
+        background: Theme.canvas;
+        border-radius: 12px;
+    }
+    list := Flickable {
+        y: 50px;
+        width: root.width;
+        height: root.height - 50px;
+        content-width: self.width;
+        content-height: max(self.height, root.rows * root.pitch-h);
+        interactive: Theme.touch && root.dragged < 0;
+        changed content-y => { root.look(); }
+        for tile[i] in PagesBridge.tiles: TileView {
+            x: root.across(mod(i, root.cols));
+            y: floor(i / root.cols) * root.pitch-h;
+            width: root.pitch-w;
+            height: root.pitch-h;
+            tile: tile;
+            place: i;
+            on: i == root.at;
+            held: i == root.dragged;
+            ta := TouchArea {
+                mouse-cursor: root.dragged == i ? grabbing : pointer;
+                function follow() {
+                    root.px = parent.x + self.mouse-x;
+                    root.py = parent.y + self.mouse-y + list.content-y;
+                }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        keys.focus();
+                        self.follow();
+                        if (Theme.touch) { root.resting = i; } else { PagesBridge.pick(i); }
+                    }
+                    if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        root.resting = -1;
+                        if (e.kind == PointerEventKind.up && root.dragged == i) {
+                            PagesBridge.move(i, root.gap-row * root.cols + root.gap-col);
+                        }
+                        root.dragged = -1;
+                    }
+                }
+                clicked => { PagesBridge.pick(i); }
+                moved => {
+                    self.follow();
+                    if (max(abs(self.mouse-x - self.pressed-x), abs(self.mouse-y - self.pressed-y)) > 8px) {
+                        root.resting = -1;
+                        if (root.dragged < 0 && !Theme.touch) { root.dragged = i; }
+                    }
+                    if (root.dragged == i) { root.aim(); }
+                }
+            }
+        }
+        if root.dragged >= 0: Rectangle {
+            x: clamp((Theme.rtl ? root.width - root.gap-col * root.pitch-w : root.gap-col * root.pitch-w) - 1.5px, 0px, root.width - 3px);
+            y: root.gap-row * root.pitch-h + 8px;
+            width: 3px;
+            height: root.pitch-h - 16px;
+            border-radius: 1.5px;
+            background: Theme.accent;
+        }
+    }
+    Rectangle {
+        y: list.y;
+        height: list.height;
+        border-radius: 12px;
+        border-width: keys.has-focus ? 2px : 0px;
+        border-color: Theme.link;
+    }
+    MoreLine {
+        x: Theme.rtl ? 0px : parent.width - self.width;
+        y: list.y;
+        height: list.height;
+        visible: list.content-height > list.height;
+        at: list.content-y;
+        total: list.content-height;
+    }
+    Timer {
+        interval: 400ms;
+        running: root.resting >= 0;
+        triggered => {
+            root.dragged = root.resting;
+            root.resting = -1;
+            PagesBridge.pick(root.dragged);
+            root.aim();
+        }
+    }
+    // A page held at the edge pulls the list along.
+    Timer {
+        interval: 30ms;
+        running: root.dragged >= 0 && (root.py < 24px || root.py > list.height - 24px);
+        triggered => {
+            list.content-y = clamp(list.content-y + (root.py < 24px ? 10px : -10px), min(list.height - list.content-height, 0px), 0px);
+            root.aim();
+        }
+    }
+    HorizontalLayout {
+        // Above the pages, where a short screen shows them too.
+        y: 2px;
+        height: 40px;
+        alignment: center;
+        spacing: 6px;
+        property <[{id: string, icon: string, label: string, flip: bool}]> tools: [
+            { id: "earlier", icon: "M19 12H5 M11 6l-6 6 6 6", label: @tr("Earlier"), flip: Theme.rtl },
+            { id: "later", icon: "M5 12h14 M13 6l6 6-6 6", label: @tr("Later"), flip: Theme.rtl },
+            { id: "left", icon: "M4 5v5h5 M4.600 10a8 8 0 1 1-.6 4", label: @tr("Turn left"), flip: false },
+            { id: "right", icon: "M20 5v5h-5 M19.400 10a8 8 0 1 0 .6 4", label: @tr("Turn right"), flip: false },
+            { id: "delete", icon: "M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13", label: @tr("Delete"), flip: false },
+            { id: "undo", icon: "M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3", label: @tr("Undo"), flip: Theme.rtl },
+        ];
+        for _[i] in self.tools.length: IconButton {
+            property <{id: string, icon: string, label: string, flip: bool}> tool: parent.tools[Theme.rtl ? parent.tools.length - 1 - i : i];
+            icon: tool.icon;
+            label: tool.label;
+            flip: tool.flip;
+            opacity: tool.id != "undo" || PagesBridge.can-undo ? 1 : 0.35;
+            clicked => { PagesBridge.action(tool.id); }
+        }
+    }
+}
+
+// One page with the box that stays: pull its corners and sides, or move it
+// whole.
+export component CropBox inherits Rectangle {
+    in property <length> room: 330px;
+    // Other pages are reached above the page, where a short screen shows
+    // the way too.
+    property <length> above: PagesBridge.crop-count > 1 ? 46px : 0px;
+    height: root.room + root.above;
+    // Which part is held: bits for left 1, top 2, right 4, bottom 8; all of
+    // them move the box.
+    property <int> held;
+    changed held => { PagesBridge.holding = root.held != 0; }
+    pure function near(a: length, b: length) -> bool { return abs(a - b) <= 18px; }
+
+    page := Rectangle {
+        y: root.above + 4px;
+        property <length> h: min(root.room - 8px, (root.width - 40px) / max(0.05, PagesBridge.crop-ratio));
+        width: self.h * PagesBridge.crop-ratio;
+        height: self.h;
+        x: (parent.width - self.width) / 2;
+        background: Theme.paper;
+        accessible-role: image;
+        accessible-label: @tr("Page {}", PagesBridge.crop-page);
+        property <length> l: PagesBridge.cut-left * self.width;
+        property <length> t: PagesBridge.cut-top * self.height;
+        property <length> r: self.width * (1 - PagesBridge.cut-right);
+        property <length> b: self.height * (1 - PagesBridge.cut-bottom);
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: PagesBridge.crop-picture;
+            image-fit: fill;
+            visible: PagesBridge.crop-ready;
+        }
+        // What is cut is dimmed.
+        Rectangle { x: 0; y: 0; width: parent.width; height: page.t; background: #00000080; }
+        Rectangle { x: 0; y: page.b; width: parent.width; height: parent.height - page.b; background: #00000080; }
+        Rectangle { x: 0; y: page.t; width: page.l; height: page.b - page.t; background: #00000080; }
+        Rectangle { x: page.r; y: page.t; width: parent.width - page.r; height: page.b - page.t; background: #00000080; }
+        Rectangle {
+            x: page.l;
+            y: page.t;
+            width: page.r - page.l;
+            height: page.b - page.t;
+            border-width: 2px;
+            border-color: Theme.accent;
+        }
+        for spot in [
+            { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 1 },
+            { x: 2, y: 1 }, { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 },
+        ]: Rectangle {
+            x: page.l + (page.r - page.l) * spot.x / 2 - 6px;
+            y: page.t + (page.b - page.t) * spot.y / 2 - 6px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: white;
+            border-width: 2px;
+            border-color: Theme.accent;
+        }
+        TouchArea {
+            // Wider than the page, for corners at its very edge.
+            x: -20px;
+            y: -4px;
+            width: parent.width + 40px;
+            height: parent.height + 8px;
+            property <length> mx: self.mouse-x - 20px;
+            property <length> my: self.mouse-y - 4px;
+            property <length> grab-x;
+            property <length> grab-y;
+            property <float> smallest: 0.05;
+            mouse-cursor: root.held == 15 ? grabbing : move;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.held = (root.near(self.mx, page.l) ? 1 : root.near(self.mx, page.r) ? 4 : 0) + (root.near(self.my, page.t) ? 2 : root.near(self.my, page.b) ? 8 : 0);
+                    if (root.held == 0 && self.mx > page.l && self.mx < page.r && self.my > page.t && self.my < page.b) {
+                        root.held = 15;
+                        self.grab-x = self.mx - page.l;
+                        self.grab-y = self.my - page.t;
+                    }
+                }
+                if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.held = 0; }
+            }
+            moved => {
+                if (root.held == 0) { return; }
+                if (root.held == 15) {
+                    // Both sides change by the same share.
+                    self.slide-x(clamp((self.mx - self.grab-x) / page.width, 0, PagesBridge.cut-left + PagesBridge.cut-right));
+                    self.slide-y(clamp((self.my - self.grab-y) / page.height, 0, PagesBridge.cut-top + PagesBridge.cut-bottom));
+                } else {
+                    if (mod(root.held, 2) == 1) { PagesBridge.cut-left = clamp(self.mx / page.width, 0, 1 - PagesBridge.cut-right - self.smallest); }
+                    if (mod(floor(root.held / 2), 2) == 1) { PagesBridge.cut-top = clamp(self.my / page.height, 0, 1 - PagesBridge.cut-bottom - self.smallest); }
+                    if (mod(floor(root.held / 4), 2) == 1) { PagesBridge.cut-right = clamp(1 - self.mx / page.width, 0, 1 - PagesBridge.cut-left - self.smallest); }
+                    if (mod(floor(root.held / 8), 2) == 1) { PagesBridge.cut-bottom = clamp(1 - self.my / page.height, 0, 1 - PagesBridge.cut-top - self.smallest); }
+                }
+                PagesBridge.cut();
+            }
+            function slide-x(left: float) {
+                PagesBridge.cut-right = PagesBridge.cut-right + PagesBridge.cut-left - left;
+                PagesBridge.cut-left = left;
+            }
+            function slide-y(top: float) {
+                PagesBridge.cut-bottom = PagesBridge.cut-bottom + PagesBridge.cut-top - top;
+                PagesBridge.cut-top = top;
+            }
+        }
+    }
+    if PagesBridge.crop-count > 1: HorizontalLayout {
+        y: 2px;
+        height: 40px;
+        alignment: center;
+        spacing: 6px;
+        for back in [!Theme.rtl, Theme.rtl]: IconButton {
+            icon: back != Theme.rtl ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7";
+            label: back ? @tr("Previous page") : @tr("Next page");
+            clicked => { PagesBridge.crop-step(back ? -1 : 1); }
+        }
+        Text {
+            text: @tr("Page {}", PagesBridge.crop-page);
+            color: Theme.label2;
+            font-size: Theme.subhead;
+            vertical-alignment: center;
+        }
+    }
+}

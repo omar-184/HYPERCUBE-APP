@@ -1,0 +1,95 @@
+// The person's choices: the look, the language, how dates are read, the name
+// on their comments, and what is cleared from Settings. Also the question
+// for that name.
+import { LineEdit } from "std-widgets.slint";
+import { Theme, TextButton } from "theme.slint";
+import { Sheet, SheetBody, ButtonRow } from "sheets.slint";
+
+export global ChoicesBridge {
+    // In the order the rows show them; the first follows the system.
+    in-out property <int> look;
+    in-out property <int> language;
+    in-out property <int> dates;
+    in-out property <string> name;
+    // How many recent files there are.
+    in-out property <int> recent;
+    // What there is to delete, in words; "" while that is being found out.
+    in-out property <string> temporary;
+    in-out property <bool> can-delete;
+    callback pick-look(int);
+    callback pick-language(int);
+    callback pick-dates(int);
+    // The name as it is typed; it is written down when Settings closes.
+    callback set-name(string);
+    callback clear-recent();
+    callback delete-temporary();
+
+    // The question for the name.
+    in-out property <bool> ask-name;
+    callback give-name(string);
+    callback no-name();
+}
+
+// A name is typed in either direction, whatever the app's language.
+export component NameField inherits LineEdit {
+    accessible-label: @tr("Your name");
+    placeholder-text: @tr("Your name");
+    horizontal-alignment: Theme.rtl ? right : left;
+}
+
+export component AskName inherits Rectangle {
+    // The window's keys may go back to it.
+    callback done;
+    function give() {
+        if (field.text != "") {
+            ChoicesBridge.give-name(field.text);
+            root.done();
+        }
+    }
+    function skip() {
+        ChoicesBridge.no-name();
+        root.done();
+    }
+    // The question comes up while someone types in the file: what they were
+    // still typing is not their name.
+    Timer {
+        interval: 800ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            field.focus();
+        }
+    }
+    TouchArea { }
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Back) {
+                root.skip();
+                return accept;
+            }
+            reject
+        }
+        key-pressed => { accept }
+        Sheet {
+            title: @tr("What is your name?");
+            wide: 420px;
+            SheetBody {
+                Text {
+                    text: @tr("It goes on your comments and changes, so that others see who wrote them. It is saved in the file. You can change it in Settings.");
+                    font-size: Theme.subhead;
+                    color: Theme.label;
+                    wrap: word-wrap;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                field := NameField {
+                    accepted => { root.give(); }
+                }
+            }
+            ButtonRow {
+                TextButton { text: @tr("Not now"); clicked => { root.skip(); } }
+                TextButton { text: @tr("Continue"); filled: true; clicked => { root.give(); } }
+            }
+        }
+    }
+    init => { keys.focus(); }
+}

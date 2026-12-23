@@ -11,7 +11,7 @@ use pdfium_render::prelude::*;
 use crate::{Bitmap, Document, PdfError, Result, pdfium};
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// A box on a page, in fractions (0 to 1) of the page as the reader sees
@@ -357,7 +357,8 @@ impl Document {
         // `objects_mut` hands out the document's own lifetime, which
         // copying into another document needs; nothing is changed.
         let mut source = stamp.page(stamp_page)?;
-        for &n in pages {
+        for (i, &n) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             let mut page = self.page(n)?;
             let frame = Frame::of(&page)?;
             let mut obj = source
@@ -382,6 +383,10 @@ impl Document {
             } else {
                 page.objects_mut().add_object(obj).map_err(engine)?;
             }
+        }
+        drop(source);
+        if pages.len() > 1 {
+            self.keep_once()?;
         }
         Ok(())
     }
@@ -411,8 +416,10 @@ impl Document {
 
     /// Places a picture file (PNG, JPEG, ...) inside `area`.
     pub fn place_image_file(&mut self, file: &std::path::Path, area: Area) -> Result<()> {
-        let picture =
-            image::open(file).map_err(|e| PdfError::Open(format!("{}: {e}", file.display())))?;
+        let picture = std::fs::read(file)
+            .map_err(|e| e.to_string())
+            .and_then(|data| crate::edit::upright(&data).map_err(|e| e.to_string()))
+            .map_err(|e| PdfError::Open(format!("{}: {e}", file.display())))?;
         self.place_image(&picture, area)
     }
 
@@ -785,7 +792,8 @@ impl Document {
     /// The comments on the given pages.
     pub fn comments(&self, pages: &[usize]) -> Result<Vec<Found>> {
         let mut out = Vec::new();
-        for &n in pages {
+        for (i, &n) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             let page = self.page(n)?;
             for a in page.annotations().iter() {
                 let kind = format!("{:?}", a.annotation_type());
@@ -968,6 +976,7 @@ pub fn compare(a: &Document, b: &Document) -> Result<(Document, Comparison)> {
         text: Vec::new(),
     };
     for n in 1..=pages {
+        crate::step(n - 1, pages)?;
         let draw = |d: &Document| -> Result<Option<Bitmap>> {
             if n <= d.page_count() {
                 d.render(n, COMPARE_WIDTH).map(Some)

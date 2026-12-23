@@ -17,6 +17,7 @@ getrandom = "0.3"
 # Writing Arabic (and any right-to-left or joined script) into pages.
 rustybuzz = "0.20"
 unicode-bidi = "0.3"
+unicode-normalization = "0.1"
 
 [lints]
 workspace = true

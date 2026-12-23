@@ -4,14 +4,10 @@
 /// The most letters of an address that are shown.
 const SHOWN: usize = 240;
 
-/// Why a link is not opened.
+/// The link is not opened: it is neither a web page nor a mail address, or
+/// is not written as one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refused {
-    /// Neither a web page nor a mail address, or not written as one.
-    Kind,
-    /// Only secure pages (https) are opened on this system.
-    NotSecure,
-}
+pub struct Refused;
 
 /// A link that may be opened once the user agrees.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,9 +20,8 @@ pub struct Link {
     pub mail: bool,
 }
 
-/// Looks at a link before it is opened. `secure_only` where nothing but
-/// https can be opened.
-pub fn look(url: &str, secure_only: bool) -> Result<Link, Refused> {
+/// Looks at a link before it is opened.
+pub fn look(url: &str) -> Result<Link, Refused> {
     // Signs that are not seen but change how the address reads.
     let hidden = |c: char| {
         c.is_control()
@@ -35,9 +30,9 @@ pub fn look(url: &str, secure_only: bool) -> Result<Link, Refused> {
                 | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
     };
     if url.contains(hidden) {
-        return Err(Refused::Kind);
+        return Err(Refused);
     }
-    let (kind, rest) = url.split_once(':').ok_or(Refused::Kind)?;
+    let (kind, rest) = url.split_once(':').ok_or(Refused)?;
     let kind = kind.to_ascii_lowercase();
     let mail = kind == "mailto";
     let to = if mail {
@@ -51,10 +46,7 @@ pub fn look(url: &str, secure_only: bool) -> Result<Link, Refused> {
     } else {
         None
     };
-    let to = to.filter(|t| !t.is_empty()).ok_or(Refused::Kind)?;
-    if secure_only && kind != "https" {
-        return Err(Refused::NotSecure);
-    }
+    let to = to.filter(|t| !t.is_empty()).ok_or(Refused)?;
     let mut shown: String = url.chars().take(SHOWN).collect();
     if shown.len() < url.len() {
         shown.push('…');
@@ -72,7 +64,7 @@ mod tests {
 
     #[test]
     fn the_real_site_is_named() {
-        let site = |url| look(url, false).map(|l| l.to);
+        let site = |url| look(url).map(|l| l.to);
         assert_eq!(site("https://who.int/a?b"), Ok("who.int".into()));
         assert_eq!(
             site("https://who.int@evil.example/x"),
@@ -82,7 +74,7 @@ mod tests {
             site("HTTP://evil.example\\@who.int"),
             Ok("evil.example".into())
         );
-        let mail = look("mailto:ward@hospital.example?subject=x", false).unwrap();
+        let mail = look("mailto:ward@hospital.example?subject=x").unwrap();
         assert!(mail.mail && mail.to == "ward@hospital.example");
     }
 
@@ -99,17 +91,14 @@ mod tests {
             "https://who.int/\u{202e}fdp",
             "https://who.int/a\u{2003}b",
         ] {
-            assert_eq!(look(url, false), Err(Refused::Kind), "{url}");
+            assert_eq!(look(url), Err(Refused), "{url}");
         }
-        assert_eq!(look("http://who.int", true), Err(Refused::NotSecure));
-        assert_eq!(look("mailto:a@b.example", true), Err(Refused::NotSecure));
-        assert!(look("https://who.int", true).is_ok());
     }
 
     #[test]
     fn a_long_address_is_cut() {
         let url = format!("https://who.int/{}", "ا".repeat(500));
-        let shown = look(&url, false).unwrap().shown;
+        let shown = look(&url).unwrap().shown;
         assert_eq!(shown.chars().count(), SHOWN + 1);
     }
 }

@@ -148,3 +148,66 @@ fn flow_has_a_header_table() {
     assert!(matches!(flow[0], Block::Heading { level: 1, .. }));
     assert!(matches!(flow[2], Block::Table { header: true, .. }));
 }
+
+/// A row whose longest name touches its result is read as one line.
+#[test]
+fn a_line_over_two_columns_is_split_at_the_border() {
+    let word = |text: &str, x0: f32, x1: f32, y: f32| Word {
+        text: text.into(),
+        bbox: [x0, y, x1, y + 40.],
+    };
+    for rtl in [false, true] {
+        let (name, short) = if rtl {
+            (["الهيموغلوبين", "الكلي"], ["الصوديوم", "البوتاسيوم"])
+        } else {
+            (["Haemoglobin", "total"], ["Sodium", "Potassium"])
+        };
+        // On a right-to-left page the same places count from the right.
+        let at = |x0: f32, x1: f32| {
+            if rtl {
+                (1400. - x1, 1400. - x0)
+            } else {
+                (x0, x1)
+            }
+        };
+        let line = |parts: &[(&str, f32, f32)], y: f32| {
+            let words: Vec<Word> = (parts.iter())
+                .map(|&(t, a, b)| {
+                    let (x0, x1) = at(a, b);
+                    word(t, x0, x1, y)
+                })
+                .collect();
+            let x0 = words.iter().map(|w| w.bbox[0]).fold(f32::MAX, f32::min);
+            let x1 = words.iter().map(|w| w.bbox[2]).fold(f32::MIN, f32::max);
+            Line {
+                text: parts.iter().map(|p| p.0).collect::<Vec<_>>().join(" "),
+                quad: [[x0, y], [x1, y], [x1, y + 40.], [x0, y + 40.]],
+                bbox: [x0, y, x1, y + 40.],
+                score: 0.99,
+                words,
+            }
+        };
+        let lines = vec![
+            line(&[(short[0], 100., 260.)], 100.),
+            line(&[("140", 500., 560.)], 100.),
+            line(&[("135-145", 800., 940.)], 100.),
+            line(
+                &[
+                    (name[0], 100., 330.),
+                    (name[1], 345., 490.),
+                    ("9.8", 505., 555.),
+                ],
+                160.,
+            ),
+            line(&[("12-16", 800., 900.)], 160.),
+            line(&[(short[1], 100., 300.)], 220.),
+            line(&[("4.5", 500., 555.)], 220.),
+            line(&[("3.5-5.1", 800., 940.)], 220.),
+        ];
+        let page = Page::build(lines, 1400., 400.);
+        assert_eq!(page.rtl, rtl);
+        let t = page.tables().next().expect("a table");
+        let row: Vec<&str> = t.rows[1].iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(row, [&name.join(" "), "9.8", "12-16"]);
+    }
+}

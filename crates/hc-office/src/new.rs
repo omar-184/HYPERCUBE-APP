@@ -4,9 +4,9 @@
 //! matters, and right to left when asked.
 
 use crate::Result;
+use crate::book::Book;
 use crate::docx::Docx;
 use crate::package::Package;
-use crate::sheet::Workbook;
 
 /// The kinds of blank file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,9 +73,7 @@ fn word(rtl: bool) -> Result<Vec<u8>> {
 }
 
 fn excel(rtl: bool) -> Result<Vec<u8>> {
-    let mut wb = Workbook::new(if rtl { "ورقة1" } else { "Sheet1" });
-    wb.sheets[0].rtl = rtl;
-    crate::sheet::xlsx::write(&wb)
+    Book::blank(rtl).to_bytes("new.xlsx")
 }
 
 #[cfg(test)]
@@ -88,9 +86,9 @@ mod tests {
         for rtl in [false, true] {
             let d = Docx::open(&blank(Kind::Word, rtl).unwrap()).unwrap();
             assert_eq!(d.markdown().trim(), "");
-            let wb = Workbook::open(&blank(Kind::Excel, rtl).unwrap(), "x.xlsx").unwrap();
-            assert_eq!(wb.sheets.len(), 1);
-            assert_eq!(wb.sheets[0].rtl, rtl);
+            let b = Book::open("x.xlsx", &blank(Kind::Excel, rtl).unwrap(), None).unwrap();
+            assert_eq!(b.tabs().len(), 1);
+            assert_eq!(b.view().rtl, rtl);
             let p = Deck::open("a.pptx", &blank(Kind::PowerPoint, rtl).unwrap()).unwrap();
             assert_eq!(p.count(), 1);
             assert_eq!(p.size(), (960.0, 540.0));

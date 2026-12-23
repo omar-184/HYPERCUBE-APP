@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 use hc_office::docx::Docx;
 
 use hc_office::markdown;
+use hc_pdf::typeset::PlacedHeading;
 use hc_ui::Language;
 use hc_ui::bars::Edge;
-use slint::{ComponentHandle, SharedString, Timer, TimerMode};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use crate::ui::AppWindow;
+use crate::ui::{AppWindow, ContentsItem, ReadBridge};
 use crate::{Job, file_name, language, sync_bars, with_state};
 
 fn ext(path: &Path) -> String {
@@ -21,43 +22,7 @@ fn ext(path: &Path) -> String {
 }
 
 /// Whether a path is a file shown through the text editor.
-pub fn is_markdown(path: &Path) -> bool {
-    matches!(ext(path).as_str(), "md" | "markdown")
-}
-
-/// The extension a changed copy is saved with: old Office files are saved
-/// in the new format (.doc as .docx, .xls as .xlsx), never in their own.
-fn copy_ext(path: &Path) -> String {
-    match ext(path).as_str() {
-        "doc" => "docx".into(),
-        "xls" => "xlsx".into(),
-        other => other.to_string(),
-    }
-}
-
-/// The first free "name (changed).ext" beside a file.
-pub(crate) fn copy_path(path: &Path) -> PathBuf {
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-    let suffix = match language() {
-        Language::English => "changed",
-        Language::Arabic => "معدل",
-    };
-    (1..)
-        .map(|n| {
-            let tag = if n == 1 {
-                suffix.to_string()
-            } else {
-                format!("{suffix} {n}")
-            };
-            dir.join(format!("{stem} ({tag}).{}", copy_ext(path)))
-        })
-        .find(|p| !p.exists())
-        .unwrap_or_else(|| dir.join(format!("{stem} ({suffix}).{}", copy_ext(path))))
-}
+pub use hc_office::kinds::is_markdown;
 
 /// Whether text reads right to left, by its first strong letter.
 fn reads_rtl(text: &str) -> bool {
@@ -70,27 +35,45 @@ fn reads_rtl(text: &str) -> bool {
 #[derive(Default)]
 pub struct MdState {
     pub saved: String,
+    undo: hc_ui::undo::Undo,
+    /// The headings, as they lie on the pages in view.
+    headings: Vec<PlacedHeading>,
+    /// The width the pages were laid out to, on a narrow screen.
+    narrow: Option<f32>,
     /// Edits not saved yet, kept per file for this session so leaving a
     /// file never loses them.
     pub drafts: Vec<(PathBuf, String)>,
 }
 
+/// The text of a file, however it was written; it is saved as UTF-8.
+fn read(path: &std::path::Path) -> std::io::Result<String> {
+    std::fs::read(path).map(|b| hc_core::text::decode(&b).into_owned())
+}
+
 /// Opens a Markdown file: shows its text (or the unsaved draft) and asks
 /// the PDF thread to lay it out.
 pub fn open(ui: &AppWindow, path: PathBuf) {
-    let saved = match std::fs::read_to_string(&path) {
+    let mut saved = match read(&path) {
         Ok(t) => t,
         Err(e) => {
             let text = match language() {
                 Language::English => format!("Could not open {}: {e}", file_name(&path)),
                 Language::Arabic => format!("تعذّر فتح {}: {e}", file_name(&path)),
             };
-            ui.set_message(text.into());
+            ui.set_message(crate::errors::told(text));
             crate::tabs::failed(ui);
             ui.set_viewing(false);
             return;
         }
     };
+    // A recovery copy is a draft like any other.
+    if let Ok((_, copy)) = crate::recovery::read(&path)
+        && crate::recovery::opened(ui, &path)
+    {
+        let copy = String::from_utf8_lossy(&copy).into_owned();
+        with_state(|s| s.md.drafts.push((path.clone(), copy)));
+        saved = read(&path).unwrap_or_default();
+    }
     let draft = with_state(|s| {
         s.md.saved = saved.clone();
         s.md.drafts
@@ -104,23 +87,119 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
     ui.set_md_rtl(reads_rtl(&text));
     ui.set_md_text(text.clone().into());
     ui.invoke_md_select(0, 0);
+    with_state(|s| s.md.undo.open(&text));
+    show_steps(ui);
+    let narrow = narrow(ui);
     with_state(|s| {
         s.generation += 1;
         s.file = Some(path.clone());
+        s.md.narrow = narrow;
         let _ = s.jobs.send(Job::Typeset {
             generation: s.generation,
             text,
             base: path.parent().map(Path::to_path_buf),
+            narrow,
             refresh: false,
         });
     });
     mark_unsaved(ui);
 }
 
+/// A4 shown narrower than this has letters too small to read.
+const NARROW: f32 = 520.0;
+
+/// The width of the pages on a screen too narrow for A4, in points.
+fn narrow(ui: &AppWindow) -> Option<f32> {
+    let width = crate::page_width(ui, 1.0);
+    (width < NARROW).then(|| (width * 0.75).max(150.0))
+}
+
+/// Lays the text out again when the screen became narrow, wide, or turned.
+pub fn fit(ui: &AppWindow) {
+    if !ui.get_md_open() {
+        return;
+    }
+    let same = match (narrow(ui), with_state(|s| s.md.narrow)) {
+        (Some(a), Some(b)) => (a - b).abs() < 20.0,
+        (a, b) => a.is_none() == b.is_none(),
+    };
+    if !same {
+        refresh(ui);
+    }
+}
+
+/// Prints the text in view, on A4.
+pub fn print(ui: &AppWindow) {
+    let Some(path) = with_state(|s| s.file.clone()) else {
+        return;
+    };
+    let text = ui.get_md_text().to_string();
+    let made = crate::scratch::dir("print").and_then(|dir| {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let out = dir.join(format!("{stem}.pdf"));
+        let pdf = hc_office::convert::markdown_to_pdf(&text, path.parent())
+            .and_then(|d| d.to_bytes())
+            .map_err(|e| e.to_string())?;
+        hc_core::files::write(&out, pdf).map_err(|e| e.to_string())?;
+        Ok(out)
+    });
+    match made {
+        Ok(out) => crate::files::print(ui, Some(out)),
+        Err(e) => say(
+            ui,
+            format!("Could not print: {e}"),
+            format!("تعذّرت الطباعة: {e}"),
+        ),
+    }
+}
+
+/// Lists the text's headings beside the pages.
+pub fn show_headings(ui: &AppWindow, found: Vec<PlacedHeading>) {
+    let top = found.iter().map(|h| h.level).min().unwrap_or(1);
+    let items: Vec<ContentsItem> = found
+        .iter()
+        .map(|h| ContentsItem {
+            title: h.text.as_str().into(),
+            level: i32::from(h.level - top) + 1,
+            page: h.page as i32 - 1,
+        })
+        .collect();
+    with_state(|s| s.md.headings = found);
+    ui.global::<ReadBridge>()
+        .set_contents(ModelRc::new(VecModel::from(items)));
+}
+
+/// Goes to a heading: in the pages, and in the text while it is edited.
+fn go_to_heading(ui: &AppWindow, at: usize) {
+    let Some((place, count)) =
+        with_state(|s| Some((s.md.headings.get(at)?.clone(), s.md.headings.len())))
+    else {
+        return;
+    };
+    crate::reader::go_to_place(ui, place.page - 1, place.y);
+    if !ui.get_md_editing() {
+        return;
+    }
+    let text = ui.get_md_text();
+    let lines = hc_office::markdown::outline(&text);
+    // The text may be ahead of the pages by a heading just typed.
+    if lines.len() == count {
+        let start: usize = text
+            .split_inclusive('\n')
+            .take(lines[at].line - 1)
+            .map(str::len)
+            .sum();
+        let start = i32::try_from(start).unwrap_or(0);
+        ui.invoke_md_select(start, start);
+    }
+}
+
 /// Lays the editor's text out again, keeping the place in the pages.
 fn refresh(ui: &AppWindow) {
     let text = ui.get_md_text().to_string();
+    let narrow = narrow(ui);
     with_state(|s| {
+        s.md.narrow = narrow;
         let base = s
             .file
             .as_deref()
@@ -130,9 +209,32 @@ fn refresh(ui: &AppWindow) {
             generation: s.generation,
             text,
             base,
+            narrow,
             refresh: true,
         });
     });
+}
+
+/// Which of Undo and Redo can be pressed.
+fn show_steps(ui: &AppWindow) {
+    let (back, forward) = with_state(|s| (s.md.undo.can_undo(), s.md.undo.can_redo()));
+    ui.set_md_can_undo(back);
+    ui.set_md_can_redo(forward);
+}
+
+/// One step back or forward in the text.
+fn step(ui: &AppWindow, back: bool) {
+    let Some((text, caret)) = with_state(|s| {
+        let u = &mut s.md.undo;
+        let to = if back { u.undo() } else { u.redo() };
+        to.map(|(text, caret)| (text.to_string(), caret))
+    }) else {
+        return;
+    };
+    ui.set_md_text(text.into());
+    let caret = i32::try_from(caret).unwrap_or(0);
+    ui.invoke_md_select(caret, caret);
+    ui.invoke_md_edited();
 }
 
 fn mark_unsaved(ui: &AppWindow) {
@@ -164,12 +266,19 @@ fn say(ui: &AppWindow, english: String, arabic: String) {
         Language::English => english,
         Language::Arabic => arabic,
     };
-    ui.set_page_label(text.into());
+    ui.set_page_label(crate::errors::told(text));
 }
 
 /// Connects the Markdown callbacks.
 pub fn wire(ui: &AppWindow) {
     let timer = std::rc::Rc::new(Timer::default());
+
+    let w = ui.as_weak();
+    ui.global::<ReadBridge>().on_heading(move |at| {
+        if let (Some(ui), Ok(at)) = (w.upgrade(), usize::try_from(at)) {
+            go_to_heading(&ui, at);
+        }
+    });
 
     let w = ui.as_weak();
     ui.on_md_toggle_edit(move || {
@@ -194,7 +303,11 @@ pub fn wire(ui: &AppWindow) {
     ui.on_md_edited(move || {
         let ui = w.unwrap();
         mark_unsaved(&ui);
-        ui.set_md_rtl(reads_rtl(&ui.get_md_text()));
+        let text = ui.get_md_text();
+        ui.set_md_rtl(reads_rtl(&text));
+        let caret = usize::try_from(ui.get_md_cursor()).unwrap_or(0);
+        with_state(|s| s.md.undo.changed(&text, caret, std::time::Instant::now()));
+        show_steps(&ui);
         // The pages beside the editor follow shortly after typing stops.
         let w = ui.as_weak();
         t.start(
@@ -213,6 +326,10 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_md_format(move |kind| {
         let ui = w.unwrap();
+        if kind == "undo" || kind == "redo" {
+            step(&ui, kind == "undo");
+            return;
+        }
         if kind == "picture" {
             let w = ui.as_weak();
             crate::dialog::FileDialog::new()
@@ -277,6 +394,9 @@ pub fn wire(ui: &AppWindow) {
         };
         let text = ui.get_md_text().to_string();
         let done = export(&text, &path, &out);
+        if done.is_ok() {
+            crate::dialog::written(&out, true);
+        }
         match done {
             Ok(Some(missing)) => say(
                 &ui,
@@ -307,11 +427,11 @@ pub fn save(ui: &AppWindow) -> bool {
     let Some(out) = crate::tabs::save_target(&path, path.clone()) else {
         return false;
     };
-    match std::fs::write(&out, &text) {
+    match hc_core::files::write(&out, &text) {
         Ok(()) => {
             crate::tabs::saved_as(ui, &path, &out);
             if out != path {
-                with_state(|s| s.file = Some(out.clone()));
+                with_state(|s| s.file = Some(hc_core::files::real(&out)));
                 crate::save_settings();
                 ui.set_file_name(file_name(&out).into());
             }
@@ -335,20 +455,6 @@ pub fn save(ui: &AppWindow) -> bool {
     }
 }
 
-/// `path` itself when it is a saved copy ("... (changed).docx"), else an
-/// empty path.
-pub(crate) fn copy_path_of(path: &Path) -> PathBuf {
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if stem.ends_with("(changed)") || stem.ends_with("(معدل)") {
-        path.to_path_buf()
-    } else {
-        PathBuf::new()
-    }
-}
-
 /// Writes `text` (from the file `source`) as a PDF, a web page or a Word
 /// file, by the extension of `out`.
 /// Gives a note when some letters could not be written.
@@ -363,7 +469,7 @@ pub fn export(text: &str, source: &Path, out: &Path) -> Result<Option<String>, S
         let bytes = Docx::blank()
             .with_markdown(text, source.parent())
             .map_err(|e| e.to_string())?;
-        std::fs::write(out, bytes).map_err(|e| e.to_string())?;
+        hc_core::files::write(out, bytes).map_err(|e| e.to_string())?;
         return Ok(None);
     }
     if html {
@@ -371,7 +477,7 @@ pub fn export(text: &str, source: &Path, out: &Path) -> Result<Option<String>, S
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        std::fs::write(out, markdown::to_html(text, &title)).map_err(|e| e.to_string())?;
+        hc_core::files::write(out, markdown::to_html(text, &title)).map_err(|e| e.to_string())?;
         Ok(None)
     } else {
         let doc = hc_office::convert::markdown_to_pdf(text, source.parent())

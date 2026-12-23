@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use hc_pdf::edit::{NumberFormat, Numbering, Position, Watermark};
+use hc_pdf::edit::{NumberFormat, Numbering, PictureMark, Position, Watermark};
 use hc_pdf::pages::Paper;
 use hc_pdf::{Document, ranges, secure};
 
@@ -13,6 +13,8 @@ Edit and security tools (nothing overwrites IN):
   hc pdf number IN OUT [--at bottom|bottom-left|bottom-right|top|top-left|top-right]
                 [--style plain|of-total|dashes] [--start N] [--pages PAGES]
   hc pdf watermark IN OUT TEXT [--size PT] [--opacity 0-1] [--angle DEG] [--pages PAGES]
+  hc pdf watermark IN OUT --picture FILE [--size PERCENT] [--opacity 0-1] [--angle DEG]
+                                             A logo in the middle, 60% of the page wide
   hc pdf flatten IN OUT               Merge form fields and comments into the pages
   hc pdf protect IN OUT PASSWORD [--owner PASSWORD] [--no-print] [--no-copy] [--no-edit]
   hc pdf unlock IN OUT PASSWORD       Remove the password (you must know it)
@@ -35,11 +37,22 @@ pub(crate) fn open(file: &str) -> Result<Document, String> {
     Document::open(Path::new(file)).map_err(|e| format!("{file}: {e}\n"))
 }
 
-fn same_file(a: &str, b: &str) -> bool {
+pub(crate) fn same_file(a: &str, b: &str) -> bool {
     matches!(
         (std::fs::canonicalize(a), std::fs::canonicalize(b)),
         (Ok(a), Ok(b)) if a == b
     )
+}
+
+/// How strongly a watermark shows, checked.
+fn opacity(n: f32) -> Result<f32, String> {
+    if n > 0.0 && n <= 1.0 {
+        Ok(n)
+    } else {
+        Err(format!(
+            "--opacity {n}: give a number above 0 (invisible) up to 1 (solid), such as 0.25\n"
+        ))
+    }
 }
 
 pub(crate) fn guard(out: &str, inputs: &[&str]) -> Result<(), String> {
@@ -55,12 +68,15 @@ fn save(doc: &Document, out: &str, inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
     doc.save(Path::new(out))
         .map_err(|e| format!("{out}: {e}\n"))?;
-    Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+    Ok(format!(
+        "wrote {out} ({})\n",
+        crate::many(doc.page_count(), "page")
+    ))
 }
 
 pub(crate) fn write_bytes(bytes: &[u8], out: &str, inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
-    std::fs::write(out, bytes).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, bytes).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!("wrote {out}\n"))
 }
 
@@ -188,18 +204,41 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
                 save(&doc, out, &[input])
             }
             ("watermark", [input, out, text]) => {
+                if f.get("--picture").is_some() {
+                    return Err("give a text or --picture, not both\n".into());
+                }
                 let mut doc = open(input)?;
                 let d = Watermark::default();
                 let mark = Watermark {
                     text: text.to_string(),
                     size: f.num("--size", d.size)?,
-                    opacity: f.num("--opacity", d.opacity)?,
+                    opacity: opacity(f.num("--opacity", d.opacity)?)?,
                     angle: f.num("--angle", d.angle)?,
                     ..d
                 };
                 let list = pages(&doc, &f)?;
                 doc.watermark(&list, &mark).map_err(err)?;
                 save(&doc, out, &[input])
+            }
+            ("watermark", [input, out]) if f.get("--picture").is_some() => {
+                let mut doc = open(input)?;
+                let d = PictureMark::default();
+                let share: f32 = f.num("--size", d.share * 100.0)?;
+                if !(share > 0.0 && share <= 100.0) {
+                    return Err(format!(
+                        "--size {share}: with a picture, give a percentage of the page up to 100\n"
+                    ));
+                }
+                let mark = PictureMark {
+                    share: share / 100.0,
+                    opacity: opacity(f.num("--opacity", d.opacity)?)?,
+                    angle: f.num("--angle", d.angle)?,
+                };
+                let list = pages(&doc, &f)?;
+                let picture = f.get("--picture").unwrap_or_default();
+                doc.watermark_picture(&list, Path::new(picture), mark)
+                    .map_err(err)?;
+                save(&doc, out, &[input, picture])
             }
             ("flatten", [input, out]) => {
                 let mut doc = open(input)?;
@@ -277,7 +316,9 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
                     .unwrap_or_else(|| "page".into());
                 let mut msg = String::new();
                 for page in pages(&doc, &f)? {
-                    let out = Path::new(outdir).join(format!("{stem} ({page}).{ext}"));
+                    let out = hc_core::files::unused(
+                        &Path::new(outdir).join(format!("{stem} ({page}).{ext}")),
+                    );
                     let (w, h) = doc.page_to_image(page, dpi, &out).map_err(err)?;
                     msg.push_str(&format!("wrote {} ({w} x {h} px)\n", out.display()));
                 }
@@ -333,6 +374,31 @@ mod tests {
             "--pages",
             "2",
         ]);
+        for wrong in ["5", "0", "-1"] {
+            let said = run(&s(&[
+                "watermark",
+                &input,
+                &p("x.pdf"),
+                "A",
+                "--opacity",
+                wrong,
+            ]));
+            assert!(said.unwrap().unwrap_err().contains("above 0"));
+        }
+        let logo = p("logo.png");
+        image::RgbImage::new(40, 20).save(&logo).unwrap();
+        let (out, line) = (p("logo.pdf"), ["--picture", &logo, "--size"]);
+        ok(&["watermark", &input, &out, line[0], line[1], line[2], "40"]);
+        let wrong = run(&s(&[
+            "watermark",
+            &input,
+            &out,
+            line[0],
+            line[1],
+            line[2],
+            "140",
+        ]));
+        assert!(wrong.unwrap().unwrap_err().contains("up to 100"));
         ok(&["flatten", &input, &p("f.pdf")]);
 
         ok(&["protect", &input, &p("locked.pdf"), "open-me", "--no-copy"]);
@@ -376,6 +442,9 @@ mod tests {
             msg.contains("in (2).jpg") && msg.contains("595 x 842"),
             "{msg}"
         );
+        // A second time keeps the first pictures.
+        let again = ok(&["to-images", &input, &p("pics"), "--jpg", "--pages", "2"]);
+        assert!(again.contains("in (2) (2).jpg"), "{again}");
         ok(&[
             "from-images",
             &p("back.pdf"),

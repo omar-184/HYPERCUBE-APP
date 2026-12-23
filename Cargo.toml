@@ -19,6 +19,7 @@ hc-imaging = { path = "crates/hc-imaging" }
 hc-office = { path = "crates/hc-office" }
 hc-ui = { path = "crates/hc-ui" }
 hc-platform = { path = "crates/hc-platform" }
+hc-cli = { path = "crates/hc-cli" }
 
 # The Word editor's engine (WordCraft, MIT or Apache-2.0). One pinned
 # version, updated on purpose; see docs/specs/v0.4.md.
@@ -96,6 +97,10 @@ craft-font-store = { path = "vendor/craft-font-store" }
 # Made to fit that version; see vendor/deckcraft-pptx/Cargo.toml.
 [patch."https://github.com/storytold/deckcraft"]
 deckcraft-pptx = { path = "vendor/deckcraft-pptx" }
+
+# Carries its Arabic font in the file; see vendor/gridcraft-pdf/Cargo.toml.
+[patch."https://github.com/storytold/gridcraft"]
+gridcraft-pdf = { path = "vendor/gridcraft-pdf" }
 
 # The patched libraries the engines are written against.
 [patch.crates-io]

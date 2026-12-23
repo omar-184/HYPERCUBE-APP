@@ -21,17 +21,17 @@ Scanner (photos of pages; everything stays on this computer):
                                              always with --curved)
   hc scan turn IN OUT --deg 90|180|270 [--flip]
   hc scan filter IN OUT --filter F           F: original, auto, clean, brighter,
-                                             no-shadow, grey, bw, ink-saver
+                                             no-shadow, gray, bw, ink-saver
   hc scan remove-ink IN OUT [--colors blue,red,green]
                                              Coloured pen, stamps and watermarks become paper
-  hc scan remove-faint IN OUT                Faint grey marks become paper
+  hc scan remove-faint IN OUT                Faint gray marks become paper
   hc scan remove-handwriting IN OUT [--mask MASK.png]
                                              Handwriting in any pen colour (signatures,
                                              ticks, notes) becomes paper; printed text
                                              stays. Uses a small model of our own
   hc scan erase IN OUT X,Y,W,H               Paint an area with the paper around it
   hc scan pdf OUT.pdf PIC... [--filter F] [--colors C] [--faint] [--handwriting] [--whole]
-                [--searchable] [--curved|--not-curved]
+                [--searchable] [--curved|--not-curved] [--paper a4|a5|letter|...]
                                              Photos to one PDF: found, flattened, cleaned.
                                              A PIC may be a PDF: its pages are levelled
                                              and cleaned, not flattened
@@ -42,7 +42,7 @@ Scanner (photos of pages; everything stays on this computer):
                                              or program contains NAME (Windows for now)
   hc scan windows                            List the windows a screenshot can take
   hc scan devices                            List the scanners and cameras (Windows for now)
-  hc scan from-scanner OUT.pdf [--scanner NAME] [--glass|--feeder] [--grey] [--dpi N]
+  hc scan from-scanner OUT.pdf [--scanner NAME] [--glass|--feeder] [--gray] [--dpi N]
                 [--filter F] [--handwriting] [--searchable]
                                              Scan with a flatbed or sheet feeder (every
                                              sheet in it) into one PDF of clean pages;
@@ -69,6 +69,7 @@ struct Opts<'a> {
     dpi: Option<u32>,
     mask: Option<&'a str>,
     handwriting: bool,
+    paper: Option<hc_pdf::PageSize>,
 }
 
 fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
@@ -91,6 +92,7 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
         dpi: None,
         mask: None,
         handwriting: false,
+        paper: None,
     };
     let mut it = args.iter();
     while let Some(&a) = it.next() {
@@ -138,6 +140,13 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
             "--feeder" => o.source = hc_platform::scanner::Source::Feeder,
             "--grey" | "--gray" => o.grey = true,
             "--mask" => o.mask = Some(value()?),
+            "--paper" => {
+                let v = value()?;
+                let paper = hc_pdf::pages::Paper::from_name(v).ok_or_else(|| {
+                    format!("--paper: `{v}` is not one of a3, a4, a5, letter, legal\n")
+                })?;
+                o.paper = Some(paper.size());
+            }
             "--handwriting" => o.handwriting = true,
             "--dpi" => {
                 let v = value()?;
@@ -387,6 +396,7 @@ fn from_scanner(o: &Opts) -> Result<String, String> {
         dpi: o.dpi,
         mask: None,
         handwriting: o.handwriting,
+        paper: o.paper,
     };
     pdf(&again)
 }
@@ -447,6 +457,7 @@ pub(crate) fn pdf_page(done: &Scanned) -> ScanPage {
         picture,
         width: points.0,
         height: points.1,
+        paper: None,
     }
 }
 
@@ -559,7 +570,10 @@ fn pdf(o: &Opts) -> Result<String, String> {
                 "{pic}: no page stood out; the whole picture was kept\n"
             ));
         }
-        pages.push(pdf_page(&done));
+        pages.push(ScanPage {
+            paper: o.paper,
+            ..pdf_page(&done)
+        });
     }
     if total > 1 {
         eprintln!();
@@ -569,13 +583,13 @@ fn pdf(o: &Opts) -> Result<String, String> {
     if o.searchable {
         let (b, read) = crate::ocr_tools::searchable_bytes(bytes)?;
         bytes = b;
-        msg.push_str(&format!("{read} pages read by OCR\n"));
+        msg.push_str(&format!("{} read by OCR\n", crate::many(read, "page")));
     }
     let size = bytes.len();
     write_bytes(&bytes, out, pics)?;
     Ok(format!(
-        "wrote {out} ({} pages, {})\n{msg}{notes}",
-        pages.len(),
+        "wrote {out} ({}, {})\n{msg}{notes}",
+        crate::many(pages.len(), "page"),
         human(size)
     ))
 }

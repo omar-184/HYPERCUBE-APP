@@ -17,7 +17,7 @@ mod android {
     use jni::EnvUnowned;
     use jni::errors::ThrowRuntimeExAndDefault;
     use jni::objects::{JByteArray, JObject, JString};
-    use jni::sys::jint;
+    use jni::sys::{jboolean, jint};
 
     /// Started by the `android-activity` glue once the activity exists.
     #[unsafe(no_mangle)]
@@ -68,7 +68,7 @@ mod android {
     }
 
     /// `HypercubeActivity.onTest(String action)`: the emulator check
-    /// pressing a button (`open`, `scan`, `camera` or `update`).
+    /// pressing a button (`open`, `save`, `scan`, `camera` or `update`).
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_app_hypercube_HypercubeActivity_onTest<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -92,6 +92,49 @@ mod android {
     ) {
         env.with_env(|env| -> jni::errors::Result<()> {
             hc_app::android::install_answer(answer.try_to_string(env)?);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+    }
+
+    /// `HypercubeActivity.onAside()`: the app is put aside, and Android may
+    /// end it at any moment.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_app_hypercube_HypercubeActivity_onAside<'caller>(
+        _env: EnvUnowned<'caller>,
+        _this: JObject<'caller>,
+    ) {
+        hc_app::android::aside();
+    }
+
+    /// `HypercubeActivity.onCopying(String name, boolean failed)`: a file
+    /// is being copied into the app, or could not be.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_app_hypercube_HypercubeActivity_onCopying<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _this: JObject<'caller>,
+        name: JString<'caller>,
+        failed: jboolean,
+    ) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            hc_app::android::copying(name.try_to_string(env)?, failed);
+            Ok(())
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+    }
+
+    /// `HypercubeActivity.onSavedBack(String path, String answer)`: whether
+    /// a saved file also reached the document it came from.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_app_hypercube_HypercubeActivity_onSavedBack<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _this: JObject<'caller>,
+        path: JString<'caller>,
+        answer: JString<'caller>,
+    ) {
+        env.with_env(|env| -> jni::errors::Result<()> {
+            let path = path.try_to_string(env)?;
+            hc_app::android::saved_back(path.into(), answer.try_to_string(env)?);
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>()

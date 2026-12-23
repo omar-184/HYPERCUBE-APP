@@ -61,6 +61,17 @@ pub fn said(name: &str, answer: String) -> Option<String> {
     (!answer.is_empty()).then(|| format!("{name}: {answer}"))
 }
 
+/// Says which values a step on a sheet deleted: nobody is there to be asked.
+fn deleted(step: &str, lost: &[crate::book::Lost]) -> Option<String> {
+    let mut cells: Vec<String> = (lost.iter().take(20))
+        .map(|(cell, text)| format!("{cell} ({text})"))
+        .collect();
+    if lost.len() > cells.len() {
+        cells.push(format!("and {} more", lost.len() - cells.len()));
+    }
+    (!lost.is_empty()).then(|| format!("{step}: deleted {}", cells.join(", ")))
+}
+
 /// One step. Says what it did when that is not plain from the step.
 pub fn word(w: &mut Word, step: &str) -> Result<Option<String>, String> {
     match step {
@@ -153,8 +164,9 @@ pub fn book(
         "unlock" => b.set_password(None),
         "tool" => {
             let (name, given) = parse(value)?;
+            let lost = b.tool_deletes(name, &given);
             let answer = b.use_tool(name, &given).map_err(|e| e.0)?;
-            return Ok(said(name, answer));
+            return Ok(deleted(name, &lost).or_else(|| said(name, answer)));
         }
         _ => {
             let known = ACTIONS
@@ -163,7 +175,9 @@ pub fn book(
             if !known {
                 return Err(format!("{step}: no such step"));
             }
+            let lost = b.act_deletes(step);
             b.act(step).map_err(|e| format!("{step}: {e}"))?;
+            return Ok(deleted(step, &lost));
         }
     }
     Ok(None)
@@ -220,6 +234,8 @@ pub fn deck(d: &mut Deck, step: &str) -> Result<Option<String>, String> {
             let n = slide(d, n).map_err(plain)?;
             d.go_to(n);
         }
+        Some(("lock", password)) if !password.is_empty() => d.set_password(Some(password)),
+        None if step == "unlock" => d.set_password(None),
         Some(("pick", "none")) => d.pick_nothing(),
         Some(("pick", what)) => {
             let id = match what {

@@ -9,7 +9,9 @@ use slint_build::{CompilerConfiguration, DefaultTranslationContext};
 fn main() {
     let config = CompilerConfiguration::new()
         .with_bundled_translations("translations")
-        .with_default_translation_context(DefaultTranslationContext::None);
+        .with_default_translation_context(DefaultTranslationContext::None)
+        // Names of the parts, for the tests that look for a button.
+        .with_debug_info(std::env::var("PROFILE").as_deref() == Ok("debug"));
     slint_build::compile_with_config("ui/app.slint", config).expect("compile ui/app.slint");
     println!("cargo:rerun-if-changed=translations");
     println!("cargo:rerun-if-changed=icons");

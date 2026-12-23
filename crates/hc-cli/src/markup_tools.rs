@@ -26,7 +26,10 @@ fn save(doc: &Document, out: &str, inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
     doc.save(Path::new(out))
         .map_err(|e| format!("{out}: {e}\n"))?;
-    Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+    Ok(format!(
+        "wrote {out} ({})\n",
+        crate::many(doc.page_count(), "page")
+    ))
 }
 
 /// Reads strokes written as "x,y x,y; x,y x,y" (fractions of the box).
@@ -103,7 +106,7 @@ fn run_tool(tool: &str, args: &[&str]) -> Result<String, String> {
                 .map(|p| area(p))
                 .collect::<Result<Vec<_>, _>>()?;
             let n = doc.redact(&areas, f.num("--dpi", 200u32)?).map_err(err)?;
-            save(&doc, out, &[input]).map(|s| format!("{s}{n} pages blackened\n"))
+            save(&doc, out, &[input]).map(|s| format!("{s}{} blackened\n", crate::many(n, "page")))
         }
         ("annotate", [input]) => {
             let doc = open(input)?;
@@ -212,7 +215,7 @@ mod tests {
         ]);
         assert!(
             run_ok(&["redact", &p("in.pdf"), &p("r.pdf"), "2:0.3,0.85,0.4,0.15"])
-                .contains("1 pages blackened")
+                .contains("1 page blackened")
         );
         run_ok(&[
             "annotate",

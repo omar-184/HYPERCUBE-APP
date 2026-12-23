@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="icon_blue">#FF0071E3</color>
+    <!-- The app's own light background, so opening it does not flash dark. -->
+    <color name="start_window">#FFF2F2F7</color>
+    <style name="Hypercube" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_window</item>
+    </style>
+</resources>

@@ -177,7 +177,7 @@ fn write(run: &Run, pages: &[(usize, Page)], checked: bool) -> Result<(), String
         }
         Output::File(f) => export::bytes(&pages, f, checked)?,
     };
-    std::fs::write(&run.output, bytes).map_err(|e| e.to_string())
+    hc_core::files::write(&run.output, bytes).map_err(|e| e.to_string())
 }
 
 /// The job itself, on its own thread.
@@ -185,6 +185,7 @@ fn work(
     source: PathBuf,
     kind: Output,
     pages_text: String,
+    folder: Option<PathBuf>,
     lang: Language,
     report: &dyn Fn(String),
 ) -> Result<(Run, bool), String> {
@@ -237,9 +238,19 @@ fn work(
             (Language::Arabic, false) => "كل الصفحات فيها نص بالفعل، فلا شيء للقراءة.".into(),
         });
     }
+    if read.iter().all(|(_, page, _)| page.is_empty()) {
+        return Err(match lang {
+            Language::English => "No text was found.".into(),
+            Language::Arabic => "لم يُعثر على أي نص.".into(),
+        });
+    }
+    let named = match (folder, source.file_name()) {
+        (Some(folder), Some(name)) => folder.join(name),
+        _ => source.clone(),
+    };
     let output = match kind {
-        Output::Searchable => copy_path_as(&source, suffix("ocr", lang), Some("pdf")),
-        Output::File(f) => copy_path_as(&source, suffix("ocr-text", lang), Some(f.ext())),
+        Output::Searchable => copy_path_as(&named, suffix("ocr", lang), Some("pdf")),
+        Output::File(f) => copy_path_as(&named, suffix("ocr-text", lang), Some(f.ext())),
     };
     let mut pages = Vec::new();
     let mut numbers = Vec::new();
@@ -278,12 +289,24 @@ fn work(
     Ok((run, stopped))
 }
 
-/// Start the Read Text tool from its sheet.
-pub fn start(ui: &AppWindow, source: Option<PathBuf>, output: usize, pages: String) {
+/// Stops reading after the page being read.
+pub fn stop() {
+    STOP.store(true, Ordering::Relaxed);
+}
+
+/// Start the Read Text tool from its sheet; the result goes beside the
+/// source, or into `folder`.
+pub fn start(
+    ui: &AppWindow,
+    source: Option<PathBuf>,
+    output: usize,
+    pages: String,
+    folder: Option<PathBuf>,
+) {
     let lang = language();
     let Some(source) = source else {
         ui.set_form_failed(true);
-        ui.set_form_status("open a PDF or a picture first".into());
+        ui.set_form_status(crate::errors::told("open a PDF or a picture first"));
         return;
     };
     STOP.store(false, Ordering::Relaxed);
@@ -292,22 +315,41 @@ pub fn start(ui: &AppWindow, source: Option<PathBuf>, output: usize, pages: Stri
     ui.set_form_has_result(false);
     ui.set_form_status(SharedString::new());
     ui.global::<OcrBridge>().set_can_check(false);
-    ui.global::<OcrBridge>().set_stoppable(true);
     let kind = Output::from_index(output);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let w = weak.clone();
         let report = move |text: String| {
-            let _ = w.upgrade_in_event_loop(move |ui| ui.set_form_status(text.into()));
+            let _ = w.upgrade_in_event_loop(move |ui| {
+                if in_sheet(&ui) {
+                    ui.set_form_status(text.into());
+                }
+            });
         };
-        let result = work(source, kind, pages, lang, &report);
+        let result = work(source, kind, pages, folder, lang, &report);
         let _ = weak.upgrade_in_event_loop(move |ui| finished(&ui, result, lang));
     });
 }
 
+/// Whether the sheet that is open is still that of this tool.
+fn in_sheet(ui: &AppWindow) -> bool {
+    ui.get_form_open() && with_state(|s| s.form_tool == "ocr")
+}
+
 fn finished(ui: &AppWindow, result: Result<(Run, bool), String>, lang: Language) {
+    if !in_sheet(ui) {
+        // Another tool's sheet, or none: Home and the page tell it.
+        let text = match result {
+            Ok((run, _)) => match lang {
+                Language::English => format!("Saved as {}", file_name(&run.output)),
+                Language::Arabic => format!("حُفظ باسم {}", file_name(&run.output)),
+            },
+            Err(e) => crate::errors::in_words(&e, lang),
+        };
+        ui.set_message(text.into());
+        return;
+    }
     ui.set_form_busy(false);
-    ui.global::<OcrBridge>().set_stoppable(false);
     match result {
         Ok((run, stopped)) => {
             let name = file_name(&run.output);
@@ -336,7 +378,7 @@ fn finished(ui: &AppWindow, result: Result<(Run, bool), String>, lang: Language)
         }
         Err(e) => {
             ui.set_form_failed(true);
-            ui.set_form_status(e.into());
+            ui.set_form_status(crate::errors::told(e));
         }
     }
 }
@@ -458,7 +500,7 @@ fn save_checked(ui: &AppWindow) {
             }
             .into(),
         ),
-        Err(e) => b.set_status(e.into()),
+        Err(e) => b.set_status(crate::errors::told(e)),
     }
 }
 
@@ -480,8 +522,18 @@ pub fn read_area(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32)) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let result = (|| {
-            let rec = engine(lang)?;
             let doc = Document::open(&file).map_err(|e| e.to_string())?;
+            // The page's own letters are exact; only scans need reading.
+            if !is_picture_page(&doc, page) {
+                let (x, y, w, h) = rect;
+                let own = doc.text_inside(page, [x, y, w, h]);
+                if let Ok(own) = own
+                    && !own.trim().is_empty()
+                {
+                    return Ok(own);
+                }
+            }
+            let rec = engine(lang)?;
             let pic = Picture::from_pdf(&doc, page).map_err(|e| e.to_string())?;
             let read = pic.read(rec.as_ref()).map_err(|e| e.to_string())?;
             let (w, h) = (pic.width as f32, pic.height as f32);
@@ -516,21 +568,13 @@ pub fn read_area(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32)) {
     });
 }
 
-/// Which pages of an open PDF are pictures (checked up to a limit, so
-/// large files open quickly).
-pub fn picture_pages(doc: &Document) -> Vec<bool> {
-    (1..=doc.page_count().min(300))
-        .map(|p| is_picture_page(doc, p))
-        .collect()
-}
-
 /// Connects the bridge's callbacks.
 pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.global::<OcrBridge>().on_action(move |what| {
         let ui = w.unwrap();
         match what.as_str() {
-            "stop" => STOP.store(true, Ordering::Relaxed),
+            "stop" => stop(),
             "check" => {
                 ui.global::<OcrBridge>().set_status(SharedString::new());
                 ui.global::<OcrBridge>().set_check_open(true);

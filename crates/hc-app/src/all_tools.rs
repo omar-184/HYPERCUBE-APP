@@ -269,7 +269,7 @@ fn focus(ui: &AppWindow) {
 
 pub fn say(ui: &AppWindow, text: &str, failed: bool) {
     let bridge = ui.global::<ToolsBridge>();
-    bridge.set_answer(text.into());
+    bridge.set_answer(crate::errors::told(text));
     bridge.set_failed(failed);
 }
 
@@ -345,14 +345,14 @@ fn hint(id: &str, lang: Language) -> &'static str {
     let (english, arabic) = match id {
         "picture.crop" => (
             "Leave all of it empty to crop by the picture's edges.",
-            "اتركها فارغة لتقص الصورة من حوافها.",
+            "اتركها فارغة لتقتص الصورة من حوافها.",
         ),
         "shape.freeform" => (
             "Freeform and Curve: click for each point, then double-click, press Enter, or click the first point. Scribble: draw in one go.",
             "الشكل الحر والمنحنى: انقر لكل نقطة ثم انقر نقرًا مزدوجًا أو اضغط Enter أو انقر النقطة الأولى. الخربشة: ارسم دفعة واحدة.",
         ),
         "draw.eyedropper" => (
-            "It takes a colour from the slide for the shape or words you picked.",
+            "It takes a color from the slide for the shape or words you picked.",
             "تأخذ لونًا من الشريحة للشكل أو الكلمات التي حددتها.",
         ),
         "file.encrypt" => (
@@ -562,7 +562,7 @@ fn cannot(why: &str) -> String {
 }
 
 /// Uses a tool and says what came of it.
-fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
+fn run(ui: &AppWindow, tool: &'static Tool, given: &[(String, String)]) {
     if is_zotero(tool.id) {
         crate::zotero::run(ui, tool.id);
         return;
@@ -575,10 +575,31 @@ fn run(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
         crate::languages::run(ui, tool.id, given);
         return;
     }
+    if hc_office::author::signs(tool.id) {
+        let given = given.to_vec();
+        crate::choices::signed(ui, move |ui| run_on_file(ui, tool, &given));
+        return;
+    }
+    run_on_file(ui, tool, given);
+}
+
+fn run_on_file(ui: &AppWindow, tool: &'static Tool, given: &[(String, String)]) {
     // What is being typed in a cell goes there first.
     if sheet::is_open() && !sheet::flush(ui) {
         return;
     }
+    if sheet::is_open() {
+        let lost = sheet::lost_by(|b| b.tool_deletes(tool.id, given));
+        if !lost.is_empty() {
+            let given = given.to_vec();
+            sheet::ask_to_delete(ui, &lost, move |ui| use_now(ui, tool, &given));
+            return;
+        }
+    }
+    use_now(ui, tool, given);
+}
+
+fn use_now(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
     let done = with_state(|s| match (&mut s.word, &mut s.deck, &mut s.sheet) {
         (Some(st), ..) => {
             if Word::pastes(tool.id) {

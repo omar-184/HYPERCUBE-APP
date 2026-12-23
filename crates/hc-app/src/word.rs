@@ -6,6 +6,7 @@
 //! sit in the view. This module draws the pages in view and turns presses,
 //! keys and toolbar buttons into changes.
 
+use std::cell::Cell;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -19,6 +20,7 @@ use slint::{
     ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel,
 };
 
+use crate::keys::latin;
 use crate::ui::{AppWindow, DeckDot, WordBridge, WordItem, WordMark, WordPage, WordTrace};
 use crate::{file_name, language, save_settings, sync_bars, with_state};
 
@@ -40,10 +42,7 @@ thread_local! {
 }
 
 /// Whether a path is a Word file this opens.
-pub fn is_word(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "docx" | "doc"))
-}
+pub use hc_office::kinds::is_word;
 
 /// A page as last drawn.
 struct Drawn {
@@ -159,7 +158,7 @@ fn say(ui: &AppWindow, english: String, arabic: String) {
         Language::English => english,
         Language::Arabic => arabic,
     };
-    ui.set_page_label(text.into());
+    ui.set_page_label(crate::errors::told(text));
 }
 
 /// Whether a Word file is in view.
@@ -186,18 +185,23 @@ pub fn keep_choices() {
 pub fn open(ui: &AppWindow, path: PathBuf) {
     let name = file_name(&path);
     let password = crate::password::take(&path);
-    let read = std::fs::read(&path)
+    let mut lost = Vec::new();
+    let read = crate::recovery::read(&path)
         .map_err(|e| OfficeError(e.to_string()))
-        .and_then(|b| Word::open_with(&name, &b, password.as_deref()));
+        .and_then(|(name, b)| {
+            lost = hc_office::damage::find(&b);
+            crate::recovery::read_with(|| Word::open_with(&name, &b, password.as_deref()))
+        });
     match read {
         Ok(mut word) => {
             let (spelling, paper) = with_state(|s| (s.settings.spelling, s.settings.paper.clone()));
             word.check_spelling(spelling);
             word.set_paper(&paper);
-            resume(ui, path, WordState::new(word));
+            resume(ui, path.clone(), WordState::new(word));
             // An old .doc file is never written; Save is ready to make
-            // the .docx copy.
+            // the .docx file.
             ui.set_md_unsaved(name.to_lowercase().ends_with(".doc"));
+            crate::tabs::opened(ui, &path, &lost);
         }
         Err(e) => {
             if let Some(wrong) = asks_password(&e) {
@@ -210,7 +214,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
                 Language::English => format!("Could not open {name}: {e}"),
                 Language::Arabic => format!("تعذّر فتح {name}: {e}"),
             };
-            ui.set_message(text.into());
+            ui.set_message(crate::errors::told(text));
             crate::tabs::failed(ui);
             ui.set_viewing(false);
         }
@@ -267,9 +271,43 @@ pub(crate) fn focus(ui: &AppWindow) {
     bridge.set_focus(bridge.get_focus() + 1);
 }
 
+thread_local! {
+    /// A change is made and not shown yet.
+    static UNSEEN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Shows a change once the keys that have already been pressed are dealt
+/// with. Laying a long file out takes longer than a quick typist's next
+/// letter: shown one by one, the letters would fall behind the fingers.
+fn show_soon(ui: &AppWindow) {
+    if with_state(|s| s.word.as_ref().is_some_and(|st| st.word.changed())) {
+        ui.set_md_unsaved(true);
+    }
+    if UNSEEN.replace(true) {
+        return;
+    }
+    let w = ui.as_weak();
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        if let Some(ui) = w.upgrade() {
+            settle(&ui);
+        }
+    });
+}
+
+/// Shows a change that is not shown yet, before a press is matched with the
+/// pages in view.
+fn settle(ui: &AppWindow) {
+    if UNSEEN.get() && is_open() {
+        crate::recovery::guard(ui, || show(ui, true));
+    }
+    UNSEEN.set(false);
+}
+
 /// Shows the document after a change to it, the selection or the zoom;
 /// with `follow` the caret is scrolled into view.
 pub(crate) fn show(ui: &AppWindow, follow: bool) {
+    // A change that waits is shown with this, where the caret is.
+    let follow = follow | UNSEEN.replace(false);
     let bridge = ui.global::<WordBridge>();
     let Some((size, scroll, looks, undo, redo, changed, zoom_now)) = with_state(|s| {
         let st = s.word.as_mut()?;
@@ -337,7 +375,7 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
 /// "Page 2 of 5", for the page the caret is on or the one in view.
 fn label(ui: &AppWindow) {
     let text = with_state(|s| {
-        let lang = s.settings.language;
+        let lang = s.language();
         let st = s.word.as_mut()?;
         let middle = st.view.1 + st.view.3 / 2.0;
         let page = st.stack.locate(0.0, middle).map_or(0, |(p, ..)| p) + 1;
@@ -348,7 +386,7 @@ fn label(ui: &AppWindow) {
         })
     });
     if let Some(text) = text {
-        ui.set_page_label(text.into());
+        ui.set_page_label(crate::errors::told(text));
     }
 }
 
@@ -733,14 +771,27 @@ fn only_read(ui: &AppWindow) -> bool {
 
 /// Makes a change and shows it, or says why it could not be made.
 fn change(ui: &AppWindow, edit: &Edit) -> bool {
+    // Changes that are marked say who made them.
+    if with_state(|s| s.word.as_ref().is_some_and(|st| st.word.tracks()))
+        && !crate::choices::settled()
+    {
+        let edit = edit.clone();
+        crate::choices::signed(ui, move |ui| {
+            change(ui, &edit);
+        });
+        return true;
+    }
     if only_read(ui) {
         return false;
     }
     let done = with_state(|s| s.word.as_mut().map(|st| st.word.edit(edit)));
-    show(ui, true);
     match done {
-        Some(Ok(())) => true,
+        Some(Ok(())) => {
+            show_soon(ui);
+            true
+        }
         Some(Err(e)) => {
+            show(ui, true);
             say(
                 ui,
                 format!("That could not be done: {e}"),
@@ -754,12 +805,14 @@ fn change(ui: &AppWindow, edit: &Edit) -> bool {
 
 /// Runs `f` on the document and shows the result.
 fn with_word(ui: &AppWindow, follow: bool, f: impl FnOnce(&mut Word)) {
-    with_state(|s| {
-        if let Some(st) = s.word.as_mut() {
-            f(&mut st.word);
-        }
+    crate::recovery::guard(ui, || {
+        with_state(|s| {
+            if let Some(st) = s.word.as_mut() {
+                f(&mut st.word);
+            }
+        });
+        show(ui, follow);
     });
-    show(ui, follow);
 }
 
 /// The name a style goes by in the menu.
@@ -859,14 +912,18 @@ fn menu_items(kind: &str) -> Vec<WordItem> {
             .iter()
             .map(|c| WordItem {
                 color: swatch(u32::from_str_radix(c, 16).unwrap_or(0)),
-                ..item(format!("color:{c}"), c.to_string(), false)
+                ..item(format!("color:{c}"), crate::colours::name(c, lang), false)
             })
             .collect(),
         "highlight" => HIGHLIGHTS
             .iter()
             .map(|(name, rgb)| WordItem {
                 color: swatch(*rgb),
-                ..item(format!("highlight:{name}"), name.to_string(), false)
+                ..item(
+                    format!("highlight:{name}"),
+                    crate::colours::name(name, lang),
+                    false,
+                )
             })
             .collect(),
         "table" if looks.table => [
@@ -1004,41 +1061,6 @@ fn paste(ui: &AppWindow) {
             "لا شيء للصق.".into(),
         );
     }
-}
-
-/// The Latin letter on the same key as an Arabic one, so shortcuts work
-/// with the Arabic keyboard on.
-pub(crate) fn latin(key: &str) -> String {
-    let on = match key {
-        "ض" => "q",
-        "ص" => "w",
-        "ث" => "e",
-        "ق" => "r",
-        "ف" => "t",
-        "غ" => "y",
-        "ع" => "u",
-        "ه" => "i",
-        "خ" => "o",
-        "ح" => "p",
-        "ش" => "a",
-        "س" => "s",
-        "ي" => "d",
-        "ب" => "f",
-        "ل" => "g",
-        "ا" => "h",
-        "ت" => "j",
-        "ن" => "k",
-        "م" => "l",
-        "ئ" => "z",
-        "ء" => "x",
-        "ؤ" => "c",
-        "ر" => "v",
-        "لا" | "ﻻ" => "b",
-        "ى" => "n",
-        "ة" => "m",
-        other => return other.to_lowercase(),
-    };
-    on.into()
 }
 
 /// What Ctrl and a key do. None when the window should see the key.
@@ -1194,6 +1216,7 @@ const THING: i32 = 2;
 /// times the paragraph. A finger only takes what is already picked; else
 /// it scrolls, and picks when it is lifted (`tap`).
 fn press(ui: &AppWindow, x: f32, y: f32, held: (bool, bool), finger: bool) -> i32 {
+    settle(ui);
     let (shift, ctrl) = held;
     let began = with_state(|s| {
         let st = s.word.as_mut()?;
@@ -1238,6 +1261,7 @@ fn press(ui: &AppWindow, x: f32, y: f32, held: (bool, bool), finger: bool) -> i3
 
 /// A finger's tap: picks the thing there, or puts the caret in the text.
 fn tap(ui: &AppWindow, x: f32, y: f32) {
+    settle(ui);
     press(ui, x, y, (false, false), false);
     with_state(|s| {
         if let Some(st) = s.word.as_mut() {
@@ -1433,50 +1457,24 @@ fn replace(ui: &AppWindow, all: bool) {
     bridge.set_find_status(status.into());
 }
 
-/// Saves a copy beside the file (later saves go to the same copy; a new
-/// file where the person picks). False when not saved.
+/// Saves the file ([`crate::tabs::save_office`]). False when not saved.
 pub fn save(ui: &AppWindow) -> bool {
     let Some(file) = with_state(|s| s.word.as_ref().and(s.file.clone())) else {
         return false;
     };
-    let usual = if file == crate::markdown::copy_path_of(&file) {
-        file.clone()
-    } else {
-        crate::markdown::copy_path(&file)
+    let make = |_: &str| {
+        with_state(|s| s.word.as_ref().map(|st| st.word.to_docx()))
+            .unwrap_or_else(|| Ok(Vec::new()))
+            .map_err(|e| e.0)
     };
-    let Some(out) = crate::tabs::save_target(&file, usual) else {
-        return false;
+    let done = || {
+        with_state(|s| {
+            if let Some(st) = s.word.as_mut() {
+                st.word.mark_saved();
+            }
+        });
     };
-    let written = with_state(|s| s.word.as_ref().map(|st| st.word.to_docx()))
-        .unwrap_or_else(|| Ok(Vec::new()))
-        .map_err(|e| e.0)
-        .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
-    match written {
-        Ok(()) => {
-            with_state(|s| {
-                if let Some(st) = s.word.as_mut() {
-                    st.word.mark_saved();
-                }
-                s.file = Some(out.clone());
-                s.settings.opened(&out);
-            });
-            save_settings();
-            crate::tabs::saved_as(ui, &file, &out);
-            let name = file_name(&out);
-            ui.set_file_name(name.clone().into());
-            ui.set_md_unsaved(false);
-            say(ui, format!("Saved {name}"), format!("حُفظ {name}"));
-            true
-        }
-        Err(e) => {
-            say(
-                ui,
-                format!("Could not save: {e}"),
-                format!("تعذّر الحفظ: {e}"),
-            );
-            false
-        }
-    }
+    crate::tabs::save_office(ui, &file, make, done).is_some()
 }
 
 /// Writes the pages as a PDF where the person picks.
@@ -1501,6 +1499,7 @@ pub fn export(ui: &AppWindow) {
         Ok(()) => {
             let name = file_name(&out);
             say(ui, format!("Exported {name}"), format!("صُدّر {name}"));
+            crate::dialog::written(&out, true);
         }
         Err(e) => say(
             ui,
@@ -1514,7 +1513,7 @@ fn write_pdf(out: &Path) -> Result<(), String> {
     let pdf = with_state(|s| s.word.as_ref().map(|st| st.word.to_pdf()))
         .ok_or("no file is open")?
         .map_err(|e| e.0)?;
-    std::fs::write(out, pdf).map_err(|e| e.to_string())
+    hc_core::files::write(out, pdf).map_err(|e| e.to_string())
 }
 
 /// Prints the pages, through a PDF in the temporary folder.

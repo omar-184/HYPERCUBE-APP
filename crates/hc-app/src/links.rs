@@ -2,7 +2,7 @@
 //! no connection for it.
 
 use hc_ui::Language;
-use hc_ui::links::{Refused, look};
+use hc_ui::links::look;
 
 use crate::ui::AppWindow;
 use crate::{ask, language};
@@ -30,7 +30,7 @@ fn done(opened: bool) -> Result<(), String> {
 
 fn open_link(url: &str) -> Result<(), String> {
     #[cfg(target_os = "android")]
-    return open_page(url);
+    return done(crate::android::open_link(url));
     #[cfg(not(target_os = "android"))]
     done(hc_platform::update::open_link(url).is_ok())
 }
@@ -44,22 +44,13 @@ fn apart(address: &str) -> String {
 /// so the user sees first where it leads, unless they `agreed` to this one
 /// before; `yes` hears when they do.
 pub fn open(ui: &AppWindow, url: &str, agreed: bool, yes: impl FnOnce(String) + 'static) {
-    let link = match look(url, cfg!(target_os = "android")) {
-        Ok(link) => link,
-        Err(why) => {
-            let why = match why {
-                Refused::Kind => words(
-                    "Only links to web pages and mail addresses are opened.",
-                    "لا تُفتح إلا روابط صفحات الويب وعناوين البريد.",
-                ),
-                Refused::NotSecure => words(
-                    "Only secure links, which start with https, are opened on this device.",
-                    "لا تُفتح على هذا الجهاز إلا الروابط الآمنة التي تبدأ بـ https.",
-                ),
-            };
-            failed(ui, why);
-            return;
-        }
+    let Ok(link) = look(url) else {
+        let why = words(
+            "Only links to web pages and mail addresses are opened.",
+            "لا تُفتح إلا روابط صفحات الويب وعناوين البريد.",
+        );
+        failed(ui, why);
+        return;
     };
     if agreed {
         go(ui, url);

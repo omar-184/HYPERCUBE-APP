@@ -3504,12 +3504,10 @@ dependencies = [
 [[package]]
 name = "gridcraft-pdf"
 version = "0.20.0"
-source = "git+https://github.com/storytold/gridcraft?rev=0c0490b28ffa4d5755fe4a50892eae231bf97e2a#0c0490b28ffa4d5755fe4a50892eae231bf97e2a"
 dependencies = [
  "craft-pdf",
  "craft-stream-codecs",
  "harfrust 0.12.0",
- "sha2 0.11.3",
  "skrifa 0.44.0",
  "unicode-bidi",
 ]
@@ -3666,6 +3664,7 @@ dependencies = [
  "dirs",
  "fontique 0.12.0",
  "getrandom 0.4.4",
+ "hc-cli",
  "hc-core",
  "hc-imaging",
  "hc-ocr",
@@ -3673,6 +3672,7 @@ dependencies = [
  "hc-pdf",
  "hc-platform",
  "hc-ui",
+ "i-slint-backend-testing",
  "image",
  "jni 0.22.5",
  "log",
@@ -3730,6 +3730,7 @@ name = "hc-office"
 version = "0.3.0"
 dependencies = [
  "cfb",
+ "chrono",
  "craft-offcrypto",
  "craft-proof",
  "deckcraft-anim",
@@ -3767,6 +3768,7 @@ dependencies = [
  "pdfium-render",
  "rustybuzz",
  "unicode-bidi",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -3777,9 +3779,14 @@ dependencies = [
  "image",
  "serde_json",
  "sha2 0.10.9",
+ "sys-locale",
  "windows",
  "xcap",
 ]
+
+[[package]]
+name = "hc-start"
+version = "0.3.0"
 
 [[package]]
 name = "hc-ui"

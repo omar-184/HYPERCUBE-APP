@@ -1,0 +1,15 @@
+[package]
+name = "hc-start"
+description = "The hc command of a download: passes its work to the app beside it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "hc-start"
+path = "src/main.rs"
+
+[lints]
+workspace = true

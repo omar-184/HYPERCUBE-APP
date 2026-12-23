@@ -11,7 +11,7 @@ use pdfium_render::prelude::*;
 use crate::{Document, PageSize, PdfError, Result, pdfium};
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// Where page numbers go.
@@ -132,6 +132,27 @@ impl Default for Watermark {
     }
 }
 
+/// Options for a picture watermark.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PictureMark {
+    /// How much of the page's width or height the picture may fill, 0 to 1.
+    pub share: f32,
+    /// 0 (invisible) to 1 (solid).
+    pub opacity: f32,
+    /// Angle in degrees, counterclockwise.
+    pub angle: f32,
+}
+
+impl Default for PictureMark {
+    fn default() -> Self {
+        PictureMark {
+            share: 0.6,
+            opacity: 0.25,
+            angle: 0.0,
+        }
+    }
+}
+
 /// Whether the built-in PDF fonts can write `text`. They cover Latin
 /// letters only; [`crate::can_write`] also counts the fonts the app carries.
 pub fn standard_font_can_write(text: &str) -> bool {
@@ -139,6 +160,82 @@ pub fn standard_font_can_write(text: &str) -> bool {
     const MORE: &str = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
     text.chars()
         .all(|c| (' '..='~').contains(&c) || ('\u{a0}'..='\u{ff}').contains(&c) || MORE.contains(c))
+}
+
+/// The longest side of a watermark picture, in pixels.
+const MARK_PIXELS: u32 = 1600;
+
+/// An empty page of `size` with the watermark picture in its middle.
+fn picture_sheet(img: &image::DynamicImage, size: PageSize, mark: PictureMark) -> Result<Document> {
+    let mut doc = pdfium()?.create_new_pdf().map_err(engine)?;
+    let mut page = doc
+        .pages_mut()
+        .create_page_at_end(PdfPagePaperSize::Custom(
+            PdfPoints::new(size.width),
+            PdfPoints::new(size.height),
+        ))
+        .map_err(engine)?;
+    let (iw, ih) = (img.width().max(1) as f32, img.height().max(1) as f32);
+    let (sin, cos) = mark.angle.to_radians().sin_cos();
+    // The turned picture's outline has to fit its share of the page.
+    let (tw, th) = (
+        iw * cos.abs() + ih * sin.abs(),
+        iw * sin.abs() + ih * cos.abs(),
+    );
+    let share = mark.share.clamp(0.02, 1.0);
+    let scale = (size.width * share / tw).min(size.height * share / th);
+    let (w, h) = (iw * scale, ih * scale);
+    let mut obj = PdfPageObject::from(
+        PdfPageImageObject::new_with_size(&doc, img, PdfPoints::new(w), PdfPoints::new(h))
+            .map_err(engine)?,
+    );
+    obj.translate(PdfPoints::new(-w / 2.0), PdfPoints::new(-h / 2.0))
+        .map_err(engine)?;
+    obj.rotate_counter_clockwise_degrees(mark.angle)
+        .map_err(engine)?;
+    obj.translate(
+        PdfPoints::new(size.width / 2.0),
+        PdfPoints::new(size.height / 2.0),
+    )
+    .map_err(engine)?;
+    page.objects_mut().add_object(obj).map_err(engine)?;
+    drop(page);
+    Ok(Document::from(doc))
+}
+
+/// Reads a picture file the way up it was taken: phones store a photo as
+/// the camera lay and note the turn beside it.
+pub(crate) fn upright(data: &[u8]) -> image::ImageResult<image::DynamicImage> {
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()?
+        .into_decoder()?;
+    let turn = turn_of(&mut decoder);
+    let mut img = image::DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
+/// Width and height of a picture file the way up it was taken, and whether
+/// it is stored turned.
+pub(crate) fn upright_size(data: &[u8]) -> image::ImageResult<((u32, u32), bool)> {
+    use image::metadata::Orientation as O;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()?
+        .into_decoder()?;
+    let (w, h) = image::ImageDecoder::dimensions(&decoder);
+    let turn = turn_of(&mut decoder);
+    let on_its_side = matches!(
+        turn,
+        O::Rotate90 | O::Rotate270 | O::Rotate90FlipH | O::Rotate270FlipH
+    );
+    let size = if on_its_side { (h, w) } else { (w, h) };
+    Ok((size, turn != O::NoTransforms))
+}
+
+fn turn_of(decoder: &mut impl image::ImageDecoder) -> image::metadata::Orientation {
+    decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms)
 }
 
 /// The visible frame of a page: its box and its turn.
@@ -192,6 +289,25 @@ impl Frame {
         };
         (self.left + dx, self.bottom + dy)
     }
+
+    /// A box in page space (left, bottom, right, top) as the reader sees
+    /// it: left, top, right and bottom as fractions of the visible page,
+    /// from its top-left corner.
+    pub(crate) fn seen(&self, [x0, y0, x1, y1]: [f32; 4]) -> [f32; 4] {
+        let (vw, vh) = self.visible();
+        let at = |x: f32, y: f32| {
+            let (dx, dy) = (x - self.left, y - self.bottom);
+            let (u, v) = match self.turn {
+                90 => (dy, self.width - dx),
+                180 => (self.width - dx, self.height - dy),
+                270 => (self.height - dy, dx),
+                _ => (dx, dy),
+            };
+            (u / vw.max(1.0), 1.0 - v / vh.max(1.0))
+        };
+        let ((a, b), (c, d)) = (at(x0, y0), at(x1, y1));
+        [a.min(c), b.min(d), a.max(c), b.max(d)]
+    }
 }
 
 /// Places `text` so that, as the reader sees it, it is turned `angle`
@@ -236,7 +352,7 @@ fn place_text(
 /// which would push stamps, numbers and signatures out of place.
 fn isolate_contents(bytes: &[u8]) -> Result<Vec<u8>> {
     use lopdf::{Object, Stream, dictionary};
-    let mut doc = lopdf::Document::load_mem(bytes).map_err(|e| PdfError::Open(e.to_string()))?;
+    let mut doc = lopdf::Document::load_mem(bytes).map_err(crate::told::opening)?;
     let open = doc.add_object(Stream::new(dictionary! {}, b"q\n".to_vec()));
     let close = doc.add_object(Stream::new(dictionary! {}, b"\nQ\n".to_vec()));
     for (_, page_id) in doc.get_pages() {
@@ -258,8 +374,7 @@ fn isolate_contents(bytes: &[u8]) -> Result<Vec<u8>> {
         }
     }
     let mut out = Vec::new();
-    doc.save_to(&mut out)
-        .map_err(|e| PdfError::Render(e.to_string()))?;
+    doc.save_to(&mut out).map_err(crate::told::working)?;
     Ok(out)
 }
 
@@ -282,7 +397,11 @@ impl Document {
         let font = self.doc.fonts_mut().helvetica();
         let total = n.start + pages.len() - 1;
         for (i, &page) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             let mut p = self.page_mut(page)?;
+            // Written once at the end: rebuilding the page after every small
+            // step took minutes on long files.
+            p.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
             let frame = Frame::of(&p)?;
             let (vw, vh) = frame.visible();
             let text = n.format.text(n.start + i, total);
@@ -310,6 +429,7 @@ impl Document {
                 },
                 0.0,
             )?;
+            p.regenerate_content().map_err(engine)?;
         }
         Ok(())
     }
@@ -326,8 +446,10 @@ impl Document {
         let font = self.doc.fonts_mut().helvetica_bold();
         let alpha = (mark.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
         let [r, g, b] = mark.color;
-        for &page in pages {
+        for (i, &page) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             let mut p = self.page(page)?;
+            p.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
             let frame = Frame::of(&p)?;
             let (vw, vh) = frame.visible();
             let (x, y) = frame.to_page(vw / 2.0, vh / 2.0);
@@ -339,6 +461,47 @@ impl Document {
                 PdfColor::new(r, g, b, alpha),
             )?;
             line.centre_at(mark.size * 0.7, mark.angle + frame.turn as f32, x, y)?;
+            p.regenerate_content().map_err(engine)?;
+        }
+        Ok(())
+    }
+
+    /// Puts a picture (a logo) in the middle of every page in `pages`,
+    /// showing through.
+    pub fn watermark_picture(
+        &mut self,
+        pages: &[usize],
+        picture: &Path,
+        mark: PictureMark,
+    ) -> Result<()> {
+        let mut img = std::fs::read(picture)
+            .map_err(|e| e.to_string())
+            .and_then(|data| upright(&data).map_err(|e| e.to_string()))
+            .map_err(|e| PdfError::Open(format!("{}: {e}", picture.display())))?;
+        // A photo's full size would only make the file heavy.
+        if img.width().max(img.height()) > MARK_PIXELS {
+            img = img.thumbnail(MARK_PIXELS, MARK_PIXELS);
+        }
+        let mut img = img.to_rgba8();
+        let opacity = mark.opacity.clamp(0.0, 1.0);
+        for p in img.pixels_mut() {
+            p.0[3] = (f32::from(p.0[3]) * opacity).round() as u8;
+        }
+        let img = image::DynamicImage::ImageRgba8(img);
+        // Pages of one size share one sheet with the picture on it.
+        let mut sizes: Vec<(PageSize, Vec<usize>)> = Vec::new();
+        for &page in pages {
+            let size = self.page_size(page)?;
+            match sizes.iter_mut().find(|(s, _)| {
+                (s.width - size.width).abs() < 1.0 && (s.height - size.height).abs() < 1.0
+            }) {
+                Some((_, same)) => same.push(page),
+                None => sizes.push((size, vec![page])),
+            }
+        }
+        for (size, same) in sizes {
+            let sheet = picture_sheet(&img, size, mark)?;
+            self.overlay(&sheet, 1, &same, false)?;
         }
         Ok(())
     }
@@ -346,7 +509,8 @@ impl Document {
     /// Merges form fields and comments into the page content, so they can
     /// no longer be changed and print the same everywhere.
     pub fn flatten(&mut self, pages: &[usize]) -> Result<()> {
-        for &page in pages {
+        for (i, &page) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
             self.page_mut(page)?.flatten().map_err(engine)?;
         }
         Ok(())
@@ -361,8 +525,11 @@ impl Document {
             return Err(PdfError::Render("no pictures given".into()));
         }
         let mut doc = pdfium()?.create_new_pdf().map_err(engine)?;
-        for file in files {
-            let img = image::open(file)
+        for (i, file) in files.iter().enumerate() {
+            crate::step(i, files.len())?;
+            let img = std::fs::read(file)
+                .map_err(|e| e.to_string())
+                .and_then(|data| upright(&data).map_err(|e| e.to_string()))
                 .map_err(|e| PdfError::Open(format!("{}: {e}", file.display())))?;
             let (pw, ph) = (img.width() as f32 * 0.75, img.height() as f32 * 0.75);
             let (sheet, x, y, w, h) = match paper {
@@ -422,9 +589,7 @@ impl Document {
     /// when the file name ends in .jpg or .jpeg.
     pub fn page_to_image(&self, page: usize, dpi: u32, out: &Path) -> Result<(u32, u32)> {
         let size = self.page_size(page)?;
-        let turned = self.rotation(page)? % 180 != 0;
-        let visible_width = if turned { size.height } else { size.width };
-        let width = (visible_width * dpi.clamp(36, 600) as f32 / 72.0).round() as u32;
+        let width = (size.width * dpi.clamp(36, 600) as f32 / 72.0).round() as u32;
         let bmp = self.render(page, width)?;
         let jpeg = out
             .extension()
@@ -433,7 +598,7 @@ impl Document {
             let rgb = image::RgbaImage::from_raw(bmp.width, bmp.height, bmp.rgba.clone())
                 .map(|i| image::DynamicImage::ImageRgba8(i).to_rgb8())
                 .ok_or_else(|| PdfError::Render("bad bitmap".into()))?;
-            rgb.save(out).map_err(|e| PdfError::Render(e.to_string()))?;
+            rgb.save(out).map_err(crate::told::working)?;
         } else {
             bmp.save_png(out)?;
         }
@@ -466,6 +631,67 @@ mod tests {
             }
         }
         n
+    }
+
+    #[test]
+    fn a_turned_page_gets_the_dots_asked_for() {
+        if !crate::available() {
+            return;
+        }
+        let mut doc = a4(1);
+        doc.rotate(&[1], 90).unwrap();
+        let dir = std::env::temp_dir().join(format!("hc-pdf-dpi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = doc.page_to_image(1, 144, &dir.join("p.png")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((w, h), (1684, 1190));
+    }
+
+    /// A JPEG 40 wide and 20 high whose left half is black, noted as
+    /// "turn a quarter clockwise": upright it is 20 by 40, black on top.
+    fn phone_photo() -> Vec<u8> {
+        let img = image::RgbImage::from_fn(40, 20, |x, _| {
+            image::Rgb(if x < 20 { [0; 3] } else { [255; 3] })
+        });
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
+            .encode_image(&img)
+            .unwrap();
+        let exif = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        let mut out = jpeg[..2].to_vec();
+        out.extend([0xFF, 0xE1]);
+        out.extend((exif.len() as u16 + 2).to_be_bytes());
+        out.extend(exif);
+        out.extend(&jpeg[2..]);
+        out
+    }
+
+    #[test]
+    fn phone_photos_stand_upright() {
+        if !crate::available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("hc-upright-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("photo.jpg");
+        std::fs::write(&photo, phone_photo()).unwrap();
+        let alone = Document::from_images(&[&photo], None, 0.0).unwrap();
+        let size = alone.page_size(1).unwrap();
+        assert_eq!((size.width, size.height), (15.0, 30.0));
+        let bmp = alone.render(1, 20).unwrap();
+        let grey = |x: u32, y: u32| bmp.rgba[((y * bmp.width + x) * 4) as usize];
+        assert!(grey(10, 5) < 60 && grey(10, 35) > 200);
+        // The same in a document with pictures.
+        let block = hc_core::flow::Block::Picture {
+            source: "photo.jpg".into(),
+            alt: String::new(),
+        };
+        let layout = crate::typeset::Layout::default();
+        let doc = Document::typeset(&[block], &layout, Some(&dir)).unwrap();
+        let page = doc.page(1).unwrap();
+        let b = page.objects().iter().next().unwrap().bounds().unwrap();
+        assert!(b.height().value > 1.8 * b.width().value, "{b:?}");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

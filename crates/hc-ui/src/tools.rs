@@ -2,6 +2,7 @@
 //! Arabic and the beta milestone that brings each one.
 
 use crate::Language;
+use crate::tool_words::{about, folded};
 
 /// A group of tools in All Tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +122,7 @@ pub const TOOLS: &[Tool] = &[
         2,
     ),
     t("sort", "Sort Pages", "ترتيب الصفحات", Group::Pages, 2),
-    t("crop", "Crop PDF", "قص PDF", Group::Pages, 2),
+    t("crop", "Crop PDF", "اقتصاص PDF", Group::Pages, 2),
     t(
         "n-up",
         "Pages per Sheet",
@@ -268,18 +269,56 @@ pub const TOOLS: &[Tool] = &[
     ),
 ];
 
-/// Tools whose name contains `query` in either language, ignoring case.
+/// The tools a search finds, the closest first: by name, by what people
+/// call them ("word to pdf", "password"), then by what they do, in either
+/// language. Every word typed must be there.
 pub fn search(query: &str) -> Vec<&'static Tool> {
-    let q = query.trim().to_lowercase();
-    TOOLS
+    let query = folded(query.trim());
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if words.is_empty() {
+        return TOOLS.iter().collect();
+    }
+    let mut found: Vec<(usize, &Tool)> = TOOLS
         .iter()
-        .filter(|t| {
-            q.is_empty()
-                || t.en.to_lowercase().contains(&q)
-                || t.ar.contains(&q)
-                || t.id.contains(&q)
+        .filter_map(|t| {
+            let about = about(t.id)?;
+            let all = |text: &str| {
+                let text = folded(text);
+                words.iter().all(|w| {
+                    // "word" is not in "password"; Arabic words carry "ال".
+                    if w.is_ascii() {
+                        text.split(|c: char| !c.is_alphanumeric())
+                            .any(|t| t.starts_with(w))
+                    } else {
+                        text.contains(w)
+                    }
+                })
+            };
+            let rank = if folded(t.en).starts_with(&query) || folded(t.ar).starts_with(&query) {
+                0
+            } else if folded(about.words).split('|').any(|p| p == query) {
+                1
+            } else if all(t.en) || all(t.ar) || t.id.contains(&query) {
+                2
+            } else if folded(about.words)
+                .split('|')
+                .any(|p| p.starts_with(&query))
+            {
+                3
+            } else if about.words.split('|').any(all) {
+                4
+            } else if all(&format!("{} {} {}", t.en, about.words, about.en))
+                || all(&format!("{} {} {}", t.ar, about.words, about.ar))
+            {
+                5
+            } else {
+                return None;
+            };
+            Some((rank, t))
         })
-        .collect()
+        .collect();
+    found.sort_by_key(|f| f.0);
+    found.into_iter().map(|f| f.1).collect()
 }
 
 #[cfg(test)]
@@ -311,6 +350,32 @@ mod tests {
         assert_eq!(search("دمج")[0].id, "merge");
         assert_eq!(search("").len(), TOOLS.len());
         assert!(search("zzz").is_empty());
+    }
+
+    #[test]
+    fn tools_are_found_by_what_people_call_them() {
+        for (typed, id) in [
+            ("word to pdf", "to-pdf"),
+            ("excel to pdf", "to-pdf"),
+            ("jpg to pdf", "images-to-pdf"),
+            ("pdf to word", "from-pdf"),
+            ("password", "protect"),
+            ("join", "merge"),
+            ("combine", "merge"),
+            ("delete pages", "remove-pages"),
+            ("Smaller", "compress"),
+            ("اضافه علامه", "watermark"),
+            ("كلمه مرور", "protect"),
+            ("وورد", "office"),
+        ] {
+            let found = search(typed);
+            assert_eq!(found.first().map(|t| t.id), Some(id), "{typed}");
+        }
+        for typed in ["delete", "scan"] {
+            assert!(!search(typed).is_empty(), "{typed}");
+        }
+        assert!(search("delete").iter().any(|t| t.id == "remove-pages"));
+        assert!(search("scan").iter().any(|t| t.id == "ocr"));
     }
 
     #[test]

@@ -4,7 +4,12 @@
 
 export global Theme {
     in-out property <bool> dark;
+    // Dark or light as the system is; otherwise as chosen.
+    in-out property <bool> follow;
+    in-out property <bool> chosen-dark;
     in-out property <bool> rtl;
+    // Used with fingers, without a keyboard.
+    in-out property <bool> touch;
     out property <color> bg: dark ? #000000 : #f2f2f7;
     out property <color> surface: dark ? #1c1c1e : #ffffff;
     out property <color> sheet: dark ? #2c2c2e : #ffffff;
@@ -46,6 +51,27 @@ export component Icon inherits Path {
     stroke-line-join: round;
 }
 
+// Lets a button be reached with the Tab key and pressed with Enter or
+// Space. The line around it shows only then, not after a press.
+export component ButtonKeys inherits FocusScope {
+    in property <length> round;
+    in property <bool> ring;
+    callback press;
+    focus-on-click: false;
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.press();
+            return accept;
+        }
+        reject
+    }
+    if root.has-focus || root.ring: Rectangle {
+        border-radius: root.round;
+        border-width: 2px;
+        border-color: Theme.label;
+    }
+}
+
 export component IconButton inherits Rectangle {
     in property <string> icon;
     in property <string> label;
@@ -69,6 +95,10 @@ export component IconButton inherits Rectangle {
         clicked => { root.clicked(); }
         mouse-cursor: pointer;
     }
+    ButtonKeys {
+        round: root.border-radius;
+        press => { root.clicked(); }
+    }
 }
 
 export component TextButton inherits Rectangle {
@@ -77,11 +107,15 @@ export component TextButton inherits Rectangle {
     in property <bool> enabled: true;
     // Smaller text and padding, for narrow phone screens.
     in property <bool> compact;
+    // The line of the answer that Enter gives (see ask.slint), where the
+    // buttons do not take the keys themselves.
+    in property <bool> ring;
+    in property <bool> takes-keys: true;
     callback clicked;
     height: 44px;
     min-width: txt.preferred-width + (compact ? 12px : 32px);
     border-radius: filled ? 14px : 10px;
-    background: !enabled ? Theme.fill3 : filled ? (ta.pressed ? Theme.accent.darker(15%) : Theme.accent) : ta.has-hover ? Theme.fill4 : transparent;
+    background: !enabled ? (filled ? Theme.fill3 : transparent) : filled ? (ta.pressed ? Theme.accent.darker(15%) : Theme.accent) : ta.has-hover ? Theme.fill4 : transparent;
     accessible-role: button;
     accessible-label: text;
     accessible-action-default => { root.clicked(); }
@@ -96,6 +130,72 @@ export component TextButton inherits Rectangle {
     ta := TouchArea {
         enabled: root.enabled;
         clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+    ButtonKeys {
+        enabled: root.enabled && root.takes-keys;
+        ring: root.ring;
+        round: root.border-radius;
+        press => { root.clicked(); }
+    }
+}
+
+// A check box that reads from the start of the reading direction: the
+// standard one stays left to right.
+export component Tick inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback toggled;
+    min-height: max(32px, words.preferred-height + 8px);
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => { root.press(); }
+    function press() {
+        if (root.enabled) {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+    opacity: enabled ? 1 : 0.5;
+    keys := FocusScope {
+        enabled: root.enabled;
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == " ") { root.press(); return accept; }
+            reject
+        }
+    }
+    Rectangle {
+        x: Theme.rtl ? parent.width - self.width - 2px : 2px;
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        border-width: root.checked && !keys.has-focus ? 0px : keys.has-focus ? 2px : 1.5px;
+        border-color: keys.has-focus ? Theme.link : Theme.label2;
+        background: root.checked ? Theme.accent : Theme.surface;
+        if root.checked: Icon {
+            width: 14px;
+            height: 14px;
+            tint: white;
+            stroke-width: 2.4px;
+            commands: "M5 12l5 5 9-10";
+        }
+    }
+    words := Text {
+        x: Theme.rtl ? 0px : 32px;
+        width: parent.width - 32px;
+        text: root.text;
+        color: Theme.label;
+        font-size: Theme.subhead;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+    ta := TouchArea {
+        clicked => { root.press(); }
         mouse-cursor: pointer;
     }
 }

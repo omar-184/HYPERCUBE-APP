@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use hc_office::asks_password;
 use hc_office::deck::{Deck, Go, Grip, Hand, Held, Looks, Press, SHAPES, Seen, Spot, Went};
 use hc_office::word::{Align, Copied, List, Picture, Trace};
 use hc_ui::bars::Edge;
@@ -25,8 +26,9 @@ use slint::{
     VecModel,
 };
 
+use crate::keys::latin;
 use crate::ui::{AppWindow, DeckBridge, DeckDot, DeckThumb, WordItem, WordTrace};
-use crate::word::{SPACINGS, latin, size_label, swatch};
+use crate::word::{SPACINGS, size_label, swatch};
 use crate::{file_name, language, save_settings, sync_bars, with_state};
 
 /// Presses this close in time and place are a double or triple press.
@@ -46,10 +48,7 @@ thread_local! {
 }
 
 /// Whether a path is a presentation this opens.
-pub fn is_slides(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "pptx" | "ppt"))
-}
+pub use hc_office::kinds::is_slides;
 
 /// What the slide's picture was drawn from: the slide, its width in device
 /// pixels, whether its text is being typed (which hides the prompts), and
@@ -148,7 +147,7 @@ fn say(ui: &AppWindow, english: String, arabic: String) {
         Language::English => english,
         Language::Arabic => arabic,
     };
-    ui.set_page_label(text.into());
+    ui.set_page_label(crate::errors::told(text));
 }
 
 /// Whether a presentation is in view.
@@ -159,22 +158,34 @@ pub fn is_open() -> bool {
 /// Opens a presentation.
 pub fn open(ui: &AppWindow, path: PathBuf) {
     let name = file_name(&path);
-    let read = std::fs::read(&path)
-        .map_err(|e| e.to_string())
-        .and_then(|b| Deck::open(&name, &b).map_err(|e| e.0));
+    let password = crate::password::take(&path);
+    let mut lost = Vec::new();
+    let read = crate::recovery::read(&path)
+        .map_err(|e| hc_office::OfficeError(e.to_string()))
+        .and_then(|(name, b)| {
+            lost = hc_office::damage::find(&b);
+            crate::recovery::read_with(|| Deck::open_with(&name, &b, password.as_deref()))
+        });
     match read {
         Ok(deck) => {
-            resume(ui, path, DeckState::new(deck));
+            resume(ui, path.clone(), DeckState::new(deck));
             // An old .ppt file is never written; Save is ready to make
-            // the .pptx copy.
+            // the .pptx file.
             ui.set_md_unsaved(name.to_lowercase().ends_with(".ppt"));
+            crate::tabs::opened(ui, &path, &lost);
         }
         Err(e) => {
+            if let Some(wrong) = asks_password(&e) {
+                crate::password::ask(ui, &path, wrong);
+                crate::tabs::failed(ui);
+                ui.set_viewing(false);
+                return;
+            }
             let text = match language() {
                 Language::English => format!("Could not open {name}: {e}"),
                 Language::Arabic => format!("تعذّر فتح {name}: {e}"),
             };
-            ui.set_message(text.into());
+            ui.set_message(crate::errors::told(text));
             crate::tabs::failed(ui);
             ui.set_viewing(false);
         }
@@ -502,7 +513,7 @@ fn label(ui: &AppWindow) {
         (Language::Arabic, false) => format!("شريحة {at} من {count}"),
         (Language::Arabic, true) => format!("شريحة {at} من {count} (مخفية)"),
     };
-    ui.set_page_label(text.into());
+    ui.set_page_label(crate::errors::told(text));
 }
 
 /// Sees to it that the list of slides follows, once typing pauses; new,
@@ -596,9 +607,12 @@ fn draw_thumb(ratio: f32) {
 
 /// Runs `f` on the presentation and shows the result.
 fn with_deck<T>(ui: &AppWindow, follow: bool, f: impl FnOnce(&mut Deck) -> T) -> Option<T> {
-    let done = with_state(|s| s.deck.as_mut().map(|st| f(&mut st.deck)));
-    show(ui, follow);
-    done
+    crate::recovery::guard(ui, || {
+        let done = with_state(|s| s.deck.as_mut().map(|st| f(&mut st.deck)));
+        show(ui, follow);
+        done
+    })
+    .flatten()
 }
 
 /// Makes a change and shows it, or says why it could not be made.
@@ -645,7 +659,7 @@ const ARRANGE: &[(&str, &str, &str)] = &[
         "Line up left sides",
         "محاذاة الجوانب اليسرى",
     ),
-    ("line-up:center", "Line up centres", "محاذاة المراكز"),
+    ("line-up:center", "Line up centers", "محاذاة المراكز"),
     (
         "line-up:right",
         "Line up right sides",
@@ -799,7 +813,11 @@ fn menu_items(kind: &str) -> (Vec<WordItem>, Vec<WordItem>) {
             })
             .chain(COLORS.iter().map(|hex| WordItem {
                 color: rgb(hex),
-                ..item(format!("{what}:{hex}"), hex.to_string(), false)
+                ..item(
+                    format!("{what}:{hex}"),
+                    crate::colours::name(hex, lang),
+                    false,
+                )
             }))
             .collect()
     };
@@ -888,7 +906,7 @@ fn menu_items(kind: &str) -> (Vec<WordItem>, Vec<WordItem>) {
             colors("fill")
         }
         "background" => {
-            more = none("background", "As in the theme", "كما في النسق");
+            more = none("background", "As in the theme", "كما في السمة");
             colors("background")
         }
         "line" => {
@@ -1364,50 +1382,25 @@ fn replace(ui: &AppWindow, all: bool) {
     bridge.set_find_status(status.into());
 }
 
-/// Saves a copy beside the file (later saves go to the same copy; a new
-/// file where the person picks). False when not saved.
+/// Saves the presentation ([`crate::tabs::save_office`]). False when not
+/// saved.
 pub fn save(ui: &AppWindow) -> bool {
     let Some(file) = with_state(|s| s.deck.as_ref().and(s.file.clone())) else {
         return false;
     };
-    let usual = if file == crate::markdown::copy_path_of(&file) {
-        file.clone()
-    } else {
-        crate::markdown::copy_path(&file)
+    let make = |_: &str| {
+        with_state(|s| s.deck.as_ref().map(|st| st.deck.to_pptx()))
+            .unwrap_or_else(|| Ok(Vec::new()))
+            .map_err(|e| e.0)
     };
-    let Some(out) = crate::tabs::save_target(&file, usual) else {
-        return false;
+    let done = || {
+        with_state(|s| {
+            if let Some(st) = s.deck.as_mut() {
+                st.deck.mark_saved();
+            }
+        });
     };
-    let written = with_state(|s| s.deck.as_ref().map(|st| st.deck.to_pptx()))
-        .unwrap_or_else(|| Ok(Vec::new()))
-        .map_err(|e| e.0)
-        .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
-    match written {
-        Ok(()) => {
-            with_state(|s| {
-                if let Some(st) = s.deck.as_mut() {
-                    st.deck.mark_saved();
-                }
-                s.file = Some(out.clone());
-                s.settings.opened(&out);
-            });
-            save_settings();
-            crate::tabs::saved_as(ui, &file, &out);
-            let name = file_name(&out);
-            ui.set_file_name(name.clone().into());
-            ui.set_md_unsaved(false);
-            say(ui, format!("Saved {name}"), format!("حُفظ {name}"));
-            true
-        }
-        Err(e) => {
-            say(
-                ui,
-                format!("Could not save: {e}"),
-                format!("تعذّر الحفظ: {e}"),
-            );
-            false
-        }
-    }
+    crate::tabs::save_office(ui, &file, make, done).is_some()
 }
 
 /// Writes the slides as a PDF where the person picks.
@@ -1432,6 +1425,7 @@ pub fn export(ui: &AppWindow) {
         Ok(()) => {
             let name = file_name(&out);
             say(ui, format!("Exported {name}"), format!("صُدّر {name}"));
+            crate::dialog::written(&out, true);
         }
         Err(e) => say(
             ui,
@@ -1445,7 +1439,7 @@ fn write_pdf(out: &Path) -> Result<(), String> {
     let pdf = with_state(|s| s.deck.as_ref().map(|st| st.deck.to_pdf()))
         .ok_or("no file is open")?
         .map_err(|e| e.0)?;
-    std::fs::write(out, pdf).map_err(|e| e.to_string())
+    hc_core::files::write(out, pdf).map_err(|e| e.to_string())
 }
 
 /// Prints the slides, through a PDF in the temporary folder.

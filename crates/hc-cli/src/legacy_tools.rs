@@ -1,24 +1,23 @@
-//! `hc office` for old Office files (.doc, .xls, Office 97 to 2003):
-//! read only. They are shown, turned into PDF or text, or saved as a new
-//! .docx or .xlsx file; nothing is written in the old formats.
+//! `hc office` for the text files that are read but not written: old Word
+//! files (.doc, Word 97 to 2003), .docm, .dotx, .rtf, .odt and .txt. They
+//! are shown, turned into PDF or text, or saved as a new .docx file. Old
+//! Excel files are in `sheet_tools`.
 
 use std::path::Path;
 
-use hc_office::legacy::{self, Old};
-use hc_office::sheet::Workbook;
+use hc_office::word::Word;
+use hc_office::{kinds, legacy};
 use hc_pdf::Document;
 
 use crate::edit_tools::guard;
 
 pub const HELP: &str = "\
-Old Office files, .doc and .xls (read only):
-  hc office info IN.doc|IN.xls               What the file holds
-  hc office to-text IN OUT.txt               Its text
-  hc office to-pdf IN OUT.pdf                Its pages or sheets
-  hc office to-md IN.doc OUT.md              A Word file as Markdown
-  hc office to-csv IN.xls [SHEET] OUT.csv    One sheet as CSV
+Old Word files, .doc, and .docm, .dotx, .rtf, .odt and .txt (read only):
+  hc office info IN.doc                      What the file holds
+  hc office to-text IN.doc OUT.txt           Its text
+  hc office to-pdf IN.doc OUT.pdf            Its pages
+  hc office to-md IN.doc OUT.md              The file as Markdown
   hc convert IN.doc OUT.docx|OUT.pdf|OUT.txt|OUT.md
-  hc convert IN.xls OUT.xlsx|OUT.csv|OUT.pdf|OUT.txt
 ";
 
 fn ext(path: &str) -> String {
@@ -34,58 +33,50 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 
 fn write(out: &str, data: &[u8], input: &str) -> Result<String, String> {
     guard(out, &[input])?;
-    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, data).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!("wrote {out}\n"))
 }
 
-fn save_pdf(doc: hc_pdf::Result<Document>, out: &str, input: &str) -> Result<String, String> {
-    guard(out, &[input])?;
-    let doc = doc.map_err(|e| format!("{input}: {e}\n"))?;
-    doc.save(Path::new(out))
-        .map_err(|e| format!("{out}: {e}\n"))?;
-    Ok(format!(
-        "wrote {out} ({} pages)\n{}",
-        doc.page_count(),
-        crate::missing_note(&doc)
-    ))
+/// Whether the app reads this Word or text file but does not write its kind.
+fn read_only(path: &str) -> bool {
+    let path = Path::new(path);
+    kinds::is_word(path) && kinds::saved_as(path).is_some()
 }
 
-fn word(path: &str) -> Result<String, String> {
-    legacy::doc_markdown(&read(path)?).map_err(|e| format!("{path}: {e}\n"))
+fn markdown(path: &str) -> Result<String, String> {
+    if legacy::is_doc(path) {
+        return legacy::doc_markdown(&read(path)?).map_err(|e| format!("{path}: {e}\n"));
+    }
+    word(path)?
+        .to_docx()
+        .and_then(|b| hc_office::docx::Docx::open(&b))
+        .map(|d| d.markdown())
+        .map_err(|e| format!("{path}: {e}\n"))
 }
 
-fn workbook(path: &str) -> Result<Workbook, String> {
-    legacy::xls_workbook(&read(path)?).map_err(|e| format!("{path}: {e}\n"))
+fn word(path: &str) -> Result<Word, String> {
+    Word::open(path, &read(path)?).map_err(|e| format!("{path}: {e}\n"))
 }
 
 /// Runs an `hc office ...` command on an old file; None for other files.
 pub fn run(all: &[&str]) -> Option<Result<String, String>> {
-    let input = *all.get(1)?;
-    let old = Old::of(input)?;
-    Some(run_old(all, old))
+    read_only(all.get(1)?).then(|| run_old(all))
 }
 
-fn run_old(all: &[&str], old: Old) -> Result<String, String> {
-    match (all, old) {
-        (["info", input], Old::Doc) => {
-            let md = word(input)?;
+fn run_old(all: &[&str]) -> Result<String, String> {
+    match all {
+        ["info", input] => {
+            let md = markdown(input)?;
             let blocks = hc_office::markdown::units(&md).len();
             let tables = md.lines().filter(|l| l.starts_with("| ---")).count();
             Ok(format!(
-                "{input}: old Word file, read only; {blocks} blocks, {tables} tables\n"
+                "{input}: Word or text file, read only here; {}, {}\n",
+                crate::many(blocks, "block"),
+                crate::many(tables, "table")
             ))
         }
-        (["info", input], Old::Xls) => {
-            let wb = workbook(input)?;
-            let mut out = format!("{input}: old Excel file, read only\n");
-            for s in &wb.sheets {
-                let (r, c) = s.size();
-                out.push_str(&format!("  {}: {r} rows, {c} columns\n", s.name));
-            }
-            Ok(out)
-        }
-        (["to-text", input, out], Old::Doc) => {
-            let md = word(input)?;
+        ["to-text", input, out] => {
+            let md = markdown(input)?;
             let text = hc_office::docx::Docx::blank()
                 .with_markdown(&md, None)
                 .and_then(|b| hc_office::docx::Docx::open(&b))
@@ -93,73 +84,46 @@ fn run_old(all: &[&str], old: Old) -> Result<String, String> {
                 .map_err(|e| format!("{input}: {e}\n"))?;
             write(out, text.as_bytes(), input)
         }
-        (["to-text", input, out], Old::Xls) => write(
-            out,
-            hc_office::convert::workbook_text(&workbook(input)?).as_bytes(),
-            input,
-        ),
-        (["to-md", input, out], Old::Doc) => write(out, word(input)?.as_bytes(), input),
-        (["to-pdf", input, out], Old::Doc) => save_pdf(
-            hc_office::convert::markdown_to_pdf(&word(input)?, None),
-            out,
-            input,
-        ),
-        (["to-pdf", input, out], Old::Xls) => save_pdf(
-            hc_office::convert::workbook_to_pdf(&workbook(input)?),
-            out,
-            input,
-        ),
-        (["to-csv", input, out], Old::Xls) => csv(input, None, out),
-        (["to-csv", input, sheet, out], Old::Xls) => csv(input, Some(sheet), out),
-        (["to-docx", input, out], Old::Doc) => {
-            let bytes = hc_office::docx::Docx::blank()
-                .with_markdown(&word(input)?, None)
+        ["to-md", input, out] => write(out, markdown(input)?.as_bytes(), input),
+        ["to-pdf", input, out] => {
+            let pdf = word(input)?
+                .to_pdf()
+                .map_err(|e| format!("{input}: {e}\n"))?;
+            let said = write(out, &pdf, input)?;
+            let doc = Document::from_bytes(pdf).map_err(|e| format!("{out}: {e}\n"))?;
+            Ok(format!(
+                "{} ({})\n",
+                said.trim_end(),
+                crate::many(doc.page_count(), "page")
+            ))
+        }
+        ["to-docx", input, out] => {
+            let bytes = word(input)?
+                .to_docx()
                 .map_err(|e| format!("{input}: {e}\n"))?;
             write(out, &bytes, input)
         }
-        (["to-xlsx", input, out], Old::Xls) => {
-            let bytes = workbook(input)?
-                .to_xlsx()
-                .map_err(|e| format!("{out}: {e}\n"))?;
-            write(out, &bytes, input)
-        }
-        ([cmd, input, ..], _) => Err(format!(
-            "{input}: old Office files are read only here (`{cmd}` is not offered); \
-             save it as a new file first, like `hc convert {input} {}`\n\n{HELP}",
-            match old {
-                Old::Doc => "OUT.docx",
-                Old::Xls => "OUT.xlsx",
-            }
+        [cmd, input, ..] => Err(format!(
+            "{input}: this kind of file is read only here (`{cmd}` is not offered); \
+             save it as a new file first, like `hc convert {input} OUT.docx`\n\n{HELP}"
         )),
         _ => Err(HELP.to_string()),
     }
 }
 
-fn csv(input: &str, sheet: Option<&str>, out: &str) -> Result<String, String> {
-    let wb = workbook(input)?;
-    let i = match sheet {
-        None => 0,
-        Some(name) => wb
-            .sheet_index(name)
-            .ok_or_else(|| format!("{input}: no sheet named {name}\n"))?,
-    };
-    let delim = if ext(out) == "tsv" { '\t' } else { ',' };
-    write(out, &wb.to_csv(i, delim, true), input)
-}
-
 /// `hc convert` from an old file; None for other files.
 pub fn convert(input: &str, out: &str) -> Option<Result<String, String>> {
-    let old = Old::of(input)?;
-    let cmd = match (old, ext(out).as_str()) {
-        (_, "pdf") => "to-pdf",
-        (_, "txt") => "to-text",
-        (Old::Doc, "md" | "markdown") => "to-md",
-        (Old::Doc, "docx") => "to-docx",
-        (Old::Xls, "xlsx") => "to-xlsx",
-        (Old::Xls, "csv" | "tsv") => "to-csv",
+    if !read_only(input) {
+        return None;
+    }
+    let cmd = match ext(out).as_str() {
+        "pdf" => "to-pdf",
+        "txt" => "to-text",
+        "md" | "markdown" => "to-md",
+        "docx" => "to-docx",
         _ => return None,
     };
-    Some(run_old(&[cmd, input, out], old))
+    Some(run_old(&[cmd, input, out]))
 }
 
 #[cfg(test)]
@@ -174,20 +138,34 @@ mod tests {
     }
 
     #[test]
+    fn text_files_become_word_and_pdf() {
+        let dir = std::env::temp_dir().join(format!("hc-text-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        std::fs::write(p("a.rtf"), br"{\rtf1\ansi Hb {\b 12.0}\par}").unwrap();
+        std::fs::write(p("b.txt"), "Hb 12.0\nالنتيجة طبيعية\n").unwrap();
+        for input in ["a.rtf", "b.txt"] {
+            for out in ["out.docx", "out.pdf", "out.md"] {
+                convert(&p(input), &p(out)).unwrap().unwrap();
+            }
+            let md = std::fs::read_to_string(p("out.md")).unwrap();
+            assert!(md.contains("12.0"), "{input}: {md}");
+            for made in ["out.docx", "out.pdf", "out.md"] {
+                std::fs::remove_file(p(made)).unwrap();
+            }
+        }
+        assert!(convert(&p("a.docx"), &p("a.pdf")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn old_files_are_read_and_saved_as_new_ones() {
         let dir = std::env::temp_dir().join(format!("hc-old-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
-        let (doc, xls) = (data("old-report.doc"), data("old-lab.xls"));
+        let doc = data("old-report.doc");
 
-        assert!(
-            run(&["info", &doc])
-                .unwrap()
-                .unwrap()
-                .contains("old Word file")
-        );
-        assert!(run(&["info", &xls]).unwrap().unwrap().contains("rows"));
-
+        assert!(run(&["info", &doc]).unwrap().unwrap().contains("read only"));
         convert(&doc, &p("r.docx")).unwrap().unwrap();
         let d = hc_office::docx::Docx::open(&std::fs::read(p("r.docx")).unwrap()).unwrap();
         assert!(d.text().contains("Signed: Dr. Omar"));
@@ -198,13 +176,12 @@ mod tests {
                 .contains("Signed")
         );
 
-        convert(&xls, &p("l.xlsx")).unwrap().unwrap();
-        convert(&xls, &p("l.csv")).unwrap().unwrap();
-        assert!(!std::fs::read(p("l.csv")).unwrap().is_empty());
+        let said = convert(&doc, &p("r.pdf")).unwrap().unwrap();
+        assert!(said.contains(" page"), "{said}");
 
         // Nothing is written in the old formats.
         assert!(convert(&doc, &p("x.doc")).is_none());
-        let err = run(&["cell", &xls, "A1", "5", &p("x.xls")])
+        let err = run(&["replace", &doc, "a", "b", &p("x.doc")])
             .unwrap()
             .unwrap_err();
         assert!(err.contains("read only"));

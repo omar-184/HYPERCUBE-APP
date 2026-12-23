@@ -8,11 +8,13 @@ use crate::edit_tools::guard;
 
 pub const HELP: &str = "\
 Workbooks as in the Excel editor (IN is .xlsx, .xlsm, .xls, .ods, .csv or
-.tsv; nothing overwrites IN; OUT can be .xlsx, .ods, .csv, .tsv or .html):
+.tsv; OUT can be .xlsx, .ods, .csv, .tsv or .html, or IN itself: IN as it was is
+then kept beside it, as \"NAME (Hypercube backup)\"):
   hc office excel IN OUT STEP...            Does the steps in order. Where:
       at:B2, at:A1:D5, at:'Lab 2'!C3, find:TEXT, sheet:NAME,
       object:NUMBER (one from `hc office objects`)
-    typing: type:TEXT, type:=SUM(B1:B9), fill:TEXT (every selected cell)
+    typing: type:TEXT, type:=SUM(B1:B9), fill:TEXT (every selected cell),
+      today, now (the date or the time, which stay as they are)
     looks: bold, italic, underline, strike, font:NAME, size:12, bigger,
       smaller, color:FF0000, fill-color:FFFF00, borders:all, clear-looks
     place: left, center, right, top, middle, bottom, wrap, merge
@@ -40,7 +42,7 @@ fn open(path: &str, password: Option<&str>) -> Result<Book, String> {
 }
 
 fn write(out: &str, data: &[u8]) -> Result<(), String> {
-    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))
+    hc_core::files::write(out, data).map_err(|e| format!("{out}: {e}\n"))
 }
 
 /// Runs the commands above; `None` for other commands.
@@ -89,7 +91,6 @@ fn picture(input: &str, sheet: Option<&str>, id: &str, out: &str) -> Result<Stri
 }
 
 fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
-    guard(out, &[input])?;
     let password = steps.first().and_then(|s| s.strip_prefix("password:"));
     let steps = &steps[usize::from(password.is_some())..];
     let mut b = open(input, password)?;
@@ -102,8 +103,9 @@ fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
         }
     }
     let bytes = b.to_bytes(out).map_err(|e| format!("{out}: {e}\n"))?;
+    let kept = crate::recover_tools::keep_old(input, out)?;
     write(out, &bytes)?;
-    Ok(format!("{said}wrote {out}\n"))
+    Ok(format!("{said}{kept}wrote {out}\n"))
 }
 
 #[cfg(test)]

@@ -65,7 +65,7 @@ pub struct PoolStats {
 mod native {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Condvar, Mutex};
+    use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
     use ort::session::Session;
     use std::time::Instant;
@@ -164,14 +164,16 @@ mod native {
                         .fetch_add(t1.elapsed().as_micros() as u64, Ordering::Relaxed);
                     out
                 };
-            if alone && let Ok(mut slot) = self.wide.try_lock() {
-                let mut session = slot.take().expect("wide session");
+            if alone
+                && let Ok(mut slot) = self.wide.try_lock()
+                && let Some(mut session) = slot.take()
+            {
                 let out = timed(&mut session, Box::new(f));
                 *slot = Some(session);
                 return out;
             }
             let mut session = {
-                let mut st = self.narrow.lock().unwrap();
+                let mut st = self.narrow();
                 loop {
                     if let Some(s) = st.0.pop() {
                         break s;
@@ -182,18 +184,39 @@ mod native {
                         match open(&self.path, Some(NARROW_THREADS)) {
                             Ok(s) => break s,
                             Err(e) => {
-                                self.narrow.lock().unwrap().1 -= 1;
+                                self.narrow().1 -= 1;
                                 return Err(e);
                             }
                         }
                     }
-                    st = self.freed.wait(st).unwrap();
+                    st = (self.freed.wait(st)).unwrap_or_else(PoisonError::into_inner);
                 }
             };
+            // A crash inside `f` loses its session; the place it held must be
+            // free again, or the next pages would wait for it for ever.
+            let held = Held(self);
             let out = timed(&mut session, Box::new(f));
-            self.narrow.lock().unwrap().0.push(session);
+            std::mem::forget(held);
+            self.narrow().0.push(session);
             self.freed.notify_one();
             out
+        }
+
+        /// The narrow sessions. One crash must not stop reading until the
+        /// program is started again, so a lock it left behind is taken over:
+        /// the list is only changed in single steps.
+        fn narrow(&self) -> MutexGuard<'_, (Vec<Session>, usize)> {
+            self.narrow.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+
+    /// Gives a narrow session's place back when the work crashed.
+    struct Held<'a>(&'a SessionPool);
+
+    impl Drop for Held<'_> {
+        fn drop(&mut self) {
+            self.0.narrow().1 -= 1;
+            self.0.freed.notify_one();
         }
     }
 
@@ -217,6 +240,11 @@ mod native {
             .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
             .map_err(ort::Error::from)?
             .with_execution_providers([cpu])
+            .map_err(ort::Error::from)?
+            // (added for this app) The models hold 8-bit numbers. Processors without the VNNI
+            // instructions (most before 2020) overflow when they multiply those the quick way, and
+            // read other words. This takes the exact way there; newer ones are not affected.
+            .with_config_entry("session.x64quantprecision", "1")
             .map_err(ort::Error::from)?;
         let mut builder = match threads {
             None => builder,

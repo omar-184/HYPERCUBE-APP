@@ -30,7 +30,10 @@ fn save(doc: &Document, out: &str, inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
     doc.save(Path::new(out))
         .map_err(|e| format!("{out}: {e}\n"))?;
-    Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+    Ok(format!(
+        "wrote {out} ({})\n",
+        crate::many(doc.page_count(), "page")
+    ))
 }
 
 /// Splits options on commas (the Arabic comma too).
@@ -106,7 +109,7 @@ fn form(args: &[&str]) -> Result<String, String> {
                 .collect::<Result<Vec<_>, _>>()?;
             let bytes = fill(&read(input)?, &values).map_err(err)?;
             write_bytes(&bytes, out, &[input])
-                .map(|s| format!("{s}{} fields filled\n", values.len()))
+                .map(|s| format!("{s}{} filled\n", crate::many(values.len(), "field")))
         }
         _ => usage(),
     }
@@ -130,7 +133,7 @@ fn edit(args: &[&str]) -> Result<String, String> {
             if n == 0 {
                 return Err(format!("`{old}` was not found in the page text\n"));
             }
-            save(&doc, out, &[input]).map(|s| format!("{s}{n} lines changed\n"))
+            save(&doc, out, &[input]).map(|s| format!("{s}{} changed\n", crate::many(n, "line")))
         }
         ["retype", place, text @ ..] => {
             doc.retype(area(place)?, &text.join(" ")).map_err(err)?;
@@ -221,7 +224,7 @@ mod tests {
                 "12.0",
                 "13.5"
             ])
-            .contains("1 lines")
+            .contains("1 line")
         );
         run_ok(&[
             "edit",

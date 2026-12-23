@@ -232,7 +232,7 @@ pub(crate) fn scanner_go(ui: &AppWindow) {
                     b.set_scanner_open(false);
                     crate::scan::add_kept(&ui, files);
                 }
-                Err(e) => b.set_scanner_note(e.into()),
+                Err(e) => b.set_scanner_note(crate::errors::told(e)),
             }
         });
     });

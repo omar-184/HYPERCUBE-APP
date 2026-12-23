@@ -18,11 +18,12 @@ Page tools (PAGES is a list like \"1-3, 5, 8-\" or \"last-1\"; nothing overwrite
                                       Turn pages 90, 180 or 270 (negative: other way)
   hc pdf remove IN OUT PAGES          Delete pages
   hc pdf extract IN OUT PAGES         Copy pages to a new file
-  hc pdf organize IN OUT PAGES        New page order, e.g. \"3,1,2,4-\"
+  hc pdf organize IN OUT PAGES        New page order, e.g. \"3,1,2,4-\"; \"5r90\"
+                                      also turns page 5 a quarter right
   hc pdf sort IN OUT reverse|odd-even|interleave
   hc pdf crop IN OUT TOP,RIGHT,BOTTOM,LEFT [PAGES]
                                       Crop margins in mm
-  hc pdf nup IN OUT 2|4|6|9|16 [PAPER]
+  hc pdf nup IN OUT 2|4|6|9|16 [PAPER] [--rtl]
                                       Pages per sheet (PAPER: a3 a4 a5 letter legal; default a4)
   hc pdf resize IN OUT PAPER          Scale every page to fit a paper size
   hc pdf blank IN OUT AFTER [PAPER]   Insert a blank page after page AFTER (0 = first)
@@ -47,7 +48,10 @@ fn save(doc: &Document, out: &str, inputs: &[&str]) -> Result<String, String> {
         ));
     }
     doc.save(path).map_err(|e| format!("{out}: {e}\n"))?;
-    Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+    Ok(format!(
+        "wrote {out} ({})\n",
+        crate::many(doc.page_count(), "page")
+    ))
 }
 
 fn pages_or_all(doc: &Document, list: Option<&String>) -> Result<Vec<usize>, String> {
@@ -106,6 +110,9 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
                 [] => ranges::chunks(count, 1),
                 ["--every", n] => {
                     let n: usize = n.parse().map_err(|_| format!("`{n}` is not a number\n"))?;
+                    if n == 0 {
+                        return Err("--every needs 1 page or more\n".into());
+                    }
                     ranges::chunks(count, n)
                 }
                 ["--ranges", list] => list
@@ -123,7 +130,9 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
             let docs = doc.split(&parts).map_err(|e| format!("{e}\n"))?;
             let mut msg = String::new();
             for (i, part) in docs.iter().enumerate() {
-                let out: PathBuf = Path::new(outdir).join(format!("{stem} ({}).pdf", i + 1));
+                let out: PathBuf = hc_core::files::unused(
+                    &Path::new(outdir).join(format!("{stem} ({}).pdf", i + 1)),
+                );
                 msg.push_str(&save(part, &out.to_string_lossy(), &[input])?);
             }
             Ok(msg)
@@ -137,7 +146,17 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
             doc.rotate(&pages, degrees).map_err(|e| format!("{e}\n"))?;
             save(&doc, out, &[input])
         })(),
-        [tool @ ("remove" | "extract" | "organize"), input, out, list] => (|| {
+        ["organize", input, out, list] => (|| {
+            let doc = open(input)?;
+            let pages =
+                ranges::parse_turned(list, doc.page_count()).map_err(|e| format!("{e}\n"))?;
+            save(
+                &doc.arrange(&pages).map_err(|e| format!("{e}\n"))?,
+                out,
+                &[input],
+            )
+        })(),
+        [tool @ ("remove" | "extract"), input, out, list] => (|| {
             let doc = open(input)?;
             let pages = ranges::parse(list, doc.page_count()).map_err(|e| format!("{e}\n"))?;
             let result = if tool == "remove" {
@@ -164,11 +183,13 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
             doc.crop(&pages, margins).map_err(|e| format!("{e}\n"))?;
             save(&doc, out, &[input])
         })(),
-        ["nup", input, out, n, ref rest @ ..] if rest.len() <= 1 => (|| {
+        ["nup", input, out, n, ref rest @ ..] if rest.len() <= 2 => (|| {
+            let from_right = rest.contains(&"--rtl");
+            let name = rest.iter().find(|a| **a != "--rtl").map(|a| a.to_string());
             let n: u8 = n.parse().map_err(|_| format!("`{n}` is not a number\n"))?;
             let doc = open(input)?;
             let sheet = doc
-                .pages_per_sheet(n, paper(args.get(4))?)
+                .pages_per_sheet(n, paper(name.as_ref())?, from_right)
                 .map_err(|e| format!("{e}\n"))?;
             save(&sheet, out, &[input])
         })(),
@@ -239,6 +260,9 @@ mod tests {
 
         ok(&["extract", &input, &p("e.pdf"), "4, 1-2"]);
         assert_eq!(widths(Path::new(&p("e.pdf"))), vec![400.0, 100.0, 200.0]);
+
+        ok(&["organize", &input, &p("o.pdf"), "2, 1r90, 4"]);
+        assert_eq!(widths(Path::new(&p("o.pdf"))), vec![200.0, 500.0, 400.0]);
 
         ok(&["remove", &input, &p("r.pdf"), "2-3"]);
         assert_eq!(widths(Path::new(&p("r.pdf"))), vec![100.0, 400.0]);

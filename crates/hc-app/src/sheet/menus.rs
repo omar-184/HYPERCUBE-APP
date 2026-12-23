@@ -2,7 +2,7 @@
 //! one of `hc_office::book::ACTIONS`, or `run:TOOL` and `ask:TOOL` for a
 //! tool used at once and one whose form opens beside the sheet.
 
-use hc_office::book::Looks;
+use hc_office::book::{FilterValue, Looks};
 use hc_ui::Language;
 
 use crate::ui::WordItem;
@@ -196,7 +196,7 @@ const TAB: Named = &[
     ("sheet-copy", "Make a copy", "إنشاء نسخة"),
     ("sheet-before", "Move towards the first", "نقل نحو الأولى"),
     ("sheet-after", "Move towards the last", "نقل نحو الأخيرة"),
-    ("ask:sheet.tabColor", "Tab colour", "لون علامة التبويب"),
+    ("ask:sheet.tabColor", "Tab color", "لون علامة التبويب"),
     ("rtl", "Change the direction", "تغيير الاتجاه"),
     ("run:sheet.hide", "Hide", "إخفاء"),
     (
@@ -236,7 +236,7 @@ const CHART: Named = &[
         "إضافة إلى المخطط",
     ),
     ("ask:chart.selectData", "Its data", "بيانات المخطط"),
-    ("ask:chart.changeColors", "Colours", "الألوان"),
+    ("ask:chart.changeColors", "Colors", "الألوان"),
     (
         "run:chart.switchRowColumn",
         "Swap rows and columns",
@@ -271,7 +271,11 @@ fn colors(what: &str, lang: Language) -> (Vec<WordItem>, Vec<WordItem>) {
         .iter()
         .map(|hex| WordItem {
             color: swatch(u32::from_str_radix(hex, 16).unwrap_or(0)),
-            ..item(format!("{what}:{hex}"), (*hex).into(), false)
+            ..item(
+                format!("{what}:{hex}"),
+                crate::colours::name(hex, lang),
+                false,
+            )
         })
         .collect();
     let (id, english, arabic) = match what {
@@ -283,9 +287,9 @@ fn colors(what: &str, lang: Language) -> (Vec<WordItem>, Vec<WordItem>) {
         Language::Arabic => arabic,
     };
     let other = match (what, lang) {
-        ("fill", Language::English) => ("ask:home.fillColor", "Other colour"),
+        ("fill", Language::English) => ("ask:home.fillColor", "Other color"),
         ("fill", Language::Arabic) => ("ask:home.fillColor", "لون آخر"),
-        (_, Language::English) => ("ask:home.fontColor", "Other colour"),
+        (_, Language::English) => ("ask:home.fontColor", "Other color"),
         (_, Language::Arabic) => ("ask:home.fontColor", "لون آخر"),
     };
     let more = vec![
@@ -397,8 +401,11 @@ pub fn items(kind: &str) -> (Vec<WordItem>, Vec<WordItem>) {
     (list, Vec::new())
 }
 
+/// How many values the filter list shows; the rest keep their marks.
+const LISTED: usize = 1000;
+
 /// The values a filter lets through, each with whether it does now.
-pub fn filter_items(values: &[(String, bool)], lang: Language) -> Vec<WordItem> {
+pub fn filter_items(values: &[FilterValue], lang: Language) -> Vec<WordItem> {
     let word = |english: &str, arabic: &str| match lang {
         Language::English => english.to_string(),
         Language::Arabic => arabic.to_string(),
@@ -418,18 +425,29 @@ pub fn filter_items(values: &[(String, bool)], lang: Language) -> Vec<WordItem> 
         item(
             "filter-all".into(),
             word("Mark all or none", "تحديد الكل أو لا شيء"),
-            values.iter().all(|v| v.1),
+            values.iter().all(|v| v.on),
         ),
     ];
-    all.extend(values.iter().enumerate().map(|(i, (text, on))| {
-        let mark = if *on { "✓ " } else { "" };
-        let text = if text.is_empty() {
+    all.extend(values.iter().take(LISTED).enumerate().map(|(i, v)| {
+        let mark = if v.on { "✓ " } else { "" };
+        let text = if v.text.is_empty() {
             word("(empty)", "(فارغ)")
         } else {
-            text.clone()
+            v.text.clone()
         };
-        item(format!("filter-value:{i}"), format!("{mark}{text}"), *on)
+        item(format!("filter-value:{i}"), format!("{mark}{text}"), v.on)
     }));
+    if values.len() > LISTED {
+        let n = values.len();
+        all.push(item(
+            "filter-more".into(),
+            word(
+                &format!("The first {LISTED} of {n} values; the others stay as they are"),
+                &format!("أول {LISTED} من {n} قيمة؛ تبقى القيم الأخرى كما هي"),
+            ),
+            false,
+        ));
+    }
     all
 }
 
@@ -502,10 +520,14 @@ mod tests {
     #[test]
     fn a_filter_lists_its_values_marked() {
         let all = filter_items(
-            &[("A".into(), true), (String::new(), false)],
+            &[FilterValue::new("A", true), FilterValue::new("", false)],
             Language::English,
         );
         assert_eq!(all.len(), 6);
         assert!(all[4].on && !all[5].on && !all[3].on);
+        let many = vec![FilterValue::new("x", true); LISTED + 5];
+        let all = filter_items(&many, Language::English);
+        assert_eq!(all.len(), 4 + LISTED + 1);
+        assert!(all.last().unwrap().label.contains("of 1005 values"));
     }
 }

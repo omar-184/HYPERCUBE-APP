@@ -132,11 +132,18 @@ fn write_out(pages: &[(usize, &Page)], out: &str, input: &str) -> Result<String,
             "{input}: every page already has its own text; use --all to read them anyway\n"
         ));
     }
+    if pages.iter().all(|(_, p)| p.is_empty()) {
+        return Err(format!("{input}: no text was found\n"));
+    }
     let bytes = export::bytes(pages, format, false).map_err(|e| format!("{input}: {e}\n"))?;
     let msg = write_bytes(&bytes, out, &[input])?;
     if format == Format::Excel {
         let n: usize = pages.iter().map(|(_, p)| p.tables().count()).sum();
-        return Ok(format!("{} ({n} tables)\n", msg.trim_end()));
+        return Ok(format!(
+            "{} ({})\n",
+            msg.trim_end(),
+            crate::many(n, "table")
+        ));
     }
     Ok(msg)
 }
@@ -158,10 +165,23 @@ fn area(input: &str, page: &str, r: &str) -> Result<String, String> {
         .parse()
         .map_err(|_| format!("`{page}` is not a page number\n"))?;
     let mut r = rect(r)?;
-    let rec = engine()?;
     let read = if ext(input) == "pdf" {
         let doc = open_pdf(input)?;
         let size = doc.page_size(page).map_err(|e| format!("{e}\n"))?;
+        // The page's own letters are exact; only scans need reading.
+        if !source::is_picture_page(&doc, page) {
+            let part = [
+                r[0] / size.width,
+                r[1] / size.height,
+                r[2] / size.width,
+                r[3] / size.height,
+            ];
+            let own = doc.text_inside(page, part).map_err(|e| format!("{e}\n"))?;
+            if !own.trim().is_empty() {
+                return Ok(own + "\n");
+            }
+        }
+        let rec = engine()?;
         let pic = Picture::from_pdf(&doc, page).map_err(|e| format!("{e}\n"))?;
         // points to pixels
         let k = pic.width as f32 / size.width;
@@ -171,6 +191,7 @@ fn area(input: &str, page: &str, r: &str) -> Result<String, String> {
         if page != 1 {
             return Err(format!("{input}: a picture has one page\n"));
         }
+        let rec = engine()?;
         Picture::open(Path::new(input)).and_then(|p| p.read(&rec))
     }
     .map_err(|e| format!("{input}: {e}\n"))?;
@@ -207,7 +228,10 @@ fn list_numbers(results: &[(usize, PageResult)], flagged_only: bool) -> String {
             ));
         }
     }
-    out.push_str(&format!("{total} numbers, {flagged} flagged\n"));
+    out.push_str(&format!(
+        "{}, {flagged} flagged\n",
+        crate::many(total, "number")
+    ));
     out
 }
 
@@ -228,11 +252,11 @@ fn searchable(input: &str, out: &str, o: &Opts) -> Result<String, String> {
         bytes = hc_pdf::secure::set_metadata(&bytes, &[(NOT_CHECKED_KEY, &note)])
             .map_err(|e| format!("{out}: {e}\n"))?;
     }
-    std::fs::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
     let skipped = results.len() - read.len();
     Ok(format!(
-        "wrote {out}: {} pages read{}\n",
-        read.len(),
+        "wrote {out}: {} read{}\n",
+        crate::many(read.len(), "page"),
         if skipped > 0 {
             format!(", {skipped} already had text")
         } else {
@@ -260,6 +284,14 @@ pub(crate) fn searchable_bytes(bytes: Vec<u8>) -> Result<(Vec<u8>, usize), Strin
             .map_err(|e| format!("{e}\n"))?;
     }
     Ok((out, read.len()))
+}
+
+/// Whether the models are here and load.
+pub(crate) fn check() -> Result<(), String> {
+    let models = Models::find().map_err(|e| e.to_string())?;
+    Ocria::load(&models, 0)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 fn info() -> String {
@@ -377,6 +409,38 @@ mod tests {
         let meta =
             hc_pdf::secure::metadata(&std::fs::read(p("scan (searchable).pdf")).unwrap()).unwrap();
         assert!(meta.iter().any(|(k, _)| k == NOT_CHECKED_KEY), "{meta:?}");
+        // page numbers do not stop a scan from being read, and are not
+        // found twice
+        let mut numbered = Document::open(Path::new(&p("scan.pdf"))).unwrap();
+        let number = hc_pdf::edit::Numbering {
+            format: hc_pdf::edit::NumberFormat::Dashes,
+            start: 7,
+            ..Default::default()
+        };
+        numbered.number_pages(&[1], number).unwrap();
+        assert!(source::is_picture_page(&numbered, 1));
+        numbered.save(Path::new(&p("numbered.pdf"))).unwrap();
+        let said = run(&s(&[
+            "pdf",
+            &p("numbered.pdf"),
+            &p("numbered (searchable).pdf"),
+            "--pages",
+            "1",
+        ]))
+        .unwrap();
+        assert!(said.contains("1 page read"), "{said}");
+        let again = Document::open(Path::new(&p("numbered (searchable).pdf"))).unwrap();
+        let text = again.page_text(1).unwrap();
+        assert!(text.contains("Potassium"), "{text}");
+        assert_eq!(text.matches("- 7 -").count(), 1, "{text}");
+        // the exact letters of a page with text, without OCR
+        let own = run(&s(&[
+            "area",
+            &p("numbered (searchable).pdf"),
+            "1",
+            "0,0,10000,10000",
+        ]));
+        assert_eq!(own.unwrap().trim_end(), text.trim_end());
         // running it again finds nothing left to read
         let again = run(&s(&["pdf", &p("scan (searchable).pdf"), &p("again.pdf")])).unwrap();
         assert!(
@@ -385,15 +449,17 @@ mod tests {
         );
 
         run(&s(&["tables", &p("scan.pdf"), &p("tables.xlsx")])).unwrap();
-        let wb = hc_office::sheet::Workbook::open(
-            &std::fs::read(p("tables.xlsx")).unwrap(),
-            "tables.xlsx",
-        )
-        .unwrap();
-        assert_eq!(wb.sheets.len(), 2);
-        assert!(!wb.sheets[0].rtl && wb.sheets[1].rtl);
-        assert_eq!(wb.shown(0, 2, 0), "Potassium");
-        assert_eq!(wb.shown(1, 2, 0), "البوتاسيوم");
+        let bytes = std::fs::read(p("tables.xlsx")).unwrap();
+        let mut b = hc_office::book::Book::open("tables.xlsx", &bytes, None).unwrap();
+        assert_eq!(b.tabs().len(), 2);
+        b.go_to(0);
+        assert!(!b.view().rtl);
+        // The tables of unchecked pages say so.
+        assert!(b.shown(0, 0).starts_with("Numbers not checked"));
+        assert_eq!(b.shown(4, 0), "Potassium");
+        b.go_to(1);
+        assert!(b.view().rtl);
+        assert_eq!(b.shown(4, 0), "البوتاسيوم");
 
         run(&s(&["text", &p("scan.pdf"), &p("scan.md")])).unwrap();
         let md = std::fs::read_to_string(p("scan.md")).unwrap();

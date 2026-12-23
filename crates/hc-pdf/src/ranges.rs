@@ -11,9 +11,9 @@
 ///
 /// Pages keep the order written, and may repeat.
 pub fn parse(text: &str, count: usize) -> Result<Vec<usize>, String> {
-    let text: String = text.chars().map(western_digit).collect();
+    let text = hc_core::digits::western(text);
     let mut pages = Vec::new();
-    for part in text.split([',', ';', '،']) {
+    for part in text.split([',', ';']) {
         let part: String = part.chars().filter(|c| !c.is_whitespace()).collect();
         if part.is_empty() {
             continue;
@@ -44,12 +44,62 @@ pub fn parse(text: &str, count: usize) -> Result<Vec<usize>, String> {
     Ok(pages)
 }
 
-fn western_digit(c: char) -> char {
-    match c {
-        '\u{660}'..='\u{669}' => char::from(b'0' + (c as u32 - 0x660) as u8),
-        '\u{6f0}'..='\u{6f9}' => char::from(b'0' + (c as u32 - 0x6f0) as u8),
-        _ => c,
+/// Reads a page list whose parts may also turn their pages clockwise:
+/// `"2, 1r90, 3-5r180"` (`r-90` turns the other way). Gives each page with
+/// its turn: 0, 90, 180 or 270.
+pub fn parse_turned(text: &str, count: usize) -> Result<Vec<(usize, i32)>, String> {
+    let text = hc_core::digits::western(text).to_lowercase();
+    let mut pages = Vec::new();
+    for part in text.split([',', ';']) {
+        let part: String = part.chars().filter(|c| !c.is_whitespace()).collect();
+        if part.is_empty() {
+            continue;
+        }
+        let (list, turn) = match part.split_once('r') {
+            None => (part.as_str(), 0),
+            Some((list, turn)) => match turn.parse::<i32>() {
+                Ok(t) if t % 90 == 0 => (list, t.rem_euclid(360)),
+                _ => return Err(format!("\"{turn}\" is not a multiple of 90")),
+            },
+        };
+        pages.extend(parse(list, count)?.into_iter().map(|p| (p, turn)));
     }
+    if pages.is_empty() {
+        return Err("no pages given".into());
+    }
+    Ok(pages)
+}
+
+/// The shortest page list that [`parse_turned`] reads as `pages`.
+pub fn write_turned(pages: &[(usize, i32)]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut rest = pages;
+    while let [(first, turn), ..] = *rest {
+        // How far the pages go on one by one, forwards or backwards.
+        let run = |step: isize| {
+            rest.iter()
+                .enumerate()
+                .take_while(|&(i, &p)| {
+                    first
+                        .checked_add_signed(step * i as isize)
+                        .is_some_and(|page| p == (page, turn))
+                })
+                .count()
+        };
+        let long = run(1).max(run(-1));
+        let turned = match turn.rem_euclid(360) {
+            0 => String::new(),
+            t => format!("r{t}"),
+        };
+        if long > 2 {
+            parts.push(format!("{first}-{}{turned}", rest[long - 1].0));
+            rest = &rest[long..];
+        } else {
+            parts.push(format!("{first}{turned}"));
+            rest = &rest[1..];
+        }
+    }
+    parts.join(", ")
 }
 
 fn number(text: &str, count: usize) -> Result<usize, String> {
@@ -139,6 +189,23 @@ mod tests {
         assert_eq!(parse("-2", 5).unwrap(), vec![1, 2]);
         assert_eq!(parse("last-3", 5).unwrap(), vec![5, 4, 3]);
         assert_eq!(parse("2;4", 5).unwrap(), vec![2, 4]);
+    }
+
+    #[test]
+    fn page_lists_can_turn_pages_and_are_written_back() {
+        let pages = parse_turned("3, 1r90, 4-6R180, ٢r-90", 9).unwrap();
+        assert_eq!(
+            pages,
+            vec![(3, 0), (1, 90), (4, 180), (5, 180), (6, 180), (2, 270)]
+        );
+        assert_eq!(write_turned(&pages), "3, 1r90, 4-6r180, 2r270");
+        for list in ["1-9", "9-1", "1, 2", "2, 2, 2", "1-3, 5, 7-9r90", "3, 1-4"] {
+            let read = parse_turned(list, 9).unwrap();
+            assert_eq!(write_turned(&read), list);
+        }
+        for bad in ["1r45", "1r", "r90x", "12r90", ""] {
+            assert!(parse_turned(bad, 9).is_err(), "{bad}");
+        }
     }
 
     #[test]

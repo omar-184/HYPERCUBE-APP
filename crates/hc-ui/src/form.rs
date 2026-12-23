@@ -66,11 +66,17 @@ pub enum Field {
     FormValues,
     /// What OCR writes: a searchable PDF, text, Markdown, Word or Excel.
     OcrOutput,
+    /// The file's pages as pictures, to put in order, turn and take out.
+    PageGrid,
+    /// Whether the watermark is text or a picture, and the picture.
+    MarkKind,
+    /// The box on the page that says what stays of it.
+    CropBox,
 }
 
 impl Field {
     /// Every field, in the order the interface's flag list uses.
-    pub const ALL: [Field; 28] = [
+    pub const ALL: [Field; 31] = [
         Field::Pages,
         Field::PagesOrAll,
         Field::Degrees,
@@ -99,6 +105,9 @@ impl Field {
         Field::StampPlace,
         Field::FormValues,
         Field::OcrOutput,
+        Field::PageGrid,
+        Field::MarkKind,
+        Field::CropBox,
     ];
 }
 
@@ -110,13 +119,13 @@ pub fn fields(tool: &str) -> &'static [Field] {
         "split" => &[SplitBy],
         "rotate" => &[Degrees, PagesOrAll],
         "remove-pages" | "extract-pages" => &[Pages],
-        "organize" => &[Pages],
+        "organize" => &[PageGrid, Pages],
         "sort" => &[SortOrder],
-        "crop" => &[Margins, PagesOrAll],
+        "crop" => &[CropBox, Margins, PagesOrAll],
         "n-up" => &[PerSheet, Paper],
         "page-size" => &[Paper],
         "page-numbers" => &[Position, NumberStyle, PagesOrAll],
-        "watermark" => &[Text, PagesOrAll],
+        "watermark" => &[MarkKind, Text, PagesOrAll],
         "protect" => &[Password, OwnerPassword, Allow],
         "unlock" => &[Password],
         "metadata" => &[Metadata],
@@ -145,7 +154,7 @@ pub fn suffix(tool: &str, lang: Language) -> &'static str {
         "extract-pages" => ("extract", "مستخرج"),
         "organize" => ("organized", "مُنظم"),
         "sort" => ("sorted", "مرتب"),
-        "crop" => ("cropped", "مقصوص"),
+        "crop" => ("cropped", "مقتص"),
         "n-up" => ("per sheet", "في كل ورقة"),
         "page-size" => ("resized", "بحجم جديد"),
         "page-numbers" => ("numbered", "مرقم"),

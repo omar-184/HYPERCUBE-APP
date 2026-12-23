@@ -4,8 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+use hc_core::digits;
 use hc_pdf::Document;
-use hc_pdf::edit::{NumberFormat, Numbering, Position, Watermark};
+use hc_pdf::edit::{NumberFormat, Numbering, PictureMark, Position, Watermark};
 use hc_pdf::extract::repair;
 use hc_pdf::markup::compare;
 use hc_pdf::pages::{Margins, Paper};
@@ -29,6 +30,8 @@ pub struct Options {
     pub sort: usize,
     /// Index into 2, 4, 6, 9, 16.
     pub per_sheet: usize,
+    /// The pages on a sheet run from right to left.
+    pub from_right: bool,
     /// Index into A4, A3, A5, Letter, Legal.
     pub paper: usize,
     /// "top, right, bottom, left" in mm.
@@ -80,13 +83,30 @@ pub struct Options {
     pub strength: usize,
     /// 0: plain text, 1: Markdown.
     pub text_format: usize,
-    /// The stamp (overlay) or the second file (compare).
+    /// The stamp (overlay), the watermark's picture or the second file (compare).
     pub other: Option<PathBuf>,
+    /// The watermark is the picture in `other`, not text.
+    pub mark_picture: bool,
     /// Overlay underneath the pages instead of on top.
     pub under: bool,
     /// Form fields to fill: (full name, value), changed ones only.
     pub values: Vec<(String, String)>,
+    /// Where the result goes, when it cannot go beside the original.
+    pub folder: Option<PathBuf>,
 }
+
+impl Options {
+    /// The path a result takes its place and name from.
+    fn named(&self, source: &Path) -> PathBuf {
+        match (&self.folder, source.file_name()) {
+            (Some(folder), Some(name)) => folder.join(name),
+            _ => source.to_path_buf(),
+        }
+    }
+}
+
+/// More files than this get a folder of their own.
+const LOOSE: usize = 5;
 
 /// Fills the viewer-preference values of `o` from what a file has stored.
 pub fn read_prefs(p: &ViewerPrefs, o: &mut Options) {
@@ -108,23 +128,11 @@ pub fn read_prefs(p: &ViewerPrefs, o: &mut Options) {
 fn prefs(o: &Options) -> Result<ViewerPrefs, String> {
     let open_page = match o.open_page.trim() {
         "" => None,
-        t => {
-            let western: String = t
-                .chars()
-                .map(|c| match c {
-                    '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
-                    '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (c as u32 - 0x06F0) as u8),
-                    _ => c,
-                })
-                .collect();
-            Some(
-                western
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|&n| n > 0)
-                    .ok_or("the page to open on should be a number")?,
-            )
-        }
+        t => Some(
+            digits::number::<usize>(t)
+                .filter(|&n| n > 0)
+                .ok_or("the page to open on should be a number")?,
+        ),
     };
     Ok(ViewerPrefs {
         open_page,
@@ -159,9 +167,9 @@ fn page_list(text: &str, count: usize, empty_means_all: bool) -> Result<Vec<usiz
     ranges::parse(text, count)
 }
 
-fn margins(text: &str) -> Result<Margins, String> {
-    let v: Vec<f32> = text
-        .split([',', '،', ' '])
+pub(crate) fn margins(text: &str) -> Result<Margins, String> {
+    let v: Vec<f32> = digits::western(text)
+        .split([',', ';', ' '])
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.trim().parse::<f32>())
         .collect::<Result<_, _>>()
@@ -184,8 +192,10 @@ fn margins(text: &str) -> Result<Margins, String> {
     }
 }
 
-fn save(doc: &Document, source: &Path, tool: &str, lang: Language) -> Result<PathBuf, String> {
-    let out = copy_path(source, suffix(tool, lang));
+fn save(doc: &Document, named: &Path, tool: &str, lang: Language) -> Result<PathBuf, String> {
+    // Stopped while this was made: nothing is written.
+    hc_core::job::step(0, 0).map_err(err)?;
+    let out = copy_path(named, suffix(tool, lang));
     doc.save(&out).map_err(err)?;
     Ok(out)
 }
@@ -221,7 +231,7 @@ pub fn run_with_note(
         let a = Document::open(source).map_err(err)?;
         let b = Document::open(other).map_err(|e| format!("{}: {e}", other.display()))?;
         let (sheets, found) = compare(&a, &b).map_err(err)?;
-        let out = save(&sheets, source, tool, lang)?;
+        let out = save(&sheets, &o.named(source), tool, lang)?;
         let note = compare_note(&found, lang);
         return Ok((vec![out], Some(note)));
     }
@@ -285,7 +295,7 @@ fn run_files(
         let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
         let margin = if paper.is_some() { 28.35 } else { 0.0 };
         let doc = Document::from_images(&paths, paper, margin).map_err(err)?;
-        let out = copy_path_as(&files[0], suffix(tool, lang), Some("pdf"));
+        let out = copy_path_as(&o.named(&files[0]), suffix(tool, lang), Some("pdf"));
         doc.save(&out).map_err(err)?;
         return Ok(vec![out]);
     }
@@ -299,13 +309,15 @@ fn run_files(
             .collect::<Result<Vec<_>, _>>()?;
         let refs: Vec<&Document> = docs.iter().collect();
         let merged = Document::merge(&refs).map_err(err)?;
-        return Ok(vec![save(&merged, &files[0], tool, lang)?]);
+        return Ok(vec![save(&merged, &o.named(&files[0]), tool, lang)?]);
     }
     let source = source.ok_or("open a PDF first")?;
     // Tools that work on the file's bytes (passwords and information).
+    let named = o.named(source);
     let bytes_tool = |bytes: Vec<u8>| -> Result<Vec<PathBuf>, String> {
-        let out = copy_path(source, suffix(tool, lang));
-        std::fs::write(&out, bytes).map_err(err)?;
+        hc_core::job::step(0, 0).map_err(err)?;
+        let out = copy_path(&named, suffix(tool, lang));
+        hc_core::files::write(&out, bytes).map_err(err)?;
         Ok(vec![out])
     };
     match tool {
@@ -390,7 +402,11 @@ fn run_files(
         "remove-pages" => doc
             .remove(&page_list(&o.pages, count, false)?)
             .map_err(err)?,
-        "extract-pages" | "organize" => doc
+        "organize" => {
+            let pages = hc_pdf::ranges::parse_turned(&o.pages, count)?;
+            doc.arrange(&pages).map_err(err)?
+        }
+        "extract-pages" => doc
             .select(&page_list(&o.pages, count, false)?)
             .map_err(err)?,
         "sort" => {
@@ -403,7 +419,11 @@ fn run_files(
             doc
         }
         "n-up" => doc
-            .pages_per_sheet(PER_SHEET[o.per_sheet.min(4)], PAPERS[o.paper.min(4)].size())
+            .pages_per_sheet(
+                PER_SHEET[o.per_sheet.min(4)],
+                PAPERS[o.paper.min(4)].size(),
+                o.from_right,
+            )
             .map_err(err)?,
         "page-size" => doc.resize(PAPERS[o.paper.min(4)].size()).map_err(err)?,
         "page-numbers" => {
@@ -431,11 +451,17 @@ fn run_files(
         }
         "watermark" => {
             let pages = page_list(&o.pages, count, true)?;
-            let mark = Watermark {
-                text: o.text.trim().to_string(),
-                ..Watermark::default()
-            };
-            doc.watermark(&pages, &mark).map_err(err)?;
+            if o.mark_picture {
+                let picture = o.other.as_deref().ok_or("choose a picture first")?;
+                doc.watermark_picture(&pages, picture, PictureMark::default())
+                    .map_err(err)?;
+            } else {
+                let mark = Watermark {
+                    text: o.text.trim().to_string(),
+                    ..Watermark::default()
+                };
+                doc.watermark(&pages, &mark).map_err(err)?;
+            }
             doc
         }
         "flatten" => {
@@ -446,15 +472,21 @@ fn run_files(
             let pages = page_list(&o.pages, count, true)?;
             let dpi = [72, 150, 300][o.dpi.min(2)];
             let ext = if o.image_format == 1 { "jpg" } else { "png" };
-            let folder = copy_path_as(source, suffix(tool, lang), Some(""));
+            let folder = copy_path_as(&named, suffix(tool, lang), Some(""));
             std::fs::create_dir_all(&folder).map_err(err)?;
             let stem = source
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            for page in pages {
+            for (i, &page) in pages.iter().enumerate() {
                 let out = folder.join(format!("{stem} ({page}).{ext}"));
-                doc.page_to_image(page, dpi, &out).map_err(err)?;
+                hc_core::job::step(i, pages.len())
+                    .map_err(err)
+                    .and_then(|()| doc.page_to_image(page, dpi, &out).map_err(err))
+                    // Half of the pages would look like all of them.
+                    .inspect_err(|_| {
+                        std::fs::remove_dir_all(&folder).ok();
+                    })?;
             }
             return Ok(vec![folder]);
         }
@@ -470,12 +502,15 @@ fn run_files(
         }
         "extract-images" => {
             let pages = page_list(&o.pages, count, true)?;
-            let folder = copy_path_as(source, suffix(tool, lang), Some(""));
+            let folder = copy_path_as(&named, suffix(tool, lang), Some(""));
             let stem = source
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let written = doc.save_images(&pages, &folder, &stem).map_err(err)?;
+            let written = doc.save_images(&pages, &folder, &stem).inspect_err(|_| {
+                std::fs::remove_dir_all(&folder).ok();
+            });
+            let written = written.map_err(err)?;
             if written.is_empty() {
                 std::fs::remove_dir(&folder).ok();
                 return Err(match lang {
@@ -506,36 +541,80 @@ fn run_files(
                 ),
                 _ => (doc.text(&pages).map_err(err)?.into_bytes(), "txt"),
             };
-            let out = copy_path_as(source, suffix(tool, lang), Some(ext));
-            std::fs::write(&out, bytes).map_err(err)?;
+            let out = copy_path_as(&named, suffix(tool, lang), Some(ext));
+            hc_core::files::write(&out, bytes).map_err(err)?;
             return Ok(vec![out]);
         }
         "split" => {
             let parts = match o.split_mode {
                 0 => ranges::chunks(count, 1),
                 1 => {
-                    let n: usize =
-                        o.split_text.trim().parse().map_err(|_| {
-                            format!("\"{}\" is not a number of pages", o.split_text)
-                        })?;
+                    let n: usize = digits::number(&o.split_text)
+                        .filter(|&n| n > 0)
+                        .ok_or_else(|| format!("\"{}\" is not a number of pages", o.split_text))?;
                     ranges::chunks(count, n)
                 }
                 _ => o
                     .split_text
-                    .split(';')
+                    .split([';', '؛'])
                     .filter(|p| !p.trim().is_empty())
                     .map(|p| ranges::parse(p, count))
                     .collect::<Result<_, _>>()?,
             };
-            let mut written = Vec::new();
-            for part in doc.split(&parts).map_err(err)? {
-                written.push(save(&part, source, tool, lang)?);
-            }
-            return Ok(written);
+            return split(&doc, &parts, &named, lang);
         }
         other => return Err(format!("\"{other}\" is not in this build yet")),
     };
-    Ok(vec![save(&result, source, tool, lang)?])
+    Ok(vec![save(&result, &named, tool, lang)?])
+}
+
+/// Writes the parts of a file, numbered from 1; more than a few go in a
+/// folder of their own, which is then what was written.
+fn split(
+    doc: &Document,
+    parts: &[Vec<usize>],
+    named: &Path,
+    lang: Language,
+) -> Result<Vec<PathBuf>, String> {
+    let made = doc.split(parts).map_err(err)?;
+    let word = suffix("split", lang);
+    let folder = (made.len() > LOOSE).then(|| {
+        let many = match lang {
+            Language::English => "parts",
+            Language::Arabic => "أجزاء",
+        };
+        copy_path_as(named, many, Some(""))
+    });
+    let place = match &folder {
+        Some(folder) => {
+            std::fs::create_dir_all(folder).map_err(err)?;
+            folder.join(named.file_name().unwrap_or_default())
+        }
+        None => named.to_path_buf(),
+    };
+    let digits = made.len().to_string().len();
+    let mut written = Vec::new();
+    let undo = |written: &[PathBuf]| {
+        for file in written {
+            std::fs::remove_file(file).ok();
+        }
+        if let Some(folder) = &folder {
+            std::fs::remove_dir(folder).ok();
+        }
+    };
+    for (i, part) in made.iter().enumerate() {
+        // As many digits as the last one, so that lists sort them right.
+        let out = copy_path(&place, &format!("{word} {:0digits$}", i + 1));
+        written.push(out.clone());
+        hc_core::job::step(i, made.len())
+            .map_err(err)
+            .and_then(|()| part.save(&out).map_err(err))
+            .inspect_err(|_| undo(&written))?;
+    }
+    Ok(match folder {
+        Some(folder) => vec![folder],
+        None => written,
+    })
 }
 
 #[cfg(test)]
@@ -604,6 +683,49 @@ mod tests {
         assert!(run("remove-pages", Some(&src), &[], &bad, Language::English).is_err());
         // The original is untouched.
         assert_eq!(Document::open(&src).unwrap().page_count(), 3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn many_parts_get_a_folder_and_a_stop_leaves_nothing() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let dir = std::env::temp_dir().join(format!("hc-app-parts-{}", std::process::id()));
+        let elsewhere = dir.join("results");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let src = dir.join("long.pdf");
+        let size = PageSize {
+            width: 100.0,
+            height: 100.0,
+        };
+        Document::blank(&[size; 12]).unwrap().save(&src).unwrap();
+        let o = Options {
+            folder: Some(elsewhere.clone()),
+            ..Options::default()
+        };
+        let en = Language::English;
+        let list = |d: &Path| {
+            let mut names: Vec<String> = std::fs::read_dir(d)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        for tool in ["split", "pdf-to-images"] {
+            let stopped = hc_core::job::watched(
+                |p| p.done < 7,
+                || run(tool, Some(&src), &[], &o, en).is_err(),
+            );
+            assert!(stopped);
+            assert!(list(&elsewhere).is_empty(), "{tool}");
+        }
+        let out = run("split", Some(&src), &[], &o, en).unwrap();
+        assert_eq!(out, [elsewhere.join("long (parts)")]);
+        let names = list(&out[0]);
+        assert_eq!(names.len(), 12);
+        assert_eq!(names[0], "long (part 01).pdf");
+        assert_eq!(names[11], "long (part 12).pdf");
+        assert_eq!(list(&dir), ["long.pdf", "results"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -837,6 +959,10 @@ mod tests {
 
     #[test]
     fn margins_accept_one_or_four_numbers() {
+        assert_eq!(
+            margins("٢٫٥، ٠، ٠، ٠").unwrap().top,
+            margins("2.5, 0, 0, 0").unwrap().top
+        );
         assert!(margins("10").is_ok());
         assert!(margins("10, 5, 10, 5").is_ok());
         assert!(margins("10, 5").is_err());

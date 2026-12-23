@@ -266,6 +266,9 @@ component CellView inherits Rectangle {
     // Room at the reading start for a sign or a box to tick.
     property <length> mark: min(self.height, 18px);
     property <length> before: cell.sign != 0 || (cell.tick != 0 && cell.text != "") ? self.mark : 0px;
+    // The button of a filter, which the words stay clear of.
+    property <length> arrow: min(self.height - 3px, 17px);
+    property <length> after: cell.filter && cell.h > 4px ? self.arrow + 2px : 0px;
     if cell.fill.alpha > 0 || (cell.w > 0px && cell.bar > 0): Rectangle {
         background: cell.fill;
         if cell.bar > 0: Rectangle {
@@ -277,8 +280,8 @@ component CellView inherits Rectangle {
         }
     }
     if cell.text != "": Rectangle {
-        x: cell.text-x - cell.x + (SheetBridge.rtl ? 0px : root.before);
-        width: cell.text-w - root.before;
+        x: cell.text-x - cell.x + (SheetBridge.rtl ? root.after : root.before);
+        width: max(0px, cell.text-w - root.before - root.after);
         clip: true;
         background: cell.over && cell.fill.alpha == 0 ? Theme.paper : transparent;
         words := Text {
@@ -358,7 +361,7 @@ component CellView inherits Rectangle {
     if cell.filter: Rectangle {
         x: SheetBridge.rtl ? 1px : parent.width - self.width - 2px;
         y: parent.height - self.height - 2px;
-        width: min(parent.height - 3px, 17px);
+        width: root.arrow;
         height: self.width;
         border-radius: 3px;
         border-width: 1px;

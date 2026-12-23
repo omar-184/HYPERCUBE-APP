@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use hc_pdf::extract::repair;
+use hc_pdf::look::Target;
 use hc_pdf::structure::{
     Layout, Panel, Strength, ViewerPrefs, bookmarks, compress, format_bookmarks, parse_bookmarks,
     set_bookmarks, set_viewer_prefs, viewer_prefs,
@@ -28,6 +29,8 @@ Structure and extraction tools (nothing overwrites IN):
   hc pdf images IN OUTDIR [--pages PAGES]   Save the pictures in the file
   hc pdf text IN OUT [--pages PAGES] [--markdown]   OUT.md gives Markdown,
                                     OUT.docx a Word file, OUT.xlsx a workbook
+  hc pdf find IN TEXT [--pages PAGES]   Where a text stands: page and line
+  hc pdf links IN [--pages PAGES]     Links and where they go
   hc convert IN.pdf OUT.txt|OUT.md|OUT.docx|OUT.xlsx   The same as `hc pdf text`
 ";
 
@@ -80,8 +83,11 @@ fn text_out(input: &str, out: &str, f: &Flags) -> Result<String, String> {
             hc_office::convert::pdf_to_xlsx(&doc, &list, &|n| format!("Page {n}"))
         }
         .map_err(|e| format!("{input}: {e}\n"))?;
-        std::fs::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
-        return Ok(format!("wrote {out} ({} pages)\n", list.len()));
+        hc_core::files::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
+        return Ok(format!(
+            "wrote {out} ({})\n",
+            crate::many(list.len(), "page")
+        ));
     }
     let markdown = f.has("--markdown")
         || Path::new(out)
@@ -93,11 +99,11 @@ fn text_out(input: &str, out: &str, f: &Flags) -> Result<String, String> {
         doc.text(&list)
     }
     .map_err(err)?;
-    std::fs::write(out, &text).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, &text).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!(
-        "wrote {out} ({} pages, {} characters)\n",
-        list.len(),
-        text.chars().count()
+        "wrote {out} ({}, {})\n",
+        crate::many(list.len(), "page"),
+        crate::many(text.chars().count(), "character")
     ))
 }
 
@@ -129,7 +135,15 @@ pub fn run(args: &[String]) -> Option<Result<String, String>> {
     let (&tool, rest) = all.split_first()?;
     if !matches!(
         tool,
-        "bookmarks" | "prefs" | "compress" | "repair" | "images" | "text" | "web-optimize"
+        "bookmarks"
+            | "prefs"
+            | "compress"
+            | "repair"
+            | "images"
+            | "text"
+            | "find"
+            | "links"
+            | "web-optimize"
     ) {
         return None;
     }
@@ -158,7 +172,37 @@ fn run_tool(tool: &str, args: &[&str]) -> Result<String, String> {
                 _ => return usage(),
             };
             let bytes = set_bookmarks(&read(input)?, &list).map_err(err)?;
-            write_bytes(&bytes, out, &[input]).map(|s| format!("{}{} bookmarks\n", s, list.len()))
+            write_bytes(&bytes, out, &[input])
+                .map(|s| format!("{s}{}\n", crate::many(list.len(), "bookmark")))
+        }
+        ("find", [input, what]) => {
+            let doc = open(input)?;
+            let mut out = String::new();
+            let mut count = 0;
+            for page in pages(&doc, &f)? {
+                for found in doc.find(page, what).map_err(err)? {
+                    count += 1;
+                    out.push_str(&format!("page {page}: {}\n", found.line));
+                }
+            }
+            Ok(format!("{out}{count} found\n"))
+        }
+        ("links", [input]) => {
+            let doc = open(input)?;
+            let mut out = String::new();
+            for page in pages(&doc, &f)? {
+                for link in doc.links(page).map_err(err)? {
+                    let to = match link.target {
+                        Target::Page(n) => format!("page {n}"),
+                        Target::Web(address) => address,
+                    };
+                    out.push_str(&format!("page {page}: {to}\n"));
+                }
+            }
+            if out.is_empty() {
+                out = format!("{input} has no links\n");
+            }
+            Ok(out)
         }
         ("prefs", [input]) => Ok(show_prefs(&viewer_prefs(&read(input)?).map_err(err)?)),
         ("prefs", [input, out]) => {
@@ -222,7 +266,10 @@ fn run_tool(tool: &str, args: &[&str]) -> Result<String, String> {
             let files = doc
                 .save_images(&list, Path::new(folder), &stem)
                 .map_err(err)?;
-            Ok(format!("saved {} pictures in {folder}\n", files.len()))
+            Ok(format!(
+                "saved {} in {folder}\n",
+                crate::many(files.len(), "picture")
+            ))
         }
         ("text", [input, out]) => text_out(input, out, &f),
         ("web-optimize", [input, out]) => {
@@ -256,6 +303,12 @@ mod tests {
         doc.number_pages(&[1, 2, 3], hc_pdf::edit::Numbering::default())
             .unwrap();
         doc.save(Path::new(&p("in.pdf"))).unwrap();
+
+        // The page numbers are the only text.
+        let hit = ok(&["find", &p("in.pdf"), "2"]);
+        assert!(hit.contains('2') && hit.lines().count() <= 2, "{hit}");
+        assert!(ok(&["find", &p("in.pdf"), "2", "--pages", "1"]).contains("0 found"));
+        assert!(ok(&["links", &p("in.pdf")]).contains("no links"));
 
         std::fs::write(p("list.txt"), "1 One\n  2 Two\n3 Three\n").unwrap();
         ok(&["bookmarks", &p("in.pdf"), &p("b.pdf"), &p("list.txt")]);
@@ -297,7 +350,7 @@ mod tests {
             assert!(convert(&args).unwrap().unwrap().contains("3 pages"));
         }
         let wb = std::fs::read(p("t.xlsx")).unwrap();
-        let wb = hc_office::sheet::Workbook::open(&wb, "t.xlsx").unwrap();
+        let wb = hc_office::book::Book::open("t.xlsx", &wb, None).unwrap();
         assert!(wb.sheet_index("Page 3").is_some());
 
         // Never overwrite the input.

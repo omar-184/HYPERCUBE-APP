@@ -19,7 +19,10 @@ use unicode_bidi::{BidiInfo, Level};
 use crate::edit::standard_font_can_write;
 use crate::{Document, PdfError, Result};
 
-/// Noto Sans Arabic, SIL Open Font License 1.1 (see `fonts/OFL.txt`).
+/// Noto Sans Arabic 2.000, SIL Open Font License 1.1 (see `fonts/OFL.txt`).
+/// Not a later release: those draw the dots of a letter as signs of their
+/// own, which stand between the letters when the text of a PDF is searched
+/// or copied.
 static ARABIC: &[u8] = include_bytes!("../fonts/NotoSansArabic-Regular.ttf");
 
 /// The Arabic font the app carries, as a TrueType file.
@@ -28,12 +31,17 @@ pub fn arabic_font() -> &'static [u8] {
 }
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// Greek, Cyrillic, arrows, maths and other signs, cut from the Noto Sans
 /// fonts by `tools/make-signs-font.py`; the same licence.
 static SIGNS: &[u8] = include_bytes!("../fonts/HypercubeSigns-Regular.ttf");
+
+/// The font of signs, for the engines that lay out Office files.
+pub fn signs_font() -> &'static [u8] {
+    SIGNS
+}
 
 /// A font the app carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,7 +366,9 @@ impl Codes {
         for chunk in entries.chunks(100) {
             out.push_str(&format!("{} beginbfchar\n", chunk.len()));
             for (g, t) in chunk {
-                out.push_str(&format!("<{g:04X}> <{}>\n", hex16(t)));
+                let one = crate::joined::one_code(t).map(String::from);
+                let letters = hex16(one.as_ref().unwrap_or(t));
+                out.push_str(&format!("<{g:04X}> <{letters}>\n"));
             }
             out.push_str("endbfchar\n");
         }
@@ -704,10 +714,15 @@ mod tests {
     fn arabic_is_joined_and_mapped_back() {
         let f = Carried::Arabic.face();
         let (glyphs, _) = shape(f, "سلام", true);
-        assert_eq!(glyphs.len(), 4, "{glyphs:?}");
+        // Lam-alef is one shape.
+        assert_eq!(glyphs.len(), 3, "{glyphs:?}");
         // The first letter (drawn last, at the right) takes its joining form.
         let alone = f.glyph_index('س').unwrap().0;
-        assert_ne!(glyphs[3].0, alone);
+        assert_ne!(glyphs[2].0, alone);
+        // Each letter is one glyph, dots and all: signs of their own would
+        // stand between the letters when the text is searched.
+        let dotted = shape(f, "تثبيت", true).0;
+        assert_eq!(dotted.len(), 5, "{dotted:?}");
         let table = Carried::Arabic.codes();
         let back: String = glyphs
             .iter()

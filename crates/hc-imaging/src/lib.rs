@@ -33,7 +33,6 @@ pub fn info() -> ComponentInfo {
     ComponentInfo {
         name: "hc-imaging",
         purpose: "scan geometry, deskew, rotation, filters and image conversion",
-        phase: 4,
         readiness: Readiness::Beta,
     }
 }
@@ -72,7 +71,20 @@ pub fn open(path: &Path) -> Result<RgbImage, ImagingError> {
     if let Some(o) = orientation {
         img.apply_orientation(o);
     }
-    Ok(img.to_rgb8())
+    Ok(on_white(img))
+}
+
+/// The picture without its transparency, as it looks on white paper.
+fn on_white(img: DynamicImage) -> RgbImage {
+    if !img.color().has_alpha() {
+        return img.to_rgb8();
+    }
+    let img = img.to_rgba8();
+    RgbImage::from_fn(img.width(), img.height(), |x, y| {
+        let [r, g, b, a] = img.get_pixel(x, y).0;
+        let a = u32::from(a);
+        image::Rgb([r, g, b].map(|c| ((u32::from(c) * a + 255 * (255 - a) + 127) / 255) as u8))
+    })
 }
 
 /// A finished page, ready to save.
@@ -109,7 +121,7 @@ impl Page {
             .extension()
             .is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "jpg" | "jpeg"));
         let res = if jpeg {
-            std::fs::write(path, export::jpeg(self, 85)).map_err(|e| e.to_string())
+            hc_core::files::write(path, export::jpeg(self, 85)).map_err(|e| e.to_string())
         } else {
             self.to_dynamic().save(path).map_err(|e| e.to_string())
         };
@@ -266,6 +278,21 @@ pub fn scan(photo: &RgbImage, s: &Settings) -> Scanned {
 
 #[cfg(test)]
 mod tests {
+    /// A picture with a see-through background looks as it does on paper.
+    #[test]
+    fn a_see_through_background_is_white() {
+        let mut img = image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 0, 0]));
+        img.put_pixel(2, 2, image::Rgba([10, 20, 30, 255]));
+        img.put_pixel(3, 3, image::Rgba([0, 0, 0, 128]));
+        let path = std::env::temp_dir().join(format!("hc-clear-{}.png", std::process::id()));
+        img.save(&path).unwrap();
+        let seen = super::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(seen.get_pixel(0, 0).0, [255, 255, 255]);
+        assert_eq!(seen.get_pixel(2, 2).0, [10, 20, 30]);
+        assert_eq!(seen.get_pixel(3, 3).0, [127, 127, 127]);
+    }
+
     #[test]
     fn info_names_this_crate() {
         assert_eq!(super::info().name, env!("CARGO_PKG_NAME"));

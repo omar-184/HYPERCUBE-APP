@@ -1,0 +1,48 @@
+# Changelog
+
+What changed for the people who use Hypercube. The full notes of each release are on the
+[releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
+[docs/releases](docs/releases).
+
+## Not released yet (0.4)
+
+### New
+
+- Word, Excel and PowerPoint files are edited on their own pages, sheets and slides, with the
+  tools of the WordCraft, GridCraft and DeckCraft engines.
+- Save changes the opened Office file and keeps a backup beside it. Unsaved work is offered again
+  when the app stopped before it was saved (`hc recover`).
+- PDF: pick and copy text, search, contents and links in the viewer; Organize with page pictures;
+  crop by dragging; a picture as watermark; progress and Stop for long jobs; Show in folder.
+- Scan: file name, page size and expected size before saving; drag pages into order.
+- Markdown: the headings listed beside the pages.
+- A Settings menu, updates from inside the app, and menu handles on phones and tablets.
+- Look and language follow the system unless you choose. Settings also has the order of typed
+  dates, your name on comments and changes, and clearing of recent and temporary files
+  (`hc clean`).
+- The licences of everything inside the app, in Settings and with `hc licences`.
+
+### Changed
+
+- The app says that the OCR models have limits on use at work, and what they are.
+- Temporary copies are removed when they are no longer needed.
+
+### Fixed
+
+- Many errors found in a full check of the app, among them: Arabic in PDF files and tables,
+  dates and numbers in sheets, damaged files, and saving on Android.
+
+## 0.3.0
+
+New files from Home, tabs, undo on the Scan screen, the first Mac preview, and fixes from testing 0.2 on Windows and a
+tablet. [Notes](docs/releases/v0.3.0.md)
+
+## 0.2.0
+
+Excel charts, curled pages, webcams and scanners on Windows, the handwriting remover and printing
+on Android. [Notes](docs/releases/v0.2.0.md)
+
+## 0.1.0
+
+The first version: PDF tools, OCR in English and Arabic, scanning and Office files on Windows and
+Android. [Notes](docs/releases/v0.1.0.md)

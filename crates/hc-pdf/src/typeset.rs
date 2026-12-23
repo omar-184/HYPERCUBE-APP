@@ -13,7 +13,7 @@ use crate::writing::is_rtl;
 use crate::{Document, PageSize, PdfError, Result, pdfium};
 
 fn engine(e: PdfiumError) -> PdfError {
-    PdfError::Render(e.to_string())
+    crate::told::working(e)
 }
 
 /// The page and type sizes a document is laid out with.
@@ -88,7 +88,25 @@ struct Cursor {
     y: f32,
 }
 
+/// Where a heading came to lie when a text was laid out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedHeading {
+    /// 1 (largest) to 6.
+    pub level: u8,
+    /// Its words.
+    pub text: String,
+    /// Its page, from 1.
+    pub page: usize,
+    /// Its distance from the top of the page, 0 to 1.
+    pub y: f32,
+}
+
 impl Document {
+    /// The headings of a document made with [`Document::typeset`], in order.
+    pub fn headings(&self) -> &[PlacedHeading] {
+        &self.headings
+    }
+
     /// Lays `blocks` out on new pages. Pictures are found relative to
     /// `base` (the folder of the file they come from).
     pub fn typeset(blocks: &[Block], layout: &Layout, base: Option<&Path>) -> Result<Document> {
@@ -206,6 +224,13 @@ impl Setter<'_> {
                 let words = self.words(spans, h, true, INK)?;
                 // Keep a heading with the line after it.
                 self.room(h * 1.3 + size * 1.45)?;
+                let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+                self.doc.headings.push(PlacedHeading {
+                    level: *level,
+                    text: text.trim().to_string(),
+                    page: self.at.page,
+                    y: self.at.y / self.layout.paper.height,
+                });
                 self.paragraph(&words, 0.0, h * 1.3, None)?;
                 if *level <= 2 {
                     let y = self.pdf_y(self.at.y + 3.0);
@@ -688,20 +713,14 @@ impl Setter<'_> {
         let widths: Vec<f32> = if total <= room {
             natural
         } else {
-            let even = room / cols as f32;
-            // Narrow columns keep their width; the rest share what is left.
-            let narrow: f32 = natural.iter().filter(|&&w| w <= even).sum();
-            let wide: f32 = natural.iter().filter(|&&w| w > even).sum();
-            natural
-                .iter()
-                .map(|&w| {
-                    if w <= even {
-                        w
-                    } else {
-                        w / wide * (room - narrow)
-                    }
+            // What each column needs so that no word crosses its border.
+            let least: Vec<f32> = (0..cols)
+                .map(|c| {
+                    let longest = cells.iter().map(|row| self.longest_word(&row[c]));
+                    longest.fold(0.0, f32::max) + 2.0 * pad + 0.1
                 })
-                .collect()
+                .collect();
+            share(&natural, &least, room)
         };
         let table_width: f32 = widths.iter().sum();
         let rtl = cells
@@ -822,6 +841,19 @@ impl Setter<'_> {
         done
     }
 
+    /// The width of the longest part of a text that is never broken.
+    fn longest_word(&self, words: &[Word]) -> f32 {
+        let (mut longest, mut now) = (0.0_f32, 0.0);
+        for w in words {
+            now += w.width;
+            longest = longest.max(now);
+            if w.space_after || w.newline {
+                now = 0.0;
+            }
+        }
+        longest
+    }
+
     fn break_lines(&self, words: &[Word], room: f32) -> Vec<Vec<Word>> {
         let mut lines = Vec::new();
         let mut line: Vec<Word> = Vec::new();
@@ -864,11 +896,7 @@ impl Setter<'_> {
         let Ok(data) = std::fs::read(&path) else {
             return Ok(false);
         };
-        let Ok((iw, ih)) = image::ImageReader::new(std::io::Cursor::new(&data))
-            .with_guessed_format()
-            .map_err(|_| ())
-            .and_then(|r| r.into_dimensions().map_err(|_| ()))
-        else {
+        let Ok(((iw, ih), _)) = crate::edit::upright_size(&data) else {
             return Ok(false);
         };
         let (pw, ph) = (iw as f32 * 0.75, ih as f32 * 0.75);
@@ -883,6 +911,49 @@ impl Setter<'_> {
         }
         self.at.y += h;
         Ok(true)
+    }
+}
+
+/// Shares `room` between the columns of a table that is too wide: narrow ones
+/// keep their width, the rest share what is left, and none becomes narrower
+/// than its longest word, as long as those fit at all.
+fn share(natural: &[f32], least: &[f32], room: f32) -> Vec<f32> {
+    let needed: f32 = least.iter().sum();
+    if needed >= room {
+        return least.iter().map(|w| w / needed * room).collect();
+    }
+    let even = room / natural.len() as f32;
+    let mut set: Vec<Option<f32>> = natural.iter().map(|&w| (w <= even).then_some(w)).collect();
+    loop {
+        let taken: f32 = set.iter().flatten().sum();
+        let wide: f32 = (natural.iter().zip(&set))
+            .filter(|(_, s)| s.is_none())
+            .map(|(w, _)| w)
+            .sum();
+        let part = |i: usize| natural[i] / wide * (room - taken);
+        let short: Vec<usize> = (0..set.len())
+            .filter(|&i| set[i].is_none() && part(i) < least[i])
+            .collect();
+        if short.is_empty() {
+            return (0..set.len())
+                .map(|i| set[i].unwrap_or_else(|| part(i)))
+                .collect();
+        }
+        if short.len() == set.iter().filter(|s| s.is_none()).count() {
+            // The narrow columns took too much: everyone gives some.
+            let spare = room - needed;
+            let wish: f32 = natural
+                .iter()
+                .zip(least)
+                .map(|(n, l)| (n - l).max(0.0))
+                .sum();
+            return (natural.iter().zip(least))
+                .map(|(n, l)| l + (n - l).max(0.0) / wish.max(0.01) * spare)
+                .collect();
+        }
+        for i in short {
+            set[i] = Some(least[i]);
+        }
     }
 }
 
@@ -1208,6 +1279,7 @@ impl Setter<'_> {
     fn place_picture(&mut self, data: &[u8], rect: [f32; 4]) -> Result<bool> {
         let [x, y, w, h] = rect;
         if data.starts_with(&[0xFF, 0xD8])
+            && !crate::edit::upright_size(data).is_ok_and(|(_, turned)| turned)
             && let Ok(mut obj) =
                 PdfPageImageObject::new_from_jpeg_reader(&self.doc.doc, std::io::Cursor::new(data))
         {
@@ -1218,7 +1290,7 @@ impl Setter<'_> {
             pg.objects_mut().add_image_object(obj).map_err(engine)?;
             return Ok(true);
         }
-        let Ok(img) = image::load_from_memory(data) else {
+        let Ok(img) = crate::edit::upright(data) else {
             return Ok(false);
         };
         let img = shrink_for_box(img, w, h);
@@ -1534,6 +1606,27 @@ mod tests {
     }
 
     #[test]
+    fn columns_hold_their_longest_word() {
+        let widths = share(&[130.0, 400.0, 40.0], &[125.0, 60.0, 40.0], 400.0);
+        assert!(
+            (widths.iter().sum::<f32>() - 400.0).abs() < 0.1,
+            "{widths:?}"
+        );
+        assert!(widths[0] >= 125.0 && widths[2] >= 40.0, "{widths:?}");
+        // The narrow columns must give some for the last one's long word.
+        let widths = share(
+            &[95.0, 95.0, 95.0, 300.0],
+            &[20.0, 20.0, 20.0, 250.0],
+            400.0,
+        );
+        assert!(
+            (widths.iter().sum::<f32>() - 400.0).abs() < 0.1,
+            "{widths:?}"
+        );
+        assert!(widths[3] >= 250.0, "{widths:?}");
+    }
+
+    #[test]
     fn lines_of_an_arabic_table_stay_between_its_columns() {
         let cell = |t: &str| vec![Span::plain(t)];
         let rows = vec![
@@ -1586,6 +1679,10 @@ mod tests {
             marker: "☑".into(),
             spans: vec![Span::plain("النتيجة طبيعية")],
         });
+        blocks.push(Block::Heading {
+            level: 2,
+            spans: vec![Span::plain("The "), Span::plain("end")],
+        });
         let d = Document::typeset(&blocks, &Layout::default(), None).unwrap();
         assert!(d.page_count() >= 3, "{}", d.page_count());
         let first = d.page_text(1).unwrap();
@@ -1593,5 +1690,15 @@ mod tests {
         assert!(first.contains("Row 0: haemoglobin"), "{first}");
         let last = crate::letters(&d.page_text(d.page_count()).unwrap());
         assert!(last.contains("النتيجةطبيعية"), "{last}");
+        let [report, end] = d.headings() else {
+            panic!("{:?}", d.headings());
+        };
+        assert_eq!(
+            (report.text.as_str(), report.level, report.page),
+            ("Report", 1, 1)
+        );
+        assert!(report.y < 0.1);
+        assert_eq!((end.text.as_str(), end.page), ("The end", d.page_count()));
+        assert!(end.y > 0.05 && end.y < 1.0, "{}", end.y);
     }
 }
