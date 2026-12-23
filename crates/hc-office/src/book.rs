@@ -315,10 +315,10 @@ impl Book {
         let title = self.doc().title.clone();
         let mut paper = Self::of(&title, wb, Trust::Local);
         let done = paper.run("file.exportPdf", json!({ "sheets": "all" }))?;
-        done["base64"]
-            .as_str()
+        let pdf = (done["base64"].as_str())
             .and_then(io::base64_decode)
-            .ok_or_else(|| OfficeError("There is nothing to print.".into()))
+            .ok_or_else(|| OfficeError("There is nothing to print.".into()))?;
+        hc_pdf::name_joined_shapes(pdf).map_err(|e| OfficeError(e.to_string()))
     }
 
     /// Whether the file is saved with a password.

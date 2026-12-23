@@ -413,7 +413,8 @@ impl Deck {
     /// The slides as a PDF file, a page each; hidden slides are left out.
     pub fn to_pdf(&self) -> Result<Vec<u8>> {
         // 150 dots to the inch: sharp on paper, and half the size of 200.
-        file::pdf_bytes(&self.state().doc, &json!({ "dpi": 150 })).map_err(fail)
+        let pdf = file::pdf_bytes(&self.state().doc, &json!({ "dpi": 150 })).map_err(fail)?;
+        hc_pdf::name_joined_shapes(pdf).map_err(|e| OfficeError(e.to_string()))
     }
 
     fn state(&self) -> &deckcraft_engine::DocState {

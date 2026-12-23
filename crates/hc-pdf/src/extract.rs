@@ -1,10 +1,12 @@
 //! Getting things out of a PDF: its pictures, its text (plain or as
 //! Markdown), and a clean copy of a damaged file.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use pdfium_render::prelude::*;
 
+use crate::reading::{Drawn, read, turns};
 use crate::tables::{self, Letter};
 use crate::{Document, PdfError, Result};
 
@@ -100,7 +102,7 @@ fn spurious_space(c: &PdfPageTextChar) -> bool {
 /// The letters of a page. Two Arabic letters drawn as one shape (بر, لا)
 /// come from PDFium the wrong way round, because it turns the whole line
 /// about; here they are in the order they are read.
-fn in_order<'a>(chars: &'a PdfPageTextChars<'a>) -> Vec<PdfPageTextChar<'a>> {
+pub(crate) fn in_order<'a>(chars: &'a PdfPageTextChars<'a>) -> Vec<PdfPageTextChar<'a>> {
     let mut all: Vec<PdfPageTextChar> = chars.iter().collect();
     let places: Vec<Option<(f32, f32)>> = all
         .iter()
@@ -124,11 +126,137 @@ fn in_order<'a>(chars: &'a PdfPageTextChars<'a>) -> Vec<PdfPageTextChar<'a>> {
             {
                 to += 1;
             }
-            all[from..to].reverse();
+            // Shapes named by one code (ﻻ) come out right already.
+            let as_is: String = all[from..to]
+                .iter()
+                .filter_map(|c| c.unicode_char())
+                .collect();
+            if crate::joined::one_code(&as_is).is_none() {
+                all[from..to].reverse();
+            }
         }
         from = to;
     }
     all
+}
+
+/// The letters of a page in the order they are read. PDFium turns a range
+/// round after Arabic (12-16 comes out as 16-12), so each stretch of a line
+/// that holds Arabic is read by where its letters stand.
+fn as_read<'a>(chars: &'a PdfPageTextChars<'a>) -> Vec<PdfPageTextChar<'a>> {
+    let mut out = Vec::new();
+    let mut line: Vec<PdfPageTextChar> = Vec::new();
+    let mut base = None;
+    for c in in_order(chars) {
+        let ends = matches!(c.unicode_char(), Some('\r' | '\n'));
+        let at = c.origin_y().ok().map(|y| y.value);
+        let size = c.scaled_font_size().value.max(1.0);
+        let blank = c.unicode_char().is_none_or(char::is_whitespace);
+        let moved =
+            !blank && (base.zip(at)).is_some_and(|(b, a): (f32, f32)| (a - b).abs() > size * 0.6);
+        if ends || moved {
+            read_line(std::mem::take(&mut line), &mut out);
+            base = None;
+        }
+        if ends {
+            out.push(c);
+            continue;
+        }
+        if !blank && base.is_none() {
+            base = at;
+        }
+        line.push(c);
+    }
+    read_line(line, &mut out);
+    out
+}
+
+/// Adds one line to `out`, its stretches of Arabic in reading order.
+fn read_line<'a>(line: Vec<PdfPageTextChar<'a>>, out: &mut Vec<PdfPageTextChar<'a>>) {
+    let turned = |c: &PdfPageTextChar| c.unicode_char().is_some_and(turns);
+    if !line.iter().any(turned) {
+        out.extend(line);
+        return;
+    }
+    // The letters from the left; a wide gap ends a stretch, as between the
+    // cells of a table.
+    let mut seen: Vec<(usize, Drawn, f32)> = (line.iter().enumerate())
+        .filter_map(|(order, c)| {
+            let ch = c.unicode_char()?;
+            if ch.is_whitespace() || ch == '\u{200B}' {
+                return None;
+            }
+            let b = c.loose_bounds().ok()?;
+            let letter = Drawn {
+                c: ch,
+                start: b.left().value,
+                end: b.right().value,
+                order,
+            };
+            Some((order, letter, c.scaled_font_size().value.max(1.0)))
+        })
+        .collect();
+    seen.sort_by(|a, b| a.1.start.total_cmp(&b.1.start));
+    let mut stretch = vec![0; line.len()];
+    let mut stretches: Vec<Vec<Drawn>> = Vec::new();
+    let mut end = f32::MIN;
+    let mut size = 1.0_f32;
+    for (order, letter, own) in seen {
+        size = size.max(own);
+        if stretches.is_empty() || letter.start - end > own * 0.55 {
+            stretches.push(Vec::new());
+        }
+        end = end.max(letter.end);
+        stretch[order] = stretches.len() - 1;
+        if let Some(last) = stretches.last_mut() {
+            last.push(letter);
+        }
+    }
+    // A space goes with the letter before it.
+    let mut last = None;
+    for (i, c) in line.iter().enumerate() {
+        if c.unicode_char().is_some_and(|c| !c.is_whitespace()) {
+            last = Some(stretch[i]);
+        } else if let Some(last) = last {
+            stretch[i] = last;
+        }
+    }
+    let mut parts: Vec<Vec<(usize, PdfPageTextChar)>> = Vec::new();
+    parts.resize_with(stretches.len().max(1), Vec::new);
+    let mut turn: Vec<usize> = Vec::new();
+    for (i, c) in line.into_iter().enumerate() {
+        let at = stretch[i];
+        if !turn.contains(&at) {
+            turn.push(at);
+        }
+        parts[at].push((i, c));
+    }
+    for at in turn {
+        let part = std::mem::take(&mut parts[at]);
+        let reading = (part.iter().any(|(_, c)| turned(c)))
+            .then(|| read(&stretches[at], size * 0.15))
+            .flatten();
+        let Some(reading) = reading else {
+            out.extend(part.into_iter().map(|(_, c)| c));
+            continue;
+        };
+        let (mut spaces, mut letters) = (Vec::new(), HashMap::new());
+        for (i, c) in part {
+            if c.unicode_char().is_some_and(|c| !c.is_whitespace()) {
+                letters.insert(i, c);
+            } else {
+                spaces.push(c);
+            }
+        }
+        for from in &reading.from {
+            match from {
+                Some(i) => out.extend(letters.remove(&stretches[at][*i].order)),
+                None => out.extend(spaces.pop()),
+            }
+        }
+        // What is left over ends the stretch.
+        out.extend(spaces.pop());
+    }
 }
 
 /// Whether `c` touches the letter before it, whose left and right ends
@@ -188,7 +316,7 @@ impl Document {
         let mut out = String::new();
         let mut last_box: Option<(f32, f32)> = None;
         let mut pending_space = false;
-        for c in in_order(&chars) {
+        for c in as_read(&chars) {
             let Some(ch) = c.unicode_char() else { continue };
             // Zero-width spaces stand for marks drawn apart from their
             // letter (see `writing`); they are not text.
@@ -234,7 +362,7 @@ impl Document {
         let height = p.height().value;
         let text = p.text().map_err(engine)?;
         let chars = text.chars();
-        let letters: Vec<Letter> = in_order(&chars)
+        let letters: Vec<Letter> = as_read(&chars)
             .into_iter()
             .filter_map(|c| {
                 let ch = c.unicode_char().filter(|&ch| ch != '\u{200B}')?;
@@ -326,7 +454,7 @@ impl Document {
             *right = f32::MIN;
             *columns = false;
         };
-        for c in in_order(&chars) {
+        for c in as_read(&chars) {
             let Some(ch) = c.unicode_char() else { continue };
             if ch == '\n' || ch == '\r' {
                 flush(

@@ -1,5 +1,5 @@
 //! Arabic shaping and subset Type3 fonts. Outlines use the same variation coordinates as the
-//! shaper; ActualText preserves the logical source independently of visual glyph order.
+//! shaper; each glyph names its letters, and ActualText the source of lines without Arabic.
 use std::{borrow::Cow, collections::BTreeMap, fmt::Write as _, sync::OnceLock};
 
 use harfrust::{Direction, ShaperData, ShaperInstance, UnicodeBuffer};
@@ -294,6 +294,11 @@ pub(crate) fn vertical_extents(font: Font, text: &str, direction: TextDirection)
             }
         }
     }
+    // Ordinary words share the baseline of the numbers beside them, whatever tails they have: the
+    // space around a line holds those. Only piled up marks move a line.
+    if ascent <= 1000.0 && descent <= 380.0 {
+        return Ok((800.0, 220.0));
+    }
     Ok((ascent, descent))
 }
 
@@ -433,20 +438,47 @@ impl Subset {
 
     pub(crate) fn text(&mut self, font: Font, text: &str, size: f32, direction: TextDirection) -> Result<String, Error> {
         let layout = layout(font, text, direction)?;
-        let mut out = format!("/Span << /ActualText {} >> BDC\nBT\n", unicode_string(text, true));
+        // Readers put the letters of an Arabic line in reading order themselves, from where they
+        // stand. They do the same to ActualText, which is in reading order already, and turn every
+        // word round: so Arabic goes without it.
+        let mut out = if needed(text) {
+            "/Span << >> BDC\nBT\n".to_string()
+        } else {
+            format!("/Span << /ActualText {} >> BDC\nBT\n", unicode_string(text, true))
+        };
+        // The string being written: its font, its height and where its next letter would stand.
+        let mut open: Option<(usize, f32, f32)> = None;
         for item in layout.items {
+            if !matches!(item, Item::Glyph { .. }) && open.take().is_some() {
+                out.push_str("] TJ\n");
+            }
             match item {
                 Item::Glyph { id, x, y, source } => {
                     let index = self.insert(font, id, source)?;
-                    let _ = writeln!(
-                        out,
-                        "/A{} {} Tf 1 0 0 1 {} {} Tm <{:02X}> Tj",
-                        index / 255 + 1,
-                        n(size),
-                        n(x * size / 1000.0),
-                        n(y * size / 1000.0),
-                        index % 255 + 1
-                    );
+                    let width = self.glyphs.get(index).map_or(0.0, |g| g.width);
+                    let code = index % 255 + 1;
+                    match &mut open {
+                        // Letters of a word stay one string: placed one by one, some readers take
+                        // them for words, or lines, of their own.
+                        Some((batch, height, pen)) if *batch == index / 255 && *height == y => {
+                            let _ = write!(out, "{} <{code:02X}>", n(*pen - x));
+                            *pen = x + width;
+                        }
+                        _ => {
+                            if open.is_some() {
+                                out.push_str("] TJ\n");
+                            }
+                            let _ = write!(
+                                out,
+                                "/A{} {} Tf 1 0 0 1 {} {} Tm [<{code:02X}>",
+                                index / 255 + 1,
+                                n(size),
+                                n(x * size / 1000.0),
+                                n(y * size / 1000.0),
+                            );
+                            open = Some((index / 255, y, x + width));
+                        }
+                    }
                 }
                 Item::Latin { text, x } => {
                     let _ = writeln!(out, "/F{} {} Tf 1 0 0 1 {} 0 Tm {} Tj", font.index() + 1, n(size), n(x * size / 1000.0), pdf_string(&text));
@@ -469,6 +501,9 @@ impl Subset {
                     let _ = writeln!(out, "/F{} {} Tf 1 0 0 1 {} 0 Tm {} Tj", CID_FONT + 1, n(size), n(x * size / 1000.0), pdf_utf16_string(&text));
                 }
             }
+        }
+        if open.is_some() {
+            out.push_str("] TJ\n");
         }
         out.push_str("ET\nEMC");
         Ok(out)

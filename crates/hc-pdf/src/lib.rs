@@ -18,10 +18,12 @@ pub mod edit;
 pub mod extract;
 pub mod forms;
 pub mod hidden;
+mod joined;
 pub mod linearize;
 pub mod markup;
 pub mod pages;
 pub mod ranges;
+mod reading;
 pub mod scan;
 mod scrub;
 pub mod secure;
@@ -30,6 +32,8 @@ mod tables;
 pub mod textedit;
 pub mod typeset;
 mod writing;
+
+pub use joined::name_joined_shapes;
 pub use writing::{arabic_font, can_write, missing_letters, signs_font};
 
 /// This component's description, shown by `hc doctor`.
@@ -285,6 +289,15 @@ impl Document {
             height: rgba.height(),
             rgba: rgba.into_raw(),
         })
+    }
+
+    /// A page's text as the PDF engine lists it, with nothing put right:
+    /// what a search in Chrome or Edge goes through. For checking files;
+    /// [`Document::page_text`] is the text to show.
+    pub fn engine_text(&self, page: usize) -> Result<String> {
+        let page = self.page(page)?;
+        let text = page.text().map_err(|e| PdfError::Render(e.to_string()))?;
+        Ok(text.all())
     }
 
     /// Writes the document to bytes.

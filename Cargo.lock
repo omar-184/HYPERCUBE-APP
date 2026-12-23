@@ -3692,6 +3692,7 @@ dependencies = [
  "pdfium-render",
  "rustybuzz",
  "unicode-bidi",
+ "unicode-normalization",
 ]
 
 [[package]]

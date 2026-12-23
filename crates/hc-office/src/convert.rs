@@ -175,6 +175,38 @@ mod pdf_tests {
         assert!(all.contains("\nSodium\t140\n"), "{all}");
     }
 
+    /// Every kind of file, as a search in another reader sees its PDF.
+    #[test]
+    fn arabic_in_every_pdf_can_be_searched() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let text = "تقرير المختبر للمريضة الأولى إن شاء الله تعالى لا ثلاثة";
+        let word = Docx::blank().with_markdown(text, None).unwrap();
+        let word = crate::word::Word::open("a.docx", &word).unwrap();
+        let mut book = crate::book::Book::blank(true);
+        book.pick(0, 0);
+        book.enter(text).unwrap();
+        let mut deck = crate::deck::Deck::blank(true).unwrap();
+        let title = deck.things(0)[0].id;
+        assert!(deck.pick(title));
+        deck.act(&format!("type:{text}")).unwrap();
+        for (kind, pdf) in [
+            (
+                "Markdown",
+                markdown_to_pdf(text, None).unwrap().to_bytes().unwrap(),
+            ),
+            ("Word", word.to_pdf().unwrap()),
+            ("Excel", book.to_pdf().unwrap()),
+            ("PowerPoint", deck.to_pdf().unwrap()),
+        ] {
+            let doc = Document::from_bytes(pdf).unwrap();
+            for seen in [doc.engine_text(1).unwrap(), doc.page_text(1).unwrap()] {
+                for word in text.split(' ') {
+                    assert!(seen.contains(word), "{kind}: {word} is not in {seen:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn tables_and_pictures_reach_word() {
         assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");

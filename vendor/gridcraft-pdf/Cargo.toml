@@ -4,6 +4,7 @@
 # drawn from the two fonts in crates/hc-pdf/fonts and put in the file. The
 # original looks for Noto Sans Arabic on the computer and leaves Arabic out
 # without it, and names a Chinese font for the signs that most readers lack.
+# Arabic is also written without ActualText, so that it can be searched.
 # Its tests and build script are left out. Drop this copy, and its lines in
 # the root Cargo.toml, once GridCraft can be handed fonts.
 [package]

@@ -477,7 +477,8 @@ impl Word {
 
     /// The pages as a PDF file.
     pub fn to_pdf(&self) -> Result<Vec<u8>> {
-        io::save_bytes("document.pdf", &self.s.doc).map_err(OfficeError)
+        let pdf = io::save_bytes("document.pdf", &self.s.doc).map_err(OfficeError)?;
+        hc_pdf::name_joined_shapes(pdf).map_err(|e| OfficeError(e.to_string()))
     }
 
     /// The text, a paragraph a line.

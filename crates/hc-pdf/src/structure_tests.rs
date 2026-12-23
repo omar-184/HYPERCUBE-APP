@@ -547,6 +547,55 @@ fn new_text_made_of_letters_already_there_is_saved() {
     }
 }
 
+/// Right-to-left lines keep their spaces, their numbers and the side they
+/// begin at.
+#[test]
+fn arabic_lines_are_changed_in_place() {
+    let area = Area::parse("1:0.1,0.1,0.8,0.02").unwrap();
+    let with = |text: &str| {
+        let mut d = a4(1);
+        d.add_text(area, text, [0, 0, 0]).unwrap();
+        reopen(&d)
+    };
+    let read = |d: &Document| reopen(d).page_text(1).unwrap().trim().to_string();
+    // How far the ink reaches: left and right, in parts of the page.
+    let ink = |d: &Document| {
+        let page = reopen(d).render(1, 600).unwrap();
+        let dark: Vec<u32> = (page.rgba.chunks(4).enumerate())
+            .filter(|(_, p)| p[0] < 128)
+            .map(|(i, _)| i as u32 % page.width)
+            .collect();
+        let part = |x: Option<&u32>| *x.unwrap() as f32 / page.width as f32;
+        (part(dark.iter().min()), part(dark.iter().max()))
+    };
+    for (line, old, new) in [
+        ("تقرير المريضة سارة", "المريضة", "المريض"),
+        ("تم الفحص يوم 3/4/2026 في الجناح", "الفحص", "الاختبار"),
+        ("المعدل الطبيعي 12-16 للنساء", "للنساء", "للرجال"),
+        ("نتيجة Vitamin D طبيعية", "Vitamin D", "Vitamin B12"),
+        ("النتيجة 9.8 أقل", "9.8", "10.8"),
+    ] {
+        let want = line.replace(old, new);
+        let mut d = with(line);
+        assert_eq!(read(&d), line, "as written");
+        let before = ink(&d);
+        assert_eq!(d.replace_text(&[1], old, new, true).unwrap(), 1, "{line}");
+        assert_eq!(read(&d), want);
+        let after = ink(&d);
+        assert!((before.1 - after.1).abs() < 0.01, "{before:?} {after:?}");
+        assert!(after.0 > 0.0, "off the page: {after:?}");
+
+        // A second change finds what the first one wrote.
+        assert_eq!(d.replace_text(&[1], new, old, true).unwrap(), 1);
+        assert_eq!(read(&d), line);
+
+        let mut d = with(line);
+        d.retype(Area::parse("1:0.02,0.05,0.96,0.12").unwrap(), &want)
+            .unwrap();
+        assert_eq!(read(&d), want, "retyped");
+    }
+}
+
 #[test]
 fn replacing_leaves_other_numbers_and_words_alone() {
     let mut d = a4(1);
