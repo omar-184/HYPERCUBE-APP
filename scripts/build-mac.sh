@@ -14,13 +14,15 @@ models="$2"
 out="$3"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
-cargo build --release --locked -p hc-app -p hc-cli
+cargo build --release --locked -p hc-app -p hc-start
 
 app="$out/Hypercube.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # The app finds PDFium and the models next to its own program.
-cp target/release/hypercube target/release/hc "$app/Contents/MacOS/"
+cp target/release/hypercube "$app/Contents/MacOS/"
+# `hc` passes its work to the app, so the engines are in the download once.
+cp target/release/hc-start "$app/Contents/MacOS/hc"
 cp "$pdfium/lib/libpdfium.dylib" "$app/Contents/MacOS/"
 cp -R "$models" "$app/Contents/MacOS/ocr-models"
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"

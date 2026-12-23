@@ -90,7 +90,7 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - name: Build the app and the hc command
-        run: cargo build --release --locked -p hc-app -p hc-cli
+        run: cargo build --release --locked -p hc-app -p hc-start
       - name: Cache the OCR models
         uses: actions/cache@v4
         with:
@@ -107,7 +107,9 @@ jobs:
           scripts/fetch-pdfium.sh win-x64 .pdfium
           mkdir -p "$out"
           cp -r ocr-models "$out/ocr-models"
-          cp target/release/hypercube.exe target/release/hc.exe .pdfium/bin/pdfium.dll "$out/"
+          cp target/release/hypercube.exe .pdfium/bin/pdfium.dll "$out/"
+          # hc passes its work to the app, so the engines are there once.
+          cp target/release/hc-start.exe "$out/hc.exe"
           cp LICENSE "$out/LICENSE.txt"
           cp THIRD-PARTY-NOTICES.md "$out/THIRD-PARTY-NOTICES.txt"
           mkdir "$out/licences"
@@ -124,6 +126,8 @@ jobs:
           "$out/hc.exe" ocr info
           "$out/hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-ar__clean.png lab-ar.md
           grep -q "البوتاسيوم" lab-ar.md
+          if "$out/hc.exe" no-such-command 2> refused.txt; then echo "a wrong command passed"; exit 1; fi
+          grep -q "unknown command" refused.txt
       - name: Check that nothing it needs is missing on a clean PC
         # Runners have the C++ runtime installed, which would hide a file
         # that is missing here: so the lists of needed files are read.
@@ -161,6 +165,10 @@ jobs:
           $dir = "$env:ProgramFiles\Hypercube"
           & "$dir\hc.exe" doctor
           if ($LASTEXITCODE -ne 0) { throw "hc doctor failed" }
+          # in a text window of its own, as when a person types it: writing
+          # there must work, or the command ends with an error
+          $p = Start-Process "$dir\hc.exe" -ArgumentList doctor -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "hc doctor failed in a text window: $($p.ExitCode)" }
           & "$dir\hc.exe" ocr text crates/hc-ocr/tests/data/pages/lab-en__clean.png installed.md
           if ($LASTEXITCODE -ne 0) { throw "OCR from the installed folder failed" }
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Hypercube.lnk")) { throw "no Start menu entry" }

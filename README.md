@@ -116,6 +116,7 @@ ask for more, write to [LlamaIndex](https://www.llamaindex.ai/contact).
 | `hc-android` | The app as an Android library, with the Java side in `android/` |
 | `hc-platform` | Webcam, scanners, printing, updates and file access per system |
 | `hc-cli` | The `hc` command: every tool as a command |
+| `hc-start` | The small `hc` in a download, which passes its work to the app beside it |
 
 ## Development
 

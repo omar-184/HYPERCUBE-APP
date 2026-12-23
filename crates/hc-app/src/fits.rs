@@ -262,10 +262,7 @@ fn settings_and_licences_fit() {
             all_in_view(ui, place, "LicencesSheet", "IconButton", 2);
             for part in 0..hc_core::licences::ALL.len() as i32 {
                 let words = crate::licences::lines(part);
-                assert!(
-                    slint::Model::row_count(&words) > 50,
-                    "{place}: part {part}"
-                );
+                assert!(slint::Model::row_count(&words) > 50, "{place}: part {part}");
             }
         },
     );

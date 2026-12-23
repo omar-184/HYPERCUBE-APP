@@ -19,6 +19,7 @@ hc-imaging = { path = "crates/hc-imaging" }
 hc-office = { path = "crates/hc-office" }
 hc-ui = { path = "crates/hc-ui" }
 hc-platform = { path = "crates/hc-platform" }
+hc-cli = { path = "crates/hc-cli" }
 
 # The Word editor's engine (WordCraft, MIT or Apache-2.0). One pinned
 # version, updated on purpose; see docs/specs/v0.4.md.

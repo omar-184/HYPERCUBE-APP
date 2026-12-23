@@ -3591,6 +3591,7 @@ dependencies = [
  "dirs",
  "fontique 0.12.0",
  "getrandom 0.4.4",
+ "hc-cli",
  "hc-core",
  "hc-imaging",
  "hc-ocr",
@@ -3708,6 +3709,10 @@ dependencies = [
  "windows",
  "xcap",
 ]
+
+[[package]]
+name = "hc-start"
+version = "0.3.0"
 
 [[package]]
 name = "hc-ui"

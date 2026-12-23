@@ -30,6 +30,8 @@ getrandom = "0.4"
 
 # Desktops: the system's file dialogs and clipboard.
 [target.'cfg(not(target_os = "android"))'.dependencies]
+# The program also runs the commands of `hc`; see hc-start.
+hc-cli.workspace = true
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 rfd = "0.18"
 # full screen and window placement use winit directly
