@@ -371,6 +371,11 @@ impl Document {
             if !p.objects().is_empty() {
                 p.transform_with_clip(scale, 0.0, 0.0, scale, dx, dy, sheet)
                     .map_err(engine)?;
+                // Moving the content makes the library close the page and open
+                // it again, but its edges still point to the closed one:
+                // setting them there writes into freed memory. Take it anew.
+                drop(p);
+                p = out.doc.pages().get(index).map_err(engine)?;
             }
             p.boundaries_mut().set_media(sheet).map_err(engine)?;
             p.boundaries_mut().set_crop(sheet).map_err(engine)?;
