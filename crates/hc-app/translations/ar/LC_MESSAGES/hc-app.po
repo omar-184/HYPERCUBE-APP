@@ -983,3 +983,15 @@ msgstr "الصفحة السابقة"
 
 msgid "Next page"
 msgstr "الصفحة التالية"
+
+msgid "File name"
+msgstr "اسم الملف"
+
+msgid "As scanned"
+msgstr "كما مُسحت"
+
+msgid "Working out the size…"
+msgstr "جارٍ حساب الحجم…"
+
+msgid "PDF of about {}"
+msgstr "ملف PDF بحجم {} تقريبًا"

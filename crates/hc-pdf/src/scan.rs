@@ -7,7 +7,7 @@
 use lopdf::{Dictionary, Object, Stream, dictionary};
 
 use crate::structure::write;
-use crate::{PdfError, Result};
+use crate::{PageSize, PdfError, Result};
 
 /// A page's picture, ready to place.
 #[derive(Clone, Debug)]
@@ -37,12 +37,32 @@ pub enum ScanPicture {
 /// One page of a scan.
 #[derive(Clone, Debug)]
 pub struct ScanPage {
-    /// The picture, stretched over the whole page.
+    /// The picture.
     pub picture: ScanPicture,
-    /// Page width in points.
+    /// The picture's width in points; without `paper`, the page's too.
     pub width: f32,
-    /// Page height in points.
+    /// The picture's height in points.
     pub height: f32,
+    /// Put the picture on this paper: whole, as large as fits and in the
+    /// middle. The paper is turned to match the picture.
+    pub paper: Option<PageSize>,
+}
+
+/// The page's size, and where the picture lies on it: x, y, width, height.
+fn placed(page: &ScanPage) -> (PageSize, [f32; 4]) {
+    let (w, h) = (page.width.max(1.0), page.height.max(1.0));
+    let Some(paper) = page.paper else {
+        let sheet = PageSize {
+            width: page.width,
+            height: page.height,
+        };
+        return (sheet, [0.0, 0.0, page.width, page.height]);
+    };
+    let sheet = if w > h { paper.landscape() } else { paper };
+    let scale = (sheet.width / w).min(sheet.height / h);
+    let (w, h) = (w * scale, h * scale);
+    let at = [(sheet.width - w) / 2.0, (sheet.height - h) / 2.0];
+    (sheet, [at[0], at[1], w, h])
 }
 
 /// Writes the pages as a new PDF.
@@ -97,17 +117,15 @@ pub fn scan_pdf(pages: &[ScanPage]) -> Result<Vec<u8>> {
             }
         };
         let image_id = doc.add_object(image);
-        let draw = format!(
-            "q {:.2} 0 0 {:.2} 0 0 cm /Im0 Do Q",
-            page.width, page.height
-        );
+        let (sheet, [x, y, w, h]) = placed(page);
+        let draw = format!("q {w:.2} 0 0 {h:.2} {x:.2} {y:.2} cm /Im0 Do Q");
         let mut content = Stream::new(Dictionary::new(), draw.into_bytes());
         content.compress().map_err(crate::told::working)?;
         let content_id = doc.add_object(content);
         let page_id = doc.add_object(dictionary! {
             "Type" => "Page",
             "Parent" => pages_id,
-            "MediaBox" => vec![0.into(), 0.into(), Object::Real(page.width), Object::Real(page.height)],
+            "MediaBox" => vec![0.into(), 0.into(), Object::Real(sheet.width), Object::Real(sheet.height)],
             "Resources" => dictionary! {
                 "XObject" => dictionary! { "Im0" => image_id },
             },
@@ -157,6 +175,7 @@ mod tests {
                 },
                 width: 300.0,
                 height: 400.0,
+                paper: None,
             },
             ScanPage {
                 picture: ScanPicture::Bits {
@@ -166,6 +185,7 @@ mod tests {
                 },
                 width: 160.0,
                 height: 20.0,
+                paper: None,
             },
         ])
         .unwrap();
@@ -187,5 +207,25 @@ mod tests {
         let bmp = doc.render(1, 300).unwrap();
         let px = |x: usize| bmp.rgba[(200 * bmp.width as usize + x) * 4];
         assert!(px(50) < 60 && px(250) > 200);
+    }
+
+    #[test]
+    fn pages_go_on_the_paper_asked_for() {
+        let page = |width, height| ScanPage {
+            picture: ScanPicture::Bits {
+                data: vec![0; 4],
+                width: 16,
+                height: 2,
+            },
+            width,
+            height,
+            paper: Some(crate::pages::Paper::A5.size()),
+        };
+        let (sheet, [x, y, w, h]) = placed(&page(300.0, 600.0));
+        assert!((sheet.height - 595.28).abs() < 0.1 && (h - 595.28).abs() < 0.1);
+        assert!((w - h / 2.0).abs() < 0.1 && (x - (sheet.width - w) / 2.0).abs() < 0.1);
+        assert!(y.abs() < 0.1);
+        let doc = Document::from_bytes(scan_pdf(&[page(800.0, 400.0)]).unwrap()).unwrap();
+        assert!(doc.page_size(1).unwrap().width > 595.0, "on its side");
     }
 }

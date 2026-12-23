@@ -313,6 +313,21 @@ impl ScanSession {
         })
     }
 
+    /// Moves the page at `from` into the gap before place `gap` (the number
+    /// of pages for the end) and shows it; gives its new place.
+    pub fn move_to(&mut self, from: usize, gap: usize) -> Option<usize> {
+        if from >= self.pages.len() || gap > self.pages.len() || gap == from || gap == from + 1 {
+            return None;
+        }
+        self.change(|this| {
+            let page = this.pages.remove(from);
+            // Taking the page out closes its own gap.
+            this.current = if gap > from { gap - 1 } else { gap };
+            this.pages.insert(this.current, page);
+            Some(this.current)
+        })
+    }
+
     /// Moves the page shown one place earlier (`-1`) or later (`1`).
     pub fn move_current(&mut self, by: isize) -> bool {
         self.change(|this| {
@@ -431,6 +446,38 @@ impl ScanSession {
     }
 }
 
+/// The name (without its ending) a scan is saved under, from what was typed:
+/// signs no file name can have become dashes.
+pub fn save_name(typed: &str, lang: Language) -> String {
+    let name = typed.trim();
+    let name = match name
+        .len()
+        .checked_sub(4)
+        .and_then(|at| name.split_at_checked(at))
+    {
+        Some((stem, end)) if end.eq_ignore_ascii_case(".pdf") => stem,
+        _ => name,
+    };
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    // Windows drops dots and spaces at the end of a name.
+    match name.trim_end_matches(['.', ' ']) {
+        "" => match lang {
+            Language::English => "Scan".into(),
+            Language::Arabic => "مسح ضوئي".into(),
+        },
+        name => name.into(),
+    }
+}
+
 /// A filter's name on screen.
 pub fn filter_label(f: Filter, lang: Language) -> &'static str {
     match (f, lang) {
@@ -455,6 +502,36 @@ pub fn filter_label(f: Filter, lang: Language) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pages_are_dragged_into_order() {
+        let mut s = ScanSession::new();
+        s.add(["a", "b", "c", "d"].map(PathBuf::from));
+        let order = |s: &ScanSession| -> String {
+            let names = s.pages().iter().map(|p| p.path.display().to_string());
+            names.collect()
+        };
+        assert_eq!(s.move_to(0, 4), Some(3));
+        assert_eq!((order(&s), s.current()), ("bcda".to_string(), Some(3)));
+        assert_eq!(s.move_to(2, 0), Some(0));
+        assert_eq!((order(&s), s.current()), ("dbca".to_string(), Some(0)));
+        for (from, gap) in [(1, 1), (1, 2), (4, 0), (0, 5)] {
+            assert_eq!(s.move_to(from, gap), None);
+        }
+        assert!(s.undo() && s.undo() && !s.can_undo());
+        assert_eq!(order(&s), "abcd");
+    }
+
+    #[test]
+    fn a_typed_name_is_one_a_file_can_have() {
+        let name = |t: &str| save_name(t, Language::English);
+        assert_eq!(name("  "), "Scan");
+        assert_eq!(name("Results 12/2026.pdf"), "Results 12-2026");
+        assert_eq!(name("a:b*c?"), "a-b-c-");
+        assert_eq!(name("Dr. Omar."), "Dr. Omar");
+        assert_eq!(save_name("", Language::Arabic), "مسح ضوئي");
+        assert_eq!(save_name("نتائج.PDF", Language::Arabic), "نتائج");
+    }
+
     #[test]
     fn a_saved_scan_leaves_nothing_for_the_next_patient() {
         let mut s = ScanSession::new();

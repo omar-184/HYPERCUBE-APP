@@ -31,7 +31,7 @@ Scanner (photos of pages; everything stays on this computer):
                                              stays. Uses a small model of our own
   hc scan erase IN OUT X,Y,W,H               Paint an area with the paper around it
   hc scan pdf OUT.pdf PIC... [--filter F] [--colors C] [--faint] [--handwriting] [--whole]
-                [--searchable] [--curved|--not-curved]
+                [--searchable] [--curved|--not-curved] [--paper a4|a5|letter|...]
                                              Photos to one PDF: found, flattened, cleaned.
                                              A PIC may be a PDF: its pages are levelled
                                              and cleaned, not flattened
@@ -69,6 +69,7 @@ struct Opts<'a> {
     dpi: Option<u32>,
     mask: Option<&'a str>,
     handwriting: bool,
+    paper: Option<hc_pdf::PageSize>,
 }
 
 fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
@@ -91,6 +92,7 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
         dpi: None,
         mask: None,
         handwriting: false,
+        paper: None,
     };
     let mut it = args.iter();
     while let Some(&a) = it.next() {
@@ -138,6 +140,13 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
             "--feeder" => o.source = hc_platform::scanner::Source::Feeder,
             "--grey" | "--gray" => o.grey = true,
             "--mask" => o.mask = Some(value()?),
+            "--paper" => {
+                let v = value()?;
+                let paper = hc_pdf::pages::Paper::from_name(v).ok_or_else(|| {
+                    format!("--paper: `{v}` is not one of a3, a4, a5, letter, legal\n")
+                })?;
+                o.paper = Some(paper.size());
+            }
             "--handwriting" => o.handwriting = true,
             "--dpi" => {
                 let v = value()?;
@@ -387,6 +396,7 @@ fn from_scanner(o: &Opts) -> Result<String, String> {
         dpi: o.dpi,
         mask: None,
         handwriting: o.handwriting,
+        paper: o.paper,
     };
     pdf(&again)
 }
@@ -447,6 +457,7 @@ pub(crate) fn pdf_page(done: &Scanned) -> ScanPage {
         picture,
         width: points.0,
         height: points.1,
+        paper: None,
     }
 }
 
@@ -559,7 +570,10 @@ fn pdf(o: &Opts) -> Result<String, String> {
                 "{pic}: no page stood out; the whole picture was kept\n"
             ));
         }
-        pages.push(pdf_page(&done));
+        pages.push(ScanPage {
+            paper: o.paper,
+            ..pdf_page(&done)
+        });
     }
     if total > 1 {
         eprintln!();

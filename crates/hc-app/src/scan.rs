@@ -914,7 +914,98 @@ fn pdf_page(done: &hc_imaging::Scanned) -> ScanPage {
         picture,
         width: points.0,
         height: points.1,
+        paper: None,
     }
+}
+
+/// How a scan is saved.
+#[derive(Clone)]
+struct Save {
+    /// As pictures, not as a PDF.
+    pictures: bool,
+    searchable: bool,
+    /// Each two pages on one A4 page.
+    id_card: bool,
+    /// The paper of every page; the page's own size without it.
+    paper: Option<hc_pdf::PageSize>,
+    /// The file's name without its ending.
+    name: String,
+}
+
+impl Save {
+    fn read(ui: &AppWindow, pictures: bool, pages: usize) -> Save {
+        use hc_pdf::pages::Paper;
+        let b = ui.global::<ScanBridge>();
+        let papers = [Paper::A4, Paper::A5, Paper::Letter];
+        let paper = usize::try_from(b.get_paper() - 1).ok();
+        Save {
+            pictures,
+            searchable: !pictures && b.get_searchable(),
+            id_card: pages > 1 && b.get_id_card(),
+            paper: paper.and_then(|i| papers.get(i)).map(|p| p.size()),
+            name: hc_ui::scan::save_name(&b.get_save_name(), language()),
+        }
+    }
+}
+
+/// Counts the estimates, so that one for an older state stops.
+static ESTIMATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Says about how large the PDF will be. The working copies are cleaned as
+/// they would be saved; one page of each kind (colour, grey, black and
+/// white) is done in full to see how much larger the real pages are.
+fn estimate(ui: &AppWindow) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let turn = ESTIMATE.fetch_add(1, SeqCst) + 1;
+    let b = ui.global::<ScanBridge>();
+    b.set_size(slint::SharedString::new());
+    if !b.get_save_open() {
+        return;
+    }
+    let pages: Vec<(PathBuf, Settings, Option<Preview>)> = with(|s| {
+        let pages = s.session.pages().iter();
+        pages
+            .map(|p| {
+                let preview = s.previews.get(&p.path).cloned();
+                (p.path.clone(), p.settings.clone(), preview)
+            })
+            .collect()
+    });
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let bytes = |done: &hc_imaging::Scanned| {
+            scan_pdf(&[pdf_page(done)]).map_or(0.0, |pdf| pdf.len() as f64)
+        };
+        let mut larger: HashMap<std::mem::Discriminant<Page>, f64> = HashMap::new();
+        let mut total = 0.0;
+        for (path, settings, preview) in pages {
+            if ESTIMATE.load(SeqCst) != turn {
+                return;
+            }
+            let Some(preview) = preview else { return };
+            let small = hc_imaging::scan(&preview.picture, &for_preview(&settings, &preview));
+            let size = bytes(&small);
+            let kind = std::mem::discriminant(&small.page);
+            let times = match larger.get(&kind) {
+                Some(&times) => times,
+                None => {
+                    let Ok(photo) = hc_imaging::open(&path) else {
+                        return;
+                    };
+                    let times = bytes(&hc_imaging::scan(&photo, &settings)) / size.max(1.0);
+                    larger.insert(kind, times);
+                    times
+                }
+            };
+            total += size * times;
+        }
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if ESTIMATE.load(SeqCst) == turn {
+                let size = crate::file_size(total as u64);
+                ui.global::<ScanBridge>().set_size(size.into());
+            }
+        });
+    });
 }
 
 fn save(ui: &AppWindow, pictures: bool) {
@@ -929,20 +1020,16 @@ fn save(ui: &AppWindow, pictures: bool) {
     if pages.is_empty() {
         return;
     }
+    let how = Save::read(ui, pictures, pages.len());
     let target = if pictures {
         crate::dialog::FileDialog::new().pick_folder()
     } else {
         crate::dialog::FileDialog::new()
             .add_filter("PDF", &["pdf"])
-            .set_file_name(match lang {
-                Language::English => "Scan.pdf",
-                Language::Arabic => "مسح ضوئي.pdf",
-            })
+            .set_file_name(format!("{}.pdf", how.name))
             .save_file()
     };
     let Some(target) = target else { return };
-    let searchable = !pictures && ui.global::<ScanBridge>().get_searchable();
-    let id_card = pages.len() > 1 && ui.global::<ScanBridge>().get_id_card();
     let b = ui.global::<ScanBridge>();
     b.set_saving(true);
     b.set_status("".into());
@@ -952,7 +1039,7 @@ fn save(ui: &AppWindow, pictures: bool) {
             let _ = weak
                 .upgrade_in_event_loop(move |ui| ui.global::<ScanBridge>().set_status(text.into()));
         };
-        let result = write_scan(&pages, &target, pictures, searchable, id_card, lang, &say);
+        let result = write_scan(&pages, &target, &how, lang, &say);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let b = ui.global::<ScanBridge>();
             b.set_saving(false);
@@ -986,9 +1073,7 @@ fn save(ui: &AppWindow, pictures: bool) {
 fn write_scan(
     pages: &[(PathBuf, Settings)],
     target: &Path,
-    pictures: bool,
-    searchable: bool,
-    id_card: bool,
+    how: &Save,
     lang: Language,
     say: &dyn Fn(String),
 ) -> Result<Option<PathBuf>, String> {
@@ -997,7 +1082,7 @@ fn write_scan(
     let mut files: Vec<PathBuf> = Vec::new();
     // One page (or the two sides of a card) at a time: only its small, saved
     // form is kept, or a phone runs out of memory on a long scan.
-    let each = if id_card { 2 } else { 1 };
+    let each = if how.id_card { 2 } else { 1 };
     for (at, sheet) in pages.chunks(each).enumerate() {
         let mut sides = Vec::new();
         for (i, (path, settings)) in sheet.iter().enumerate() {
@@ -1011,34 +1096,35 @@ fn write_scan(
             sides.push(hc_imaging::scan(&photo, settings));
         }
         // ID cards: each two pages (front, back) on one A4 page.
-        let done = if id_card {
+        let done = if how.id_card {
             hc_imaging::layout::id_card(&sides[0].page, sides.get(1).map(|b| &b.page))
         } else {
             sides.remove(0)
         };
-        if pictures {
+        if how.pictures {
             let ext = if matches!(done.page, Page::Bits(_)) {
                 "png"
             } else {
                 "jpg"
             };
-            let name = match lang {
-                Language::English => format!("Scan {:02}.{ext}", at + 1),
-                Language::Arabic => format!("مسح {:02}.{ext}", at + 1),
-            };
+            let name = format!("{} {:02}.{ext}", how.name, at + 1);
             let file = unused(&target.join(name));
             files.push(file.clone());
             let saved = done.page.save(&file).map_err(|e| e.to_string());
             saved.inspect_err(|_| remove(&files))?;
         } else {
-            out.push(pdf_page(&done));
+            out.push(ScanPage {
+                // A card's sheet is A4 already, at real size.
+                paper: how.paper.filter(|_| !how.id_card),
+                ..pdf_page(&done)
+            });
         }
     }
-    if pictures {
+    if how.pictures {
         return Ok(None);
     }
     let mut bytes = scan_pdf(&out).map_err(|e| e.to_string())?;
-    if searchable {
+    if how.searchable {
         say(match lang {
             Language::English => "Reading the text…".into(),
             Language::Arabic => "قراءة النص…".into(),
@@ -1205,10 +1291,25 @@ pub(crate) fn wire(ui: &AppWindow) {
                     show(&ui);
                 }
             }
+            "size" => estimate(&ui),
             "save-pdf" => save(&ui, false),
             "save-pictures" => save(&ui, true),
             _ => {}
         }
+    });
+    let w = ui.as_weak();
+    b.on_move(move |from, gap| {
+        let Some(ui) = w.upgrade() else { return };
+        with(|s| {
+            let (from, gap) = (from.max(0) as usize, gap.max(0) as usize);
+            if let Some(to) = s.session.move_to(from, gap)
+                && from < s.thumbs.row_count()
+            {
+                let thumb = s.thumbs.remove(from);
+                s.thumbs.insert(to.min(s.thumbs.row_count()), thumb);
+            }
+        });
+        show(&ui);
     });
     let w = ui.as_weak();
     b.on_erase_box(move |x, y, bw, bh| {
@@ -1285,12 +1386,20 @@ mod tests {
         let say = |t: String| said.borrow_mut().push(t);
         // OCR only where the models are present.
         let searchable = hc_ocr::Models::find().is_ok();
+        let how = Save {
+            pictures: false,
+            searchable: false,
+            id_card: false,
+            paper: None,
+            name: "Scan".into(),
+        };
         let pdf = write_scan(
             &pages,
             &dir.join("Scan"),
-            false,
-            searchable,
-            false,
+            &Save {
+                searchable,
+                ..how.clone()
+            },
             Language::English,
             &say,
         )
@@ -1311,15 +1420,32 @@ mod tests {
             assert!(doc.page_text(1).unwrap().contains("Hypercube test page"));
         }
         assert_eq!(said.borrow()[0], "Page 1 of 2…");
-        write_scan(&pages, &dir, true, false, false, Language::English, &say).unwrap();
+        let pictures = Save {
+            pictures: true,
+            ..how.clone()
+        };
+        write_scan(&pages, &dir, &pictures, Language::English, &say).unwrap();
         assert!(dir.join("Scan 01.jpg").exists());
         assert!(dir.join("Scan 02.png").exists());
         // As an ID card: both sides on one A4 page.
         let card = dir.join("Card.pdf");
-        write_scan(&pages, &card, false, false, true, Language::English, &say).unwrap();
+        let both = Save {
+            id_card: true,
+            paper: Some(hc_pdf::pages::Paper::A5.size()),
+            ..how.clone()
+        };
+        write_scan(&pages, &card, &both, Language::English, &say).unwrap();
         let doc = hc_pdf::Document::open(&card).unwrap();
         assert_eq!(doc.page_count(), 1);
         assert!((doc.page_size(1).unwrap().width - 595.3).abs() < 1.5);
+        // On the paper asked for.
+        let small = Save {
+            id_card: false,
+            ..both
+        };
+        write_scan(&pages[..1], &card, &small, Language::English, &say).unwrap();
+        let doc = hc_pdf::Document::open(&card).unwrap();
+        assert!((doc.page_size(1).unwrap().width - 419.5).abs() < 0.5);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

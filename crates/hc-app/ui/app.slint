@@ -5128,6 +5128,14 @@ export global ScanBridge {
     in property <string> status;
     in-out property <bool> searchable: true;
     in-out property <bool> save-open;
+    // The name typed for the file; empty for the usual one.
+    in-out property <string> save-name;
+    // 0: each page's own size, then A4, A5 and Letter.
+    in-out property <int> paper;
+    // About how large the PDF will be; empty while it is worked out.
+    in property <string> size;
+    // Moves a page into the gap before another place.
+    callback move(int, int);
     in property <bool> saving;
     // Erase marks: drag boxes on the page.
     in property <bool> erasing;
@@ -5276,6 +5284,22 @@ component ScanView inherits Rectangle {
     property <bool> helping: ScanBridge.cropping || (ScanBridge.erasing && ScanBridge.erased > 0) || (!ScanBridge.erasing && ScanBridge.thumbs.length > 1);
     property <length> helper-row: self.stacked && self.helping ? 48px : 0px;
     property <length> bottom: 156px + self.helper-row;
+    property <bool> saving-open: ScanBridge.save-open;
+    changed saving-open => { ScanBridge.action("size"); }
+    // The page dragged in the strip, and the gap it would drop in.
+    property <int> dragged: -1;
+    property <int> gap;
+    property <int> resting: -1;
+    property <length> drag-y;
+    Timer {
+        interval: 400ms;
+        running: root.resting >= 0;
+        triggered => {
+            root.dragged = root.resting;
+            root.resting = -1;
+            root.gap = root.dragged;
+        }
+    }
     // Which handle is held: 0-3 corners, 4-7 edges (top, right, bottom,
     // left); -1 none.
     property <int> held: -1;
@@ -5344,7 +5368,20 @@ component ScanView inherits Rectangle {
         width: root.strip;
         height: parent.height - root.top - (root.narrow ? root.bottom : 0px);
         background: Theme.bg;
-        Flickable {
+        pages := Flickable {
+            interactive: Theme.touch && root.dragged < 0;
+            function aim() {
+                root.gap = clamp(round((root.drag-y - self.content-y - 4px) / 166px), 0, ScanBridge.thumbs.length);
+            }
+            // A page held at the end of the strip pulls it along.
+            Timer {
+                interval: 30ms;
+                running: root.dragged >= 0 && (root.drag-y < 24px || root.drag-y > pages.height - 24px);
+                triggered => {
+                    pages.content-y = clamp(pages.content-y + (root.drag-y < 24px ? 10px : -10px), min(pages.height - pages.content-height, 0px), 0px);
+                    pages.aim();
+                }
+            }
             y: 0;
             height: parent.height - 20px - 44px * (1 + (ScanBridge.can-screenshot ? 1 : 0) + (ScanBridge.has-camera ? 1 : 0) + (ScanBridge.can-scan ? 1 : 0) + (ScanBridge.paste-button ? 1 : 0));
             content-height: ScanBridge.thumbs.length * 166px + 12px;
@@ -5381,10 +5418,38 @@ component ScanView inherits Rectangle {
                     color: i == ScanBridge.current ? Theme.accent : Theme.label2;
                     horizontal-alignment: center;
                 }
+                opacity: root.dragged == i ? 40% : 100%;
                 TouchArea {
-                    clicked => { ScanBridge.pick(i); }
-                    mouse-cursor: pointer;
+                    clicked => { if (root.dragged < 0) { ScanBridge.pick(i); } }
+                    mouse-cursor: root.dragged == i ? grabbing : pointer;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && Theme.touch) {
+                            root.drag-y = parent.y + self.mouse-y + pages.content-y;
+                            root.resting = i;
+                        }
+                        if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                            root.resting = -1;
+                            if (e.kind == PointerEventKind.up && root.dragged == i) { ScanBridge.move(i, root.gap); }
+                            root.dragged = -1;
+                        }
+                    }
+                    moved => {
+                        root.drag-y = parent.y + self.mouse-y + pages.content-y;
+                        if (abs(self.mouse-y - self.pressed-y) > 8px) {
+                            root.resting = -1;
+                            if (root.dragged < 0 && !Theme.touch) { root.dragged = i; }
+                        }
+                        if (root.dragged == i) { pages.aim(); }
+                    }
                 }
+            }
+            if root.dragged >= 0: Rectangle {
+                x: 10px;
+                y: root.gap * 166px + 4px - 1.5px;
+                width: root.strip - 20px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: Theme.accent;
             }
         }
         if ScanBridge.can-screenshot || ScanBridge.has-camera || ScanBridge.can-scan || ScanBridge.paste-button: VerticalLayout {
@@ -5846,10 +5911,23 @@ component ScanView inherits Rectangle {
         dismissed => { if (!ScanBridge.saving) { ScanBridge.save-open = false; } }
         SheetBody {
             Text {
-                text: ScanBridge.thumbs.length == 1 ? @tr("1 page") : @tr("Pages: {}", ScanBridge.thumbs.length);
+                text: (ScanBridge.thumbs.length == 1 ? @tr("1 page") : @tr("Pages: {}", ScanBridge.thumbs.length)) + " · " + (ScanBridge.size == "" ? @tr("Working out the size…") : @tr("PDF of about {}", ScanBridge.size));
                 font-size: Theme.subhead;
                 color: Theme.label2;
                 horizontal-alignment: Theme.rtl ? right : left;
+            }
+            FieldLabel { text: @tr("File name"); }
+            LineEdit {
+                text <=> ScanBridge.save-name;
+                placeholder-text: @tr("Scan");
+                enabled: !ScanBridge.saving;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            FieldLabel { text: @tr("Page size"); }
+            ComboBox {
+                model: [@tr("As scanned"), "A4", "A5", "Letter"];
+                current-index <=> ScanBridge.paper;
+                enabled: !ScanBridge.saving && !(ScanBridge.id-card && ScanBridge.thumbs.length > 1);
             }
             HorizontalLayout {
                 alignment: Theme.rtl ? end : start;
