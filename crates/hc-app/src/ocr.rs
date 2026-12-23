@@ -221,7 +221,7 @@ fn work(
             // the picture becomes a one-page PDF first
             let doc =
                 Document::from_images(&[source.as_path()], None, 0.0).map_err(|e| e.to_string())?;
-            let tmp = std::env::temp_dir().join(format!("hc-ocr-{}.pdf", std::process::id()));
+            let tmp = crate::scratch::dir("read")?.join("picture.pdf");
             doc.save(&tmp).map_err(|e| e.to_string())?;
             base = Some(tmp);
         }

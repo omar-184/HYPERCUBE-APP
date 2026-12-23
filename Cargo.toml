@@ -98,6 +98,8 @@ deckcraft-pptx = { path = "vendor/deckcraft-pptx" }
 
 # The patched libraries the engines are written against.
 [patch.crates-io]
+# Repaired so that "≥" is turned round in Arabic; see its Cargo.toml.
+unicode-bidi-mirroring = { path = "vendor/unicode-bidi-mirroring" }
 krilla = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 
 [workspace.lints.rust]

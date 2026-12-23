@@ -49,6 +49,12 @@ impl Bend {
         self.lines >= 4 && self.amount > (self.line * 0.5).max(3.0)
     }
 
+    /// How far below `(x, y)` its pixel came from, on a page of `size`.
+    pub(crate) fn shift(&self, x: f32, y: f32, size: (u32, u32)) -> f32 {
+        let (cx, half) = (size.0 as f64 / 2.0, size.1 as f64 / 2.0);
+        (self.g((x as f64 - cx) / cx, (y as f64 - half) / half) * half) as f32
+    }
+
     fn g(&self, x: f64, t: f64) -> f64 {
         TERMS
             .iter()

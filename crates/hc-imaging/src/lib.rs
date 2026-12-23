@@ -14,6 +14,7 @@ pub mod filters;
 pub mod layout;
 mod lines;
 pub mod marks;
+mod place;
 pub mod warp;
 
 use std::path::Path;
@@ -24,6 +25,7 @@ use image::{DynamicImage, GrayImage, RgbImage};
 pub use edges::{Quad, find_page};
 pub use filters::Filter;
 pub use marks::Colours;
+pub use place::{Place, Shape};
 pub use warp::Paper;
 
 /// This component's description, shown by `hc doctor`.
@@ -139,9 +141,11 @@ pub struct Settings {
     /// Turn handwriting (any pen colour) into paper, where a finder is
     /// set ([`marks::set_handwriting_finder`]).
     pub remove_handwriting: bool,
-    /// Areas to paint over with the paper around them, as `[x, y, w, h]`
-    /// in pixels of the flattened page.
-    pub erase: Vec<[u32; 4]>,
+    /// Shapes to paint over with the paper around them, in the photo's own
+    /// pixels, so they stay on the same marks when the page is turned or
+    /// cropped again ([`Place::shape_under`] makes one from a box on the
+    /// finished page).
+    pub erase: Vec<Shape>,
     /// The look.
     pub filter: Filter,
 }
@@ -179,6 +183,8 @@ pub struct Scanned {
     pub tilt: f32,
     /// The bend of the text lines was taken out.
     pub curved: bool,
+    /// Where each point of the photo landed.
+    pub place: Place,
 }
 
 /// Turns a photo into a clean page.
@@ -193,16 +199,24 @@ pub fn scan(photo: &RgbImage, s: &Settings) -> Scanned {
             None => (Quad::whole(w, h), true),
         },
     };
-    let (mut img, paper) = if s.flatten && !whole {
-        warp::flatten(photo, &corners)
+    let (mut img, paper, flat) = if s.flatten && !whole {
+        warp::flatten_placed(photo, &corners)
     } else {
-        (photo.clone(), None)
+        (photo.clone(), None, None)
+    };
+    let mut place = Place {
+        flat,
+        size: img.dimensions(),
+        turns: s.quarter_turns % 4,
+        flip: s.flip,
+        ..Place::default()
     };
     let mut tilt = 0.0;
     if s.straighten {
         tilt = warp::tilt(&img);
         if tilt.abs() >= 0.2 {
             img = warp::rotate(&img, -tilt);
+            place.level = -tilt;
         } else {
             tilt = 0.0;
         }
@@ -214,6 +228,7 @@ pub fn scan(photo: &RgbImage, s: &Settings) -> Scanned {
         && bend.amount > 1.0
     {
         img = curve::unbend(&img, &bend);
+        place.bend = Some(bend);
         curved = true;
     }
     img = warp::turn(&img, s.quarter_turns);
@@ -231,8 +246,8 @@ pub fn scan(photo: &RgbImage, s: &Settings) -> Scanned {
     if s.remove_faint {
         img = marks::remove_faint(&img);
     }
-    for r in &s.erase {
-        marks::erase(&mut img, *r);
+    for shape in &s.erase {
+        place.erase(&mut img, shape);
     }
     let paper = match s.quarter_turns % 2 {
         0 => paper,
@@ -245,6 +260,7 @@ pub fn scan(photo: &RgbImage, s: &Settings) -> Scanned {
         paper,
         tilt,
         curved,
+        place,
     }
 }
 

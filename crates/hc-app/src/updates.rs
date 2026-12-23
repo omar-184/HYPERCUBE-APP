@@ -253,7 +253,12 @@ fn install(ui: &AppWindow) {
     #[cfg(not(target_os = "android"))]
     {
         let app = std::env::current_exe().ok();
-        match update::start_install(&file, &folder(), app.as_deref()) {
+        let sum = with_update(|u| {
+            let file = u.release.as_ref()?.file_for_this_system()?;
+            Some(file.sha256.clone())
+        })
+        .unwrap_or_default();
+        match update::start_install(&file, &sum, &folder(), app.as_deref()) {
             Ok(()) => {
                 bridge.set_stage("installing".into());
                 crate::tabs::close_window(ui);

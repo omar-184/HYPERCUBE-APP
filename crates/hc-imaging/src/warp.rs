@@ -109,7 +109,7 @@ pub fn homography(from: [[f32; 2]; 4], to: [[f32; 2]; 4]) -> Option<[f64; 9]> {
     Some(h)
 }
 
-fn apply(h: &[f64; 9], x: f64, y: f64) -> (f64, f64) {
+pub(crate) fn apply(h: &[f64; 9], x: f64, y: f64) -> (f64, f64) {
     let d = h[6] * x + h[7] * y + h[8];
     (
         (h[0] * x + h[1] * y + h[2]) / d,
@@ -195,6 +195,18 @@ pub fn shape(q: &Quad, u0: f32, v0: f32) -> Option<f32> {
 /// Pulls the page inside `q` flat. Its size comes from its edges, and its
 /// shape snaps to A4, Letter or an ID card when it is close to one.
 pub fn flatten(img: &RgbImage, q: &Quad) -> (RgbImage, Option<Paper>) {
+    let (page, paper, _) = flatten_placed(img, q);
+    (page, paper)
+}
+
+/// Page to photo and photo to page.
+pub(crate) type BothWays = ([f64; 9], [f64; 9]);
+
+/// [`flatten`], also saying where each point went.
+pub(crate) fn flatten_placed(
+    img: &RgbImage,
+    q: &Quad,
+) -> (RgbImage, Option<Paper>, Option<BothWays>) {
     let [tl, tr, br, bl] = q.0;
     let across = ((dist(tl, tr) + dist(bl, br)) / 2.0).max(8.0);
     let down = ((dist(tl, bl) + dist(tr, br)) / 2.0).max(8.0);
@@ -222,14 +234,14 @@ pub fn flatten(img: &RgbImage, q: &Quad) -> (RgbImage, Option<Paper>) {
     let m = (0.003 * ow.min(oh) as f32).max(1.5);
     let (fw, fh) = (ow as f32, oh as f32);
     let to = [[-m, -m], [fw + m, -m], [fw + m, fh + m], [-m, fh + m]];
-    let Some(back) = homography(to, q.0) else {
-        return (img.clone(), None);
+    let (Some(back), Some(there)) = (homography(to, q.0), homography(q.0, to)) else {
+        return (img.clone(), None, None);
     };
     let out = RgbImage::from_fn(ow, oh, |x, y| {
         let (sx, sy) = apply(&back, x as f64 + 0.5, y as f64 + 0.5);
         sample(img, sx, sy)
     });
-    (out, paper)
+    (out, paper, Some((back, there)))
 }
 
 /// Turns by quarter turns clockwise.
@@ -240,6 +252,20 @@ pub fn turn(img: &RgbImage, quarters: u8) -> RgbImage {
         3 => imageops::rotate270(img),
         _ => img.clone(),
     }
+}
+
+/// The point [`rotate`] by `deg` takes to `p`, on a page of `size`.
+pub(crate) fn spin(p: [f32; 2], deg: f32, size: (u32, u32)) -> [f32; 2] {
+    if deg == 0.0 {
+        return p;
+    }
+    let (cx, cy) = (size.0 as f64 / 2.0, size.1 as f64 / 2.0);
+    let (s, c) = (deg as f64).to_radians().sin_cos();
+    let (dx, dy) = (p[0] as f64 - cx, p[1] as f64 - cy);
+    [
+        (c * dx + s * dy + cx) as f32,
+        (-s * dx + c * dy + cy) as f32,
+    ]
 }
 
 /// Rotates clockwise by `deg` degrees about the centre, keeping the size;

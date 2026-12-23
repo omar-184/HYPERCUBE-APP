@@ -47,8 +47,9 @@ struct Scan {
     thumbs: Rc<VecModel<ScanThumb>>,
     /// Bumped on every change to the page shown; late results are dropped.
     generation: u64,
-    /// Size of the result shown, in working-copy pixels.
-    shown: (u32, u32),
+    /// Size of the result shown, in working-copy pixels, and where the
+    /// photo's points are on it.
+    shown: ((u32, u32), hc_imaging::Place),
 }
 
 thread_local! {
@@ -63,7 +64,7 @@ fn with<R>(f: impl FnOnce(&mut Scan) -> R) -> R {
             previews: HashMap::new(),
             thumbs: Rc::new(VecModel::default()),
             generation: 0,
-            shown: (0, 0),
+            shown: Default::default(),
         });
         f(scan)
     })
@@ -97,16 +98,19 @@ fn page_rgb(page: &Page) -> RgbImage {
     page.to_dynamic().to_rgb8()
 }
 
+fn scaled(shapes: &[hc_imaging::Shape], k: f32) -> Vec<hc_imaging::Shape> {
+    shapes
+        .iter()
+        .map(|s| s.iter().map(|p| p.map(|v| v * k)).collect())
+        .collect()
+}
+
 /// The settings for the working copy: corners and erased areas scaled.
 fn for_preview(s: &Settings, p: &Preview) -> Settings {
     let k = 1.0 / p.scale();
     Settings {
         corners: s.corners.map(|q| Quad(q.0.map(|c| [c[0] * k, c[1] * k]))),
-        erase: s
-            .erase
-            .iter()
-            .map(|r| r.map(|v| (v as f32 * k).round() as u32))
-            .collect(),
+        erase: scaled(&s.erase, k),
         ..s.clone()
     }
 }
@@ -119,8 +123,8 @@ fn load(path: &Path) -> Result<Preview, String> {
     })
 }
 
-/// Opens the Scan screen; called from Home.
-fn start(ui: &AppWindow) {
+/// Shows the Scan screen, with what this device can do.
+fn enter(ui: &AppWindow) {
     let b = ui.global::<ScanBridge>();
     b.set_open(true);
     b.set_thumbs(ModelRc::from(with(|s| s.thumbs.clone())));
@@ -130,27 +134,93 @@ fn start(ui: &AppWindow) {
     b.set_can_handwriting(hc_imaging::marks::can_remove_handwriting());
     b.set_paste_button(cfg!(target_os = "android"));
     b.set_status("".into());
-    let empty = with(|s| s.session.pages().is_empty());
-    let looks: Vec<ScanLook> = Vec::new();
-    if empty {
-        b.set_looks(ModelRc::new(VecModel::from(looks)));
-        add(ui);
-    } else {
-        show(ui);
-    }
 }
 
-/// Opens the Scan screen with these photos (from the command line).
-pub(crate) fn open_with(ui: &AppWindow, photos: Vec<PathBuf>) {
+/// Forgets the pages on the Scan screen, so nothing of one patient is left
+/// for the next, and deletes the pictures the app made for them (never a
+/// person's own photos).
+fn clear(ui: &AppWindow) {
+    let (files, thumbs) = with(|s| {
+        s.previews.clear();
+        // Late results of the old pages are dropped.
+        s.generation += 1;
+        s.shown = Default::default();
+        s.thumbs = Rc::new(VecModel::default());
+        (s.session.clear(), s.thumbs.clone())
+    });
+    crate::scratch::forget(&files);
     let b = ui.global::<ScanBridge>();
-    b.set_open(true);
-    b.set_can_screenshot(hc_platform::screenshot::available());
-    b.set_has_camera(cfg!(target_os = "android") || hc_platform::camera::available());
-    b.set_can_scan(hc_platform::scanner::available());
-    b.set_can_handwriting(hc_imaging::marks::can_remove_handwriting());
-    b.set_paste_button(cfg!(target_os = "android"));
-    b.set_thumbs(ModelRc::from(with(|s| s.thumbs.clone())));
-    add_paths(ui, photos);
+    b.set_thumbs(ModelRc::from(thumbs));
+    b.set_looks(ModelRc::new(VecModel::from(Vec::<ScanLook>::new())));
+    show(ui);
+}
+
+/// Runs `go` on an empty Scan screen, or on the pages left from before if
+/// the person wants to go on with them.
+fn with_old_pages_settled(ui: &AppWindow, go: impl FnOnce(&AppWindow) + 'static) {
+    let left = with(|s| {
+        if s.session.has_unsaved() {
+            s.session.pages().len()
+        } else {
+            0
+        }
+    });
+    if left == 0 {
+        clear(ui);
+        go(ui);
+        return;
+    }
+    let lang = language();
+    let (title, text, answers) = match lang {
+        Language::English => (
+            "Continue the last scan?",
+            format!("It has {left} page(s) that were not saved. A new scan deletes them."),
+            ["New scan", "Continue"],
+        ),
+        Language::Arabic => (
+            "متابعة المسح السابق؟",
+            format!("فيه صفحات لم تُحفظ، عددها {left}. المسح الجديد يحذفها."),
+            ["مسح جديد", "متابعة"],
+        ),
+    };
+    // Back gives no answer: neither mixed nor deleted.
+    let answers = [
+        match lang {
+            Language::English => "Cancel",
+            Language::Arabic => "إلغاء",
+        },
+        answers[0],
+        answers[1],
+    ];
+    crate::ask::ask(ui, title, &text, &answers, move |ui, answer| match answer {
+        1 => {
+            clear(ui);
+            go(ui);
+        }
+        2 => go(ui),
+        _ => {}
+    });
+}
+
+/// Opens the Scan screen; called from Home.
+fn start(ui: &AppWindow) {
+    with_old_pages_settled(ui, |ui| {
+        enter(ui);
+        if with(|s| s.session.pages().is_empty()) {
+            add(ui);
+        } else {
+            show(ui);
+        }
+    });
+}
+
+/// Opens the Scan screen with these photos (from the command line, a drop
+/// or another app).
+pub(crate) fn open_with(ui: &AppWindow, photos: Vec<PathBuf>) {
+    with_old_pages_settled(ui, |ui| {
+        enter(ui);
+        add_paths(ui, photos);
+    });
 }
 
 fn add(ui: &AppWindow) {
@@ -305,9 +375,7 @@ fn camera_problem(code: &str, lang: Language) -> String {
 /// A folder for pictures the Scan screen makes (screenshots, pasted
 /// pictures, PDF pages).
 pub(crate) fn work_dir() -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join("Hypercube scan");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
+    crate::scratch::dir("scan")
 }
 
 /// Draws each page of a PDF at 200 dots per inch, as a picture.
@@ -514,6 +582,10 @@ fn loaded(ui: &AppWindow, i: usize, path: PathBuf, done: Result<Loaded, String>)
     match done {
         Ok((preview, corners, thumb)) => {
             let shown = with(|s| {
+                // Not a page any more: the scan was cleared meanwhile.
+                if !s.session.pages().iter().any(|p| p.path == path) {
+                    return false;
+                }
                 s.previews.insert(path.clone(), preview);
                 // The page may have moved since; find it by its photo.
                 let at = s
@@ -626,6 +698,7 @@ fn show(ui: &AppWindow) {
         let done = hc_imaging::scan(&preview.picture, &settings);
         let size = done.page.size();
         let curved = done.curved;
+        let place = done.place.clone();
         let result = buffer(&page_rgb(&done.page));
         let thumb = buffer(&shrink(&page_rgb(&done.page), THUMB));
         // The looks: the flat page in each, small.
@@ -652,7 +725,7 @@ fn show(ui: &AppWindow) {
             }
             let lang = language();
             let b = ui.global::<ScanBridge>();
-            with(|s| s.shown = size);
+            with(|s| s.shown = (size, place));
             b.set_result(Image::from_rgb8(result));
             b.set_curved(curved);
             b.set_working(false);
@@ -685,11 +758,7 @@ fn page_settings(s: &Settings, p: &Preview) -> Settings {
     let k = p.scale();
     Settings {
         corners: s.corners.map(|q| Quad(q.0.map(|c| [c[0] * k, c[1] * k]))),
-        erase: s
-            .erase
-            .iter()
-            .map(|r| r.map(|v| (v as f32 * k).round() as u32))
-            .collect(),
+        erase: scaled(&s.erase, k),
         ..s.clone()
     }
 }
@@ -699,20 +768,20 @@ fn erase_box(ui: &AppWindow, area: [f32; 4]) {
     let done = with(|s| {
         let i = s.session.current()?;
         let p = s.previews.get(&s.session.pages()[i].path)?;
-        let (w, h) = s.shown;
-        if w == 0 || h == 0 {
+        let ((w, h), place) = &s.shown;
+        if *w == 0 || *h == 0 {
             return None;
         }
-        // Working-copy pixels, then the full photo's.
-        let k = p.scale();
-        let px = |v: f32, side: u32| (v.clamp(0.0, 1.0) * side as f32 * k).round() as u32;
-        let r = [
-            px(area[0], w),
-            px(area[1], h),
-            px(area[2], w).max(1),
-            px(area[3], h).max(1),
+        let px = |v: f32, side: u32| v.clamp(0.0, 1.0) * side as f32;
+        let area = [
+            px(area[0], *w),
+            px(area[1], *h),
+            px(area[2], *w).max(1.0),
+            px(area[3], *h).max(1.0),
         ];
-        s.session.add_erase(r);
+        // Working-copy pixels, then the full photo's.
+        let shape = scaled(&[place.shape_under(area)], p.scale()).remove(0);
+        s.session.add_erase(shape);
         Some(())
     });
     if done.is_some() {
@@ -873,15 +942,21 @@ fn save(ui: &AppWindow, pictures: bool) {
                 Ok(Some(pdf)) => {
                     b.set_save_open(false);
                     b.set_open(false);
+                    clear(&ui);
                     crate::open(&ui, pdf);
                 }
-                Ok(None) => b.set_status(
-                    match language() {
-                        Language::English => format!("Saved in {}", target.display()),
-                        Language::Arabic => format!("حُفظت في {}", target.display()),
-                    }
-                    .into(),
-                ),
+                Ok(None) => {
+                    // They stay on the screen until it is left, to save them
+                    // as a PDF too.
+                    with(|s| s.session.mark_saved());
+                    b.set_status(
+                        match language() {
+                            Language::English => format!("Saved in {}", target.display()),
+                            Language::Arabic => format!("حُفظت في {}", target.display()),
+                        }
+                        .into(),
+                    );
+                }
                 Err(e) => b.set_status(e.into()),
             }
         });
@@ -1002,7 +1077,12 @@ pub(crate) fn wire(ui: &AppWindow) {
                 refresh_strip(&ui);
                 show(&ui);
             }
-            "close" => ui.global::<ScanBridge>().set_open(false),
+            "close" => {
+                ui.global::<ScanBridge>().set_open(false);
+                if !with(|s| s.session.has_unsaved()) {
+                    clear(&ui);
+                }
+            }
             "crop" => {
                 with(|s| s.session.cropping = true);
                 show(&ui);
@@ -1160,12 +1240,15 @@ mod tests {
                 [1500.0, 1900.0],
                 [100.0, 1900.0],
             ])),
-            erase: vec![[400, 400, 80, 40]],
+            erase: vec![vec![[400.0, 400.0], [480.0, 400.0], [480.0, 440.0]]],
             ..Settings::default()
         };
         let small = for_preview(&s, &p);
         assert_eq!(small.corners.unwrap().0[0], [25.0, 50.0]);
-        assert_eq!(small.erase[0], [100, 100, 20, 10]);
+        assert_eq!(
+            small.erase[0],
+            [[100.0, 100.0], [120.0, 100.0], [120.0, 110.0]]
+        );
         assert_eq!(page_settings(&small, &p), s);
     }
 

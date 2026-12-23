@@ -4,6 +4,8 @@
 //! Boxes are kept as fractions of the page as the reader sees it, from its
 //! top-left corner, the same as `hc_pdf::markup::Area`.
 
+use std::path::{Path, PathBuf};
+
 use crate::Language;
 
 /// What a box does.
@@ -239,6 +241,54 @@ impl Marks {
     }
 }
 
+/// The marks being drawn on one open file, and with what.
+#[derive(Debug, Clone, Default)]
+pub struct Session {
+    /// The tool they are drawn with.
+    pub tool: &'static str,
+    /// The boxes so far.
+    pub marks: Marks,
+    /// The kind picked on the bar, counted in [`kinds`].
+    pub kind: usize,
+    /// The text typed on the bar.
+    pub text: String,
+    /// Whether boxes can be drawn yet (Sign asks for the signature first).
+    pub drawing: bool,
+}
+
+/// Every file's own marks. They are looked up by the file they were
+/// started on, so they never show on, or are saved into, another one.
+#[derive(Debug, Clone, Default)]
+pub struct Desk {
+    sessions: Vec<(PathBuf, Session)>,
+}
+
+impl Desk {
+    /// Starts afresh with `tool` on `file`.
+    pub fn begin(&mut self, file: &Path, tool: &'static str) -> &mut Session {
+        self.end(file);
+        let session = Session {
+            tool,
+            ..Session::default()
+        };
+        self.sessions.push((file.to_path_buf(), session));
+        &mut self.sessions.last_mut().expect("just added").1
+    }
+
+    /// The marks on `file`, if any are being drawn there.
+    pub fn on(&mut self, file: &Path) -> Option<&mut Session> {
+        self.sessions
+            .iter_mut()
+            .find(|(f, _)| f == file)
+            .map(|(_, s)| s)
+    }
+
+    /// `file` is done with: saved, cancelled or closed.
+    pub fn end(&mut self, file: &Path) {
+        self.sessions.retain(|(f, _)| f != file);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +339,26 @@ mod tests {
         assert_eq!(m.list().len(), 2);
         m.clear();
         assert!(m.is_empty());
+    }
+
+    #[test]
+    fn marks_stay_with_the_file_they_were_drawn_on() {
+        let (lab, report) = (Path::new("lab.pdf"), Path::new("report.pdf"));
+        let mut desk = Desk::default();
+        desk.begin(lab, "redact")
+            .marks
+            .add(1, (0.1, 0.1, 0.2, 0.2), MarkKind::Blacken, "")
+            .unwrap();
+        // the other file shows none, and its own do not touch the first's
+        assert!(desk.on(report).is_none());
+        desk.begin(report, "sign");
+        assert!(desk.on(report).unwrap().marks.is_empty());
+        desk.end(report);
+        let back = desk.on(lab).unwrap();
+        assert_eq!((back.tool, back.marks.list().len()), ("redact", 1));
+        // starting again on the same file starts empty
+        assert!(desk.begin(lab, "annotate").marks.is_empty());
+        desk.end(lab);
+        assert!(desk.on(lab).is_none());
     }
 }

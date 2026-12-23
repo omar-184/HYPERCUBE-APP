@@ -278,7 +278,12 @@ pub fn wire(ui: &AppWindow) {
         let text = ui.get_md_text().to_string();
         let done = export(&text, &path, &out);
         match done {
-            Ok(()) => say(
+            Ok(Some(missing)) => say(
+                &ui,
+                format!("Exported {}. {missing}", file_name(&out)),
+                format!("صُدّر {}. {missing}", file_name(&out)),
+            ),
+            Ok(None) => say(
                 &ui,
                 format!("Exported {}", file_name(&out)),
                 format!("صُدّر {}", file_name(&out)),
@@ -346,7 +351,8 @@ pub(crate) fn copy_path_of(path: &Path) -> PathBuf {
 
 /// Writes `text` (from the file `source`) as a PDF, a web page or a Word
 /// file, by the extension of `out`.
-pub fn export(text: &str, source: &Path, out: &Path) -> Result<(), String> {
+/// Gives a note when some letters could not be written.
+pub fn export(text: &str, source: &Path, out: &Path) -> Result<Option<String>, String> {
     if out == source {
         return Err("pick another name".into());
     }
@@ -357,18 +363,21 @@ pub fn export(text: &str, source: &Path, out: &Path) -> Result<(), String> {
         let bytes = Docx::blank()
             .with_markdown(text, source.parent())
             .map_err(|e| e.to_string())?;
-        return std::fs::write(out, bytes).map_err(|e| e.to_string());
+        std::fs::write(out, bytes).map_err(|e| e.to_string())?;
+        return Ok(None);
     }
     if html {
         let title = source
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        std::fs::write(out, markdown::to_html(text, &title)).map_err(|e| e.to_string())
+        std::fs::write(out, markdown::to_html(text, &title)).map_err(|e| e.to_string())?;
+        Ok(None)
     } else {
-        hc_office::convert::markdown_to_pdf(text, source.parent())
-            .and_then(|doc| doc.save(out))
-            .map_err(|e| e.to_string())
+        let doc = hc_office::convert::markdown_to_pdf(text, source.parent())
+            .map_err(|e| e.to_string())?;
+        doc.save(out).map_err(|e| e.to_string())?;
+        Ok(crate::files::missing_note(&doc))
     }
 }
 

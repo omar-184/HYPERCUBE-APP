@@ -188,6 +188,14 @@ fn area(r: RangeRef) -> Area {
     }
 }
 
+/// Whether a file with this name can be locked with a password.
+fn can_lock(name: &str) -> bool {
+    let name = name.to_lowercase();
+    [".xlsx", ".xlsm", ".xltx", ".xltm"]
+        .iter()
+        .any(|end| name.ends_with(end))
+}
+
 impl Book {
     /// Opens a workbook from its bytes: .xlsx, .xlsm, .xls, .ods, .csv or
     /// .tsv. `password` is for one that has it, and is then saved with it
@@ -251,15 +259,28 @@ impl Book {
         Self::of("new.xlsx", wb, Trust::Local)
     }
 
+    /// The sheet in view as comma-separated text, to read it (not to save
+    /// it: that is [`Book::to_bytes`], which keeps a password).
+    pub fn to_csv(&self) -> Result<String> {
+        let bytes = io::save_bytes(self.wb(), "cells.csv").map_err(fail)?;
+        String::from_utf8(bytes).map_err(fail)
+    }
+
     /// The file as .xlsx bytes, or in the kind its name's ending says:
-    /// .csv, .tsv, .ods, .html, .json.
+    /// .xlsm, .xltx, .xltm, .csv, .tsv, .html, .json. A file with a
+    /// password is locked with it again, and refused where that cannot be.
     pub fn to_bytes(&self, name: &str) -> Result<Vec<u8>> {
+        if self.password.is_some() && !can_lock(name) {
+            return Err(OfficeError(
+                "This kind of file cannot hold a password. Save it as .xlsx or .xlsm, \
+                 or take the password off first."
+                    .into(),
+            ));
+        }
         let plain = io::save_bytes(self.wb(), name).map_err(fail)?;
         match &self.password {
-            Some(password) if name.to_lowercase().ends_with(".xlsx") => {
-                craft_offcrypto::encrypt(&plain, password).map_err(fail)
-            }
-            _ => Ok(plain),
+            Some(password) => craft_offcrypto::encrypt(&plain, password).map_err(fail),
+            None => Ok(plain),
         }
     }
 

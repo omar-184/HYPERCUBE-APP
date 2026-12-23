@@ -133,7 +133,7 @@ impl Default for Watermark {
 }
 
 /// Whether the built-in PDF fonts can write `text`. They cover Latin
-/// letters only; [`crate::can_write`] also counts the bundled Arabic font.
+/// letters only; [`crate::can_write`] also counts the fonts the app carries.
 pub fn standard_font_can_write(text: &str) -> bool {
     // Windows-1252 beyond Latin-1: quotes, dashes, bullet, euro and the like.
     const MORE: &str = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
@@ -320,9 +320,7 @@ impl Document {
             return Err(PdfError::Render("the watermark text is empty".into()));
         }
         if !crate::writing::can_write(&mark.text) {
-            return Err(PdfError::Invalid(
-                "the watermark has letters that the fonts here cannot write".into(),
-            ));
+            return Err(crate::writing::cannot_write(&mark.text));
         }
         self.prepare_to_draw()?;
         let font = self.doc.fonts_mut().helvetica_bold();

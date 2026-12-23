@@ -16,8 +16,9 @@ Forms and text (AREA as for the markup tools):
   hc pdf form IN OUT add text|lines|check NAME AREA
   hc pdf form IN OUT add choice NAME AREA \"Option 1, Option 2\"
                                       Add a field (lines = text on several lines)
-  hc pdf edit IN OUT replace OLD NEW [--pages PAGES]
+  hc pdf edit IN OUT replace OLD NEW [--pages PAGES] [--parts]
                                       Replace words in the page text
+                                      (--parts: also inside longer words and numbers)
   hc pdf edit IN OUT retype AREA [TEXT]
                                       Write TEXT in place of the text in AREA
                                       (no TEXT deletes it)
@@ -123,7 +124,9 @@ fn edit(args: &[&str]) -> Result<String, String> {
     match what {
         ["replace", old, new] => {
             let list = pages(&doc, &f)?;
-            let n = doc.replace_text(&list, old, new).map_err(err)?;
+            let n = doc
+                .replace_text(&list, old, new, !f.has("--parts"))
+                .map_err(err)?;
             if n == 0 {
                 return Err(format!("`{old}` was not found in the page text\n"));
             }

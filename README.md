@@ -35,9 +35,18 @@ In a terminal: `hc update`, `hc update download`, `hc update install`.
 
 Download `Hypercube-x.y.z-android-arm64.apk` from the same release on the phone or tablet
 (Android 10 or newer, 64-bit) and open it. Android asks once to allow installing apps from the
-browser or file manager you used. The APK is test-signed for now, so it is not in a store.
+browser or file manager you used. It is not in a store.
 The Android app uses internet access only for the update check (switch it off in Settings, the gear
 on the Home screen) and for downloading an update you ask for; everything else stays on the phone.
+
+Versions 0.1.0, 0.2.0 and 0.3.0 were each signed with a different key, so Android will not put a
+newer version over them: the old app has to be uninstalled first, once. Later versions update from
+inside the app.
+
+> **Before you uninstall Hypercube on Android, get your files out.** Uninstalling deletes everything
+> saved inside the app: saved files, scans, and the copies of files you opened. Open each file you
+> need and press **Share** to send it to Drive, Files, or yourself, and check that it opens there.
+> Only then uninstall.
 
 ## Install (Mac, preview)
 
@@ -113,9 +122,9 @@ release for a version tag.
 
 ### Android signing key
 
-Android replaces an app only with one signed with the same key. Until the repository has its own
-key, every build is signed with a throwaway one, so no release can update another. To set the key
-once (keep the file and its password safe: without them no later version can update the app):
+Android replaces an app only with one signed with the same key. This repository's key is stored in
+its secrets; releases after 0.3.0 are signed with it. The key was made once, like this (keep the
+file and its password safe: without them no later version can update the app). Never make a new one:
 
 ```bash
 keytool -genkeypair -storetype PKCS12 -keystore hypercube.p12 -alias hypercube \

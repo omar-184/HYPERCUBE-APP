@@ -1,0 +1,5 @@
+# Windows: the C runtime goes into the programs, so they start on a PC
+# without the "Visual C++ Redistributable". (CI's RUSTFLAGS replaces this
+# list, so the Windows build job repeats it.)
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

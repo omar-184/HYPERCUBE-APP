@@ -143,7 +143,8 @@ fn update_install(file: Option<&Path>) -> Result<String, String> {
         if !update::can_install() {
             return Err("this copy was not put here by the installer\n".into());
         }
-        update::start_install(file, &folder, None).map_err(|e| format!("{e}\n"))?;
+        let sum = update::checksum(file).map_err(|e| format!("{e}\n"))?;
+        update::start_install(file, &sum, &folder, None).map_err(|e| format!("{e}\n"))?;
         return Ok("installing: Windows asks you to allow it\n".into());
     }
     let Some(release) = update::newer().map_err(|e| format!("{e}\n"))? else {
@@ -156,7 +157,12 @@ fn update_install(file: Option<&Path>) -> Result<String, String> {
         ));
     }
     let path = fetch_update(&release, &folder)?;
-    update::start_install(&path, &folder, None).map_err(|e| format!("{e}\n"))?;
+    // checked against GitHub's list while it was downloaded
+    let sum = release
+        .file_for_this_system()
+        .map(|f| f.sha256.clone())
+        .unwrap_or_default();
+    update::start_install(&path, &sum, &folder, None).map_err(|e| format!("{e}\n"))?;
     Ok(format!(
         "installing version {}: Windows asks you to allow it\n",
         release.version
@@ -320,6 +326,22 @@ fn run(args: &[String]) -> Result<String, String> {
             }),
         Some(other) => Err(format!("unknown command `{other}`\n\n{HELP}")),
     }
+}
+
+/// A warning line when some letters of a document show as an empty box.
+pub(crate) fn missing_note(doc: &hc_pdf::Document) -> String {
+    let missing = doc.missing_letters();
+    if missing.is_empty() {
+        return String::new();
+    }
+    let letters: Vec<String> = missing
+        .iter()
+        .map(|&c| format!("{c} (U+{:04X})", c as u32))
+        .collect();
+    format!(
+        "warning: no font here can write {}; each shows as an empty box\n",
+        letters.join(", ")
+    )
 }
 
 fn main() -> ExitCode {

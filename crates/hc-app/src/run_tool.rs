@@ -222,16 +222,48 @@ pub fn run_with_note(
         let b = Document::open(other).map_err(|e| format!("{}: {e}", other.display()))?;
         let (sheets, found) = compare(&a, &b).map_err(err)?;
         let out = save(&sheets, source, tool, lang)?;
-        let pages: Vec<String> = found.changed.iter().map(usize::to_string).collect();
-        let note = match (lang, pages.is_empty()) {
-            (Language::English, true) => "No differences found.".to_string(),
-            (Language::Arabic, true) => "لا توجد اختلافات.".to_string(),
-            (Language::English, false) => format!("Pages that differ: {}", pages.join(", ")),
-            (Language::Arabic, false) => format!("الصفحات المختلفة: {}", pages.join("، ")),
-        };
+        let note = compare_note(&found, lang);
         return Ok((vec![out], Some(note)));
     }
     run_files(tool, source, files, o, lang).map(|f| (f, None))
+}
+
+/// What Compare found, in words: the pages, then the lines of text that
+/// changed on them.
+fn compare_note(found: &hc_pdf::markup::Comparison, lang: Language) -> String {
+    const SHOWN: usize = 8;
+    if found.changed.is_empty() && found.text.is_empty() {
+        return match lang {
+            Language::English => "No differences found.".into(),
+            Language::Arabic => "لا توجد اختلافات.".into(),
+        };
+    }
+    let pages: Vec<String> = found.changed.iter().map(usize::to_string).collect();
+    let mut note = match lang {
+        Language::English => format!("Pages that differ: {}", pages.join(", ")),
+        Language::Arabic => format!("الصفحات المختلفة: {}", pages.join("، ")),
+    };
+    let lines: Vec<(usize, &String)> = found
+        .text
+        .iter()
+        .flat_map(|(n, lines)| lines.iter().map(move |l| (*n, l)))
+        .collect();
+    for (n, line) in lines.iter().take(SHOWN) {
+        note.push('\n');
+        note.push_str(&match lang {
+            Language::English => format!("Page {n}: {line}"),
+            Language::Arabic => format!("صفحة {n}: {line}"),
+        });
+    }
+    if lines.len() > SHOWN {
+        note.push('\n');
+        let more = lines.len() - SHOWN;
+        note.push_str(&match lang {
+            Language::English => format!("and {more} more changed lines"),
+            Language::Arabic => format!("وسطور أخرى تغيّرت، عددها {more}"),
+        });
+    }
+    note
 }
 
 fn run_files(
@@ -662,7 +694,10 @@ mod tests {
         assert_eq!(out, vec![dir.join("letter (overlaid).pdf")]);
         let (files, note) = run_with_note("compare", Some(&src), &[], &o, en).unwrap();
         assert_eq!(files, vec![dir.join("letter (compared).pdf")]);
-        assert_eq!(note.as_deref(), Some("Pages that differ: 1, 2"));
+        assert_eq!(
+            note.as_deref(),
+            Some("Pages that differ: 1, 2\nPage 1: + 1")
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

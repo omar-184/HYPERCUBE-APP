@@ -1,0 +1,15 @@
+# unicode-bidi-mirroring 0.4.0 (MIT or Apache-2.0, by Yevhenii Reizner) with one
+# repair: `get_mirrored` searched its table by the second column as if that
+# were sorted, so 21 signs were never turned round. "≥" was one: next to
+# Arabic it was drawn as itself, which is read from the right as "at most".
+# Drop this copy when a fixed version is published.
+[package]
+name = "unicode-bidi-mirroring"
+version = "0.4.0"
+edition = "2018"
+license = "MIT/Apache-2.0"
+description = "Unicode Bidi Mirroring property detection"
+repository = "https://github.com/RazrFalcon/unicode-bidi-mirroring"
+
+[lib]
+doctest = false

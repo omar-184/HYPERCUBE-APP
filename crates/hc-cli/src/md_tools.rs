@@ -49,7 +49,11 @@ pub fn render(input: &str, out: &str) -> Result<String, String> {
                 .map_err(|e| format!("{input}: {e}\n"))?;
             doc.save(Path::new(out))
                 .map_err(|e| format!("{out}: {e}\n"))?;
-            Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+            Ok(format!(
+                "wrote {out} ({} pages)\n{}",
+                doc.page_count(),
+                crate::missing_note(&doc)
+            ))
         }
         _ => Err(format!("{out}: the result must end in .html or .pdf\n")),
     }

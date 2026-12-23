@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use hc_imaging::{Colours, Filter, Quad, Settings};
+use hc_imaging::{Colours, Filter, Quad, Settings, Shape};
 
 use crate::Language;
 
@@ -39,6 +39,8 @@ pub struct ScanSession {
     undo: Vec<Snapshot>,
     /// Changes taken back, newest last (Redo).
     redo: Vec<Snapshot>,
+    /// The pages as they were last saved.
+    saved: Option<Vec<ScanPage>>,
 }
 
 /// The pages and the page shown, at one moment.
@@ -55,6 +57,33 @@ impl ScanSession {
     /// No photos yet.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Notes that the pages, as they are now, are saved.
+    pub fn mark_saved(&mut self) {
+        self.saved = Some(self.pages.clone());
+    }
+
+    /// Whether there are pages that were never saved, or changed since.
+    pub fn has_unsaved(&self) -> bool {
+        !self.pages.is_empty() && self.saved.as_ref() != Some(&self.pages)
+    }
+
+    /// Forgets every page, so the next scan starts empty. Gives the photos'
+    /// files, also of pages deleted before.
+    pub fn clear(&mut self) -> Vec<PathBuf> {
+        let was = std::mem::take(self);
+        let mut files: Vec<PathBuf> = was
+            .undo
+            .iter()
+            .chain(&was.redo)
+            .flat_map(|s| &s.pages)
+            .chain(&was.pages)
+            .map(|p| p.path.clone())
+            .collect();
+        files.sort();
+        files.dedup();
+        files
     }
 
     /// The photos, in page order.
@@ -250,10 +279,7 @@ impl ScanSession {
             for p in &mut this.pages {
                 if let Some((pw, ph)) = size(&p.path) {
                     let mine = Quad(share.map(|c| [c[0] * pw as f32, c[1] * ph as f32]));
-                    if p.settings.corners != Some(mine) {
-                        p.settings.corners = Some(mine);
-                        p.settings.erase.clear();
-                    }
+                    p.settings.corners = Some(mine);
                     p.settings.flatten = true;
                 }
             }
@@ -300,16 +326,12 @@ impl ScanSession {
         })
     }
 
-    /// Sets the corners of the page shown, found or dragged. Erased boxes
-    /// are dropped when the corners really change, as they no longer sit
-    /// on the same marks.
+    /// Sets the corners of the page shown, found or dragged. What was
+    /// erased stays erased: it is kept on the photo, not on the page.
     pub fn set_corners(&mut self, q: Quad) {
         self.change(|this| {
             if let Some(s) = this.settings_mut() {
-                if s.corners != Some(q) {
-                    s.corners = Some(q);
-                    s.erase.clear();
-                }
+                s.corners = Some(q);
                 // A screenshot cropped to an area is cut out like a page.
                 s.flatten = true;
             }
@@ -317,19 +339,18 @@ impl ScanSession {
     }
 
     /// Turns the page shown a quarter turn: clockwise when `right`.
-    /// Erased boxes are dropped (they were placed on the page as it lay).
+    /// What was erased turns with it.
     pub fn turn(&mut self, right: bool) {
         self.change(|this| {
             if let Some(s) = this.settings_mut() {
                 s.quarter_turns = (s.quarter_turns + if right { 1 } else { 3 }) % 4;
-                s.erase.clear();
             }
         })
     }
 
-    /// Paints a box of the page shown (`[x, y, w, h]`, pixels of the
-    /// finished page) with the paper around it.
-    pub fn add_erase(&mut self, area: [u32; 4]) {
+    /// Paints a shape of the page shown, in its photo's pixels, with the
+    /// paper around it.
+    pub fn add_erase(&mut self, area: Shape) {
         self.change(|this| {
             if let Some(s) = this.settings_mut() {
                 s.erase.push(area);
@@ -435,6 +456,23 @@ pub fn filter_label(f: Filter, lang: Language) -> &'static str {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_saved_scan_leaves_nothing_for_the_next_patient() {
+        let mut s = ScanSession::new();
+        s.add([PathBuf::from("first-patient.jpg"), PathBuf::from("b.jpg")]);
+        s.remove_current();
+        assert!(s.has_unsaved());
+        s.mark_saved();
+        assert!(!s.has_unsaved());
+        s.turn(true);
+        assert!(s.has_unsaved(), "changed after saving");
+        let files = s.clear();
+        assert_eq!(files, ["b.jpg", "first-patient.jpg"].map(PathBuf::from));
+        assert!(s.pages().is_empty() && !s.has_unsaved());
+        // Nor can Undo bring a page back.
+        assert!(!s.undo() && s.pages().is_empty());
+    }
+
+    #[test]
     fn pictures_are_known_by_extension() {
         assert!(is_picture(std::path::Path::new("a/B.JPG")));
         assert!(is_picture(std::path::Path::new("scan.webp")));
@@ -526,19 +564,25 @@ mod tests {
     }
 
     #[test]
-    fn erased_boxes_go_with_the_page_as_it_lies() {
+    fn what_was_erased_stays_when_the_page_is_turned_or_cropped() {
         let mut s = ScanSession::new();
-        s.add([PathBuf::from("a.jpg")]);
-        let q = Quad([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
-        s.set_corners(q);
-        s.add_erase([1, 2, 3, 4]);
-        s.add_erase([5, 5, 2, 2]);
+        s.add(["a.jpg", "b.jpg"].map(PathBuf::from));
+        let name = vec![[1.0, 2.0], [4.0, 2.0], [4.0, 6.0], [1.0, 6.0]];
+        for i in 0..2 {
+            s.select(i);
+            s.add_erase(name.clone());
+        }
+        s.select(0);
+        s.add_erase(vec![[5.0, 5.0], [7.0, 5.0], [7.0, 7.0]]);
         assert!(s.undo_erase());
-        // The same corners again keep the box.
-        s.set_corners(q);
-        assert_eq!(s.settings().unwrap().erase, vec![[1, 2, 3, 4]]);
         s.turn(true);
-        assert!(s.settings().unwrap().erase.is_empty());
+        s.turn(false);
+        s.set_corners(Quad([[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [0.0, 9.0]]));
+        s.corners_to_all(|_| Some((10, 10)));
+        for p in s.pages() {
+            assert_eq!(p.settings.erase, vec![name.clone()], "{:?}", p.path);
+        }
+        assert!(s.undo_erase());
         assert!(!s.undo_erase());
     }
 

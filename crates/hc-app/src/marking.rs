@@ -9,7 +9,7 @@ use hc_pdf::forms::NewKind;
 use hc_pdf::markup::{Area, Comment, Strokes};
 use hc_ui::Language;
 use hc_ui::form::{copy_path, suffix};
-use hc_ui::marks::{self, MarkKind, Marks};
+use hc_ui::marks::{self, Desk, MarkKind, Session};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::ui::{AppWindow, MarkItem};
@@ -26,8 +26,8 @@ enum Signature {
 
 #[derive(Default)]
 struct Marking {
-    tool: &'static str,
-    marks: Marks,
+    /// Each open file's own marks.
+    desk: Desk,
     pad: Strokes,
     pad_ratio: f32,
     picture: Option<PathBuf>,
@@ -40,6 +40,12 @@ thread_local! {
 
 fn with<R>(f: impl FnOnce(&mut Marking) -> R) -> R {
     MARKING.with(|m| f(&mut m.borrow_mut()))
+}
+
+/// The marks on the file in view.
+fn here<R>(f: impl FnOnce(&mut Session) -> R) -> Option<R> {
+    let file = with_state(|s| s.file.clone())?;
+    with(|m| m.desk.on(&file).map(f))
 }
 
 /// Whether `tool` is drawn on the pages rather than run from a sheet.
@@ -70,7 +76,7 @@ fn kind_index(k: MarkKind) -> i32 {
 }
 
 fn current_kind(ui: &AppWindow) -> Option<MarkKind> {
-    let tool = with(|m| m.tool);
+    let tool = here(|s| s.tool)?;
     marks::kinds(tool)
         .get(ui.get_mark_kind().max(0) as usize)
         .copied()
@@ -108,8 +114,8 @@ fn title(tool: &str, lang: Language) -> &'static str {
 }
 
 fn show(ui: &AppWindow) {
-    let items: Vec<MarkItem> = with(|m| {
-        m.marks
+    let items: Vec<MarkItem> = here(|s| {
+        s.marks
             .list()
             .iter()
             .map(|k| MarkItem {
@@ -126,7 +132,8 @@ fn show(ui: &AppWindow) {
                 },
             })
             .collect()
-    });
+    })
+    .unwrap_or_default();
     ui.set_marks(ModelRc::new(VecModel::from(items)));
 }
 
@@ -149,7 +156,7 @@ pub fn start(ui: &AppWindow, tool: &'static str) {
 
 /// Picks a kind on the markup bar (a new PDF starts on Add text).
 pub fn pick_kind(ui: &AppWindow, kind: MarkKind) {
-    let tool = with(|m| m.tool);
+    let tool = here(|s| s.tool).unwrap_or_default();
     if let Some(i) = marks::kinds(tool).iter().position(|&k| k == kind) {
         ui.set_mark_kind(i as i32);
     }
@@ -157,11 +164,43 @@ pub fn pick_kind(ui: &AppWindow, kind: MarkKind) {
 
 /// Markup mode for `tool` on the open file.
 fn begin(ui: &AppWindow, tool: &'static str) {
-    let lang = language();
-    with(|m| {
-        m.tool = tool;
-        m.marks.clear();
+    let Some(file) = with_state(|s| s.file.clone()) else {
+        return;
+    };
+    with(|m| m.desk.begin(&file, tool).drawing = tool != "sign");
+    if tool == "sign" {
+        ui.set_sign_status(SharedString::new());
+        ui.set_sign_open(true);
+    }
+    resume(ui);
+}
+
+/// Another file comes into view: this one's marks wait for it.
+pub fn park(ui: &AppWindow) {
+    let (kind, text) = (ui.get_mark_kind(), ui.get_mark_note_text());
+    here(|s| {
+        s.kind = kind.max(0) as usize;
+        s.text = text.to_string();
     });
+    ui.set_mark_mode(false);
+    ui.set_sign_open(false);
+    ui.set_marks(ModelRc::default());
+}
+
+/// `file` was closed or could not be opened.
+pub fn forget(file: &std::path::Path) {
+    with(|m| m.desk.end(file));
+}
+
+/// Shows the bar and the marks of the file in view, if it has any.
+pub fn resume(ui: &AppWindow) {
+    let lang = language();
+    let Some((tool, kind, text, drawing)) = here(|s| (s.tool, s.kind, s.text.clone(), s.drawing))
+    else {
+        ui.set_mark_mode(false);
+        show(ui);
+        return;
+    };
     let labels: Vec<SharedString> = marks::kinds(tool)
         .iter()
         .map(|k| k.label(lang).into())
@@ -174,20 +213,15 @@ fn begin(ui: &AppWindow, tool: &'static str) {
         .collect();
     ui.set_mark_takes_text(ModelRc::new(VecModel::from(takes)));
     ui.set_mark_prompts(ModelRc::new(VecModel::from(prompts)));
-    ui.set_mark_kind(0);
+    ui.set_mark_kind(kind as i32);
     ui.set_mark_title(title(tool, lang).into());
     // Copying text out of an area changes nothing in the file.
     ui.set_mark_saves(tool != "ocr-area");
     ui.set_mark_status(SharedString::new());
-    ui.set_mark_note_text(SharedString::new());
+    ui.set_mark_note_text(text.into());
     ui.set_mark_busy(false);
     show(ui);
-    if tool == "sign" {
-        ui.set_sign_status(SharedString::new());
-        ui.set_sign_open(true);
-    } else {
-        ui.set_mark_mode(true);
-    }
+    ui.set_mark_mode(drawing);
 }
 
 /// The pad's strokes as path commands in a box 1000 units wide (and
@@ -212,7 +246,9 @@ fn pad_path() -> String {
 
 /// Adds a mark of `kind` at `rect` on `page`, with its text (or picture).
 fn add_mark(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32), kind: MarkKind, text: &str) {
-    let added = with(|m| m.marks.add(page, rect, kind, text));
+    let Some(added) = here(|s| s.marks.add(page, rect, kind, text)) else {
+        return;
+    };
     match added {
         Ok(()) => {
             ui.set_mark_status(SharedString::new());
@@ -260,16 +296,17 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_mark_undo(move || {
         let ui = w.unwrap();
-        with(|m| m.marks.undo());
+        here(|s| s.marks.undo());
         show(&ui);
     });
 
     let w = ui.as_weak();
     ui.on_mark_cancel(move || {
         let ui = w.unwrap();
-        with(|m| m.marks.clear());
-        ui.set_mark_mode(false);
-        show(&ui);
+        if let Some(file) = with_state(|s| s.file.clone()) {
+            forget(&file);
+        }
+        resume(&ui);
     });
 
     let w = ui.as_weak();
@@ -357,6 +394,7 @@ pub fn wire(ui: &AppWindow) {
         };
         with(|m| m.signature = Some(signature));
         ui.set_sign_open(false);
+        here(|s| s.drawing = true);
         ui.set_mark_mode(true);
     });
 }
@@ -366,7 +404,10 @@ fn apply(ui: &AppWindow) {
     let Some(source) = with_state(|s| s.file.clone()) else {
         return;
     };
-    let (tool, list, signature) = with(|m| (m.tool, m.marks.list().to_vec(), m.signature.clone()));
+    let Some((tool, list)) = here(|s| (s.tool, s.marks.list().to_vec())) else {
+        return;
+    };
+    let signature = with(|m| m.signature.clone());
     if list.is_empty() {
         return;
     }
@@ -461,12 +502,17 @@ fn apply(ui: &AppWindow) {
             Ok(out)
         })();
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            ui.set_mark_busy(false);
+            // Another file may have come into view meanwhile.
+            let in_view = with_state(|s| s.file.as_deref() == Some(source.as_path()));
+            if in_view {
+                ui.set_mark_busy(false);
+            }
             match result {
                 Ok(out) => {
-                    with(|m| m.marks.clear());
-                    ui.set_mark_mode(false);
-                    show(&ui);
+                    forget(&source);
+                    if in_view {
+                        resume(&ui);
+                    }
                     if fresh {
                         // Still the same new file, in the same tab, and
                         // ready for more text.
@@ -479,7 +525,8 @@ fn apply(ui: &AppWindow) {
                         ui.set_md_unsaved(true);
                     }
                 }
-                Err(e) => ui.set_mark_status(e.into()),
+                Err(e) if in_view => ui.set_mark_status(e.into()),
+                Err(e) => ui.set_message(format!("{}: {e}", file_name(&source)).into()),
             }
         });
     });

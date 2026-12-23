@@ -41,6 +41,7 @@ mod run_tool;
 mod scan;
 #[cfg(not(target_os = "android"))]
 mod scan_devices;
+mod scratch;
 mod sheet;
 mod tabs;
 mod updates;
@@ -186,6 +187,7 @@ fn crash_log(path: PathBuf) {
 /// before any thread starts.
 pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    scratch::start();
     #[cfg(target_os = "android")]
     android::note("window made");
     // The Scan screen's handwriting remover uses the OCR's runtime.
@@ -274,6 +276,7 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
     let ended = ui.run();
     // Programs outside find the door closed.
     with_state(|s| s.outside = None);
+    scratch::end();
     ended
 }
 
@@ -1145,6 +1148,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             if let Some((page, _)) = restore {
                 go_to(ui, page);
             }
+            marking::resume(ui);
             if let Some(tool) = with_state(|s| s.after_open.take()) {
                 marking::start(ui, tool);
                 marking::pick_kind(ui, hc_ui::marks::MarkKind::AddText);

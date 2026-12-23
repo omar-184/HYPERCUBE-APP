@@ -333,6 +333,35 @@ fn save(
     Ok(())
 }
 
+/// Windows' own number for "the file was changed from outside".
+const ERROR_FILE_INVALID: i32 = 1006;
+
+/// Opens `path` so that nothing else can write, replace or delete it
+/// (Windows) and gives the open file if its SHA-256 is `sha256`.
+fn hold(path: &Path, sha256: &str) -> Option<std::fs::File> {
+    let mut how = std::fs::OpenOptions::new();
+    how.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        how.share_mode(FILE_SHARE_READ);
+    }
+    let mut file = how.open(path).ok()?;
+    (sum_of(&mut file).ok()? == sha256.to_ascii_lowercase()).then_some(file)
+}
+
+/// The SHA-256 of a file, as `start_install` takes it.
+pub fn checksum(path: &Path) -> std::io::Result<String> {
+    sum_of(&mut std::fs::File::open(path)?)
+}
+
+fn sum_of(file: &mut std::fs::File) -> std::io::Result<String> {
+    let mut sum = Sha256::new();
+    std::io::copy(file, &mut sum)?;
+    Ok(hex(&sum.finalize()))
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -345,15 +374,7 @@ fn is_whole(path: &Path, file: &ReleaseFile) -> bool {
     if f.metadata().map(|m| m.len()).ok() != Some(file.size) {
         return false;
     }
-    let mut sum = Sha256::new();
-    let mut buf = vec![0u8; 1 << 17];
-    loop {
-        match f.read(&mut buf) {
-            Ok(0) => return hex(&sum.finalize()) == file.sha256,
-            Ok(n) => sum.update(&buf[..n]),
-            Err(_) => return false,
-        }
-    }
+    sum_of(&mut f).is_ok_and(|sum| sum == file.sha256)
 }
 
 /// Removes updates downloaded earlier from the app's own download folder:
@@ -409,8 +430,15 @@ const RESULT: &str = "HC_UPDATE_RESULT";
 /// Windows: gets a downloaded `.msi` ready to be installed as soon as this
 /// program closes, which the caller does next. Windows asks the user to
 /// allow it. `folder` gets the copy of this program that does the waiting;
-/// `reopen` is the program to start afterwards.
-pub fn start_install(msi: &Path, folder: &Path, reopen: Option<&Path>) -> std::io::Result<()> {
+/// `reopen` is the program to start afterwards. `sha256` is what the file
+/// must still be when it is installed: the folder is one any program of
+/// this user can write to.
+pub fn start_install(
+    msi: &Path,
+    sha256: &str,
+    folder: &Path,
+    reopen: Option<&Path>,
+) -> std::io::Result<()> {
     if !cfg!(windows) {
         return Err(std::io::Error::other(
             "updates are installed this way on Windows only",
@@ -424,6 +452,7 @@ pub fn start_install(msi: &Path, folder: &Path, reopen: Option<&Path>) -> std::i
     let mut cmd = std::process::Command::new(&helper);
     cmd.arg(FINISH)
         .arg(msi)
+        .arg(sha256)
         .args(reopen)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
@@ -493,11 +522,12 @@ pub fn finish_if_asked() -> Option<std::process::ExitCode> {
         return None;
     }
     let msi = PathBuf::from(args.next()?);
+    let sha256 = args.next()?;
     let reopen = args.next().map(PathBuf::from);
     // ends when the program that started this one has closed
     let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
     std::thread::sleep(std::time::Duration::from_millis(500));
-    let outcome = install_now(&msi);
+    let outcome = install_now(&msi, &sha256.to_string_lossy());
     if let Some(app) = reopen {
         let mut cmd = std::process::Command::new(app);
         cmd.env(RESULT, outcome.code().to_string());
@@ -512,7 +542,13 @@ pub fn finish_if_asked() -> Option<std::process::ExitCode> {
 
 /// Runs Windows Installer on `msi`: a progress window with no questions,
 /// after Windows' own question whether to allow it.
-fn install_now(msi: &Path) -> Outcome {
+/// The file is checked once more just before, and kept from being changed
+/// until it is installed.
+fn install_now(msi: &Path, sha256: &str) -> Outcome {
+    let Some(_kept) = hold(msi, sha256) else {
+        eprintln!("the update file changed after it was checked; it was not installed");
+        return Outcome::Failed(ERROR_FILE_INVALID);
+    };
     let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let msiexec = Path::new(&system).join("System32").join("msiexec.exe");
     let status = std::process::Command::new(msiexec)
@@ -860,6 +896,20 @@ mod tests {
         for o in [Outcome::Done, Outcome::Cancelled, Outcome::Failed(1603)] {
             assert_eq!(Outcome::from_code(o.code()), o);
         }
+    }
+
+    #[test]
+    fn an_update_changed_after_its_check_is_not_installed() {
+        let dir = Folder::new("held");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let msi = dir.0.join("new.msi");
+        std::fs::write(&msi, b"checked").unwrap();
+        let sum = checksum(&msi).unwrap();
+        assert!(hold(&msi, &sum).is_some());
+        assert!(hold(&msi, &sum.to_uppercase()).is_some());
+        std::fs::write(&msi, b"swapped").unwrap();
+        assert!(hold(&msi, &sum).is_none());
+        assert_eq!(install_now(&msi, &sum), Outcome::Failed(1006));
     }
 
     #[test]

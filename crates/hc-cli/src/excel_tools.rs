@@ -101,9 +101,6 @@ fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
             said.push('\n');
         }
     }
-    if b.has_password() && !out.to_lowercase().ends_with(".xlsx") {
-        said.push_str("note: only .xlsx keeps the password\n");
-    }
     let bytes = b.to_bytes(out).map_err(|e| format!("{out}: {e}\n"))?;
     write(out, &bytes)?;
     Ok(format!("{said}wrote {out}\n"))

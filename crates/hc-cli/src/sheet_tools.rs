@@ -316,7 +316,11 @@ fn run_sheet(all: &[&str]) -> Result<String, String> {
                 hc_office::convert::workbook_to_pdf(&wb).map_err(|e| format!("{input}: {e}\n"))?;
             doc.save(Path::new(out))
                 .map_err(|e| format!("{out}: {e}\n"))?;
-            Ok(format!("wrote {out} ({} pages)\n", doc.page_count()))
+            Ok(format!(
+                "wrote {out} ({} pages)\n{}",
+                doc.page_count(),
+                crate::missing_note(&doc)
+            ))
         }
         ["to-text", input, out] => {
             guard(out, &[input])?;
