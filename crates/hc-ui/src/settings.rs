@@ -142,7 +142,7 @@ impl Settings {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, self.to_text())
+        hc_core::files::write(path, self.to_text())
     }
 
     /// Puts a file at the top of the recent list, once.

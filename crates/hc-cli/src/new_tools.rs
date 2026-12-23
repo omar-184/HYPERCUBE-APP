@@ -39,7 +39,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
         return Err(format!("{out} is already there; pick another name\n"));
     }
     let data = bytes(kind, rtl)?;
-    std::fs::write(out.as_str(), &data).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out.as_str(), &data).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!("wrote {out}\n"))
 }
 

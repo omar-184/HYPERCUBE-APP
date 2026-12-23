@@ -177,7 +177,7 @@ fn write(run: &Run, pages: &[(usize, Page)], checked: bool) -> Result<(), String
         }
         Output::File(f) => export::bytes(&pages, f, checked)?,
     };
-    std::fs::write(&run.output, bytes).map_err(|e| e.to_string())
+    hc_core::files::write(&run.output, bytes).map_err(|e| e.to_string())
 }
 
 /// The job itself, on its own thread.

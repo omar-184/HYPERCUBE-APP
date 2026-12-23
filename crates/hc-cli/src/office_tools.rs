@@ -40,7 +40,7 @@ fn open(path: &str) -> Result<Docx, String> {
 
 fn write(out: &str, data: &[u8], inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
-    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, data).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!("wrote {out}\n"))
 }
 

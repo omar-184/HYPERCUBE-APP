@@ -1175,7 +1175,7 @@ pub fn save(ui: &AppWindow) -> bool {
     let written = with_state(|s| s.word.as_ref().map(|st| st.word.to_docx()))
         .unwrap_or_else(|| Ok(Vec::new()))
         .map_err(|e| e.0)
-        .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
+        .and_then(|b| hc_core::files::write(&out, b).map_err(|e| e.to_string()));
     match written {
         Ok(()) => {
             with_state(|s| {
@@ -1239,7 +1239,7 @@ fn write_pdf(out: &Path) -> Result<(), String> {
     let pdf = with_state(|s| s.word.as_ref().map(|st| st.word.to_pdf()))
         .ok_or("no file is open")?
         .map_err(|e| e.0)?;
-    std::fs::write(out, pdf).map_err(|e| e.to_string())
+    hc_core::files::write(out, pdf).map_err(|e| e.to_string())
 }
 
 /// Prints the pages, through a PDF in the temporary folder.

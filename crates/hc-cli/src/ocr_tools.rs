@@ -228,7 +228,7 @@ fn searchable(input: &str, out: &str, o: &Opts) -> Result<String, String> {
         bytes = hc_pdf::secure::set_metadata(&bytes, &[(NOT_CHECKED_KEY, &note)])
             .map_err(|e| format!("{out}: {e}\n"))?;
     }
-    std::fs::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
     let skipped = results.len() - read.len();
     Ok(format!(
         "wrote {out}: {} pages read{}\n",

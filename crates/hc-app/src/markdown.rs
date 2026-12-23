@@ -307,7 +307,7 @@ pub fn save(ui: &AppWindow) -> bool {
     let Some(out) = crate::tabs::save_target(&path, path.clone()) else {
         return false;
     };
-    match std::fs::write(&out, &text) {
+    match hc_core::files::write(&out, &text) {
         Ok(()) => {
             crate::tabs::saved_as(ui, &path, &out);
             if out != path {
@@ -363,7 +363,7 @@ pub fn export(text: &str, source: &Path, out: &Path) -> Result<Option<String>, S
         let bytes = Docx::blank()
             .with_markdown(text, source.parent())
             .map_err(|e| e.to_string())?;
-        std::fs::write(out, bytes).map_err(|e| e.to_string())?;
+        hc_core::files::write(out, bytes).map_err(|e| e.to_string())?;
         return Ok(None);
     }
     if html {
@@ -371,7 +371,7 @@ pub fn export(text: &str, source: &Path, out: &Path) -> Result<Option<String>, S
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        std::fs::write(out, markdown::to_html(text, &title)).map_err(|e| e.to_string())?;
+        hc_core::files::write(out, markdown::to_html(text, &title)).map_err(|e| e.to_string())?;
         Ok(None)
     } else {
         let doc = hc_office::convert::markdown_to_pdf(text, source.parent())

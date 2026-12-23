@@ -864,11 +864,7 @@ impl Setter<'_> {
         let Ok(data) = std::fs::read(&path) else {
             return Ok(false);
         };
-        let Ok((iw, ih)) = image::ImageReader::new(std::io::Cursor::new(&data))
-            .with_guessed_format()
-            .map_err(|_| ())
-            .and_then(|r| r.into_dimensions().map_err(|_| ()))
-        else {
+        let Ok(((iw, ih), _)) = crate::edit::upright_size(&data) else {
             return Ok(false);
         };
         let (pw, ph) = (iw as f32 * 0.75, ih as f32 * 0.75);
@@ -1208,6 +1204,7 @@ impl Setter<'_> {
     fn place_picture(&mut self, data: &[u8], rect: [f32; 4]) -> Result<bool> {
         let [x, y, w, h] = rect;
         if data.starts_with(&[0xFF, 0xD8])
+            && !crate::edit::upright_size(data).is_ok_and(|(_, turned)| turned)
             && let Ok(mut obj) =
                 PdfPageImageObject::new_from_jpeg_reader(&self.doc.doc, std::io::Cursor::new(data))
         {
@@ -1218,7 +1215,7 @@ impl Setter<'_> {
             pg.objects_mut().add_image_object(obj).map_err(engine)?;
             return Ok(true);
         }
-        let Ok(img) = image::load_from_memory(data) else {
+        let Ok(img) = crate::edit::upright(data) else {
             return Ok(false);
         };
         let img = shrink_for_box(img, w, h);

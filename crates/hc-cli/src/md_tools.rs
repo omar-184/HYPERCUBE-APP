@@ -40,7 +40,7 @@ pub fn render(input: &str, out: &str) -> Result<String, String> {
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            std::fs::write(out, markdown::to_html(&md, &title))
+            hc_core::files::write(out, markdown::to_html(&md, &title))
                 .map_err(|e| format!("{out}: {e}\n"))?;
             Ok(format!("wrote {out}\n"))
         }

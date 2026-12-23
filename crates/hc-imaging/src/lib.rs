@@ -109,7 +109,7 @@ impl Page {
             .extension()
             .is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "jpg" | "jpeg"));
         let res = if jpeg {
-            std::fs::write(path, export::jpeg(self, 85)).map_err(|e| e.to_string())
+            hc_core::files::write(path, export::jpeg(self, 85)).map_err(|e| e.to_string())
         } else {
             self.to_dynamic().save(path).map_err(|e| e.to_string())
         };

@@ -43,7 +43,7 @@ fn open_with(path: &str, password: Option<&str>) -> Result<Word, String> {
 }
 
 fn write(out: &str, data: &[u8]) -> Result<(), String> {
-    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))
+    hc_core::files::write(out, data).map_err(|e| format!("{out}: {e}\n"))
 }
 
 /// Writes the pages of a Word file as a PDF.

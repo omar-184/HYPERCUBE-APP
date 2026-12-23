@@ -1024,7 +1024,7 @@ fn write_scan(
     } else {
         target.to_path_buf()
     };
-    std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
+    hc_core::files::write(&target, bytes).map_err(|e| e.to_string())?;
     Ok(Some(target))
 }
 

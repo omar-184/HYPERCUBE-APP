@@ -416,7 +416,7 @@ fn save_image(img: &PdfPageImageObject, base: &Path) -> Result<Option<PathBuf>> 
         let data = img.get_raw_image_data().map_err(engine)?;
         if image::guess_format(&data).is_ok_and(|f| f == image::ImageFormat::Jpeg) {
             let path = base.with_extension("jpg");
-            std::fs::write(&path, data).map_err(|e| PdfError::Render(e.to_string()))?;
+            hc_core::files::write(&path, data).map_err(|e| PdfError::Render(e.to_string()))?;
             return Ok(Some(path));
         }
     }

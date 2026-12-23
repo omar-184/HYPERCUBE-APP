@@ -5,6 +5,7 @@
 //! common: how a long job reports progress, how it is cancelled, and how a
 //! component describes its own readiness.
 
+pub mod files;
 pub mod flow;
 
 use std::fmt;

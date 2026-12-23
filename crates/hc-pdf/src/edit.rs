@@ -141,6 +141,41 @@ pub fn standard_font_can_write(text: &str) -> bool {
         .all(|c| (' '..='~').contains(&c) || ('\u{a0}'..='\u{ff}').contains(&c) || MORE.contains(c))
 }
 
+/// Reads a picture file the way up it was taken: phones store a photo as
+/// the camera lay and note the turn beside it.
+pub(crate) fn upright(data: &[u8]) -> image::ImageResult<image::DynamicImage> {
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()?
+        .into_decoder()?;
+    let turn = turn_of(&mut decoder);
+    let mut img = image::DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
+/// Width and height of a picture file the way up it was taken, and whether
+/// it is stored turned.
+pub(crate) fn upright_size(data: &[u8]) -> image::ImageResult<((u32, u32), bool)> {
+    use image::metadata::Orientation as O;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()?
+        .into_decoder()?;
+    let (w, h) = image::ImageDecoder::dimensions(&decoder);
+    let turn = turn_of(&mut decoder);
+    let on_its_side = matches!(
+        turn,
+        O::Rotate90 | O::Rotate270 | O::Rotate90FlipH | O::Rotate270FlipH
+    );
+    let size = if on_its_side { (h, w) } else { (w, h) };
+    Ok((size, turn != O::NoTransforms))
+}
+
+fn turn_of(decoder: &mut impl image::ImageDecoder) -> image::metadata::Orientation {
+    decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms)
+}
+
 /// The visible frame of a page: its box and its turn.
 pub(crate) struct Frame {
     left: f32,
@@ -362,7 +397,9 @@ impl Document {
         }
         let mut doc = pdfium()?.create_new_pdf().map_err(engine)?;
         for file in files {
-            let img = image::open(file)
+            let img = std::fs::read(file)
+                .map_err(|e| e.to_string())
+                .and_then(|data| upright(&data).map_err(|e| e.to_string()))
                 .map_err(|e| PdfError::Open(format!("{}: {e}", file.display())))?;
             let (pw, ph) = (img.width() as f32 * 0.75, img.height() as f32 * 0.75);
             let (sheet, x, y, w, h) = match paper {
@@ -466,6 +503,53 @@ mod tests {
             }
         }
         n
+    }
+
+    /// A JPEG 40 wide and 20 high whose left half is black, noted as
+    /// "turn a quarter clockwise": upright it is 20 by 40, black on top.
+    fn phone_photo() -> Vec<u8> {
+        let img = image::RgbImage::from_fn(40, 20, |x, _| {
+            image::Rgb(if x < 20 { [0; 3] } else { [255; 3] })
+        });
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
+            .encode_image(&img)
+            .unwrap();
+        let exif = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        let mut out = jpeg[..2].to_vec();
+        out.extend([0xFF, 0xE1]);
+        out.extend((exif.len() as u16 + 2).to_be_bytes());
+        out.extend(exif);
+        out.extend(&jpeg[2..]);
+        out
+    }
+
+    #[test]
+    fn phone_photos_stand_upright() {
+        if !crate::available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("hc-upright-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let photo = dir.join("photo.jpg");
+        std::fs::write(&photo, phone_photo()).unwrap();
+        let alone = Document::from_images(&[&photo], None, 0.0).unwrap();
+        let size = alone.page_size(1).unwrap();
+        assert_eq!((size.width, size.height), (15.0, 30.0));
+        let bmp = alone.render(1, 20).unwrap();
+        let grey = |x: u32, y: u32| bmp.rgba[((y * bmp.width + x) * 4) as usize];
+        assert!(grey(10, 5) < 60 && grey(10, 35) > 200);
+        // The same in a document with pictures.
+        let block = hc_core::flow::Block::Picture {
+            source: "photo.jpg".into(),
+            alt: String::new(),
+        };
+        let layout = crate::typeset::Layout::default();
+        let doc = Document::typeset(&[block], &layout, Some(&dir)).unwrap();
+        let page = doc.page(1).unwrap();
+        let b = page.objects().iter().next().unwrap().bounds().unwrap();
+        assert!(b.height().value > 1.8 * b.width().value, "{b:?}");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

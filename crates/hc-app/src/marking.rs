@@ -497,7 +497,7 @@ fn apply(ui: &AppWindow) {
                         .map_err(|e| e.to_string())?;
                     taken.push(name);
                 }
-                std::fs::write(&out, bytes).map_err(|e| e.to_string())?;
+                hc_core::files::write(&out, bytes).map_err(|e| e.to_string())?;
             }
             Ok(out)
         })();

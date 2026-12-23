@@ -40,7 +40,7 @@ fn open(path: &str, password: Option<&str>) -> Result<Book, String> {
 }
 
 fn write(out: &str, data: &[u8]) -> Result<(), String> {
-    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))
+    hc_core::files::write(out, data).map_err(|e| format!("{out}: {e}\n"))
 }
 
 /// Runs the commands above; `None` for other commands.

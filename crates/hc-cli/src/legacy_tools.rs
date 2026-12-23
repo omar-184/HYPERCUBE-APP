@@ -34,7 +34,7 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 
 fn write(out: &str, data: &[u8], input: &str) -> Result<String, String> {
     guard(out, &[input])?;
-    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, data).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!("wrote {out}\n"))
 }
 

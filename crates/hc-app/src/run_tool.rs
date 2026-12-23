@@ -305,7 +305,7 @@ fn run_files(
     // Tools that work on the file's bytes (passwords and information).
     let bytes_tool = |bytes: Vec<u8>| -> Result<Vec<PathBuf>, String> {
         let out = copy_path(source, suffix(tool, lang));
-        std::fs::write(&out, bytes).map_err(err)?;
+        hc_core::files::write(&out, bytes).map_err(err)?;
         Ok(vec![out])
     };
     match tool {
@@ -507,7 +507,7 @@ fn run_files(
                 _ => (doc.text(&pages).map_err(err)?.into_bytes(), "txt"),
             };
             let out = copy_path_as(source, suffix(tool, lang), Some(ext));
-            std::fs::write(&out, bytes).map_err(err)?;
+            hc_core::files::write(&out, bytes).map_err(err)?;
             return Ok(vec![out]);
         }
         "split" => {

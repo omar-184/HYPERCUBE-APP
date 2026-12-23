@@ -95,7 +95,7 @@ impl Document {
     /// Writes the document to a file.
     pub fn save(&self, path: &Path) -> Result<()> {
         let bytes = self.to_bytes()?;
-        std::fs::write(path, bytes).map_err(|e| PdfError::Render(e.to_string()))
+        hc_core::files::write(path, bytes).map_err(|e| PdfError::Render(e.to_string()))
     }
 
     /// A new document holding the given pages (counted from 1) in the order

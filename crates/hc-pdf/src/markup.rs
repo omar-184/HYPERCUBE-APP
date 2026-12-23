@@ -411,8 +411,10 @@ impl Document {
 
     /// Places a picture file (PNG, JPEG, ...) inside `area`.
     pub fn place_image_file(&mut self, file: &std::path::Path, area: Area) -> Result<()> {
-        let picture =
-            image::open(file).map_err(|e| PdfError::Open(format!("{}: {e}", file.display())))?;
+        let picture = std::fs::read(file)
+            .map_err(|e| e.to_string())
+            .and_then(|data| crate::edit::upright(&data).map_err(|e| e.to_string()))
+            .map_err(|e| PdfError::Open(format!("{}: {e}", file.display())))?;
         self.place_image(&picture, area)
     }
 

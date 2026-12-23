@@ -80,7 +80,7 @@ fn text_out(input: &str, out: &str, f: &Flags) -> Result<String, String> {
             hc_office::convert::pdf_to_xlsx(&doc, &list, &|n| format!("Page {n}"))
         }
         .map_err(|e| format!("{input}: {e}\n"))?;
-        std::fs::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
+        hc_core::files::write(out, &bytes).map_err(|e| format!("{out}: {e}\n"))?;
         return Ok(format!("wrote {out} ({} pages)\n", list.len()));
     }
     let markdown = f.has("--markdown")
@@ -93,7 +93,7 @@ fn text_out(input: &str, out: &str, f: &Flags) -> Result<String, String> {
         doc.text(&list)
     }
     .map_err(err)?;
-    std::fs::write(out, &text).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, &text).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!(
         "wrote {out} ({} pages, {} characters)\n",
         list.len(),

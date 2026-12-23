@@ -119,7 +119,7 @@ fn save(wb: &Workbook, out: &str, inputs: &[&str], sheet: usize) -> Result<Strin
         "xlsx" | "xlsm" => wb.to_xlsx().map_err(|e| format!("{out}: {e}\n"))?,
         _ => return Err(format!("{out}: write .xlsx or .csv\n")),
     };
-    std::fs::write(out, bytes).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, bytes).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!("wrote {out}\n"))
 }
 
@@ -325,7 +325,7 @@ fn run_sheet(all: &[&str]) -> Result<String, String> {
         ["to-text", input, out] => {
             guard(out, &[input])?;
             let wb = open(input)?;
-            std::fs::write(out, hc_office::convert::workbook_text(&wb))
+            hc_core::files::write(out, hc_office::convert::workbook_text(&wb))
                 .map_err(|e| format!("{out}: {e}\n"))?;
             Ok(format!("wrote {out}\n"))
         }

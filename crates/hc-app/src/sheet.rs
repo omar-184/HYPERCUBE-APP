@@ -1523,7 +1523,7 @@ pub fn save(ui: &AppWindow) -> bool {
     let written = with_state(|s| s.sheet.as_ref().map(|st| st.book.to_bytes(&name)))
         .unwrap_or_else(|| Ok(Vec::new()))
         .map_err(|e| e.0)
-        .and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string()));
+        .and_then(|b| hc_core::files::write(&path, b).map_err(|e| e.to_string()));
     match written {
         Ok(()) => {
             with_state(|s| {
@@ -1611,7 +1611,7 @@ fn write_copy(out: &Path) -> Result<(), String> {
     })
     .ok_or("no file is open")?
     .map_err(|e| e.0)?;
-    std::fs::write(out, bytes).map_err(|e| e.to_string())
+    hc_core::files::write(out, bytes).map_err(|e| e.to_string())
 }
 
 /// Prints every sheet, through a PDF in the temporary folder.

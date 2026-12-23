@@ -60,7 +60,7 @@ fn save(doc: &Document, out: &str, inputs: &[&str]) -> Result<String, String> {
 
 pub(crate) fn write_bytes(bytes: &[u8], out: &str, inputs: &[&str]) -> Result<String, String> {
     guard(out, inputs)?;
-    std::fs::write(out, bytes).map_err(|e| format!("{out}: {e}\n"))?;
+    hc_core::files::write(out, bytes).map_err(|e| format!("{out}: {e}\n"))?;
     Ok(format!("wrote {out}\n"))
 }
 

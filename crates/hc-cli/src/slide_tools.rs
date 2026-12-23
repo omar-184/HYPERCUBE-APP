@@ -68,7 +68,7 @@ fn open(path: &str) -> Result<Deck, String> {
 }
 
 fn write(out: &str, data: &[u8]) -> Result<(), String> {
-    std::fs::write(out, data).map_err(|e| format!("{out}: {e}\n"))
+    hc_core::files::write(out, data).map_err(|e| format!("{out}: {e}\n"))
 }
 
 fn save(d: &Deck, out: &str, inputs: &[&str]) -> Result<String, String> {
