@@ -17,6 +17,7 @@ use hc_ui::pages::Stack;
 use hc_ui::{Language, zoom};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
+use crate::keys::latin;
 use crate::ui::{AppWindow, DeckDot, WordBridge, WordItem, WordMark, WordPage, WordTrace};
 use crate::{file_name, language, save_settings, sync_bars, with_state};
 
@@ -783,41 +784,6 @@ fn paste(ui: &AppWindow) {
             "لا شيء للصق.".into(),
         );
     }
-}
-
-/// The Latin letter on the same key as an Arabic one, so shortcuts work
-/// with the Arabic keyboard on.
-pub(crate) fn latin(key: &str) -> String {
-    let on = match key {
-        "ض" => "q",
-        "ص" => "w",
-        "ث" => "e",
-        "ق" => "r",
-        "ف" => "t",
-        "غ" => "y",
-        "ع" => "u",
-        "ه" => "i",
-        "خ" => "o",
-        "ح" => "p",
-        "ش" => "a",
-        "س" => "s",
-        "ي" => "d",
-        "ب" => "f",
-        "ل" => "g",
-        "ا" => "h",
-        "ت" => "j",
-        "ن" => "k",
-        "م" => "l",
-        "ئ" => "z",
-        "ء" => "x",
-        "ؤ" => "c",
-        "ر" => "v",
-        "لا" | "ﻻ" => "b",
-        "ى" => "n",
-        "ة" => "m",
-        other => return other.to_lowercase(),
-    };
-    on.into()
 }
 
 /// What Ctrl and a key do. None when the window should see the key.

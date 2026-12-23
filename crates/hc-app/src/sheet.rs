@@ -24,8 +24,9 @@ use hc_ui::{Language, zoom};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::deck::key_name;
+use crate::keys::latin;
 use crate::ui::{AppWindow, SheetBridge, SheetLine, SheetTab, SheetTrace};
-use crate::word::{copied, latin, size_label};
+use crate::word::{copied, size_label};
 use crate::{all_tools, file_name, language, save_settings, sync_bars, with_state};
 
 /// Whether a path is a spreadsheet this opens.

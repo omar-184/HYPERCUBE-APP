@@ -22,8 +22,9 @@ use slint::{
     VecModel,
 };
 
+use crate::keys::latin;
 use crate::ui::{AppWindow, DeckBridge, DeckDot, DeckThumb, WordItem, WordTrace};
-use crate::word::{SPACINGS, latin, size_label, swatch};
+use crate::word::{SPACINGS, size_label, swatch};
 use crate::{file_name, language, save_settings, sync_bars, with_state};
 
 /// Presses this close in time and place are a double or triple press.

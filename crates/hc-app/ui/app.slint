@@ -6056,9 +6056,36 @@ export component AppWindow inherits Window {
     callback view-resized(length);
 
     changed view-width => { root.view-resized(self.view-width); }
-    public function focus-keys() { keys.focus(); }
+    // The keys go to what is open: the editor in view, else the window.
+    public function page-keys() {
+        if (root.viewing && WordBridge.open) {
+            WordBridge.focus += 1;
+        } else if (root.viewing && DeckBridge.open) {
+            DeckBridge.focus += 1;
+        } else if (root.viewing && SheetBridge.open) {
+            SheetBridge.focus-grid += 1;
+        } else if (root.viewing && root.md-open && root.md-editing) {
+            viewer.focus-editor();
+        } else {
+            keys.focus();
+        }
+    }
+    public function focus-keys() { root.page-keys(); }
+    // A sheet that closed, however it did, gives the keys back, unless
+    // another one opened in its place.
+    function sheet-closed() {
+        if (!root.tools-open && !root.form-open && !root.settings-open && !root.sign-open && !root.tab-list-open && !ScanBridge.open && !OcrBridge.check-open && AskBridge.text == "" && root.ask-close < 0) {
+            root.page-keys();
+        }
+    }
+    changed tools-open => {
+        if (!self.tools-open) { root.sheet-closed(); } else if (!root.touch) { sheet.focus-search(); }
+    }
+    changed form-open => { root.sheet-closed(); }
+    changed settings-open => { root.sheet-closed(); }
+    changed tab-list-open => { root.sheet-closed(); }
     // Leaving markup mode (saved, cancelled) gives the keys back to the window.
-    changed mark-mode => { if (!self.mark-mode) { keys.focus(); } }
+    changed mark-mode => { if (!self.mark-mode) { root.page-keys(); } }
 
     // The standard widgets (search box, scroll bars) follow the theme.
     property <bool> dark: Theme.dark;
@@ -6172,7 +6199,7 @@ export component AppWindow inherits Window {
             tabs: root.tabs;
             tab-pick(i) => { root.tab-pick(i); }
             tab-close(i) => { root.tab-close(i); }
-            new-file(k) => { root.new-file(k); keys.focus(); }
+            new-file(k) => { root.new-file(k); root.page-keys(); }
             open-file => { root.open-file(); }
             open-recent(i) => { root.open-recent(i); }
             show-tools => { root.tools-open = true; }
@@ -6200,7 +6227,7 @@ export component AppWindow inherits Window {
             start-pinned: root.start-pinned;
             end-pinned: root.end-pinned;
             scroll-y <=> root.scroll-y;
-            go-home => { root.go-home(); keys.focus(); }
+            go-home => { root.go-home(); root.page-keys(); }
             zoom-in => { root.zoom-in(); }
             zoom-out => { root.zoom-out(); }
             zoom-fit => { root.zoom-fit(); }
@@ -6247,7 +6274,7 @@ export component AppWindow inherits Window {
             in-place: root.fresh;
             count: root.marks.length;
             undo => { root.mark-undo(); }
-            cancel => { root.mark-cancel(); keys.focus(); }
+            cancel => { root.mark-cancel(); root.page-keys(); }
             apply => { root.mark-apply(); }
         }
         if DeckBridge.showing: SlideShow {
@@ -6265,14 +6292,14 @@ export component AppWindow inherits Window {
             pad-clear => { root.sign-pad-clear(); }
             pick-picture => { root.sign-pick-picture(); }
             place => { root.sign-place(); }
-            close => { root.sign-open = false; keys.focus(); }
+            close => { root.sign-open = false; root.page-keys(); }
         }
         sheet := ToolsSheet {
             visible: root.tools-open;
             tools: root.tools;
             query <=> root.tool-query;
             search(t) => { root.search-tools(t); }
-            close => { root.tools-open = false; keys.focus(); }
+            close => { root.tools-open = false; root.page-keys(); }
             pick(id) => { root.pick-tool(id); }
             pick-first => { root.pick-first-tool(); }
         }
@@ -6354,11 +6381,11 @@ export component AppWindow inherits Window {
             split-mode <=> root.form-split-mode;
             split-text <=> root.form-split-text;
             run => { root.form-run(); }
-            close => { root.form-open = false; keys.focus(); }
+            close => { root.form-open = false; root.page-keys(); }
             add-file => { root.form-add-file(); }
             remove-file(i) => { root.form-remove-file(i); }
             move-file(a, b) => { root.form-move-file(a, b); }
-            open-result => { root.form-open-result(); keys.focus(); }
+            open-result => { root.form-open-result(); root.page-keys(); }
         }
         if OcrBridge.check-open: NumberCheck { }
         if ScanBridge.open: ScanView { }
@@ -6369,22 +6396,22 @@ export component AppWindow inherits Window {
             toggle-theme => { root.toggle-theme(); }
             toggle-language => { root.toggle-language(); }
             set-check-updates(on) => { UpdateBridge.set-check(on); }
-            close => { root.settings-open = false; keys.focus(); }
+            close => { root.settings-open = false; root.page-keys(); }
         }
         if root.tab-list-open: TabList {
             tabs: root.tabs;
             active: root.active-tab;
-            pick(i) => { root.tab-list-open = false; root.tab-pick(i); keys.focus(); }
+            pick(i) => { root.tab-list-open = false; root.tab-pick(i); root.page-keys(); }
             close(i) => { root.tab-close(i); if (root.tabs.length <= 1) { root.tab-list-open = false; } }
-            add => { root.tab-list-open = false; root.go-home(); keys.focus(); }
-            dismiss => { root.tab-list-open = false; keys.focus(); }
+            add => { root.tab-list-open = false; root.go-home(); root.page-keys(); }
+            dismiss => { root.tab-list-open = false; root.page-keys(); }
         }
         if root.quit-open: AskQuit {
             names: root.quit-names;
-            answer(c) => { root.quit-answer(c); keys.focus(); }
+            answer(c) => { root.quit-answer(c); root.page-keys(); }
         }
         if PasswordBridge.name != "": AskPassword {
-            done => { keys.focus(); }
+            done => { root.page-keys(); }
         }
         // Always in sight while programs outside may come in.
         if OutsideBridge.on: OutsideSign {
@@ -6392,11 +6419,11 @@ export component AppWindow inherits Window {
             y: parent.height - self.height - 60px;
         }
         if AskBridge.text != "": AskBox {
-            done => { keys.focus(); }
+            done => { root.page-keys(); }
         }
         if root.ask-close >= 0: AskClose {
             name: root.ask-close-name;
-            answer(a) => { root.ask-close-answer(a); keys.focus(); }
+            answer(a) => { root.ask-close-answer(a); root.page-keys(); }
         }
     }
     init => {

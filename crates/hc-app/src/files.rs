@@ -58,11 +58,16 @@ pub(crate) fn open_files(ui: &AppWindow, files: &[PathBuf]) {
 #[cfg(target_os = "android")]
 pub(crate) fn wire_drop(_ui: &AppWindow) {}
 
-/// Lets files be dropped on the window.
+/// Lets files be dropped on the window, and shortcuts be typed with the
+/// Arabic keyboard on (a window has one place that sees its events first).
 #[cfg(not(target_os = "android"))]
 pub(crate) fn wire_drop(ui: &AppWindow) {
     let weak = ui.as_weak();
-    ui.window().on_winit_window_event(move |_, event| {
+    ui.window().on_winit_window_event(move |window, event| {
+        if let Some(key) = crate::keys::instead(event) {
+            window.dispatch_event(key);
+            return EventResult::PreventDefault;
+        }
         if let winit::event::WindowEvent::DroppedFile(path) = event {
             let first = DROPPED.with(|d| {
                 let mut d = d.borrow_mut();

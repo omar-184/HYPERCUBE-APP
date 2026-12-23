@@ -722,12 +722,13 @@ pub fn new_file(ui: &AppWindow, id: &str) {
     }
     crate::open_in_view(ui, path);
     match kind {
-        NewKind::Markdown | NewKind::PowerPoint => {
+        NewKind::Markdown => {
             if !ui.get_md_editing() {
                 ui.invoke_md_toggle_edit();
             }
         }
-        NewKind::Word | NewKind::Excel | NewKind::Pdf => {}
+        // The Office editors take the keys themselves when they open.
+        NewKind::Word | NewKind::Excel | NewKind::PowerPoint | NewKind::Pdf => {}
     }
     // Nothing typed yet: closing it asks nothing (Save still works).
     ui.set_md_unsaved(false);

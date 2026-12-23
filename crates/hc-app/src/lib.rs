@@ -31,6 +31,7 @@ mod clip;
 mod deck;
 mod dialog;
 mod files;
+mod keys;
 mod languages;
 mod markdown;
 mod marking;
