@@ -32,6 +32,7 @@ mod deck;
 mod dialog;
 mod files;
 mod languages;
+mod links;
 mod markdown;
 mod marking;
 mod ocr;

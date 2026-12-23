@@ -1862,6 +1862,9 @@ component ClipBar inherits Rectangle {
 // something does that instead.
 component SlideShow inherits Rectangle {
     background: #000000;
+    // A question over the show had the keys.
+    property <bool> asked: AskBridge.text != "";
+    changed asked => { if (!self.asked) { keys.focus(); } }
     Image {
         source: DeckBridge.show-image;
         width: parent.width;

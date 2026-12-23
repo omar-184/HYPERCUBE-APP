@@ -157,7 +157,7 @@ fn edit(ui: &AppWindow) -> Option<f32> {
             say(
                 ui,
                 format!("This cannot be played here: {e}"),
-                format!("لا يمكن تشغيله هنا: {e}"),
+                format!("لا يمكن تشغيله هنا: {}", arabic_reason(&e)),
             );
         }
     }
@@ -240,8 +240,49 @@ fn act(ui: &AppWindow, what: &str, at: Option<f32>) {
     beat(ui);
 }
 
+/// Why a sound or film cannot be played, in Arabic. The engine says it in
+/// English only; the names of formats stay as they are.
+fn arabic_reason(english: &str) -> String {
+    if let Some(what) = english.strip_suffix(" isn't supported") {
+        return match what {
+            "this audio format" => "صيغة الصوت هذه غير مدعومة".into(),
+            "this kind of media file" => "هذا النوع من الملفات غير مدعوم".into(),
+            _ => match what.strip_suffix(" video") {
+                Some(name) => format!("فيديو بصيغة {name} غير مدعوم"),
+                None => format!("صيغة {what} غير مدعومة"),
+            },
+        };
+    }
+    if let Some(what) = english.strip_prefix("the file has no ") {
+        return if what.starts_with("video") {
+            "لا توجد صورة في الملف".into()
+        } else {
+            "لا يوجد في الملف صوت يمكن تشغيله".into()
+        };
+    }
+    if english.starts_with("too many films") {
+        return "تعمل مقاطع فيديو كثيرة في وقت واحد".into();
+    }
+    "تعذّرت قراءة الملف".into()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reasons_are_told_in_arabic() {
+        for (english, arabic) in [
+            (
+                "Windows Media Video (WMV) isn't supported",
+                "صيغة Windows Media Video (WMV) غير مدعومة",
+            ),
+            ("VP9 video isn't supported", "فيديو بصيغة VP9 غير مدعوم"),
+            ("the file has no video track", "لا توجد صورة في الملف"),
+            ("the media can't be read: x", "تعذّرت قراءة الملف"),
+        ] {
+            assert_eq!(super::arabic_reason(english), arabic);
+        }
+    }
+
     use super::*;
 
     #[test]

@@ -9,6 +9,7 @@
 
 mod media;
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -75,6 +76,8 @@ pub struct DeckState {
     /// How much coarser the show draws while something moves on it, so that
     /// the pictures keep up: 1 for not at all.
     coarse: f32,
+    /// The links the user agreed to open while the file is open.
+    agreed: HashSet<String>,
 }
 
 impl DeckState {
@@ -92,6 +95,7 @@ impl DeckState {
             tool: String::new(),
             show_at: 0,
             coarse: 1.0,
+            agreed: HashSet::new(),
         }
     }
 
@@ -1535,13 +1539,10 @@ fn went_on(ui: &AppWindow, went: Option<Went>) {
         Some(Went::On) => media::beat(ui),
         Some(Went::Open(url)) => {
             // The browser comes in front; the show waits behind it.
-            if let Err(e) = crate::languages::open_link(&url) {
-                say(
-                    ui,
-                    format!("Could not open {url}: {e}"),
-                    format!("تعذّر فتح {url}: {e}"),
-                );
-            }
+            let agreed = with_state(|s| s.deck.as_ref().is_some_and(|d| d.agreed.contains(&url)));
+            crate::links::open(ui, &url, agreed, |url| {
+                with_state(|s| s.deck.as_mut().map(|d| d.agreed.insert(url)));
+            });
         }
         Some(Went::Over) | None => end_show(ui),
     }
