@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 
 use crate::tools::{self, Raw, Tool};
 use crate::word::{Align, Copied, List, Picture, base64};
-use crate::{OfficeError, Result};
+use crate::{NEEDS_PASSWORD, OfficeError, Result, WRONG_PASSWORD};
 
 pub use hands::{Hand, Paint, Points};
 
@@ -291,6 +291,8 @@ pub struct Deck {
     s: Session,
     /// The change count at the last save.
     saved: u64,
+    /// The password the file is saved with.
+    password: Option<String>,
     /// What the last copy put on the system clipboard.
     copied: Option<String>,
     /// What the next press takes a colour for.
@@ -302,6 +304,9 @@ pub struct Deck {
     /// The line the table pen draws in a table.
     ruled: Option<(Spot, Spot)>,
 }
+
+/// Bytes a slide may take in a PDF before its pictures are made coarser.
+const MOST_A_SLIDE: usize = 3 << 20;
 
 fn fail(e: impl std::fmt::Display) -> OfficeError {
     OfficeError(e.to_string())
@@ -326,11 +331,35 @@ impl Deck {
     /// Opens a presentation from its bytes: .pptx, or an old .ppt (which
     /// is only ever saved as a .pptx).
     pub fn open(name: &str, bytes: &[u8]) -> Result<Self> {
+        Self::open_with(name, bytes, None)
+    }
+
+    /// The same for a file with a password, which it is then saved with
+    /// again. [`crate::asks_password`] tells whether an error is that one
+    /// is missing or wrong.
+    pub fn open_with(name: &str, bytes: &[u8], password: Option<&str>) -> Result<Self> {
         fonts();
+        let locked = craft_offcrypto::is_encrypted(bytes);
+        let opened = if locked {
+            use craft_offcrypto::Error;
+            let password = password.filter(|p| !p.is_empty());
+            let given = password.ok_or_else(|| OfficeError(NEEDS_PASSWORD.into()))?;
+            craft_offcrypto::decrypt(bytes, Some(given)).map_err(|e| match e {
+                Error::PasswordRequired => OfficeError(NEEDS_PASSWORD.into()),
+                Error::WrongPassword => OfficeError(WRONG_PASSWORD.into()),
+                other => fail(other),
+            })?
+        } else {
+            Vec::new()
+        };
+        let bytes = if locked { &opened } else { bytes };
         let (mut doc, _) = file::open_checked(name, bytes).map_err(|e| {
             let text = e.to_string();
+            // Only a .ppt comes here locked.
             if text.contains("password") {
-                OfficeError("This file has a password. Take it off in PowerPoint first.".into())
+                OfficeError(
+                    "This old .ppt file has a password. Take it off in PowerPoint first.".into(),
+                )
             } else {
                 OfficeError(text)
             }
@@ -339,7 +368,20 @@ impl Deck {
             return Err(OfficeError("There are no slides in this file.".into()));
         }
         ink::wet(&mut doc);
-        Self::of(name, doc)
+        let mut deck = Self::of(name, doc)?;
+        deck.password = password.filter(|_| locked).map(str::to_string);
+        Ok(deck)
+    }
+
+    /// Whether the file is saved with a password.
+    pub fn locked(&self) -> bool {
+        self.password.is_some()
+    }
+
+    /// The password the file is saved with; `None` takes it off.
+    pub fn set_password(&mut self, password: Option<&str>) {
+        self.password = password.filter(|p| !p.is_empty()).map(str::to_string);
+        self.saved = u64::MAX;
     }
 
     fn of(name: &str, doc: Presentation) -> Result<Self> {
@@ -353,6 +395,7 @@ impl Deck {
         let mut deck = Self {
             s,
             saved: 0,
+            password: None,
             copied: None,
             dropper: None,
             rubbed: false,
@@ -405,15 +448,25 @@ impl Deck {
         Self::of("new.pptx", doc)
     }
 
-    /// The file as .pptx bytes.
+    /// The file as .pptx bytes, with its password when it has one.
     pub fn to_pptx(&self) -> Result<Vec<u8>> {
-        file::save_bytes(&self.state().doc, "pptx").map_err(fail)
+        let plain = file::save_bytes(&self.state().doc, "pptx").map_err(fail)?;
+        match &self.password {
+            Some(password) => craft_offcrypto::encrypt(&plain, password).map_err(fail),
+            None => Ok(plain),
+        }
     }
 
     /// The slides as a PDF file, a page each; hidden slides are left out.
     pub fn to_pdf(&self) -> Result<Vec<u8>> {
-        // 150 dots to the inch: sharp on paper, and half the size of 200.
-        let pdf = file::pdf_bytes(&self.state().doc, &json!({ "dpi": 150 })).map_err(fail)?;
+        // The engine draws each slide as a picture with its words, unseen,
+        // over it. 300 dots to the inch is what printers want; slides full
+        // of photos would make a huge file and get 150.
+        let made = |dpi: u32| file::pdf_bytes(&self.state().doc, &json!({ "dpi": dpi }));
+        let mut pdf = made(300).map_err(fail)?;
+        if pdf.len() > self.count() * MOST_A_SLIDE {
+            pdf = made(150).map_err(fail)?;
+        }
         hc_pdf::name_joined_shapes(pdf).map_err(|e| OfficeError(e.to_string()))
     }
 
@@ -439,7 +492,7 @@ impl Deck {
     /// Whether there are changes since the file was opened or last marked
     /// as saved.
     pub fn changed(&self) -> bool {
-        self.state().is_dirty() && self.revision() != self.saved
+        self.saved == u64::MAX || self.state().is_dirty() && self.revision() != self.saved
     }
 
     /// The presentation as it is now is saved.

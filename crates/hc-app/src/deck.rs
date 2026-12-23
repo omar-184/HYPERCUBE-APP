@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use hc_office::asks_password;
 use hc_office::deck::{Deck, Grip, Hand, Held, Looks, Press, SHAPES, Seen, Spot};
 use hc_office::word::{Align, Copied, List, Picture, Trace};
 use hc_ui::bars::Edge;
@@ -121,12 +122,13 @@ pub fn is_open() -> bool {
 /// Opens a presentation.
 pub fn open(ui: &AppWindow, path: PathBuf) {
     let name = file_name(&path);
+    let password = crate::password::take(&path);
     let mut lost = Vec::new();
     let read = crate::recovery::read(&path)
-        .map_err(|e| e.to_string())
+        .map_err(|e| hc_office::OfficeError(e.to_string()))
         .and_then(|(name, b)| {
             lost = hc_office::damage::find(&b);
-            crate::recovery::read_with(|| Deck::open(&name, &b)).map_err(|e| e.0)
+            crate::recovery::read_with(|| Deck::open_with(&name, &b, password.as_deref()))
         });
     match read {
         Ok(deck) => {
@@ -137,6 +139,12 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
             crate::tabs::opened(ui, &path, &lost);
         }
         Err(e) => {
+            if let Some(wrong) = asks_password(&e) {
+                crate::password::ask(ui, &path, wrong);
+                crate::tabs::failed(ui);
+                ui.set_viewing(false);
+                return;
+            }
             let text = match language() {
                 Language::English => format!("Could not open {name}: {e}"),
                 Language::Arabic => format!("تعذّر فتح {name}: {e}"),

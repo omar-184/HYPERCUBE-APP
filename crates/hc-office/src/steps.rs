@@ -234,6 +234,8 @@ pub fn deck(d: &mut Deck, step: &str) -> Result<Option<String>, String> {
             let n = slide(d, n).map_err(plain)?;
             d.go_to(n);
         }
+        Some(("lock", password)) if !password.is_empty() => d.set_password(Some(password)),
+        None if step == "unlock" => d.set_password(None),
         Some(("pick", "none")) => d.pick_nothing(),
         Some(("pick", what)) => {
             let id = match what {

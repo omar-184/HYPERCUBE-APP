@@ -49,6 +49,8 @@ a .pptx file):
       background:1F3864, background:none
     more: replace:OLD=>NEW (everywhere), undo, tool:NAME (any other
       tool, see `hc office tools powerpoint`)
+    a locked file: password:TEXT as the first step; the result keeps it.
+      lock:TEXT puts a password on it, unlock takes it off
 ";
 
 /// File types handled here.
@@ -64,8 +66,12 @@ fn ext(path: &str) -> String {
 }
 
 fn open(path: &str) -> Result<Deck, String> {
+    open_with(path, None)
+}
+
+fn open_with(path: &str, password: Option<&str>) -> Result<Deck, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}\n"))?;
-    Deck::open(path, &bytes).map_err(|e| format!("{path}: {e}\n"))
+    Deck::open_with(path, &bytes, password).map_err(|e| format!("{path}: {e}\n"))
 }
 
 fn write(out: &str, data: &[u8]) -> Result<(), String> {
@@ -142,7 +148,9 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
         }
         ["deck", input, out, steps @ ..] if !steps.is_empty() => {
             guard(out, &[input])?;
-            let mut d = open(input)?;
+            let password = steps.first().and_then(|s| s.strip_prefix("password:"));
+            let steps = &steps[usize::from(password.is_some())..];
+            let mut d = open_with(input, password)?;
             let mut said = String::new();
             for s in steps {
                 if let Some(line) = deck_step(&mut d, s).map_err(|e| format!("{s}: {e}\n"))? {
