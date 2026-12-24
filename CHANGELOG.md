@@ -4,6 +4,14 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
+## Next
+
+### Changed
+
+- The tools of Word, Excel and PowerPoint files stand in tabs (Home, Insert, Layout and so on), as in
+  Microsoft Office. A group's name opens the rest of its tools, and tabs for a table, picture, shape
+  or chart show while one is picked.
+
 ## 0.4.0
 
 Full editors for Word, Excel and PowerPoint, updates from inside the app, and the repairs from a full

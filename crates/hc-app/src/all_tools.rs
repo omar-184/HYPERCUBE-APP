@@ -18,23 +18,9 @@ use hc_office::word::zotero::is_tool as is_zotero;
 use hc_ui::Language;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use crate::ribbon::{self, tabs};
 use crate::ui::{AppWindow, ToolAsk, ToolLine, ToolStep, ToolsBridge};
 use crate::{deck, language, sheet, with_state, word};
-
-/// The tabs people use most, first; the others follow as the engine lists
-/// them.
-const FIRST: [&str; 10] = [
-    "Home",
-    "Insert",
-    "Design",
-    "Layout",
-    "Transitions",
-    "Animations",
-    "References",
-    "Mailings",
-    "Review",
-    "View",
-];
 
 /// What the panel holds between presses.
 #[derive(Default)]
@@ -75,7 +61,7 @@ pub(crate) fn name(english: &str, lang: Language) -> String {
 }
 
 /// The tools of the open file; none when it is of another kind.
-fn tools() -> &'static [Tool] {
+pub(crate) fn tools() -> &'static [Tool] {
     if word::is_open() {
         Word::tools()
     } else if deck::is_open() {
@@ -88,7 +74,7 @@ fn tools() -> &'static [Tool] {
 }
 
 /// Why the open file's engine will not use a tool now.
-fn off(id: &str) -> Option<String> {
+pub(crate) fn off(id: &str) -> Option<String> {
     if is_zotero(id) {
         return crate::zotero::off(id);
     }
@@ -101,21 +87,6 @@ fn off(id: &str) -> Option<String> {
         (.., Some(st)) => st.book.tool_off(id),
         _ => None,
     })
-}
-
-fn tabs(tools: &[Tool]) -> Vec<&str> {
-    let mut tabs: Vec<&str> = Vec::new();
-    for tab in FIRST {
-        if tools.iter().any(|t| t.tab == tab) {
-            tabs.push(tab);
-        }
-    }
-    for t in tools {
-        if !tabs.contains(&t.tab.as_str()) {
-            tabs.push(&t.tab);
-        }
-    }
-    tabs
 }
 
 /// Whether a search in either language finds the tool.
@@ -134,6 +105,17 @@ fn found(tool: &Tool, words: &str, lang: Language) -> bool {
             .to_lowercase()
             .split_whitespace()
             .all(|w| own.contains(w))
+    }
+}
+
+/// A tool as a list shows it.
+pub(crate) fn line(tool: &Tool, lang: Language, off: impl Fn(&str) -> bool) -> ToolLine {
+    ToolLine {
+        id: tool.id.into(),
+        label: name(tool.label, lang).into(),
+        head: false,
+        off: off(tool.id),
+        asks: !tool.asks.is_empty(),
     }
 }
 
@@ -170,13 +152,7 @@ fn lines(
             head: true,
             ..ToolLine::default()
         });
-        out.extend(list.into_iter().map(|t| ToolLine {
-            id: t.id.into(),
-            label: name(t.label, lang).into(),
-            head: false,
-            off: off(t.id),
-            asks: !t.asks.is_empty(),
-        }));
+        out.extend(list.into_iter().map(|t| line(t, lang, &off)));
     }
     out
 }
@@ -276,6 +252,7 @@ fn debug(ui: &AppWindow, go: &Go) {
 /// After a change to the document or what is selected: which tools can be
 /// used now.
 pub fn refresh(ui: &AppWindow) {
+    ribbon::refresh(ui);
     let bridge = ui.global::<ToolsBridge>();
     if !bridge.get_open() {
         return;
@@ -296,6 +273,9 @@ pub fn refresh(ui: &AppWindow) {
 
 /// Closes the panel; the page takes the keyboard again.
 pub fn close(ui: &AppWindow) {
+    if tools().is_empty() {
+        ribbon::close(ui);
+    }
     let bridge = ui.global::<ToolsBridge>();
     bridge.set_open(false);
     back(ui);
@@ -317,7 +297,9 @@ fn toggle(ui: &AppWindow) {
         focus(ui);
     } else {
         back(ui);
-        bridge.set_tab(0);
+        // It opens at the ribbon's tab.
+        let at = tabs(tools()).iter().position(|t| *t == ribbon::tab());
+        bridge.set_tab(at.unwrap_or(0) as i32);
         bridge.set_query("".into());
         list(ui);
         bridge.set_open(true);
@@ -327,6 +309,22 @@ fn toggle(ui: &AppWindow) {
 /// Takes away what the last tool answered.
 pub fn hush(ui: &AppWindow) {
     say(ui, "", false);
+}
+
+/// Uses a tool from the ribbon. The panel opens only for one that asks for
+/// something.
+pub fn use_tool(ui: &AppWindow, id: &str) {
+    let Some(tool) = tools().iter().find(|t| t.id == id) else {
+        return;
+    };
+    let open = ui.global::<ToolsBridge>().get_open();
+    if !open && off(id).is_none() && tool.asks.iter().any(|a| !by_hand(tool, a)) {
+        toggle(ui);
+    }
+    press(ui, id);
+    if !ui.global::<ToolsBridge>().get_open() {
+        focus(ui);
+    }
 }
 
 /// Opens the panel at a tool.
@@ -349,6 +347,13 @@ fn focus(ui: &AppWindow) {
 
 pub fn say(ui: &AppWindow, text: &str, failed: bool) {
     let bridge = ui.global::<ToolsBridge>();
+    // Long answers need the panel's room, and time to be read.
+    if !bridge.get_open()
+        && !tools().is_empty()
+        && (text.contains('\n') || text.chars().count() > 160)
+    {
+        toggle(ui);
+    }
     bridge.set_answer(crate::errors::told(text));
     bridge.set_failed(failed);
 }
@@ -724,6 +729,9 @@ fn use_now(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
     });
     if debugging && done.is_ok() {
         // Its steps take the place of the form and the list.
+        if !ui.global::<ToolsBridge>().get_open() {
+            toggle(ui);
+        }
         back(ui);
         show_debug(ui);
         return;
@@ -744,6 +752,8 @@ fn use_now(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
                     crate::languages::told(&answer, lang)
                 }
                 (false, _) => answer,
+                // What a press on the ribbon did is there to see.
+                (true, _) if !ui.global::<ToolsBridge>().get_open() => String::new(),
                 (true, Language::English) => format!("Done: {}", name(tool.label, language())),
                 (true, Language::Arabic) => format!("تم: {}", name(tool.label, language())),
             };

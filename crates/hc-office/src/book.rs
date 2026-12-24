@@ -995,7 +995,7 @@ impl Book {
             all.extend(debug::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
-            all
+            tools::settled(all)
         })
     }
 
@@ -1009,6 +1009,29 @@ impl Book {
     /// the format painter.
     pub fn by_hand(id: &str) -> bool {
         matches!(id, "draw.pen" | "draw.eraser" | "edit.formatPainter")
+    }
+
+    /// The tabs of [`tools::PASSING`] that are of use now.
+    pub fn passing_tabs(&self) -> Vec<&'static str> {
+        let (row, col) = self.cell();
+        let at = CellRef::new(row, col);
+        let sheet = self.sheet();
+        let picked = self.chosen().map(|o| o.kind);
+        let pivot = sheet
+            .pivots
+            .iter()
+            .any(|p| p.anchor == at || p.last_range.is_some_and(|r| r.contains(at)));
+        tools::PASSING
+            .into_iter()
+            .filter(|tab| match *tab {
+                "Table Design" => sheet.table_at(at).is_some(),
+                "PivotTable Analyze" | "PivotTable Design" => pivot,
+                "Chart Design" => picked == Some("chart"),
+                "Slicer" => picked == Some("slicer"),
+                "Shape Format" => picked.is_some_and(|k| k != "chart" && k != "slicer"),
+                _ => false,
+            })
+            .collect()
     }
 
     /// Why a tool cannot be used right now, if it cannot.

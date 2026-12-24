@@ -572,3 +572,64 @@ fn a_pdf_can_be_searched_and_copied_from() {
         assert!(field.size().width >= 80.0, "{place}: {:?}", field.size());
     });
 }
+
+fn word_with(ui: &AppWindow, tab: &str, group: &str) {
+    let lang = if ui.global::<Theme>().get_rtl() {
+        hc_ui::Language::Arabic
+    } else {
+        hc_ui::Language::English
+    };
+    ui.set_viewing(true);
+    ui.global::<crate::ui::WordBridge>().set_open(true);
+    crate::ribbon::example(ui, tab, group, lang);
+}
+
+#[test]
+fn the_tabs_of_office_files_can_be_used() {
+    everywhere(
+        "ribbon",
+        |ui| word_with(ui, "Insert", ""),
+        |ui, place| {
+            let width = ui.window().size().width as f32;
+            let ribbon = ElementHandle::find_by_element_type_name(ui, "Ribbon")
+                .next()
+                .unwrap_or_else(|| panic!("{place}: no tabs"));
+            // The first tabs and buttons are in view, the page has most of the
+            // height, and nothing but the ends of the rows is cut.
+            for kind in ["RibbonTab", "RibbonButton"] {
+                let seen = ribbon
+                    .query_descendants()
+                    .match_descendants()
+                    .match_inherits(kind)
+                    .find_all()
+                    .into_iter()
+                    .filter(|e| {
+                        let (p, s) = (e.absolute_position(), e.size());
+                        s.width > 0.0 && p.x >= -0.5 && p.x + s.width <= width + 0.5
+                    })
+                    .count();
+                assert!(seen >= 3, "{place}: {seen} of {kind}");
+            }
+            assert!(ribbon.size().height <= 90.0, "{place}: {:?}", ribbon.size());
+        },
+    );
+    everywhere(
+        "ribbon menu",
+        |ui| word_with(ui, "Insert", "Text"),
+        |ui, place| {
+            let size = ui.window().size();
+            let menu = ElementQuery::from_root(ui)
+                .match_descendants()
+                .match_id("GroupMenu::sheet")
+                .find_first()
+                .unwrap_or_else(|| panic!("{place}: no menu"));
+            assert!(
+                inside(&menu, 0.0, 0.0, size.width as f32, size.height as f32),
+                "{place}: {:?} {:?}",
+                menu.absolute_position(),
+                menu.size()
+            );
+            assert!(menu.size().height >= 100.0, "{place}: {:?}", menu.size());
+        },
+    );
+}
