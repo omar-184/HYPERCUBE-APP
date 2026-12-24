@@ -4,10 +4,10 @@ One light, offline Rust app for PDF, OCR, scanning, screenshots and office files
 tablets and laptops. It replaces [Hypercube Office](https://github.com/omar-184/Hypercube-Office)
 and [HYPER-OCR](https://github.com/omar-184/HYPER-OCR).
 
-> **Status:** version 0.3 is out for Windows and Android, with a first Mac preview: PDF tools,
-> OCR (English and Arabic), scanning (photos, webcam, scanners, handwriting remover), Word, Excel,
-> PowerPoint and Markdown. Version 0.4, with full editors for Word, Excel and PowerPoint, is being
-> built here. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+> **Status:** version 0.4 is for Windows and Android, with a Mac preview: PDF tools, OCR (English
+> and Arabic), scanning (photos, webcam, scanners, handwriting remover), full editors for Word,
+> Excel and PowerPoint, and Markdown. What changed in each version is in
+> [CHANGELOG.md](CHANGELOG.md).
 
 <p>
   <img alt="Hypercube on a computer: a Word file open in its editor, with three files in tabs" src="docs/img/desktop.png" width="70%">
@@ -160,7 +160,7 @@ release for a version tag.
 ### Android signing key
 
 Android replaces an app only with one signed with the same key. This repository's key is stored in
-its secrets; releases after 0.3.0 are signed with it. The key was made once, like this (keep the
+its secrets; releases from 0.4.0 on are signed with it. The key was made once, like this (keep the
 file and its password safe: without them no later version can update the app). Never make a new one:
 
 ```bash
