@@ -355,7 +355,7 @@ fn open_or_keep(files: Vec<PathBuf>) {
 }
 
 /// The emulator check pressing a button: `open` (Open a file), `scan`
-/// (Scan photos), `camera` (the Scan screen's Camera), `save` (types a word
+/// (Scan photos), `word` and `slides` (a new file of that kind), `camera` (the Scan screen's Camera), `save` (types a word
 /// in the open Markdown file and saves it) or `update` (Install now, with
 /// `update.apk` in the Documents folder).
 pub fn test_action(action: String) {
@@ -376,6 +376,8 @@ pub fn test_action(action: String) {
                 ui.set_md_text(text.into());
                 crate::tabs::save_in_view(&ui);
             }
+            "word" => crate::tabs::new_file(&ui, "word"),
+            "slides" => crate::tabs::new_file(&ui, "powerpoint"),
             "update" => {
                 if let Some(dir) = documents() {
                     crate::updates::test_install(&ui, dir.join("update.apk"));
