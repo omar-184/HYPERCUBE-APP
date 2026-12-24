@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use hc_ui::Language;
-use hc_ui::recovery::{Copies, Left, delete, left};
+use hc_ui::recovery::{Copies, Left, delete, left, tidy};
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::ui::AppWindow;
@@ -52,10 +52,16 @@ pub fn start(ui: &AppWindow) {
             }
         });
     });
-    let found = app_folder().map(|app| left(&app)).unwrap_or_default();
-    if !found.is_empty() {
-        offer(ui, found);
-    }
+    // Beside the window: it opens whatever there is to look through.
+    let Some(app) = app_folder() else { return };
+    let w = ui.as_weak();
+    std::thread::spawn(move || {
+        let found = left(&app);
+        if !found.is_empty() {
+            w.upgrade_in_event_loop(|ui| offer(&ui, found)).ok();
+        }
+        tidy(&app);
+    });
 }
 
 /// Makes the folders that version 0.4.0 left without end when it froze, for

@@ -4,6 +4,14 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
+## Not released yet
+
+### Repaired
+
+- Android: the app froze when a new file was made, when photos were scanned, and about a minute
+  after something was typed, and then opened on a blank page. What the freeze left on the device is
+  cleared.
+
 ## 0.4.0
 
 Full editors for Word, Excel and PowerPoint, updates from inside the app, and the repairs from a full

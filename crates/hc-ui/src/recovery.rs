@@ -90,12 +90,11 @@ impl Copies {
     }
 }
 
-/// What earlier runs left, newest first. Folders with nothing in them are
-/// taken away.
+/// What earlier runs left, newest first. Takes a while when there are many
+/// folders, so not for the window's thread.
 pub fn left(app: &Path) -> Vec<Left> {
     let mut found = Vec::new();
     for dir in claim::left(&base(app)) {
-        let before = found.len();
         for note in fs::read_dir(&dir).into_iter().flatten().flatten() {
             let copy = note.path();
             if copy.extension().is_none_or(|e| e == "from") {
@@ -114,12 +113,24 @@ pub fn left(app: &Path) -> Vec<Left> {
                 copy,
             });
         }
-        if found.len() == before {
-            fs::remove_dir_all(&dir).ok();
-        }
     }
     found.sort_by_key(|l| std::cmp::Reverse(l.when));
     found
+}
+
+/// Takes away the folders of earlier runs that hold no copies. Version 0.4.0
+/// could leave a very great number of them on Android, which takes minutes.
+pub fn tidy(app: &Path) {
+    for dir in claim::left(&base(app)) {
+        let copies = fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| e.path().extension().is_some());
+        if !copies {
+            claim::delete(&dir);
+        }
+    }
 }
 
 /// Deletes a copy an earlier run left.
@@ -131,6 +142,29 @@ pub fn delete(left: &Left) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tidying_keeps_copies_and_running_apps() {
+        let app = std::env::temp_dir().join(format!("hc-tidy-{}", std::process::id()));
+        fs::remove_dir_all(&app).ok();
+        // As 0.4.0 left them on Android.
+        for i in 0..300 {
+            let dir = base(&app).join(format!("1-{i}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("in use"), "").unwrap();
+        }
+        let mut crashed = Copies::new(&app).unwrap();
+        crashed
+            .keep(Path::new("a.xlsx"), false, "xlsx", b"a")
+            .unwrap();
+        drop(crashed);
+        let _running = Copies::new(&app).unwrap();
+        assert_eq!(left(&app).len(), 1);
+        tidy(&app);
+        assert_eq!(left(&app).len(), 1);
+        assert_eq!(fs::read_dir(base(&app)).unwrap().count(), 2);
+        fs::remove_dir_all(&app).ok();
+    }
 
     #[test]
     fn copies_are_offered_only_after_their_app_is_gone() {
@@ -156,6 +190,7 @@ mod tests {
             delete(l);
         }
         assert_eq!(left(&app), []);
+        tidy(&app);
         assert_eq!(fs::read_dir(base(&app)).unwrap().count(), 0);
 
         let mut run = Copies::new(&app).unwrap();
