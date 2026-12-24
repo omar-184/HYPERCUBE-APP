@@ -39,7 +39,7 @@ fn picture(width: u32, height: u32) -> Image {
     Image::from_rgba8(buffer)
 }
 
-fn prepare() {
+pub(crate) fn prepare() {
     let backend = TestingBackend::new(TestingBackendOptions {
         mock_time: true,
         renderer_name: Some("software".into()),

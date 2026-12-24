@@ -1274,8 +1274,10 @@ fn press(ui: &AppWindow, x: f32, y: f32, held: Held, finger: bool) -> bool {
 
 /// The pointer goes to a place while down, or is lifted there.
 fn drag(ui: &AppWindow, what: Press, x: f32, y: f32) {
-    with_state(|s| {
-        let Some(st) = s.deck.as_mut() else { return };
+    let still = with_state(|s| {
+        let Some(st) = s.deck.as_mut() else {
+            return false;
+        };
         let at = st.stage.on_slide(x, y);
         let near = st.reach(false);
         st.deck.pointer(what, at, near, Held::default());
@@ -1287,8 +1289,15 @@ fn drag(ui: &AppWindow, what: Press, x: f32, y: f32) {
             let to = st.stage.reveal((x, y, 1.0, 1.0), st.view);
             (st.view.0, st.view.1) = to;
         }
+        st.press
+            .is_some_and(|(_, px, py, _)| (px - x).abs() < NEAR && (py - y).abs() < NEAR)
     });
     show(ui, false);
+    // In text that is being written a finger's tap arrives as a press, for
+    // it could also begin to select.
+    if what == Press::Up && still && writes(&ui.global::<DeckBridge>()) {
+        crate::window::raise_keyboard();
+    }
     let place = with_state(|s| s.deck.as_ref().map(|st| (st.view.0, st.view.1)));
     if let Some((x, y)) = place {
         let bridge = ui.global::<DeckBridge>();
@@ -1309,6 +1318,15 @@ fn tap(ui: &AppWindow, x: f32, y: f32) {
     });
     show(ui, false);
     focus(ui);
+    if writes(&ui.global::<DeckBridge>()) {
+        crate::window::raise_keyboard();
+    }
+}
+
+/// Whether what is typed goes to a text on the slide: the caret is in one,
+/// and no pen or other tool is in the hand.
+fn writes(bridge: &DeckBridge) -> bool {
+    bridge.get_typing() && bridge.get_hand().is_empty() && bridge.get_tool().is_empty()
 }
 
 /// Changes the zoom, keeping the middle of the view in place.
@@ -1684,6 +1702,21 @@ pub fn wire(ui: &AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tap_opens_the_keyboard_only_to_write() {
+        crate::fits::prepare();
+        let ui = AppWindow::new().unwrap();
+        let bridge = ui.global::<DeckBridge>();
+        assert!(!writes(&bridge), "a picked shape");
+        bridge.set_typing(true);
+        assert!(writes(&bridge));
+        bridge.set_hand("Pen".into());
+        assert!(!writes(&bridge));
+        bridge.set_hand("".into());
+        bridge.set_tool("rect".into());
+        assert!(!writes(&bridge));
+    }
 
     #[test]
     fn presentations_are_known_by_their_ending() {

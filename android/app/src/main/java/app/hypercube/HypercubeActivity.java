@@ -31,6 +31,9 @@ import android.provider.OpenableColumns;
 import android.system.Os;
 import android.util.Log;
 import android.util.Size;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.MimeTypeMap;
 
 import androidx.annotation.NonNull;
@@ -675,6 +678,26 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
                 startActivity(Intent.createChooser(send, getString(R.string.share_with)));
             } catch (Exception e) {
                 Log.w(TAG, "could not share " + path, e);
+            }
+        });
+    }
+
+    /**
+     * Opens the screen keyboard again after the person closed it. Slint's
+     * view for typed text lies over the native one and is still the one
+     * being typed into; nothing changes when the keyboard is open.
+     */
+    public void showKeyboard() {
+        runOnUiThread(() -> {
+            ViewGroup content = findViewById(android.R.id.content);
+            InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+            for (int i = 0; content != null && i < content.getChildCount(); i++) {
+                View view = content.getChildAt(i);
+                if (view.onCheckIsTextEditor()) {
+                    view.requestFocus();
+                    keyboard.showSoftInput(view, 0);
+                    return;
+                }
             }
         });
     }

@@ -4,6 +4,13 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
+## Unreleased
+
+### Repaired
+
+- On phones and tablets a tap on the page of a Word file, or in a text on a slide, opens the screen
+  keyboard again after it was closed.
+
 ## 0.4.0
 
 Full editors for Word, Excel and PowerPoint, updates from inside the app, and the repairs from a full

@@ -567,6 +567,14 @@ pub fn copy_text(text: &str) -> bool {
     call_with_text("copyText", text)
 }
 
+/// Opens the screen keyboard for the field that has the focus.
+pub fn show_keyboard() {
+    with_activity(|env, activity| {
+        env.call_method(activity, jni_str!("showKeyboard"), jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+}
+
 /// Sends a file to another app through the share sheet.
 pub fn share(path: &std::path::Path) -> bool {
     call_with_text("shareFile", &path.to_string_lossy())

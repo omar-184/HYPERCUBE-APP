@@ -20,6 +20,15 @@ pub fn bars() -> Bars {
     bars
 }
 
+/// Brings a phone's or tablet's screen keyboard back after a tap on text
+/// that is drawn on a page. The text field behind the page keeps the focus
+/// when the person closes the keyboard, and Slint opens it only when a field
+/// gets the focus or is itself tapped. Nothing happens when it is open.
+pub fn raise_keyboard() {
+    #[cfg(target_os = "android")]
+    crate::android::show_keyboard();
+}
+
 /// What was kept, read before the window opens.
 pub fn load(settings: Option<&Path>) -> Place {
     settings
