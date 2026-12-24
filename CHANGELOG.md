@@ -4,12 +4,19 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
-## Not released yet (0.4)
+## 0.4.0
+
+Full editors for Word, Excel and PowerPoint, updates from inside the app, and the repairs from a full
+check of the app. On Android the older app has to be uninstalled first, this one time: get your files
+out before. [Notes](docs/releases/v0.4.0.md)
 
 ### New
 
 - Word, Excel and PowerPoint files are edited on their own pages, sheets and slides, with the
   tools of the WordCraft, GridCraft and DeckCraft engines.
+- Slide shows play transitions, animations, sound and film.
+- Three Office features that reach outside the app, each off until you switch it on: dictionary and
+  font downloads, citations from Zotero, and control by other programs such as an AI assistant.
 - Save changes the opened Office file and keeps a backup beside it. Unsaved work is offered again
   when the app stopped before it was saved (`hc recover`).
 - PDF: pick and copy text, search, contents and links in the viewer; Organize with page pictures;
