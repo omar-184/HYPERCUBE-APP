@@ -4,6 +4,13 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
+## Next version
+
+### Fixed
+
+- Phones and tablets: the tabs that open the menus no longer cover cells, text or buttons of an open
+  sheet, document, presentation or text file. They have a strip of their own above it.
+
 ## 0.4.0
 
 Full editors for Word, Excel and PowerPoint, updates from inside the app, and the repairs from a full
