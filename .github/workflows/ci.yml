@@ -239,7 +239,9 @@ jobs:
           Write-Output "update checked: replaced twice, reopened, uninstalled"
       - name: Download the latest release the way the app does
         # GitHub limits unsigned-in questions per address, which runners
-        # share: that answer alone is not a failure.
+        # share: that answer alone is not a failure. Nor is a release of this
+        # very version without files: when it was made on GitHub's Releases
+        # page, a later step here adds them.
         shell: bash
         run: |
           if "$HC_OUT/hc.exe" update download fetched > fetched.txt 2>&1; then
@@ -247,8 +249,12 @@ jobs:
             ls -l fetched/Hypercube-*-windows-x64.msi
           else
             cat fetched.txt
-            grep -qE "GitHub answered (403|429)" fetched.txt
-            echo "::warning::GitHub's limit was reached; the download was not checked"
+            if grep -qF "version $HC_VERSION has no file for this system yet" fetched.txt; then
+              echo "::warning::The release of $HC_VERSION has no files yet; the download was not checked"
+            else
+              grep -qE "GitHub answered (403|429)" fetched.txt
+              echo "::warning::GitHub's limit was reached; the download was not checked"
+            fi
           fi
       - uses: actions/upload-artifact@v4
         with:
