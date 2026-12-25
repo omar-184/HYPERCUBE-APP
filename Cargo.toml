@@ -109,6 +109,8 @@ gridcraft-pdf = { path = "vendor/gridcraft-pdf" }
 # Axis limits and error bars of charts; see their Cargo.toml.
 gridcraft-model = { path = "vendor/gridcraft-model" }
 gridcraft-chart = { path = "vendor/gridcraft-chart" }
+# Works out FILTERXML; see vendor/gridcraft-functions/Cargo.toml.
+gridcraft-functions = { path = "vendor/gridcraft-functions" }
 
 # The patched libraries the engines are written against.
 [patch.crates-io]

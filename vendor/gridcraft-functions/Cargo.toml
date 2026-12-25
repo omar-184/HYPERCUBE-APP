@@ -1,0 +1,18 @@
+# GridCraft's worksheet functions, from https://github.com/storytold/gridcraft
+# at 0c0490b28ffa4d5755fe4a50892eae231bf97e2a (MIT or Apache-2.0), with
+# FILTERXML, which gives #VALUE! in the original: src/xpath.rs is new, and
+# src/lib.rs and src/info.rs name it. The tests are left out; ours for
+# FILTERXML are in hc-office. Drop this copy, and its line in the root
+# Cargo.toml, once GridCraft has the function.
+[package]
+name = "gridcraft-functions"
+description = "GridCraft worksheet function library: math, statistics, text, dates, lookup, financial, engineering"
+version = "0.20.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+gridcraft-core = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
+roxmltree = "0.21"
