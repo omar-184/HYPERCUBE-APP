@@ -3660,6 +3660,7 @@ version = "0.4.0"
 dependencies = [
  "android_logger",
  "arboard",
+ "chrono",
  "cpal",
  "dirs",
  "fontique 0.12.0",

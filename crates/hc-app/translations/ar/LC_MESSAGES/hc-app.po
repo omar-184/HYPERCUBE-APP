@@ -1121,3 +1121,93 @@ msgstr "إنهاء مع التراجع"
 
 msgid "Macro: {}"
 msgstr "الماكرو: {}"
+
+msgid "All slides"
+msgstr "كل الشرائح"
+
+msgid "Black screen"
+msgstr "شاشة سوداء"
+
+msgid "White screen"
+msgstr "شاشة بيضاء"
+
+msgid "Black"
+msgstr "أسود"
+
+msgid "Blue"
+msgstr "أزرق"
+
+msgid "Green"
+msgstr "أخضر"
+
+msgid "Red"
+msgstr "أحمر"
+
+msgid "White"
+msgstr "أبيض"
+
+msgid "Yellow"
+msgstr "أصفر"
+
+msgid "Clock"
+msgstr "الساعة"
+
+msgid "End the show"
+msgstr "إنهاء العرض"
+
+msgid "Erase all on this slide"
+msgstr "مسح كل الرسم من هذه الشريحة"
+
+msgid "Eraser"
+msgstr "ممحاة"
+
+msgid "Hidden"
+msgstr "مخفية"
+
+msgid "Hide the tools"
+msgstr "إخفاء الأدوات"
+
+msgid "Show the tools"
+msgstr "إظهار الأدوات"
+
+msgid "Highlighter"
+msgstr "قلم تمييز"
+
+msgid "Laser pointer"
+msgstr "مؤشر ليزر"
+
+msgid "Larger notes"
+msgstr "تكبير الملاحظات"
+
+msgid "Smaller notes"
+msgstr "تصغير الملاحظات"
+
+msgid "Next slide"
+msgstr "الشريحة التالية"
+
+msgid "Next: step {} of {}"
+msgstr "التالي: الخطوة {} من {}"
+
+msgid "Next: the end of the show"
+msgstr "التالي: نهاية العرض"
+
+msgid "No notes on this slide"
+msgstr "لا توجد ملاحظات على هذه الشريحة"
+
+msgid "Pen"
+msgstr "قلم"
+
+msgid "Presenter view"
+msgstr "شاشة مقدّم العرض"
+
+msgid "Start the time again"
+msgstr "بدء الوقت من جديد"
+
+msgid "Swap the screens"
+msgstr "تبديل الشاشتين"
+
+msgid "Time on this slide"
+msgstr "الوقت على هذه الشريحة"
+
+msgid "Time since the start"
+msgstr "الوقت منذ البداية"

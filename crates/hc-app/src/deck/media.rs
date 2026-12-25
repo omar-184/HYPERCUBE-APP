@@ -12,7 +12,7 @@ use hc_ui::Language;
 use slint::{ComponentHandle, Image, Model, ModelRc, Timer, TimerMode, VecModel};
 
 use super::{image, language, say, with_state};
-use crate::ui::{AppWindow, DeckBridge, DeckFilm};
+use crate::ui::{AppWindow, DeckBridge, DeckFilm, ShowBridge};
 
 /// The longest side of a picture while something moves in the show, to
 /// begin with.
@@ -191,17 +191,18 @@ fn show(ui: &AppWindow) -> Option<f32> {
     if let Some((shots, size)) = shots {
         films(shots, size);
     }
+    super::present::follow(ui);
     next
 }
 
 /// Draws the show as it is, as large as the screen allows; while something
 /// moves on it as finely as the computer keeps up with.
 pub fn draw_show(ui: &AppWindow, moving: bool) {
-    let size = ui.window().size();
+    let (wide, high) = super::present::size(ui);
     let drawn = with_state(|s| {
         let st = s.deck.as_mut()?;
         let (w, h) = st.deck.size();
-        let full = (size.width as f32 / w).min(size.height as f32 / h).max(0.1);
+        let full = (wide / w).min(high / h).max(0.1);
         if !moving {
             return st.deck.show_picture(full).as_ref().map(image);
         }
@@ -216,14 +217,17 @@ pub fn draw_show(ui: &AppWindow, moving: bool) {
         }
         drawn
     });
-    ui.global::<DeckBridge>()
-        .set_show_image(drawn.unwrap_or_default());
+    super::present::picture(ui, drawn.unwrap_or_default());
 }
 
 /// Connects the play button.
 pub fn wire(ui: &AppWindow) {
     let bridge = ui.global::<DeckBridge>();
-    FILMS.with(|(rows, _)| bridge.set_films(ModelRc::from(rows.clone())));
+    FILMS.with(|(rows, _)| {
+        bridge.set_films(ModelRc::from(rows.clone()));
+        ui.global::<ShowBridge>()
+            .set_films(ModelRc::from(rows.clone()));
+    });
     let w = ui.as_weak();
     bridge.on_clip_toggle(move || act(&w.unwrap(), "toggle", None));
     let w = ui.as_weak();

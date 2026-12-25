@@ -1,0 +1,758 @@
+// The slide show: the slide over the whole screen with a bar of tools, the
+// presenter's screen, all slides to jump to, and the audience's own window
+// on a second screen. Rust (`deck/present.rs`) decides what each key and
+// button does; `DeckBridge.showing` says whether a show is on.
+
+import { Theme, Icon } from "theme.slint";
+import { MoreLine } from "sheets.slint";
+import { AskBridge } from "ask.slint";
+
+// A slide in the list of slides.
+export struct DeckThumb {
+    image: image,
+    title: string,
+    hidden: bool,
+}
+
+// A film's picture over the slide, placed by parts of the slide's width and
+// height.
+export struct DeckFilm {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    turn: angle,
+    picture: image,
+}
+
+// A line drawn in the show: path commands and thickness in points of the
+// slide.
+export struct ShowInk {
+    path: string,
+    color: color,
+    width: float,
+}
+
+struct ShowTool {
+    id: string,
+    icon: string,
+    label: string,
+}
+
+export global ShowBridge {
+    // The slide's width in points, and its height over its width.
+    in-out property <float> wide: 960;
+    in-out property <float> shape: 0.5625;
+    in-out property <image> image;
+    in-out property <[DeckFilm]> films;
+    in-out property <[ShowInk]> ink;
+    // What the audience sees: 0 the slide, 1 black, 2 white.
+    in-out property <int> screen;
+    // What the pointer does: "" clicks, "pen", "marker", "rubber", "laser".
+    in-out property <string> tool;
+    in-out property <color> color;
+    // The laser's spot, by parts of the slide.
+    in-out property <bool> laser;
+    in-out property <float> laser-x;
+    in-out property <float> laser-y;
+    in-out property <bool> presenter;
+    // The audience has a window of its own on another screen.
+    in-out property <bool> two;
+    in-out property <bool> slides-open;
+    in-out property <[DeckThumb]> slides;
+    in-out property <int> current;
+    in-out property <image> next-image;
+    in-out property <bool> has-next;
+    in-out property <int> step;
+    in-out property <int> steps;
+    in-out property <string> notes;
+    in-out property <bool> notes-rtl;
+    in-out property <length> notes-size: 20px;
+    in-out property <string> clock;
+    in-out property <string> elapsed;
+    in-out property <bool> paused;
+    in-out property <bool> rehearsing;
+    // Time on this slide, in a rehearsal.
+    in-out property <string> here;
+    // The number typed so far, to go to that slide with Enter.
+    in-out property <string> typed;
+    callback act(string);
+    callback key(string, bool, bool, bool);
+    callback click(float, float);
+    // The tool in use: begins, goes on, is lifted. The laser only goes on.
+    callback down(float, float);
+    callback to(float, float);
+    callback lift;
+    callback second;
+}
+
+// The films that were started, over the slide that fills the parent.
+export component FilmLayer inherits Rectangle {
+    in property <[DeckFilm]> films;
+    for f in root.films: Image {
+        x: f.x * root.width;
+        y: f.y * root.height;
+        width: f.w * root.width;
+        height: f.h * root.height;
+        source: f.picture;
+        image-fit: fill;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-rotation: f.turn;
+    }
+}
+
+// What the audience sees, as large as fits, in the middle.
+component ShowSlide inherits Rectangle {
+    in property <image> image;
+    in property <[DeckFilm]> films;
+    in property <[ShowInk]> ink;
+    in property <float> wide;
+    in property <float> shape;
+    in property <int> screen;
+    in property <bool> laser;
+    in property <float> laser-x;
+    in property <float> laser-y;
+    out property <length> slide-x: slide.x;
+    out property <length> slide-y: slide.y;
+    out property <length> slide-w: slide.width;
+    out property <length> slide-h: slide.height;
+    background: #000000;
+    clip: true;
+    slide := Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width, parent.height / root.shape);
+        height: self.width * root.shape;
+        Image {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            source: root.image;
+            image-fit: fill;
+        }
+        FilmLayer {
+            films: root.films;
+        }
+        for s in root.ink: Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: root.wide;
+            viewbox-height: root.wide * root.shape;
+            commands: s.path;
+            fill: transparent;
+            stroke: s.color;
+            stroke-width: max(s.width * slide.width / root.wide, 1px);
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+    }
+    if root.screen != 0: Rectangle {
+        background: root.screen == 1 ? #000000 : #ffffff;
+    }
+    if root.laser && root.screen == 0: Rectangle {
+        property <length> size: max(slide.width * 0.014, 10px);
+        x: slide.x + root.laser-x * slide.width - self.size / 2;
+        y: slide.y + root.laser-y * slide.height - self.size / 2;
+        width: self.size;
+        height: self.size;
+        border-radius: self.size / 2;
+        background: #ff3b30;
+        drop-shadow-blur: self.size;
+        drop-shadow-color: #ff3b30;
+    }
+}
+
+// The slide a presenter works on: clicks go on or start something, the
+// tools draw.
+component ShowStage inherits ShowSlide {
+    callback stirred;
+    // Nothing is to be seen of the pointer.
+    in property <bool> quiet;
+    out property <bool> drawing: ta.pressed && ShowBridge.tool != "";
+    property <length> down-x;
+    property <length> down-y;
+    image: ShowBridge.image;
+    films: ShowBridge.films;
+    ink: ShowBridge.ink;
+    wide: ShowBridge.wide;
+    shape: ShowBridge.shape;
+    laser: ShowBridge.laser;
+    laser-x: ShowBridge.laser-x;
+    laser-y: ShowBridge.laser-y;
+    ta := TouchArea {
+        property <float> at-x: (self.mouse-x - root.slide-x) / root.slide-w;
+        property <float> at-y: (self.mouse-y - root.slide-y) / root.slide-h;
+        mouse-cursor: ShowBridge.tool == "laser" || root.quiet ? none : ShowBridge.tool == "" ? default : crosshair;
+        function hover() {
+            root.stirred();
+            if (ShowBridge.tool == "laser" && (self.has-hover || self.pressed)) { ShowBridge.to(self.at-x, self.at-y); }
+        }
+        changed mouse-x => { self.hover(); }
+        changed mouse-y => { self.hover(); }
+        changed has-hover => { if (!self.has-hover && ShowBridge.tool == "laser") { ShowBridge.lift(); } }
+        moved => {
+            if (self.pressed && ShowBridge.tool != "") { ShowBridge.to(self.at-x, self.at-y); }
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.down-x = self.mouse-x;
+                root.down-y = self.mouse-y;
+                if (e.button == PointerEventButton.right) {
+                    ShowBridge.act("prev");
+                } else if (ShowBridge.tool != "") {
+                    ShowBridge.down(self.at-x, self.at-y);
+                }
+            }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                if (ShowBridge.tool != "") { ShowBridge.lift(); }
+            }
+        }
+        clicked => {
+            // Pointing with the laser while a finger is down is no click.
+            if (ShowBridge.tool == "" || (ShowBridge.tool == "laser" && abs(self.mouse-x - root.down-x) < 8px && abs(self.mouse-y - root.down-y) < 8px)) {
+                ShowBridge.click(self.at-x, self.at-y);
+            }
+        }
+    }
+}
+
+// White on dark, whatever the look of the app.
+component ShowButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> on;
+    in property <bool> flip;
+    in property <bool> below;
+    callback clicked;
+    callback stirred;
+    width: 44px;
+    height: 44px;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        width: 38px;
+        height: 38px;
+        border-radius: 19px;
+        background: ta.pressed ? #ffffff59 : root.on ? #ffffff40 : ta.has-hover ? #ffffff26 : transparent;
+        Icon {
+            commands: root.icon;
+            tint: white;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            transform-scale-x: root.flip ? -1 : 1;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        changed mouse-x => { root.stirred(); }
+        changed mouse-y => { root.stirred(); }
+    }
+    if ta.has-hover && !Theme.touch: Rectangle {
+        y: root.below ? root.height + 2px : -self.height - 4px;
+        width: words.preferred-width + 16px;
+        height: 26px;
+        border-radius: 6px;
+        background: #000000d9;
+        words := Text {
+            text: root.label;
+            color: white;
+            font-size: Theme.footnote;
+        }
+    }
+}
+
+component Swatch inherits Rectangle {
+    in property <color> paint;
+    in property <string> code;
+    in property <string> label;
+    width: 40px;
+    height: 44px;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { ShowBridge.act("color:" + root.code); }
+    Rectangle {
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        background: root.paint;
+        border-width: ShowBridge.color == root.paint ? 3px : 1px;
+        border-color: ShowBridge.color == root.paint ? white : #ffffff66;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { ShowBridge.act("color:" + root.code); }
+    }
+}
+
+// The tools of the show, in one row or two, and over them what the tool in
+// the hand can be set to.
+component ShowBar inherits Rectangle {
+    // The room there is.
+    in property <length> room;
+    // On the presenter's screen it is part of the page.
+    in property <bool> plain;
+    callback stirred;
+    property <[ShowTool]> tools: [
+        { id: "prev", icon: "M15 5l-7 7 7 7", label: @tr("Previous") },
+        { id: "next", icon: "M9 5l7 7-7 7", label: @tr("Next") },
+        { id: "pen", icon: "M4 20l1-5L16 4l4 4L9 19z M13 7l4 4", label: @tr("Pen") },
+        { id: "marker", icon: "M8 14l8-10 4 3-8 10z M8 14l-2 4 6-1 M4 21h16", label: @tr("Highlighter") },
+        { id: "rubber", icon: "M4 15l9-10 7 6-8 9H8z M8.500 10l7 6 M12 20h8", label: @tr("Eraser") },
+        { id: "laser", icon: "M12 11l1 1-1 1-1-1z M12 4v3 M12 17v3 M4 12h3 M17 12h3 M6.500 6.500l2 2 M15.500 15.500l2 2 M17.500 6.500l-2 2 M8.500 15.500l-2 2", label: @tr("Laser pointer") },
+        { id: "black", icon: "M3 5h18v12H3z M9 21h6 M7 9l10 4", label: @tr("Black screen") },
+        { id: "slides", icon: "M4 5h7v6H4z M13 5h7v6h-7z M4 13h7v6H4z M13 13h7v6h-7z", label: @tr("All slides") },
+        { id: "presenter", icon: "M3 5h11v8H3z M17 5h4 M17 9h4 M17 13h4 M3 17h18 M3 20h12", label: @tr("Presenter view") },
+        { id: "end", icon: "M6 6l12 12 M18 6L6 18", label: @tr("End the show") },
+    ];
+    property <int> across: self.room >= 10 * 44px + 16px ? 10 : 5;
+    property <length> rows-h: 44px * (10 / self.across);
+    property <bool> colors: ShowBridge.tool == "pen" || ShowBridge.tool == "marker";
+    property <bool> extra: self.colors || ShowBridge.tool == "rubber";
+    out property <length> base-h: self.rows-h + 8px;
+    width: 44px * self.across + 16px;
+    height: self.base-h;
+    if root.extra: Rectangle {
+        y: -52px;
+        width: row.preferred-width + 16px;
+        height: 48px;
+        border-radius: 24px;
+        background: #1c1c1eeb;
+        TouchArea { }
+        row := HorizontalLayout {
+            x: 8px;
+            y: 2px;
+            width: self.preferred-width;
+            if root.colors: Swatch { paint: #e02020; code: "E02020"; label: @tr("Red"); }
+            if root.colors: Swatch { paint: #ffd60a; code: "FFD60A"; label: @tr("Yellow"); }
+            if root.colors: Swatch { paint: #28b446; code: "28B446"; label: @tr("Green"); }
+            if root.colors: Swatch { paint: #0071e3; code: "0071E3"; label: @tr("Blue"); }
+            if root.colors: Swatch { paint: #000000; code: "000000"; label: @tr("Black"); }
+            if root.colors: Swatch { paint: #ffffff; code: "FFFFFF"; label: @tr("White"); }
+            ShowButton {
+                icon: "M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13";
+                label: @tr("Erase all on this slide");
+                stirred => { root.stirred(); }
+                clicked => { ShowBridge.act("clear"); }
+            }
+        }
+    }
+    Rectangle {
+        border-radius: 26px;
+        background: root.plain ? transparent : #1c1c1eeb;
+    }
+    TouchArea { }
+    for t[i] in root.tools: ShowButton {
+        property <int> column: Math.mod(i, root.across);
+        x: 8px + 44px * (Theme.rtl ? root.across - 1 - self.column : self.column);
+        y: 4px + 44px * floor(i / root.across);
+        icon: t.icon;
+        label: t.label;
+        flip: Theme.rtl && i < 2;
+        on: t.id == ShowBridge.tool || (t.id == "black" && ShowBridge.screen != 0) || (t.id == "slides" && ShowBridge.slides-open) || (t.id == "presenter" && ShowBridge.presenter);
+        stirred => { root.stirred(); }
+        clicked => { ShowBridge.act(t.id); }
+    }
+}
+
+// Every slide, to go to one.
+component AllSlides inherits Rectangle {
+    property <int> across: max(2, floor((self.width - 12px) / 212px));
+    property <length> cell-w: (self.width - 12px) / self.across;
+    property <length> cell-h: (self.cell-w - 12px) * ShowBridge.shape + 34px;
+    background: #1c1c1e;
+    TouchArea { }
+    flick := Flickable {
+        y: 56px;
+        height: root.height - self.y;
+        content-width: self.width;
+        content-height: max(self.height, root.cell-h * ceil(ShowBridge.slides.length / root.across) + 12px);
+        init => {
+            // The slide that is on is in view.
+            self.content-y = -clamp(root.cell-h * floor(ShowBridge.current / root.across) - root.cell-h, 0px, max(0px, self.content-height - self.height));
+        }
+        for t[i] in ShowBridge.slides: Rectangle {
+            property <int> column: Math.mod(i, root.across);
+            x: 6px + root.cell-w * (Theme.rtl ? root.across - 1 - self.column : self.column);
+            y: root.cell-h * floor(i / root.across);
+            width: root.cell-w;
+            height: root.cell-h;
+            accessible-role: button;
+            accessible-label: (i + 1) + " " + t.title;
+            accessible-action-default => { ShowBridge.act("goto:" + (i + 1)); }
+            Rectangle {
+                x: 6px;
+                y: 0;
+                width: parent.width - 12px;
+                height: self.width * ShowBridge.shape;
+                background: #3a3a3c;
+                opacity: t.hidden ? 0.45 : 1;
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: t.image;
+                    image-fit: fill;
+                }
+                Rectangle {
+                    border-width: i == ShowBridge.current ? 3px : ta.has-hover ? 2px : 0px;
+                    border-color: i == ShowBridge.current ? #ff9f0a : white;
+                }
+            }
+            Text {
+                x: 6px;
+                y: parent.height - 32px;
+                width: parent.width - 12px;
+                height: 24px;
+                text: t.hidden ? (i + 1) + " · " + @tr("Hidden") : (i + 1);
+                color: white;
+                font-size: Theme.footnote;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { ShowBridge.act("goto:" + (i + 1)); }
+            }
+        }
+    }
+    Text {
+        x: 60px;
+        y: 6px;
+        width: parent.width - 120px;
+        height: 44px;
+        text: @tr("All slides");
+        color: white;
+        font-size: Theme.body;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ShowButton {
+        x: Theme.rtl ? 8px : parent.width - self.width - 8px;
+        y: 6px;
+        below: true;
+        icon: "M6 6l12 12 M18 6L6 18";
+        label: @tr("Close");
+        clicked => { ShowBridge.act("slides"); }
+    }
+}
+
+// What the one who presents sees: the slide, what comes next, the notes and
+// the time.
+component PresenterScreen inherits Rectangle {
+    property <length> gap: 12px;
+    property <length> top-h: 52px;
+    property <length> body-h: self.height - self.top-h - bar.base-h - self.gap;
+    property <bool> side: self.width > self.body-h * 1.2;
+    // Where the slide is, and where the rest goes: beside it, or under it.
+    property <length> main-w: self.side ? min((self.width - 3 * self.gap) * 0.62, self.body-h / ShowBridge.shape) : min(self.width - 2 * self.gap, self.body-h * 0.45 / ShowBridge.shape);
+    property <length> main-h: self.main-w * ShowBridge.shape;
+    property <length> rest-w: self.side ? self.width - self.main-w - 3 * self.gap : self.width - 2 * self.gap;
+    property <length> rest-y: self.side ? self.top-h : self.top-h + self.main-h + self.gap;
+    property <length> rest-h: self.top-h + self.body-h - self.rest-y;
+    property <length> next-h: min(self.rest-h * 0.36, (self.rest-w - 100px) * ShowBridge.shape);
+    property <length> next-w: self.next-h / ShowBridge.shape;
+    property <length> notes-y: self.rest-y + 26px + self.next-h + 8px;
+    background: #1c1c1e;
+    clip: true;
+    TouchArea { }
+
+    // Time.
+    HorizontalLayout {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: 44px;
+        for side in Theme.rtl ? [2, 1, 0] : [0, 1, 2]: HorizontalLayout {
+            horizontal-stretch: side == 1 ? 1 : 0;
+            if side == 0: Text {
+                min-width: 88px;
+                text: ShowBridge.elapsed;
+                color: ShowBridge.paused ? #ff9f0a : white;
+                font-size: 22px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-label: @tr("Time since the start") + " " + self.text;
+            }
+            if side == 0 && !ShowBridge.rehearsing: ShowButton {
+                below: true;
+                icon: ShowBridge.paused ? "M8 5l11 7-11 7z" : "M9 5v14 M15 5v14";
+                label: ShowBridge.paused ? @tr("Go on") : @tr("Pause");
+                clicked => { ShowBridge.act("pause"); }
+            }
+            if side == 0 && !ShowBridge.rehearsing: ShowButton {
+                below: true;
+                icon: "M5 12a7 7 0 1 0 2.500-5.300 M8 3L7.300 7l4 0.500";
+                label: @tr("Start the time again");
+                clicked => { ShowBridge.act("restart"); }
+            }
+            if side == 0 && ShowBridge.rehearsing: Text {
+                text: "  " + ShowBridge.here + "  ";
+                color: #98989f;
+                font-size: 18px;
+                vertical-alignment: center;
+                accessible-label: @tr("Time on this slide") + " " + self.text;
+            }
+            if side == 1: Text {
+                text: (ShowBridge.current + 1) + " / " + ShowBridge.slides.length;
+                color: white;
+                font-size: Theme.body;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if side == 2 && ShowBridge.two: ShowButton {
+                below: true;
+                icon: "M4 8h14 M14 4l4 4-4 4 M20 16H6 M10 12l-4 4 4 4";
+                label: @tr("Swap the screens");
+                clicked => { ShowBridge.act("swap"); }
+            }
+            if side == 2: Text {
+                min-width: 64px;
+                text: ShowBridge.clock;
+                color: #98989f;
+                font-size: 18px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-label: @tr("Clock") + " " + self.text;
+            }
+        }
+    }
+
+    stage := ShowStage {
+        x: !root.side ? (root.width - self.width) / 2 : Theme.rtl ? root.width - self.width - root.gap : root.gap;
+        y: root.top-h;
+        width: root.main-w;
+        height: root.main-h;
+        // The presenter still sees the slide that is hidden from the others.
+        if ShowBridge.screen != 0: Rectangle {
+            x: 8px;
+            y: 8px;
+            width: said.preferred-width + 20px;
+            height: 28px;
+            border-radius: 14px;
+            background: #000000cc;
+            said := Text {
+                text: ShowBridge.screen == 1 ? @tr("Black screen") : @tr("White screen");
+                color: #ff9f0a;
+                font-size: Theme.footnote;
+            }
+        }
+    }
+
+    rest := Rectangle {
+        x: !root.side || Theme.rtl ? root.gap : root.main-w + 2 * root.gap;
+        y: root.rest-y;
+        width: root.rest-w;
+        height: root.rest-h;
+        Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: 26px;
+            text: !ShowBridge.has-next && ShowBridge.step >= ShowBridge.steps ? @tr("Next: the end of the show") : ShowBridge.step < ShowBridge.steps ? @tr("Next: step {} of {}", ShowBridge.step + 1, ShowBridge.steps) : @tr("Next slide");
+            color: #98989f;
+            font-size: Theme.footnote;
+            overflow: elide;
+            horizontal-alignment: Theme.rtl ? right : left;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            x: Theme.rtl ? parent.width - self.width : 0;
+            y: 26px;
+            width: root.next-w;
+            height: root.next-h;
+            background: #000000;
+            if ShowBridge.has-next: Image {
+                width: 100%;
+                height: 100%;
+                source: ShowBridge.next-image;
+                image-fit: fill;
+            }
+        }
+        for up[i] in [false, true]: ShowButton {
+            x: Theme.rtl ? 44px * (1 - i) : parent.width - 44px * (2 - i);
+            y: root.notes-y - root.rest-y - 48px;
+            icon: up ? "M3 19l6-14 6 14 M5 14h8 M19 6v6 M16 9h6" : "M3 19l6-14 6 14 M5 14h8 M16 9h6";
+            label: up ? @tr("Larger notes") : @tr("Smaller notes");
+            clicked => { ShowBridge.act(up ? "larger" : "smaller"); }
+        }
+        notes := Flickable {
+            x: 0;
+            y: root.notes-y - root.rest-y;
+            width: parent.width;
+            height: max(parent.height - self.y, 0px);
+            content-width: self.width;
+            content-height: max(self.height, words.preferred-height + 8px);
+            interactive: self.content-height > self.height;
+            property <int> on: ShowBridge.current;
+            changed on => { self.content-y = 0; }
+            words := Text {
+                x: 0;
+                y: 0;
+                width: notes.width - 10px;
+                text: ShowBridge.notes != "" ? ShowBridge.notes : @tr("No notes on this slide");
+                color: ShowBridge.notes != "" ? white : #98989f;
+                font-size: ShowBridge.notes-size;
+                wrap: word-wrap;
+                horizontal-alignment: (ShowBridge.notes != "" ? ShowBridge.notes-rtl : Theme.rtl) ? right : left;
+            }
+        }
+        if notes.content-height > notes.height + 1px: MoreLine {
+            x: parent.width - self.width;
+            y: notes.y;
+            height: notes.height;
+            at: notes.content-y;
+            total: notes.content-height;
+        }
+    }
+    bar := ShowBar {
+        y: root.height - self.height;
+        room: root.width;
+        plain: true;
+    }
+}
+
+component ShowKeys inherits FocusScope {
+    // A question over the show had the keys.
+    property <bool> asked: AskBridge.text != "";
+    changed asked => { if (!self.asked) { self.focus(); } }
+    callback pressed-key(string, bool, bool, bool);
+    init => { self.focus(); }
+    key-pressed(event) => {
+        root.pressed-key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+        accept
+    }
+}
+
+// A show on this window: only the slide, or the presenter's screen.
+export component SlideShow inherits Rectangle {
+    // The tools show for a while after the mouse moved. A finger opens and
+    // closes them with the button in the corner.
+    property <bool> awake;
+    property <bool> tools: !stage.drawing && (self.awake || ShowBridge.tool != "");
+    background: #000000;
+    function stir() {
+        if (!Theme.touch) {
+            root.awake = true;
+            rest.restart();
+        }
+    }
+    keys := ShowKeys {
+        pressed-key(text, ctrl, shift, alt) => { ShowBridge.key(text, ctrl, shift, alt); }
+    }
+    Timer {
+        interval: 1s;
+        running: true;
+        triggered => { ShowBridge.second(); }
+    }
+    rest := Timer {
+        interval: 3s;
+        running: root.awake && !Theme.touch;
+        triggered => { root.awake = false; }
+    }
+    stage := ShowStage {
+        visible: !ShowBridge.presenter;
+        width: 100%;
+        height: 100%;
+        screen: ShowBridge.screen;
+        quiet: !root.awake && !Theme.touch;
+        stirred => { root.stir(); }
+    }
+    if !ShowBridge.presenter && root.tools: ShowBar {
+        y: root.height - self.height - 12px;
+        room: root.width;
+        stirred => { root.stir(); }
+    }
+    if !ShowBridge.presenter && Theme.touch && !root.tools && !stage.drawing: ShowButton {
+        x: Theme.rtl ? 8px : root.width - self.width - 8px;
+        y: root.height - self.height - 8px;
+        opacity: 0.75;
+        background: #1c1c1e;
+        border-radius: 22px;
+        icon: "M6 11l1 1-1 1-1-1z M12 11l1 1-1 1-1-1z M18 11l1 1-1 1-1-1z";
+        label: @tr("Show the tools");
+        clicked => { root.awake = true; }
+    }
+    if !ShowBridge.presenter && Theme.touch && root.awake && !stage.drawing: ShowButton {
+        x: Theme.rtl ? 8px : root.width - self.width - 8px;
+        y: 8px;
+        opacity: 0.75;
+        background: #1c1c1e;
+        border-radius: 22px;
+        icon: "M6 9l6 6 6-6";
+        label: @tr("Hide the tools");
+        clicked => { ShowBridge.act("arrow"); root.awake = false; }
+    }
+    if !ShowBridge.presenter && ShowBridge.rehearsing: Rectangle {
+        x: Theme.rtl ? root.width - self.width - 12px : 12px;
+        y: 12px;
+        width: times.preferred-width + 28px;
+        height: 36px;
+        border-radius: 18px;
+        background: #1c1c1eeb;
+        times := Text {
+            text: ShowBridge.here + "   |   " + ShowBridge.elapsed;
+            color: white;
+            font-size: Theme.body;
+            accessible-label: @tr("Time on this slide") + " " + self.text;
+        }
+    }
+    if ShowBridge.presenter: PresenterScreen {
+        width: 100%;
+        height: 100%;
+    }
+    if ShowBridge.slides-open: AllSlides {
+        width: 100%;
+        height: 100%;
+    }
+    if ShowBridge.typed != "": Rectangle {
+        width: number.preferred-width + 48px;
+        height: 72px;
+        border-radius: 16px;
+        background: #1c1c1eeb;
+        number := Text {
+            text: ShowBridge.typed;
+            color: white;
+            font-size: 34px;
+            font-weight: 600;
+        }
+    }
+}
+
+// The audience's window, on the other screen. Each window has bridges of its
+// own, so this one is given all it shows.
+export component AudienceWindow inherits Window {
+    in property <image> image <=> slide.image;
+    in property <[DeckFilm]> films <=> slide.films;
+    in property <[ShowInk]> ink <=> slide.ink;
+    in property <float> wide <=> slide.wide;
+    in property <float> shape <=> slide.shape;
+    in property <int> screen <=> slide.screen;
+    in property <bool> laser <=> slide.laser;
+    in property <float> laser-x <=> slide.laser-x;
+    in property <float> laser-y <=> slide.laser-y;
+    callback key(string, bool, bool, bool);
+    callback click(float, float);
+    title: @tr("Slide show") + " - Hypercube";
+    icon: @image-url("../icons/hypercube.png");
+    background: #000000;
+    preferred-width: 960px;
+    preferred-height: 540px;
+    slide := ShowSlide {
+        width: 100%;
+        height: 100%;
+    }
+    TouchArea {
+        mouse-cursor: none;
+        clicked => {
+            root.click((self.mouse-x - slide.slide-x) / slide.slide-w, (self.mouse-y - slide.slide-y) / slide.slide-h);
+        }
+    }
+    ShowKeys {
+        pressed-key(text, ctrl, shift, alt) => { root.key(text, ctrl, shift, alt); }
+    }
+}

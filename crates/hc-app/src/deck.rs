@@ -8,6 +8,7 @@
 //! into changes.
 
 mod media;
+mod present;
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -27,7 +28,7 @@ use slint::{
 };
 
 use crate::keys::latin;
-use crate::ui::{AppWindow, DeckBridge, DeckDot, DeckThumb, WordItem, WordTrace};
+use crate::ui::{AppWindow, DeckBridge, DeckDot, DeckThumb, ShowBridge, WordItem, WordTrace};
 use crate::word::{SPACINGS, size_label, swatch};
 use crate::{file_name, language, save_settings, sync_bars, with_state};
 
@@ -219,6 +220,8 @@ pub fn resume(ui: &AppWindow, path: PathBuf, mut st: DeckState) {
     THUMBS.with(|(rows, _)| {
         rows.set_vec(Vec::new());
         bridge.set_thumbs(ModelRc::from(rows.clone()));
+        ui.global::<ShowBridge>()
+            .set_slides(ModelRc::from(rows.clone()));
     });
     bridge.set_shape(h / w.max(1.0));
     bridge.set_bar("".into());
@@ -239,11 +242,11 @@ pub fn close(ui: &AppWindow) {
     let bridge = ui.global::<DeckBridge>();
     if bridge.get_showing() {
         bridge.set_showing(false);
+        present::drop_all(ui);
         ui.window().set_fullscreen(false);
     }
     bridge.set_open(false);
     bridge.set_slide(Image::default());
-    bridge.set_show_image(Image::default());
     media::clear(ui);
     THUMBS.with(|(rows, timer)| {
         timer.stop();
@@ -979,7 +982,7 @@ fn act(ui: &AppWindow, id: &str) {
         }
         "focus" => {}
         "show" => {
-            start_show(ui);
+            start_show(ui, How::Plain, false);
             return;
         }
         "find" | "link-bar" => {
@@ -1148,7 +1151,10 @@ fn turn(key: &str, at: usize, count: usize) -> Option<usize> {
 fn key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
     use slint::platform::Key;
     if text == slint::SharedString::from(Key::F5).as_str() {
-        start_show(ui);
+        // As in PowerPoint: from the first slide, from this one with Shift,
+        // and on the presenter's screen with Alt.
+        let how = if alt { How::Presenter } else { How::Plain };
+        start_show(ui, how, !shift && !alt);
         return true;
     }
     if let Some(name) = key_name(text) {
@@ -1480,20 +1486,24 @@ pub fn print(ui: &AppWindow) {
 // ----------------------------------------------------------------------
 // Slide show
 
-fn start_show(ui: &AppWindow) {
+pub use present::{How, begins};
+
+/// Begins the show at the slide in view, or with its first slide.
+pub fn start_show(ui: &AppWindow, how: How, first: bool) {
     let begun = with_state(|s| {
         let st = s.deck.as_mut()?;
-        let current = st.deck.current();
+        let current = if first { 0 } else { st.deck.current() };
         let list = st.deck.show_order();
-        let first = *list.iter().find(|i| **i >= current).or(list.first())?;
-        st.show_at = first;
-        st.deck.show_start(first).then_some(())
+        let at = list.iter().find(|i| **i >= current).or(list.first())?;
+        st.show_at = *at;
+        st.deck.show_start(*at).then_some(())
     });
     if begun.is_none() {
         return;
     }
     media::clear(ui);
     ui.window().set_fullscreen(true);
+    present::begin(ui, how);
     ui.global::<DeckBridge>().set_showing(true);
     media::beat(ui);
 }
@@ -1506,31 +1516,28 @@ pub fn show_again(ui: &AppWindow) {
 }
 
 fn end_show(ui: &AppWindow) {
-    let at = with_state(|s| {
+    let bridge = ui.global::<DeckBridge>();
+    if !bridge.get_showing() {
+        return;
+    }
+    let left = with_state(|s| {
         let st = s.deck.as_mut()?;
         st.deck.show_end();
-        Some(st.show_at)
+        Some((st.show_at, st.deck.show_left()))
     });
-    let bridge = ui.global::<DeckBridge>();
     media::clear(ui);
     bridge.set_showing(false);
-    bridge.set_show_image(Image::default());
     ui.window().set_fullscreen(false);
+    let (at, left) = left.unzip();
     if let Some(at) = at {
         go(ui, at);
     }
     show(ui, false);
     focus(ui);
+    present::end(ui, left.unwrap_or_default());
 }
 
-fn show_key(ui: &AppWindow, key: &str) {
-    let to = match key {
-        "next" => Go::Next,
-        "prev" => Go::Back,
-        "first" => Go::First,
-        "last" => Go::Last,
-        _ => return end_show(ui),
-    };
+fn show_go(ui: &AppWindow, to: Go) {
     let went = with_state(|s| s.deck.as_mut().map(|st| st.deck.show_go(to)));
     went_on(ui, went);
 }
@@ -1692,10 +1699,7 @@ pub fn wire(ui: &AppWindow) {
     });
     let w = ui.as_weak();
     bridge.on_export(move || export(&w.unwrap()));
-    let w = ui.as_weak();
-    bridge.on_show_key(move |key| show_key(&w.unwrap(), &key));
-    let w = ui.as_weak();
-    bridge.on_show_click(move |x, y| show_click(&w.unwrap(), x, y));
+    present::wire(ui);
     media::wire(ui);
 }
 

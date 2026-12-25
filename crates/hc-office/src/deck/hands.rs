@@ -126,7 +126,7 @@ fn said<'a>(given: &'a [(String, String)], key: &str) -> Option<&'a str> {
 }
 
 /// How far a place is from a line between two others.
-fn off_line(p: Point, a: Point, b: Point) -> f64 {
+pub(super) fn off_line(p: Point, a: Point, b: Point) -> f64 {
     let ab = b - a;
     let long = ab.hypot2();
     let t = if long > 0.0 {

@@ -19,6 +19,7 @@ use deckcraft_engine::render::{
     composite_transition, place_slide, render_blend, render_slide,
 };
 
+use super::present::{Presenting, Screen};
 use super::{Deck, Spot};
 use crate::word::Picture;
 
@@ -33,6 +34,8 @@ pub enum Go {
     First,
     /// To the last slide.
     Last,
+    /// To this slide, also one the show would leave out.
+    Slide(usize),
 }
 
 /// What came of a key or a click in the show.
@@ -75,11 +78,11 @@ struct Change {
 
 /// A slide show that is on.
 pub(super) struct Show {
-    state: ShowState,
+    pub(super) state: ShowState,
     start: Instant,
     /// Seconds that were jumped over.
     skipped: f64,
-    timeline: Timeline,
+    pub(super) timeline: Timeline,
     placed: Placed,
     change: Option<Change>,
     /// When the slide came, when its step began, and when the last ended.
@@ -91,6 +94,9 @@ pub(super) struct Show {
     before: Option<usize>,
     /// What the last picture showed.
     drawn: Option<Look>,
+    /// The time at which the slide was reached, for the time spent on it.
+    reached: f64,
+    pub(super) presenting: Presenting,
 }
 
 /// All that a still picture of the show depends on.
@@ -322,6 +328,11 @@ impl Show {
         self.start.elapsed().as_secs_f64() + self.skipped
     }
 
+    /// Seconds since the slide that is on was reached.
+    pub(super) fn here(&self) -> f64 {
+        self.now() - self.reached
+    }
+
     fn stand(&self, now: f64) -> Stand {
         Stand {
             step: self.state.step,
@@ -345,6 +356,10 @@ impl Show {
             }
             ShowAction::FinishStep(_) | ShowAction::StepBack(_) => self.step_over = now,
             ShowAction::Slide(i) => {
+                if let Some(left) = self.before {
+                    self.presenting.spend(left, now - self.reached);
+                }
+                self.reached = now;
                 let from = self.before.replace(i).filter(|f| *f != i);
                 self.reach(doc, i, from, now);
                 return (Some(i), false);
@@ -499,6 +514,8 @@ impl Deck {
             told: -1.0,
             before: Some(at),
             drawn: None,
+            reached: 0.0,
+            presenting: Presenting::default(),
         };
         show.reach(doc, at, None, 0.0);
         self.show = Some(show);
@@ -517,8 +534,12 @@ impl Deck {
         self.show.as_ref().map(|s| s.state.slide)
     }
 
-    /// Ends the show and all it plays.
+    /// Ends the show and all it plays. [`Deck::show_left`] has what was
+    /// drawn in it and the time it took.
     pub fn show_end(&mut self) {
+        if self.show.is_some() {
+            self.left = self.leavings();
+        }
         self.show = None;
         self.silence();
     }
@@ -599,6 +620,11 @@ impl Deck {
         let Some(show) = self.show.as_mut() else {
             return Went::Over;
         };
+        // Out of a black or white screen the slide comes back first.
+        let blank = std::mem::take(&mut show.presenting.screen) != Screen::Slide;
+        if blank && matches!(to, Go::Next | Go::Back) {
+            return Went::On;
+        }
         if to == Go::Next && show.hurry(show.now()) {
             return Went::On;
         }
@@ -614,6 +640,7 @@ impl Deck {
                 Some(i) => show.state.goto(doc, i),
                 None => ShowAction::None,
             },
+            Go::Slide(i) => show.state.goto(doc, i),
         };
         show.drawn = None;
         self.show_did(what)
@@ -628,6 +655,9 @@ impl Deck {
         let Some(show) = self.show.as_mut() else {
             return Went::Over;
         };
+        if std::mem::take(&mut show.presenting.screen) != Screen::Slide {
+            return Went::On;
+        }
         let now = show.now();
         if show.hurry(now) {
             return Went::On;
@@ -715,6 +745,7 @@ impl Deck {
                 what = show.state.step_done(doc);
             }
         } else if show.change.is_none()
+            && !show.presenting.rehearsing
             && let Some(after) = show.state.advance_after(doc)
         {
             let idle = now - show.step_over.max(show.slide_since);
