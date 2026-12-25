@@ -1262,12 +1262,21 @@ fn press(ui: &AppWindow, x: f32, y: f32, held: (bool, bool), finger: bool) -> i3
 /// A finger's tap: picks the thing there, or puts the caret in the text.
 fn tap(ui: &AppWindow, x: f32, y: f32) {
     settle(ui);
-    press(ui, x, y, (false, false), false);
+    let began = press(ui, x, y, (false, false), false);
     with_state(|s| {
         if let Some(st) = s.word.as_mut() {
             st.word.forget();
         }
     });
+    if began == TEXT && writes(&ui.global::<WordBridge>()) {
+        crate::window::raise_keyboard();
+    }
+}
+
+/// Whether what is typed goes to the page: it is not only being read, and
+/// no pen or other tool is in the hand.
+fn writes(bridge: &WordBridge) -> bool {
+    !bridge.get_reading() && bridge.get_hand().is_empty()
 }
 
 /// The held picture or shape follows the pointer.
@@ -1735,6 +1744,19 @@ mod tests {
         assert_eq!(style_label("Letterhead", Language::Arabic), "Letterhead");
         assert_eq!(size_label(10.5), "10.5");
         assert_eq!(size_label(12.0), "12");
+    }
+
+    #[test]
+    fn a_tap_opens_the_keyboard_only_to_write() {
+        crate::fits::prepare();
+        let ui = AppWindow::new().unwrap();
+        let bridge = ui.global::<WordBridge>();
+        assert!(writes(&bridge));
+        bridge.set_reading(true);
+        assert!(!writes(&bridge));
+        bridge.set_reading(false);
+        bridge.set_hand("Pen".into());
+        assert!(!writes(&bridge));
     }
 
     #[test]
