@@ -4476,39 +4476,42 @@ component EdgeHandle inherits Rectangle {
     in property <bool> from-left;
     callback clicked;
     property <bool> top: root.edge == 0;
-    // On phones over an Office file, whose words and cells it would cover.
-    in property <bool> slim;
-    // Larger than the drawn tab, so a finger finds it.
-    width: self.top ? 96px : root.slim ? 24px : 40px;
-    height: self.top ? 36px : root.slim ? 72px : 96px;
+    // In the strip over a file with its own tools, where it covers nothing
+    // of the file: every tab then hangs from the strip's top.
+    in property <bool> in-strip;
+    property <bool> hangs: root.top || root.in-strip;
+    // Larger than the drawn tab, so a finger finds it, but not larger than
+    // the strip: what lies under that has its own presses.
+    width: self.top ? 96px : root.in-strip ? 72px : 40px;
+    height: root.in-strip ? 32px : self.top ? 36px : 96px;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
     Rectangle {
         // The side at the screen edge stays square.
-        x: root.top ? 12px : root.from-left ? 0 : parent.width - self.width;
-        y: root.top ? 0 : 8px;
-        width: root.top ? 72px : root.slim ? 14px : 28px;
-        height: root.top ? 22px : root.slim ? 56px : 80px;
-        border-top-left-radius: root.top || root.from-left ? 0 : 12px;
-        border-top-right-radius: root.top || !root.from-left ? 0 : 12px;
-        border-bottom-left-radius: !root.top && root.from-left ? 0 : 12px;
-        border-bottom-right-radius: !root.top && !root.from-left ? 0 : 12px;
+        x: root.top ? 12px : root.in-strip ? 4px : root.from-left ? 0 : parent.width - self.width;
+        y: root.hangs ? 0 : 8px;
+        width: root.top ? 72px : root.in-strip ? 64px : 28px;
+        height: root.in-strip ? 28px : root.top ? 22px : 80px;
+        border-top-left-radius: root.hangs || root.from-left ? 0 : 12px;
+        border-top-right-radius: root.hangs || !root.from-left ? 0 : 12px;
+        border-bottom-left-radius: !root.hangs && root.from-left ? 0 : 12px;
+        border-bottom-right-radius: !root.hangs && !root.from-left ? 0 : 12px;
         background: ta.pressed ? Theme.accent-tint : Theme.bar;
         border-width: 1px;
         border-color: Theme.separator;
         drop-shadow-blur: 8px;
         drop-shadow-color: #00000033;
-        opacity: root.slim && !root.open ? 80% : 100%;
-        if !root.top && !root.slim: Icon {
-            x: (parent.width - self.width) / 2;
-            y: 16px;
+        if !root.top: Icon {
+            // Beside the arrow in the strip, the arrow on the side it points to.
+            x: root.in-strip ? (root.from-left ? 10px : parent.width - self.width - 10px) : (parent.width - self.width) / 2;
+            y: root.in-strip ? (parent.height - self.height) / 2 : 16px;
             commands: root.icon;
         }
         Icon {
-            x: (parent.width - self.width) / 2;
-            y: root.top ? 3px : root.slim ? 21px : 46px;
-            width: root.slim ? 14px : 16px;
+            x: root.top || !root.in-strip ? (parent.width - self.width) / 2 : root.from-left ? parent.width - self.width - 10px : 10px;
+            y: root.in-strip ? (parent.height - self.height) / 2 : root.top ? 3px : 46px;
+            width: 16px;
             height: self.width;
             stroke-width: 2.6px;
             commands: root.top ? "M6 9l6 6 6-6" : root.from-left != root.open ? "M9 6l6 6-6 6" : "M15 6l-6 6 6 6";
@@ -4601,9 +4604,12 @@ component Viewer inherits Rectangle {
     property <bool> can-dock: !(root.touch && root.narrow);
     property <length> start-dock: root.start-pinned && root.can-dock ? 168px : 0;
     property <length> end-dock: root.end-pinned && root.can-dock ? 280px : 0;
-    // Touch screens: files with their own tools at the top leave a strip for
-    // the toolbar's handle, so it covers none of them.
-    property <length> top-dock: root.top-pinned ? root.bar-h : root.touch && (root.editing || WordBridge.open || SheetBridge.open || DeckBridge.open) ? 24px : 0;
+    // Touch screens: files with their own tools leave a strip for the
+    // handles of the menus, under the toolbar while that shows. At the sides
+    // they would cover the text, the cells and the scroll bar.
+    property <bool> strip: root.touch && (root.editing || WordBridge.open || SheetBridge.open || DeckBridge.open);
+    property <length> strip-y: root.top-visible ? root.bar-h : 0px;
+    property <length> top-dock: (root.top-pinned ? root.bar-h : 0px) + (root.strip ? 32px : 0px);
     property <length> pages-width: root.side ? (root.width - start-dock - end-dock) / 2 : root.width - start-dock - end-dock;
     // Phones and tablets: two fingers zoom the pages.
     pinch := ScaleRotateGestureHandler {
@@ -5139,32 +5145,35 @@ component Viewer inherits Rectangle {
     }
     // Touch screens: a handle for each menu. Not while marking a page, where
     // a drag may start at the page's edge.
-    if root.touch && !root.mark-mode && !root.top-visible: EdgeHandle {
+    // On a small screen the handle of an open side menu takes the room of the
+    // others in the strip; they are back when that menu closes.
+    property <bool> cramped: root.strip && root.width < 800px;
+    if root.touch && !root.mark-mode && !root.top-visible && !(root.cramped && (root.start-visible || root.end-visible)): EdgeHandle {
         edge: 0;
+        in-strip: root.strip;
         x: (parent.width - self.width) / 2;
         y: 0;
         label: @tr("Show toolbar");
         clicked => { root.handle-tapped(0); }
     }
-    if root.touch && !root.mark-mode && (start-strip.enabled || root.start-visible): EdgeHandle {
+    if root.touch && !root.mark-mode && (root.start-visible || (start-strip.enabled && !(root.cramped && root.end-visible))): EdgeHandle {
         edge: 1;
-        slim: root.narrow && (WordBridge.open || SheetBridge.open || DeckBridge.open);
+        in-strip: root.strip;
         from-left: !Theme.rtl;
         open: root.start-visible;
         x: Theme.rtl ? start-panel.x - self.width : start-panel.x + start-panel.width;
-        y: (parent.height - self.height) / 2;
+        y: root.strip ? root.strip-y : (parent.height - self.height) / 2;
         icon: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5";
         label: root.start-visible ? @tr("Hide pages") : @tr("Show pages");
         clicked => { root.handle-tapped(1); }
     }
-    // The "All tools" panel of an Office file has this edge while it is open.
-    if root.touch && !root.mark-mode && (root.end-visible || !(ToolsBridge.open && (WordBridge.open || SheetBridge.open || DeckBridge.open))): EdgeHandle {
+    if root.touch && !root.mark-mode && (root.end-visible || !(root.cramped && root.start-visible)): EdgeHandle {
         edge: 2;
-        slim: root.narrow && (WordBridge.open || SheetBridge.open || DeckBridge.open);
+        in-strip: root.strip;
         from-left: Theme.rtl;
         open: root.end-visible;
         x: Theme.rtl ? end-panel.x + end-panel.width : end-panel.x - self.width;
-        y: (parent.height - self.height) / 2;
+        y: root.strip ? root.strip-y : (parent.height - self.height) / 2;
         icon: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z";
         label: root.end-visible ? @tr("Hide tools") : @tr("Show tools");
         clicked => { root.handle-tapped(2); }
