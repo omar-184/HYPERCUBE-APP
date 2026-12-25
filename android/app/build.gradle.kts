@@ -4,7 +4,7 @@ plugins {
 
 // The app's version comes from the workspace (passed in by
 // scripts/build-android.sh); 0.1.0 becomes version code 100.
-val hcVersion = (project.findProperty("hcVersion") as String?) ?: "0.4.0"
+val hcVersion = (project.findProperty("hcVersion") as String?) ?: "0.4.1"
 // arm64-v8a for devices; x86_64 only for CI's emulator check
 val hcAbi = (project.findProperty("hcAbi") as String?) ?: "arm64-v8a"
 val hcCode = hcVersion.split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }

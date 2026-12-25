@@ -4,7 +4,10 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
-## Not released yet
+## 0.4.1
+
+The repair of a freeze on Android, and Office tools in tabs. It installs over 0.4.0.
+[Notes](docs/releases/v0.4.1.md)
 
 ### Changed
 
@@ -12,7 +15,7 @@ What changed for the people who use Hypercube. The full notes of each release ar
   Microsoft Office. A group's name opens the rest of its tools, and tabs for a table, picture, shape
   or chart show while one is picked.
 
-### Repaired
+### Fixed
 
 - Android: the app froze when a new file was made, when photos were scanned, and about a minute
   after something was typed, and then opened on a blank page. What the freeze left on the device is
