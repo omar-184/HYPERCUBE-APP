@@ -11,6 +11,7 @@ import { Sheet, SheetBody, ButtonRow, WrapRow, MoreLine } from "sheets.slint";
 import { SettingsSheet, ReachBridge } from "settings.slint";
 import { LicencesBridge, LicencesSheet } from "licences.slint";
 import { ToolsPanel, ToolsBridge } from "tools.slint";
+import { Ribbon, RibbonBridge, GroupMenu, ToolSaid } from "ribbon.slint";
 import { Question, AskBox, AskBridge } from "ask.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
@@ -19,7 +20,7 @@ import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, Picke
 import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView, RulerView } from "sheet.slint";
 
-export { Theme, LicencesBridge, ToolsBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile }
+export { Theme, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile }
 
 export struct PageItem {
     image: image,
@@ -1905,40 +1906,6 @@ component SlideShow inherits Rectangle {
     }
 }
 
-// Over a row of tools wider than the window: an arrow at each end that has
-// more, which moves the row on.
-component RowMore {
-    in-out property <length> at;
-    in property <length> total;
-    property <length> last: min(0px, root.width - root.total);
-    if root.at < -4px: Rectangle {
-        x: 0;
-        width: 30px;
-        height: 44px;
-        background: Theme.surface;
-        IconButton {
-            width: 30px;
-            y: (parent.height - self.height) / 2;
-            icon: "M15 6l-6 6 6 6";
-            label: @tr("More tools");
-            clicked => { root.at = min(0px, root.at + root.width * 0.7); }
-        }
-    }
-    if root.at > root.last + 4px: Rectangle {
-        x: root.width - self.width;
-        width: 30px;
-        height: 44px;
-        background: Theme.surface;
-        IconButton {
-            width: 30px;
-            y: (parent.height - self.height) / 2;
-            icon: "M9 6l6 6-6 6";
-            label: @tr("More tools");
-            clicked => { root.at = max(root.last, root.at - root.width * 0.7); }
-        }
-    }
-}
-
 // A scroll bar of the grid: drag the handle, or press beside it to go a
 // view further.
 component SheetBar inherits Rectangle {
@@ -2108,87 +2075,6 @@ export global WordBridge {
     callback export;
 }
 
-// A button above the page: an icon, a letter, or a value with its menu.
-component WordButton inherits Rectangle {
-    in property <string> icon;
-    in property <string> letter;
-    in property <string> value;
-    in property <length> value-w;
-    in property <string> label;
-    in property <bool> on;
-    in property <bool> enabled: true;
-    in property <bool> flip;
-    out property <bool> hovered: ta.has-hover;
-    callback clicked;
-    width: root.value-w > 0px ? root.value-w : 34px;
-    height: 32px;
-    border-radius: 8px;
-    background: ta.pressed ? Theme.fill3 : root.on ? Theme.accent-tint : ta.has-hover && root.enabled ? Theme.fill4 : root.value-w > 0px ? Theme.fill4 : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-checkable: root.on;
-    accessible-checked: root.on;
-    accessible-action-default => { root.clicked(); }
-    if root.icon != "": Icon {
-        commands: root.icon;
-        tint: root.enabled ? Theme.link : Theme.label3;
-        transform-origin: { x: self.width / 2, y: self.height / 2 };
-        transform-scale-x: root.flip ? -1 : 1;
-    }
-    if root.letter != "": Text {
-        text: root.letter;
-        color: root.enabled ? Theme.link : Theme.label3;
-        font-size: 17px;
-        font-weight: root.letter == "B" ? 800 : 500;
-        font-italic: root.letter == "I";
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    if root.letter == "U" || root.letter == "A": Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: 25px;
-        width: 13px;
-        height: root.letter == "A" ? 3px : 1.5px;
-        background: !root.enabled ? Theme.label3 : root.letter == "A" ? #ff0000 : Theme.link;
-    }
-    if root.letter == "S": Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: 16px;
-        width: 15px;
-        height: 1.5px;
-        background: root.enabled ? Theme.link : Theme.label3;
-    }
-    if root.value-w > 0px: Text {
-        x: Theme.rtl ? 22px : 8px;
-        width: parent.width - 30px;
-        text: root.value;
-        color: Theme.label;
-        font-size: Theme.subhead;
-        overflow: elide;
-        horizontal-alignment: Theme.rtl ? right : left;
-        vertical-alignment: center;
-    }
-    if root.value-w > 0px: Icon {
-        x: Theme.rtl ? 6px : parent.width - 18px;
-        width: 12px;
-        height: 12px;
-        commands: "M5 9l7 7 7-7";
-        tint: Theme.label2;
-    }
-    ta := TouchArea {
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
-        mouse-cursor: pointer;
-    }
-}
-
-struct WordTool {
-    id: string,
-    icon: string,
-    letter: string,
-    label: string,
-}
-
 // A foot of the selection that a finger can drag.
 component WordHandle inherits Rectangle {
     in property <length> at-x;
@@ -2327,7 +2213,6 @@ component ToolTip inherits Rectangle {
     in property <length> at-x;
     in property <length> room;
     x: clamp(root.at-x - self.width / 2, 4px, max(root.room - self.width - 4px, 4px));
-    y: 48px;
     width: tip-text.preferred-width + 16px;
     height: 24px;
     border-radius: 6px;
@@ -2346,7 +2231,7 @@ component ToolMenu inherits Rectangle {
     in property <length> list-w: 232px;
     // Where it hangs, and how wide its button is.
     in property <length> at-x;
-    in property <length> at-y: 46px;
+    in property <length> at-y;
     in property <length> button-w: 34px;
     callback chosen(string);
     callback close;
@@ -2493,53 +2378,10 @@ component HandPill inherits Rectangle {
 component WordView inherits Rectangle {
     background: Theme.canvas;
     clip: true;
-    property <[WordTool]> tools: [
-        { id: "tools", icon: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M17 14v6 M14 17h6", label: @tr("All tools") },
-        { id: "|" },
-        { id: "undo", icon: "M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3", label: @tr("Undo") },
-        { id: "redo", icon: "M15 14l5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3", label: @tr("Redo") },
-        { id: "cut", icon: "M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M20 4L8.1 15.9 M14.5 14.5L20 20 M8.1 8.1L12 12", label: @tr("Cut") },
-        { id: "copy", icon: "M9 9h11v11H9z M5 15H4V4h11v1", label: @tr("Copy") },
-        { id: "paste", icon: "M9 4H6v17h12V4h-3 M9 2h6v4H9z", label: @tr("Paste") },
-        { id: "|" },
-        { id: "style", label: @tr("Style") },
-        { id: "font", label: @tr("Font") },
-        { id: "size", label: @tr("Text size") },
-        { id: "|" },
-        { id: "bold", letter: "B", label: @tr("Bold") },
-        { id: "italic", letter: "I", label: @tr("Italic") },
-        { id: "underline", letter: "U", label: @tr("Underline") },
-        { id: "strike", letter: "S", label: @tr("Strikethrough") },
-        { id: "color", letter: "A", label: @tr("Text color") },
-        { id: "highlight", icon: "M4 21h16 M8 17v-4l8-9 4 3.5-8 9.500z M8 13l4 3.500", label: @tr("Highlight") },
-        { id: "clear-format", icon: "M4 7V4h13v3 M10.500 4L8 17 M14 14l6 6 M20 14l-6 6", label: @tr("Clear formatting") },
-        { id: "|" },
-        { id: "left", icon: "M4 6h16 M4 10h10 M4 14h16 M4 18h10", label: @tr("Align left") },
-        { id: "center", icon: "M4 6h16 M7 10h10 M4 14h16 M7 18h10", label: @tr("Center") },
-        { id: "right", icon: "M4 6h16 M10 10h10 M4 14h16 M10 18h10", label: @tr("Align right") },
-        { id: "justify", icon: "M4 6h16 M4 10h16 M4 14h16 M4 18h16", label: @tr("Align both sides") },
-        { id: "ltr", icon: "M11 3v10 M15 3v10 M17 3H10a3 3 0 0 0 0 6h1 M4 18h16 M17 15l3 3-3 3", label: @tr("Left to right") },
-        { id: "rtl", icon: "M11 3v10 M15 3v10 M17 3H10a3 3 0 0 0 0 6h1 M4 18h16 M7 15l-3 3 3 3", label: @tr("Right to left") },
-        { id: "|" },
-        { id: "bullets", icon: "M9 6h11 M9 12h11 M9 18h11 M4.500 6h0.100 M4.500 12h0.100 M4.500 18h0.100", label: @tr("Bullets") },
-        { id: "numbers", icon: "M10 6h10 M10 12h10 M10 18h10 M4 4.500l1.500-1v5 M4 15.500a1.300 1.300 0 0 1 2.400 0.800c0 1-2.400 2-2.400 3.200h2.600", label: @tr("Numbered list") },
-        { id: "outdent", icon: "M4 5h16 M12 10h8 M12 14h8 M4 19h16 M7.500 9L4 12l3.500 3", label: @tr("Less indent") },
-        { id: "indent", icon: "M4 5h16 M12 10h8 M12 14h8 M4 19h16 M4 9l3.500 3L4 15", label: @tr("More indent") },
-        { id: "spacing", icon: "M11 6h9 M11 12h9 M11 18h9 M5 4v16 M3 6l2-2 2 2 M3 18l2 2 2-2", label: @tr("Line spacing") },
-        { id: "|" },
-        { id: "table", icon: "M4 5h16v14H4z M4 10h16 M4 14.500h16 M10 5v14 M15 5v14", label: @tr("Table") },
-        { id: "picture", icon: "M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15 9h0.100", label: @tr("Picture") },
-        { id: "draw", icon: "M4 20l1-4L16 5l3 3L8 19z M14 7l3 3", label: @tr("Draw") },
-        { id: "link-bar", icon: "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1 M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1", label: @tr("Link") },
-        { id: "page-break", icon: "M6 3v6h12V3 M6 21v-6h12v6 M3 12h3 M10.500 12h3 M18 12h3", label: @tr("New page") },
-        { id: "find", icon: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M16 16l5 5", label: @tr("Find and replace") },
-    ];
     // The open menu ("" for none) and where it hangs.
     property <string> menu;
     property <length> menu-x;
-    // The name of the button under the pointer.
-    property <string> tip;
-    property <length> tip-x;
+    property <length> menu-w;
     // The last press was a finger's: the selection gets handles.
     property <bool> finger: WordBridge.drag-scrolls;
     property <bool> narrow: self.width < 720px;
@@ -2551,17 +2393,21 @@ component WordView inherits Rectangle {
     changed f => { field.focus(); }
     init => { field.focus(); }
 
-    function press-tool(id: string, x: length) {
-        root.tip = "";
+    function press-tool(id: string, x: length, w: length) {
+        if (id == "") {
+            root.menu = "";
+            return;
+        }
         if (root.menu == id) {
             root.menu = "";
         } else if (id == "style" || id == "font" || id == "size" || id == "spacing" || id == "color" || id == "highlight" || id == "table") {
             WordBridge.menu(id);
             root.menu-x = x;
+            root.menu-w = w;
             root.menu = id;
-        } else if (id == "tools") {
+        } else if (id.starts-with("tool:")) {
             root.menu = "";
-            ToolsBridge.toggle();
+            RibbonBridge.press(id);
         } else {
             root.menu = "";
             WordBridge.action(id);
@@ -2575,7 +2421,7 @@ component WordView inherits Rectangle {
     area := Rectangle {
         x: Theme.rtl ? root.side-w : 0px;
         // Reading, the way out stands above the text and not on it.
-        y: 45px + root.bar-h + (WordBridge.reading ? 52px : 0px);
+        y: ribbon.height + root.bar-h + (WordBridge.reading ? 52px : 0px);
         width: parent.width - root.side-w;
         height: parent.height - self.y - root.side-h;
         clip: true;
@@ -2659,6 +2505,7 @@ component WordView inherits Rectangle {
                     capture-key-pressed(event) => {
                         if (event.text == Key.Escape || event.text == Key.Back) {
                             if (root.menu != "") { root.menu = ""; return accept; }
+                            if (RibbonBridge.group != "") { RibbonBridge.group = ""; return accept; }
                             if (WordBridge.bar != "") { WordBridge.action("close-bar"); return accept; }
                             if (WordBridge.hand != "") { WordBridge.put-down(); return accept; }
                             return reject;
@@ -2857,91 +2704,37 @@ component WordView inherits Rectangle {
         done => { WordBridge.put-down(); }
     }
 
-    // The tools, listed from the start edge; they scroll when the window
-    // is narrow.
-    Rectangle {
+    ribbon := Ribbon {
+        x: 0;
         y: 0;
-        height: 45px;
-        background: Theme.surface;
-        RowMore {
-            z: 1;
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: 44px;
-            at <=> bar.content-x;
-            total: bar.content-width;
+        width: parent.width;
+        can-undo: WordBridge.can-undo;
+        can-redo: WordBridge.can-redo;
+        value(id) => { id == "style" ? WordBridge.style : id == "font" ? WordBridge.font : id == "size" ? WordBridge.size : "" }
+        is-enabled(id) => { id == "cut" || id == "copy" ? WordBridge.selected : true }
+        is-flipped(id) => { WordBridge.text-rtl && (id == "indent" || id == "outdent" || id == "bullets") }
+        is-on(id) => {
+            root.menu == id
+                || (id == "bold" && WordBridge.bold)
+                || (id == "italic" && WordBridge.italic)
+                || (id == "underline" && WordBridge.underline)
+                || (id == "strike" && WordBridge.strike)
+                || (id == "left" && WordBridge.align == 0)
+                || (id == "center" && WordBridge.align == 1)
+                || (id == "right" && WordBridge.align == 2)
+                || (id == "justify" && WordBridge.align == 3)
+                || (id == "rtl" && WordBridge.text-rtl)
+                || (id == "ltr" && !WordBridge.text-rtl)
+                || (id == "bullets" && WordBridge.bullets)
+                || (id == "numbers" && WordBridge.numbers)
+                || (id == "find" && WordBridge.bar == "find")
+                || (id == "link-bar" && WordBridge.bar == "link")
         }
-        bar := Flickable {
-            y: 0;
-            height: 44px;
-            content-width: max(self.width, row.preferred-width);
-            // Arabic starts at the right.
-            function to-start() { if (Theme.rtl) { self.content-x = self.width - self.content-width; } }
-            init => { self.to-start(); }
-            changed width => { self.to-start(); }
-            row := HorizontalLayout {
-                x: Theme.rtl ? bar.content-width - self.preferred-width : 0;
-                width: self.preferred-width;
-                height: 44px;
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 2px;
-                for _[i] in root.tools.length: Rectangle {
-                    property <WordTool> tool: root.tools[Theme.rtl ? root.tools.length - 1 - i : i];
-                    property <string> id: self.tool.id;
-                    width: self.id == "|" ? 9px : button.width;
-                    Rectangle {
-                        visible: parent.id == "|";
-                        width: 1px;
-                        height: 20px;
-                        background: Theme.separator;
-                    }
-                    button := WordButton {
-                        visible: parent.id != "|";
-                        icon: parent.tool.icon;
-                        letter: parent.tool.letter;
-                        label: parent.tool.label;
-                        value: parent.id == "style" ? WordBridge.style : parent.id == "font" ? WordBridge.font : parent.id == "size" ? WordBridge.size : "";
-                        value-w: parent.id == "style" ? 110px : parent.id == "font" ? 120px : parent.id == "size" ? 56px : 0px;
-                        enabled: parent.id == "undo" ? WordBridge.can-undo : parent.id == "redo" ? WordBridge.can-redo : parent.id == "cut" || parent.id == "copy" ? WordBridge.selected : true;
-                        flip: WordBridge.text-rtl && (parent.id == "indent" || parent.id == "outdent" || parent.id == "bullets");
-                        on: root.menu == parent.id
-                            || (parent.id == "tools" && ToolsBridge.open)
-                            || (parent.id == "bold" && WordBridge.bold)
-                            || (parent.id == "italic" && WordBridge.italic)
-                            || (parent.id == "underline" && WordBridge.underline)
-                            || (parent.id == "strike" && WordBridge.strike)
-                            || (parent.id == "left" && WordBridge.align == 0)
-                            || (parent.id == "center" && WordBridge.align == 1)
-                            || (parent.id == "right" && WordBridge.align == 2)
-                            || (parent.id == "justify" && WordBridge.align == 3)
-                            || (parent.id == "rtl" && WordBridge.text-rtl)
-                            || (parent.id == "ltr" && !WordBridge.text-rtl)
-                            || (parent.id == "bullets" && WordBridge.bullets)
-                            || (parent.id == "numbers" && WordBridge.numbers)
-                            || (parent.id == "find" && WordBridge.bar == "find")
-                            || (parent.id == "link-bar" && WordBridge.bar == "link");
-                        clicked => { root.press-tool(parent.id, self.absolute-position.x - root.absolute-position.x); }
-                        changed hovered => {
-                            if (self.hovered && root.menu == "") {
-                                root.tip = parent.tool.label;
-                                root.tip-x = self.absolute-position.x - root.absolute-position.x + self.width / 2;
-                            } else if (root.tip == parent.tool.label) {
-                                root.tip = "";
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Rectangle { y: 44px; height: 1px; background: Theme.separator; }
+        clicked(id, x, w) => { root.press-tool(id, x, w); }
     }
 
     if WordBridge.bar != "": FindBar {
-        y: 45px;
+        y: ribbon.height;
         height: root.bar-h;
         finding: WordBridge.bar == "find";
         narrow: root.narrow;
@@ -2956,20 +2749,27 @@ component WordView inherits Rectangle {
     }
     if ToolsBridge.open: ToolsPanel {
         x: root.narrow || Theme.rtl ? 0px : parent.width - root.side-w;
-        y: root.narrow ? parent.height - root.side-h : 45px + root.bar-h;
+        y: root.narrow ? parent.height - root.side-h : ribbon.height + root.bar-h;
         width: root.narrow ? parent.width : root.side-w;
-        height: root.narrow ? root.side-h : parent.height - 45px - root.bar-h;
+        height: root.narrow ? root.side-h : parent.height - ribbon.height - root.bar-h;
     }
-    if root.tip != "" && root.menu == "": ToolTip { text: root.tip; at-x: root.tip-x; room: root.width; }
+    if ribbon.tip != "" && root.menu == "" && RibbonBridge.group == "": ToolTip { y: ribbon.height + 3px; text: ribbon.tip; at-x: ribbon.tip-x; room: root.width; }
     if root.menu != "": ToolMenu {
         items: WordBridge.items;
         swatches: root.menu == "color" || root.menu == "highlight";
         picking: root.menu == "table" && !WordBridge.in-table;
         list-w: root.menu == "size" || root.menu == "spacing" ? 96px : 232px;
         at-x: root.menu-x;
-        button-w: root.menu == "size" ? 56px : root.menu == "style" ? 110px : root.menu == "font" ? 120px : 34px;
+        at-y: ribbon.height + 1px;
+        button-w: root.menu-w;
         chosen(id) => { root.choose(id); }
         close => { root.menu = ""; }
+    }
+    if RibbonBridge.group != "": GroupMenu { at-y: ribbon.height + 1px; }
+    if ToolsBridge.answer != "" && !ToolsBridge.open: ToolSaid {
+        room: root.width;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px;
     }
 }
 
@@ -3143,61 +2943,17 @@ component DeckList inherits Rectangle {
 component DeckView inherits Rectangle {
     background: Theme.canvas;
     clip: true;
-    property <[WordTool]> tools: [
-        { id: "tools", icon: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M17 14v6 M14 17h6", label: @tr("All tools") },
-        { id: "|" },
-        { id: "undo", icon: "M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3", label: @tr("Undo") },
-        { id: "redo", icon: "M15 14l5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3", label: @tr("Redo") },
-        { id: "|" },
-        { id: "add", icon: "M4 6h12v9H4z M8 19h12v-9 M10 8v5 M7.500 10.500h5", label: @tr("New slide") },
-        { id: "slide", label: @tr("Slide") },
-        { id: "|" },
-        { id: "cut", icon: "M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M20 4L8.1 15.9 M14.5 14.5L20 20 M8.1 8.1L12 12", label: @tr("Cut") },
-        { id: "copy", icon: "M9 9h11v11H9z M5 15H4V4h11v1", label: @tr("Copy") },
-        { id: "paste", icon: "M9 4H6v17h12V4h-3 M9 2h6v4H9z", label: @tr("Paste") },
-        { id: "|" },
-        { id: "text-box", icon: "M4 4h16v16H4z M8 9V8h8v1 M12 8v8 M10.500 16h3", label: @tr("Text box") },
-        { id: "shape", icon: "M4 4h9v9H4z M10 15a5 5 0 1 0 5-5", label: @tr("Shape") },
-        { id: "picture", icon: "M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15 9h0.100", label: @tr("Picture") },
-        { id: "table", icon: "M4 5h16v14H4z M4 10h16 M4 14.500h16 M10 5v14 M15 5v14", label: @tr("Table") },
-        { id: "draw", icon: "M4 20l1-4L16 5l3 3L8 19z M14 7l3 3", label: @tr("Draw") },
-        { id: "|" },
-        { id: "font", label: @tr("Font") },
-        { id: "size", label: @tr("Text size") },
-        { id: "bold", letter: "B", label: @tr("Bold") },
-        { id: "italic", letter: "I", label: @tr("Italic") },
-        { id: "underline", letter: "U", label: @tr("Underline") },
-        { id: "color", letter: "A", label: @tr("Text color") },
-        { id: "|" },
-        { id: "left", icon: "M4 6h16 M4 10h10 M4 14h16 M4 18h10", label: @tr("Align left") },
-        { id: "center", icon: "M4 6h16 M7 10h10 M4 14h16 M7 18h10", label: @tr("Center") },
-        { id: "right", icon: "M4 6h16 M10 10h10 M4 14h16 M10 18h10", label: @tr("Align right") },
-        { id: "bullets", icon: "M9 6h11 M9 12h11 M9 18h11 M4.500 6h0.100 M4.500 12h0.100 M4.500 18h0.100", label: @tr("Bullets") },
-        { id: "numbers", icon: "M10 6h10 M10 12h10 M10 18h10 M4 4.500l1.500-1v5 M4 15.500a1.300 1.300 0 0 1 2.400 0.800c0 1-2.400 2-2.400 3.200h2.600", label: @tr("Numbered list") },
-        { id: "paragraph", icon: "M11 6h9 M11 12h9 M11 18h9 M5 4v16 M3 6l2-2 2 2 M3 18l2 2 2-2", label: @tr("Paragraph") },
-        { id: "|" },
-        { id: "fill", icon: "M10 4l8 8-7 7-7-7z M20 15c1.300 2 1.300 4 0 4s-1.300-2 0-4z", label: @tr("Fill color") },
-        { id: "line", icon: "M4 20h16 M7 15l9-10 3 2.700-9 9-3.600 0.900z", label: @tr("Outline") },
-        { id: "arrange", icon: "M4 4h10v10H4z M10 14v6h10V10h-6", label: @tr("Arrange") },
-        { id: "|" },
-        { id: "theme", icon: "M12 3a9 9 0 1 0 0 18c2 0 2-1.500 1.500-2.500-0.800-1.500 0.300-2.500 1.500-2.500h2a4 4 0 0 0 4-4c0-5-4-9-9-9z M8 11h0.100 M12 7.500h0.100 M16 11h0.100", label: @tr("Theme") },
-        { id: "background", icon: "M4 5h16v14H4z M4 14l10-9 M4 19L20 5 M11 19l9-8", label: @tr("Background") },
-        { id: "link-bar", icon: "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1 M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1", label: @tr("Link") },
-        { id: "find", icon: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M16 16l5 5", label: @tr("Find and replace") },
-        { id: "notes", icon: "M4 4h16v9H4z M4 17h16 M4 21h10", label: @tr("Speaker notes") },
-    ];
     // The open menu ("" for none) and where it hangs.
     property <string> menu;
     property <length> menu-x;
+    property <length> menu-w;
     property <length> menu-y;
-    property <string> tip;
-    property <length> tip-x;
     property <bool> narrow: self.width < 720px;
     // The "All tools" panel: at the end side, or the lower half of a phone.
     property <length> side-w: ToolsBridge.open && !self.narrow ? min(320px, self.width * 45%) : 0px;
     property <length> side-h: ToolsBridge.open && self.narrow ? self.height * 55% : 0px;
     property <length> bar-h: DeckBridge.bar == "" ? 0px : DeckBridge.bar == "find" && self.narrow ? 92px : 48px;
-    property <length> top: 45px + self.bar-h;
+    property <length> top: ribbon.height + self.bar-h;
     property <length> list-w: self.narrow ? 0px : 176px;
     property <length> list-h: self.narrow ? 76px : 0px;
     property <length> notes-h: DeckBridge.notes-open ? min(96px, self.height / 4) : 0px;
@@ -3209,18 +2965,22 @@ component DeckView inherits Rectangle {
     changed writing => { root.take-keys(); }
     init => { root.take-keys(); }
 
-    function press-tool(id: string, x: length) {
-        root.tip = "";
+    function press-tool(id: string, x: length, w: length) {
+        if (id == "") {
+            root.menu = "";
+            return;
+        }
         if (root.menu == id) {
             root.menu = "";
         } else if (id == "slide" || id == "shape" || id == "table" || id == "font" || id == "size" || id == "color" || id == "paragraph" || id == "fill" || id == "line" || id == "arrange" || id == "theme" || id == "background") {
             DeckBridge.menu(id);
             root.menu-x = x;
-            root.menu-y = 46px;
+            root.menu-w = w;
+            root.menu-y = ribbon.height + 1px;
             root.menu = id;
-        } else if (id == "tools") {
+        } else if (id.starts-with("tool:")) {
             root.menu = "";
-            ToolsBridge.toggle();
+            RibbonBridge.press(id);
         } else {
             root.menu = "";
             DeckBridge.action(id);
@@ -3228,6 +2988,7 @@ component DeckView inherits Rectangle {
     }
     function open-at(id: string, x: length, y: length) {
         DeckBridge.menu(id);
+        root.menu-w = 0px;
         root.menu-x = x - root.absolute-position.x;
         root.menu-y = y - root.absolute-position.y;
         root.menu = id;
@@ -3306,6 +3067,7 @@ component DeckView inherits Rectangle {
                     height: clamp(DeckBridge.caret-h, 1px, max(flick.height, 1px));
                     capture-key-pressed(event) => {
                         if ((event.text == Key.Escape || event.text == Key.Back) && root.menu != "") { root.menu = ""; return accept; }
+                        if ((event.text == Key.Escape || event.text == Key.Back) && RibbonBridge.group != "") { RibbonBridge.group = ""; return accept; }
                         if (DeckBridge.key(event.text, event.modifiers.control && !event.modifiers.alt, event.modifiers.shift, event.modifiers.alt)) {
                             return accept;
                         }
@@ -3559,94 +3321,38 @@ component DeckView inherits Rectangle {
         }
     }
 
-    // The tools, listed from the start edge; they scroll when the window
-    // is narrow.
-    Rectangle {
+    ribbon := Ribbon {
+        x: 0;
         y: 0;
-        height: 45px;
-        background: Theme.surface;
-        RowMore {
-            z: 1;
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: 44px;
-            at <=> bar.content-x;
-            total: bar.content-width;
+        width: parent.width;
+        can-undo: DeckBridge.can-undo;
+        can-redo: DeckBridge.can-redo;
+        value(id) => { id == "font" ? DeckBridge.font : id == "size" ? DeckBridge.size : "" }
+        is-enabled(id) => { id == "cut" || id == "copy" ? DeckBridge.selected
+                : id == "bold" || id == "italic" || id == "underline" || id == "color" || id == "left" || id == "center" || id == "right" || id == "bullets" || id == "numbers" || id == "paragraph" || id == "font" || id == "size" || id == "fill" || id == "line" || id == "arrange" || id == "link-bar" ? DeckBridge.picked
+                : true }
+        is-flipped(id) => { DeckBridge.text-rtl && id == "bullets" }
+        is-on(id) => {
+            root.menu == id
+                || (id == "bold" && DeckBridge.bold)
+                || (id == "italic" && DeckBridge.italic)
+                || (id == "underline" && DeckBridge.underline)
+                || (id == "left" && DeckBridge.picked && DeckBridge.align == 0)
+                || (id == "center" && DeckBridge.picked && DeckBridge.align == 1)
+                || (id == "right" && DeckBridge.picked && DeckBridge.align == 2)
+                || (id == "bullets" && DeckBridge.bullets)
+                || (id == "numbers" && DeckBridge.numbers)
+                || (id == "text-box" && DeckBridge.tool == "text-box")
+                || (id == "shape" && DeckBridge.tool != "" && DeckBridge.tool != "text-box")
+                || (id == "notes" && DeckBridge.notes-open)
+                || (id == "find" && DeckBridge.bar == "find")
+                || (id == "link-bar" && DeckBridge.bar == "link")
         }
-        bar := Flickable {
-            y: 0;
-            height: 44px;
-            content-width: max(self.width, row.preferred-width);
-            // Arabic starts at the right.
-            function to-start() { if (Theme.rtl) { self.content-x = self.width - self.content-width; } }
-            init => { self.to-start(); }
-            changed width => { self.to-start(); }
-            row := HorizontalLayout {
-                x: Theme.rtl ? bar.content-width - self.preferred-width : 0;
-                width: self.preferred-width;
-                height: 44px;
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 2px;
-                for _[i] in root.tools.length: Rectangle {
-                    property <WordTool> tool: root.tools[Theme.rtl ? root.tools.length - 1 - i : i];
-                    property <string> id: self.tool.id;
-                    width: self.id == "|" ? 9px : button.width;
-                    Rectangle {
-                        visible: parent.id == "|";
-                        width: 1px;
-                        height: 20px;
-                        background: Theme.separator;
-                    }
-                    button := WordButton {
-                        visible: parent.id != "|";
-                        icon: parent.tool.icon;
-                        letter: parent.tool.letter;
-                        label: parent.tool.label;
-                        value: parent.id == "slide" ? parent.tool.label : parent.id == "font" ? DeckBridge.font : parent.id == "size" ? DeckBridge.size : "";
-                        value-w: parent.id == "slide" ? 84px : parent.id == "font" ? 120px : parent.id == "size" ? 56px : 0px;
-                        enabled: parent.id == "undo" ? DeckBridge.can-undo
-                            : parent.id == "redo" ? DeckBridge.can-redo
-                            : parent.id == "cut" || parent.id == "copy" ? DeckBridge.selected
-                            : parent.id == "bold" || parent.id == "italic" || parent.id == "underline" || parent.id == "color" || parent.id == "left" || parent.id == "center" || parent.id == "right" || parent.id == "bullets" || parent.id == "numbers" || parent.id == "paragraph" || parent.id == "font" || parent.id == "size" || parent.id == "fill" || parent.id == "line" || parent.id == "arrange" || parent.id == "link-bar" ? DeckBridge.picked
-                            : true;
-                        flip: DeckBridge.text-rtl && parent.id == "bullets";
-                        on: root.menu == parent.id
-                            || (parent.id == "tools" && ToolsBridge.open)
-                            || (parent.id == "bold" && DeckBridge.bold)
-                            || (parent.id == "italic" && DeckBridge.italic)
-                            || (parent.id == "underline" && DeckBridge.underline)
-                            || (parent.id == "left" && DeckBridge.picked && DeckBridge.align == 0)
-                            || (parent.id == "center" && DeckBridge.picked && DeckBridge.align == 1)
-                            || (parent.id == "right" && DeckBridge.picked && DeckBridge.align == 2)
-                            || (parent.id == "bullets" && DeckBridge.bullets)
-                            || (parent.id == "numbers" && DeckBridge.numbers)
-                            || (parent.id == "text-box" && DeckBridge.tool == "text-box")
-                            || (parent.id == "shape" && DeckBridge.tool != "" && DeckBridge.tool != "text-box")
-                            || (parent.id == "notes" && DeckBridge.notes-open)
-                            || (parent.id == "find" && DeckBridge.bar == "find")
-                            || (parent.id == "link-bar" && DeckBridge.bar == "link");
-                        clicked => { root.press-tool(parent.id, self.absolute-position.x - root.absolute-position.x); }
-                        changed hovered => {
-                            if (self.hovered && root.menu == "") {
-                                root.tip = parent.tool.label;
-                                root.tip-x = self.absolute-position.x - root.absolute-position.x + self.width / 2;
-                            } else if (root.tip == parent.tool.label) {
-                                root.tip = "";
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Rectangle { y: 44px; height: 1px; background: Theme.separator; }
+        clicked(id, x, w) => { root.press-tool(id, x, w); }
     }
 
     if DeckBridge.bar != "": FindBar {
-        y: 45px;
+        y: ribbon.height;
         height: root.bar-h;
         finding: DeckBridge.bar == "find";
         narrow: root.narrow;
@@ -3663,9 +3369,9 @@ component DeckView inherits Rectangle {
         x: root.narrow || Theme.rtl ? 0px : parent.width - root.side-w;
         y: root.narrow ? parent.height - root.side-h : root.top;
         width: root.narrow ? parent.width : root.side-w;
-        height: root.narrow ? root.side-h : parent.height - 45px - root.bar-h;
+        height: root.narrow ? root.side-h : parent.height - ribbon.height - root.bar-h;
     }
-    if root.tip != "" && root.menu == "": ToolTip { text: root.tip; at-x: root.tip-x; room: root.width; }
+    if ribbon.tip != "" && root.menu == "" && RibbonBridge.group == "": ToolTip { y: ribbon.height + 3px; text: ribbon.tip; at-x: ribbon.tip-x; room: root.width; }
     if root.menu != "": ToolMenu {
         items: DeckBridge.items;
         more: DeckBridge.more;
@@ -3674,9 +3380,15 @@ component DeckView inherits Rectangle {
         list-w: root.menu == "size" ? 96px : 232px;
         at-x: root.menu-x;
         at-y: root.menu-y;
-        button-w: root.menu == "size" ? 56px : root.menu == "slide" && root.menu-y == 46px ? 84px : root.menu == "font" ? 120px : root.menu-y == 46px ? 34px : 0px;
+        button-w: root.menu-w;
         chosen(id) => { root.choose(id); }
         close => { root.menu = ""; }
+    }
+    if RibbonBridge.group != "": GroupMenu { at-y: ribbon.height + 1px; }
+    if ToolsBridge.answer != "" && !ToolsBridge.open: ToolSaid {
+        room: root.width;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px;
     }
 }
 
@@ -3715,59 +3427,17 @@ component RowHead inherits Rectangle {
 component SheetView inherits Rectangle {
     background: Theme.surface;
     clip: true;
-    property <[WordTool]> tools: [
-        { id: "tools", icon: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M17 14v6 M14 17h6", label: @tr("All tools") },
-        { id: "|" },
-        { id: "undo", icon: "M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3", label: @tr("Undo") },
-        { id: "redo", icon: "M15 14l5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3", label: @tr("Redo") },
-        { id: "|" },
-        { id: "cut", icon: "M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M20 4L8.1 15.9 M14.5 14.5L20 20 M8.1 8.1L12 12", label: @tr("Cut") },
-        { id: "copy", icon: "M9 9h11v11H9z M5 15H4V4h11v1", label: @tr("Copy") },
-        { id: "paste", icon: "M9 4H6v17h12V4h-3 M9 2h6v4H9z", label: @tr("Paste") },
-        { id: "painter", icon: "M5 4h12v5H5z M17 6h3v6h-9v3 M9 15h4v6H9z", label: @tr("Copy the looks") },
-        { id: "|" },
-        { id: "insert", label: @tr("Insert") },
-        { id: "sum", icon: "M18 5H6l7 7-7 7h12", label: @tr("Sum") },
-        { id: "|" },
-        { id: "font", label: @tr("Font") },
-        { id: "size", label: @tr("Text size") },
-        { id: "bold", letter: "B", label: @tr("Bold") },
-        { id: "italic", letter: "I", label: @tr("Italic") },
-        { id: "underline", letter: "U", label: @tr("Underline") },
-        { id: "strike", letter: "S", label: @tr("Strike through") },
-        { id: "color", letter: "A", label: @tr("Text color") },
-        { id: "fill", icon: "M10 4l8 8-7 7-7-7z M20 15c1.300 2 1.300 4 0 4s-1.300-2 0-4z", label: @tr("Fill color") },
-        { id: "borders", icon: "M4 4h16v16H4z M4 12h16 M12 4v16", label: @tr("Borders") },
-        { id: "|" },
-        { id: "left", icon: "M4 6h16 M4 10h10 M4 14h16 M4 18h10", label: @tr("Align left") },
-        { id: "center", icon: "M4 6h16 M7 10h10 M4 14h16 M7 18h10", label: @tr("Center") },
-        { id: "right", icon: "M4 6h16 M10 10h10 M4 14h16 M10 18h10", label: @tr("Align right") },
-        { id: "place", icon: "M4 4h16 M4 20h16 M12 7v10 M9 10l3-3 3 3 M9 14l3 3 3-3", label: @tr("Place in the cell") },
-        { id: "wrap", icon: "M4 6h16 M4 12h13a3 3 0 0 1 0 6h-4 M15 15.500l-2.500 2.500 2.500 2.500 M4 18h5", label: @tr("Wrap text") },
-        { id: "merge", icon: "M4 5h16v14H4z M7 12h4 M9.500 10l2 2-2 2 M17 12h-4 M14.500 10l-2 2 2 2", label: @tr("Join cells") },
-        { id: "|" },
-        { id: "format", label: @tr("Number format") },
-        { id: "percent", icon: "M6 18L18 6 M5 7.500a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M15 16.500a2 2 0 1 0 4 0a2 2 0 1 0-4 0", label: @tr("Percent") },
-        { id: "more-decimals", icon: "M4 17h0.100 M8 9.500a2 2 0 0 1 4 0v5a2 2 0 0 1-4 0z M15 9.500a2 2 0 0 1 4 0v2 M17 14v6 M14 17h6", label: @tr("More decimals") },
-        { id: "fewer-decimals", icon: "M4 17h0.100 M8 9.500a2 2 0 0 1 4 0v5a2 2 0 0 1-4 0z M14 17h6", label: @tr("Fewer decimals") },
-        { id: "|" },
-        { id: "cells", icon: "M4 4h16v5H4z M4 15h16v5H4z M12 10v4 M10 12h4", label: @tr("Rows and columns") },
-        { id: "data", icon: "M4 5h16l-6 7v6l-4 2v-8z", label: @tr("Sort and filter") },
-        { id: "freeze", icon: "M4 4h16v16H4z M4 9h16 M9 4v16 M4 4l5 5", label: @tr("Freeze rows and columns") },
-        { id: "draw", icon: "M4 20l1-4L16 5l3 3L8 19z M14 7l3 3", label: @tr("Draw") },
-        { id: "find", icon: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M16 16l5 5", label: @tr("Find and replace") },
-    ];
     // Where along a ruler the pointer is, in the view.
     property <length> ruler-x;
     property <length> ruler-y;
-    property <string> tip;
-    property <length> tip-x;
     property <bool> narrow: self.width < 720px;
     // The "All tools" panel: at the end side, or the lower half of a phone.
     property <length> side-w: ToolsBridge.open && !self.narrow ? min(320px, self.width * 45%) : 0px;
     property <length> side-h: ToolsBridge.open && self.narrow ? self.height * 55% : 0px;
     property <length> bar-h: SheetBridge.bar == "" ? 0px : self.narrow ? 92px : 48px;
-    property <length> top: 45px + self.bar-h;
+    property <length> top: ribbon.height + self.bar-h;
+    // How wide the button of the open menu is.
+    property <length> menu-w;
     property <length> head-w: SheetBridge.heads ? 48px : 0px;
     property <length> head-h: SheetBridge.heads ? 24px : 0px;
     // The rulers lie outside the heads.
@@ -3782,18 +3452,22 @@ component SheetView inherits Rectangle {
     changed fg => { keys.focus(); }
     init => { keys.focus(); }
 
-    function press-tool(id: string, x: length) {
-        root.tip = "";
+    function press-tool(id: string, x: length, w: length) {
+        if (id == "") {
+            SheetBridge.menu = "";
+            return;
+        }
         if (SheetBridge.menu == id) {
             SheetBridge.menu = "";
-        } else if (id == "insert" || id == "sum" || id == "font" || id == "size" || id == "color" || id == "fill" || id == "borders" || id == "place" || id == "format" || id == "cells" || id == "data") {
+        } else if (id == "charts" || id == "sum" || id == "font" || id == "size" || id == "color" || id == "fill" || id == "borders" || id == "place" || id == "format" || id == "cells" || id == "data") {
             SheetBridge.fill-menu(id);
             SheetBridge.menu-x = x;
-            SheetBridge.menu-y = 46px;
+            SheetBridge.menu-y = ribbon.height + 1px;
+            root.menu-w = w;
             SheetBridge.menu = id;
-        } else if (id == "tools") {
+        } else if (id.starts-with("tool:")) {
             SheetBridge.menu = "";
-            ToolsBridge.toggle();
+            RibbonBridge.press(id);
         } else {
             SheetBridge.menu = "";
             SheetBridge.action(id);
@@ -3907,6 +3581,7 @@ component SheetView inherits Rectangle {
         keys := FocusScope {
             key-pressed(event) => {
                 if ((event.text == Key.Escape || event.text == Key.Back) && SheetBridge.menu != "") { SheetBridge.menu = ""; return accept; }
+                if ((event.text == Key.Escape || event.text == Key.Back) && RibbonBridge.group != "") { RibbonBridge.group = ""; return accept; }
                 if (SheetBridge.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt)) { return accept; }
                 reject
             }
@@ -4349,88 +4024,36 @@ component SheetView inherits Rectangle {
         }
     }
 
-    // The tools, listed from the start edge; they scroll when the window
-    // is narrow.
-    Rectangle {
+    ribbon := Ribbon {
+        x: 0;
         y: 0;
-        height: 45px;
-        background: Theme.surface;
-        RowMore {
-            z: 1;
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: 44px;
-            at <=> bar.content-x;
-            total: bar.content-width;
+        width: parent.width;
+        can-undo: SheetBridge.can-undo;
+        can-redo: SheetBridge.can-redo;
+        value(id) => { id == "font" ? SheetBridge.font : id == "size" ? SheetBridge.size : id == "format" ? SheetBridge.format : "" }
+        is-enabled(id) => { true }
+        is-flipped(id) => { false }
+        is-on(id) => {
+            SheetBridge.menu == id
+                || (id == "bold" && SheetBridge.bold)
+                || (id == "italic" && SheetBridge.italic)
+                || (id == "underline" && SheetBridge.underline)
+                || (id == "strike" && SheetBridge.strike)
+                || (id == "wrap" && SheetBridge.wrap)
+                || (id == "merge" && SheetBridge.merged)
+                || (id == "freeze" && SheetBridge.frozen)
+                || (id == "data" && SheetBridge.filtered)
+                || (id == "filter" && SheetBridge.filtered)
+                || (id == "left" && SheetBridge.align == 0)
+                || (id == "center" && SheetBridge.align == 1)
+                || (id == "right" && SheetBridge.align == 2)
+                || (id == "find" && SheetBridge.bar == "find")
         }
-        bar := Flickable {
-            y: 0;
-            height: 44px;
-            content-width: max(self.width, row.preferred-width);
-            // Arabic starts at the right.
-            function to-start() { if (Theme.rtl) { self.content-x = self.width - self.content-width; } }
-            init => { self.to-start(); }
-            changed width => { self.to-start(); }
-            row := HorizontalLayout {
-                x: Theme.rtl ? bar.content-width - self.preferred-width : 0;
-                width: self.preferred-width;
-                height: 44px;
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 2px;
-                for _[i] in root.tools.length: Rectangle {
-                    property <WordTool> tool: root.tools[Theme.rtl ? root.tools.length - 1 - i : i];
-                    property <string> id: self.tool.id;
-                    width: self.id == "|" ? 9px : button.width;
-                    Rectangle {
-                        visible: parent.id == "|";
-                        width: 1px;
-                        height: 20px;
-                        background: Theme.separator;
-                    }
-                    button := WordButton {
-                        visible: parent.id != "|";
-                        icon: parent.tool.icon;
-                        letter: parent.tool.letter;
-                        label: parent.tool.label;
-                        value: parent.id == "insert" ? parent.tool.label : parent.id == "font" ? SheetBridge.font : parent.id == "size" ? SheetBridge.size : parent.id == "format" ? SheetBridge.format : "";
-                        value-w: parent.id == "insert" ? 84px : parent.id == "font" ? 120px : parent.id == "size" ? 56px : parent.id == "format" ? 110px : 0px;
-                        enabled: parent.id == "undo" ? SheetBridge.can-undo : parent.id == "redo" ? SheetBridge.can-redo : true;
-                        on: SheetBridge.menu == parent.id
-                            || (parent.id == "tools" && ToolsBridge.open)
-                            || (parent.id == "bold" && SheetBridge.bold)
-                            || (parent.id == "italic" && SheetBridge.italic)
-                            || (parent.id == "underline" && SheetBridge.underline)
-                            || (parent.id == "strike" && SheetBridge.strike)
-                            || (parent.id == "wrap" && SheetBridge.wrap)
-                            || (parent.id == "merge" && SheetBridge.merged)
-                            || (parent.id == "freeze" && SheetBridge.frozen)
-                            || (parent.id == "data" && SheetBridge.filtered)
-                            || (parent.id == "left" && SheetBridge.align == 0)
-                            || (parent.id == "center" && SheetBridge.align == 1)
-                            || (parent.id == "right" && SheetBridge.align == 2)
-                            || (parent.id == "find" && SheetBridge.bar == "find");
-                        clicked => { root.press-tool(parent.id, self.absolute-position.x - root.absolute-position.x); }
-                        changed hovered => {
-                            if (self.hovered && SheetBridge.menu == "") {
-                                root.tip = parent.tool.label;
-                                root.tip-x = self.absolute-position.x - root.absolute-position.x + self.width / 2;
-                            } else if (root.tip == parent.tool.label) {
-                                root.tip = "";
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Rectangle { y: 44px; height: 1px; background: Theme.separator; }
+        clicked(id, x, w) => { root.press-tool(id, x, w); }
     }
 
     if SheetBridge.bar != "": FindBar {
-        y: 45px;
+        y: ribbon.height;
         height: root.bar-h;
         finding: true;
         narrow: root.narrow;
@@ -4448,7 +4071,7 @@ component SheetView inherits Rectangle {
         width: root.narrow ? parent.width : root.side-w;
         height: root.narrow ? root.side-h : parent.height - root.top;
     }
-    if root.tip != "" && SheetBridge.menu == "": ToolTip { text: root.tip; at-x: root.tip-x; room: root.width; }
+    if ribbon.tip != "" && SheetBridge.menu == "" && RibbonBridge.group == "": ToolTip { y: ribbon.height + 3px; text: ribbon.tip; at-x: ribbon.tip-x; room: root.width; }
     if SheetBridge.menu != "": ToolMenu {
         // A menu of the sheet hangs where it was pressed.
         property <bool> on-sheet: SheetBridge.menu == "here" || SheetBridge.menu == "filter-list" || SheetBridge.menu == "list";
@@ -4458,9 +4081,15 @@ component SheetView inherits Rectangle {
         list-w: SheetBridge.menu == "size" ? 96px : 232px;
         at-x: SheetBridge.menu-x + (self.on-sheet ? grid.x + view.x : 0px);
         at-y: SheetBridge.menu-y + (self.on-sheet ? grid.y + view.y : 0px);
-        button-w: self.on-sheet || SheetBridge.menu == "tab" ? 0px : SheetBridge.menu == "size" ? 56px : SheetBridge.menu == "insert" ? 84px : SheetBridge.menu == "font" ? 120px : SheetBridge.menu == "format" ? 110px : 34px;
+        button-w: self.on-sheet || SheetBridge.menu == "tab" ? 0px : root.menu-w;
         chosen(id) => { SheetBridge.action(id); }
         close => { SheetBridge.menu = ""; }
+    }
+    if RibbonBridge.group != "": GroupMenu { at-y: ribbon.height + 1px; }
+    if ToolsBridge.answer != "" && !ToolsBridge.open: ToolSaid {
+        room: root.width;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px;
     }
 }
 

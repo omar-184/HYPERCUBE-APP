@@ -253,7 +253,7 @@ size="$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1)"
 for kind in word slides; do
   # The slide lies in the middle of the screen. The tap goes inside its
   # title's box: at its edge it would pick the box and not its text.
-  [ "$kind" = word ] && down=40 || down=48
+  [ "$kind" = word ] && down=40 || down=54
   at="$((${size%x*} / 2)) $((${size#*x} * down / 100))"
   adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test "$kind"
   sleep 10

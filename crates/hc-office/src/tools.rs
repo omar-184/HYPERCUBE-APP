@@ -156,6 +156,99 @@ pub(crate) fn tool(raw: Raw) -> Tool {
     }
 }
 
+/// Puts a tool where people look for it in Microsoft Office. The engines
+/// also have tabs and groups of their own, which Office does not.
+fn settle(tool: &mut Tool) {
+    let (tab, group) = home_of(tool.id, &tool.tab, &tool.group);
+    if (tab, group) != (tool.tab.as_str(), tool.group.as_str()) {
+        (tool.tab, tool.group) = (tab.to_string(), group.to_string());
+    }
+}
+
+fn home_of<'a>(id: &str, tab: &'a str, group: &'a str) -> (&'a str, &'a str) {
+    let by_id = match id {
+        "edit.selectAll" | "edit.autoFill" | "edit.repeat" => ("Home", "Editing"),
+        "edit.duplicate" | "slide.delete" | "slide.duplicate" => ("Home", "Slides"),
+        "format.caps" => ("Home", "Font"),
+        "format.paragraph" => ("Home", "Paragraph"),
+        "format.painterApply" => ("Home", "Clipboard"),
+        "sheet.moveColumns" => ("Home", "Cells"),
+        "chart.formatSelection" | "chart.shapeFill" | "chart.shapeOutline" => {
+            ("Chart Design", "Shape Styles")
+        }
+        "insert.chartRecommendations" => ("Insert", "Charts"),
+        "equation.edit" => ("Insert", "Symbols"),
+        "review.replyComment" | "review.resolveComment" => ("Review", "Comments"),
+        "review.addToDictionary"
+        | "review.changeSpelling"
+        | "review.replaceWord"
+        | "text.autocorrect" => ("Review", "Proofing"),
+        "review.hideInk" => ("Draw", "Tools"),
+        "data.filterBy" => ("Data", "Sort & Filter"),
+        "data.showLevels" => ("Data", "Outline"),
+        "formulas.deleteName" => ("Formulas", "Defined Names"),
+        id if id.starts_with("data.solver") => ("Data", "Analysis"),
+        id if id.starts_with("data.scenario") => ("Data", "Forecast"),
+        _ => ("", ""),
+    };
+    if !by_id.0.is_empty() {
+        return by_id;
+    }
+    match (tab, group) {
+        ("Range" | "Selection" | "Cell", _) | ("Home", "Navigation") => ("Home", "Editing"),
+        ("Home", "Home") => ("Home", "Alignment"),
+        ("Home", "Slide" | "Section") | ("Insert", "Slides From") => ("Home", "Slides"),
+        ("Home", "Fonts") | ("Review", "Status Bar") => ("Home", "Font"),
+        ("Home", "Designer") => ("Design", "Variants"),
+        ("Insert", "Shapes") => ("Insert", "Illustrations"),
+        ("Insert", "Cell Controls") | ("Control", _) => ("Insert", "Controls"),
+        ("Table", "Table") => ("Table Design", "Table Style Options"),
+        ("Table", group) => ("Table Design", group),
+        ("Chart", _) => ("Chart Design", "Data"),
+        ("Object", _) => ("Shape Format", "Arrange"),
+        ("Word art", _) => ("Shape Format", "Shape Styles"),
+        ("Data", "Data") | ("Analysis", _) => ("Data", "Analysis"),
+        ("Formulas", "Formulas") => ("Formulas", "Function Library"),
+        ("Layout", "Breaks") => ("Layout", "Page Setup"),
+        ("View", "View" | "Guide" | "Display") => ("View", "Show"),
+        ("Options" | "App", _) => ("File", "Options"),
+        ("Macro", _) => ("Automate", "Macros"),
+        ("Pivot", _) => ("PivotTable Analyze", "PivotTable"),
+        ("Media", _) => ("Playback", "Preview"),
+        ("Video Format", _) => ("Playback", "Playback"),
+        place => place,
+    }
+}
+
+/// Puts all of an editor's tools in their places.
+pub(crate) fn settled(mut all: Vec<Tool>) -> Vec<Tool> {
+    all.iter_mut().for_each(settle);
+    all
+}
+
+/// Tabs that are of use only while something is open or picked: the caret is
+/// in a table, a picture is picked. Each editor's `passing_tabs` tells which
+/// of them are now.
+pub const PASSING: [&str; 17] = [
+    "Table Design",
+    "Table Layout",
+    "Picture Format",
+    "Shape Format",
+    "Diagram Design",
+    "Chart Design",
+    "Equation",
+    "Header & Footer",
+    "Outlining",
+    "Reading",
+    "Slide Master",
+    "Handout Master",
+    "Notes Master",
+    "Playback",
+    "PivotTable Analyze",
+    "PivotTable Design",
+    "Slicer",
+];
+
 /// Where the tools go that the engines keep in side panes and menus.
 const TABS: [(&str, &str); 21] = [
     ("Animation", "Animations"),
@@ -2349,6 +2442,80 @@ pub(crate) mod tests {
             let (engine, id) = id.split_at(2);
             let all = if engine == "W:" { &word } else { &deck };
             assert!(all.iter().any(|(i, _)| *i == id), "{id} {key}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod place_tests {
+    use crate::book::Book;
+    use crate::deck::Deck;
+    use crate::new::{Kind, blank};
+    use crate::word::{Edit, Word};
+
+    #[test]
+    fn passing_tabs_come_with_what_they_are_for() {
+        let none: [&str; 0] = [];
+
+        let mut w = Word::open("a.docx", &blank(Kind::Word, false).unwrap()).unwrap();
+        assert_eq!(w.passing_tabs(), none);
+        w.use_tool("insert.editHeader", &[]).unwrap();
+        assert_eq!(w.passing_tabs(), ["Header & Footer"]);
+        w.use_tool("insert.closeHeader", &[]).unwrap();
+        w.edit(&Edit::named("table:2x2").unwrap()).unwrap();
+        assert_eq!(w.passing_tabs(), ["Table Design", "Table Layout"]);
+
+        let mut d = Deck::open("a.pptx", &blank(Kind::PowerPoint, false).unwrap()).unwrap();
+        assert_eq!(d.passing_tabs(), none);
+        d.act("table:2x2").unwrap();
+        assert_eq!(d.passing_tabs(), ["Table Design", "Table Layout"]);
+        d.act("text-box").unwrap();
+        assert_eq!(d.passing_tabs(), ["Shape Format"]);
+        d.use_tool("view.slideMaster", &[]).unwrap();
+        assert_eq!(d.passing_tabs(), ["Slide Master"]);
+
+        let mut b = Book::blank(false);
+        assert_eq!(b.passing_tabs(), none);
+        b.enter("1").unwrap();
+        b.act("chart:pie").unwrap();
+        let chart = b.objects().first().map(|o| o.id);
+        b.choose(chart);
+        assert_eq!(b.passing_tabs(), ["Chart Design"]);
+        b.choose(None);
+        b.act("table").unwrap();
+        assert_eq!(b.passing_tabs(), ["Table Design"]);
+    }
+
+    /// Every tab but the passing ones is one that Microsoft Office has.
+    #[test]
+    fn tools_are_where_office_has_them() {
+        let known = [
+            "Home",
+            "Insert",
+            "Draw",
+            "Design",
+            "Layout",
+            "Page Layout",
+            "References",
+            "Mailings",
+            "Formulas",
+            "Data",
+            "Transitions",
+            "Animations",
+            "Slide Show",
+            "Review",
+            "View",
+            "Automate",
+            "Developer",
+            "File",
+        ];
+        for tool in [Word::tools(), Deck::tools(), Book::tools()].concat() {
+            let tab = tool.tab.as_str();
+            assert!(
+                known.contains(&tab) || super::PASSING.contains(&tab),
+                "{}: {tab}",
+                tool.id
+            );
         }
     }
 }

@@ -883,8 +883,28 @@ impl Word {
             all.extend(crate::languages::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
-            all
+            tools::settled(all)
         })
+    }
+
+    /// The tabs of [`tools::PASSING`] that are of use now.
+    pub fn passing_tabs(&self) -> Vec<&'static str> {
+        let can = |id: &str| self.tool_off(id).is_none();
+        tools::PASSING
+            .into_iter()
+            .filter(|tab| match *tab {
+                "Table Design" | "Table Layout" => can("table.insertRowAbove"),
+                "Picture Format" => can("picture.style"),
+                "Shape Format" => can("shape.fill"),
+                "Diagram Design" => can("smartArt.layout"),
+                "Chart Design" => can("chart.type"),
+                "Equation" => can("equation.display"),
+                "Header & Footer" => self.s.in_header_footer(),
+                "Outlining" => can("outline.close"),
+                "Reading" => self.reading(),
+                _ => false,
+            })
+            .collect()
     }
 
     /// Why a tool cannot be used right now, if it cannot.
