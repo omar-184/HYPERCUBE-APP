@@ -4,10 +4,15 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
-## Next version
+## Not released yet
 
 ### New
 
+- Excel charts: the smallest and largest value of an axis, the step between its labels and their
+  number format, for the value axis, the secondary one and the horizontal one of a scatter chart. A
+  series can be put on the secondary axis.
+- Excel charts: error bars, by a fixed amount, a percentage, the standard deviation, the standard
+  error, or from cells. These and the axes are read from Excel files, saved in them and printed.
 - PowerPoint: presenter view, with the notes, the next slide, a clock and a timer. With a second
   screen the audience sees only the slides there; without one it opens with its button or Alt+F5.
 - In a slide show: a pen, a highlighter, an eraser, a laser pointer, a black or white screen, all

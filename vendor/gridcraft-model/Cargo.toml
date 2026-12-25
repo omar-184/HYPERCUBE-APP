@@ -1,0 +1,26 @@
+# GridCraft's workbook in memory, from https://github.com/storytold/gridcraft
+# at 0c0490b28ffa4d5755fe4a50892eae231bf97e2a (MIT or Apache-2.0), with
+# src/chart_options.rs added and named in src/lib.rs, and
+# `Sheet::chart_options` in src/sheet.rs: the limits of a chart's axes and
+# its error bars, which the original has no place for. Drop this copy, and
+# its line in the root Cargo.toml, once GridCraft has them.
+[package]
+name = "gridcraft-model"
+description = "GridCraft document model: workbooks, sheets, cells, styles, tables, charts"
+version = "0.20.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+test-support = []
+
+[dependencies]
+gridcraft-core = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+gridcraft-formula = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+gridcraft-math = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha1 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+thiserror = "2"

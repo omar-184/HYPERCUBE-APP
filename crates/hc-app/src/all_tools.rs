@@ -547,7 +547,10 @@ fn press(ui: &AppWindow, id: &str) {
                     SharedString::default()
                 },
                 hint: match lang {
-                    Language::Arabic => ask.hint.replace(" to ", " إلى ").into(),
+                    Language::Arabic => {
+                        let hint = name(&ask.hint, lang);
+                        hint.replace(" to ", " إلى ").into()
+                    }
                     Language::English => ask.hint.as_str().into(),
                 },
             }
@@ -628,7 +631,8 @@ fn apply(ui: &AppWindow) {
         .asks
         .iter()
         .zip(given)
-        .filter(|(_, v)| !v.is_empty())
+        // An axis whose limit was taken out is automatic again.
+        .filter(|(_, v)| !v.is_empty() || Book::clears(tool.id))
         .map(|(a, v)| (a.key.clone(), v))
         .collect();
     if on_page(tool.id) && (tool.id != "picture.crop" || given.is_empty()) {

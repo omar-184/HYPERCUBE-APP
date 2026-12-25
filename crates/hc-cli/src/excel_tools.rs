@@ -148,6 +148,19 @@ mod tests {
         assert!(list.contains("Chart"), "{list}");
         let id = list.split([' ', ':']).nth(1).unwrap().to_string();
         run(&["object", &c, &id, &p("chart.png")]).unwrap().unwrap();
+        // Its axis and error bars.
+        let (d, e) = (p("d.xlsx"), p("e.xlsx"));
+        let steps = [
+            &format!("object:{id}"),
+            "tool:chart.axisValue min=10 max=150",
+            "tool:chart.errorBars type=percentage amount=10",
+        ];
+        run(&["excel", &c, &d, steps[0], steps[1], steps[2]])
+            .unwrap()
+            .unwrap();
+        let again = "tool:chart.axisValue max=5";
+        let wrong = run(&["excel", &d, &e, steps[0], again]).unwrap();
+        assert!(wrong.unwrap_err().contains("more than the smallest"));
         let mut book = open(&c, None).unwrap();
         assert_eq!(book.shown(3, 1), "152");
         assert_eq!(book.shown(2, 0), "Sodium");
