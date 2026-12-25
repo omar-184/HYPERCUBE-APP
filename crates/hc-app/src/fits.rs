@@ -8,9 +8,9 @@ use slint::{
 };
 
 use crate::ui::{
-    AppWindow, AskBridge, ChoicesBridge, ContentsItem, FormRow, LicencesBridge, OcrBridge,
-    PageItem, PageTile, PagesBridge, PasswordBridge, ReadBridge, RecentItem, ScanBridge, ScanLook,
-    ScanThumb, TabItem, Theme,
+    AppWindow, AskBridge, ChoicesBridge, ContentsItem, DeckBridge, FormRow, LicencesBridge,
+    OcrBridge, PageItem, PageTile, PagesBridge, PasswordBridge, ReadBridge, RecentItem, ScanBridge,
+    ScanLook, ScanThumb, SheetBridge, TabItem, Theme, WordBridge,
 };
 
 /// Small and usual phones upright and sideways, a tablet, a small laptop.
@@ -39,7 +39,7 @@ fn picture(width: u32, height: u32) -> Image {
     Image::from_rgba8(buffer)
 }
 
-fn prepare() {
+pub(crate) fn prepare() {
     let backend = TestingBackend::new(TestingBackendOptions {
         mock_time: true,
         renderer_name: Some("software".into()),
@@ -571,4 +571,152 @@ fn a_pdf_can_be_searched_and_copied_from() {
             .unwrap();
         assert!(field.size().width >= 80.0, "{place}: {:?}", field.size());
     });
+}
+
+fn word_with(ui: &AppWindow, tab: &str, group: &str) {
+    let lang = if ui.global::<Theme>().get_rtl() {
+        hc_ui::Language::Arabic
+    } else {
+        hc_ui::Language::English
+    };
+    ui.set_viewing(true);
+    ui.global::<crate::ui::WordBridge>().set_open(true);
+    crate::ribbon::example(ui, tab, group, lang);
+}
+
+#[test]
+fn the_tabs_of_office_files_can_be_used() {
+    everywhere(
+        "ribbon",
+        |ui| word_with(ui, "Insert", ""),
+        |ui, place| {
+            let width = ui.window().size().width as f32;
+            let ribbon = ElementHandle::find_by_element_type_name(ui, "Ribbon")
+                .next()
+                .unwrap_or_else(|| panic!("{place}: no tabs"));
+            // The first tabs and buttons are in view, the page has most of the
+            // height, and nothing but the ends of the rows is cut.
+            for kind in ["RibbonTab", "RibbonButton"] {
+                let seen = ribbon
+                    .query_descendants()
+                    .match_descendants()
+                    .match_inherits(kind)
+                    .find_all()
+                    .into_iter()
+                    .filter(|e| {
+                        let (p, s) = (e.absolute_position(), e.size());
+                        s.width > 0.0 && p.x >= -0.5 && p.x + s.width <= width + 0.5
+                    })
+                    .count();
+                assert!(seen >= 3, "{place}: {seen} of {kind}");
+            }
+            assert!(ribbon.size().height <= 90.0, "{place}: {:?}", ribbon.size());
+        },
+    );
+    everywhere(
+        "ribbon menu",
+        |ui| word_with(ui, "Insert", "Text"),
+        |ui, place| {
+            let size = ui.window().size();
+            let menu = ElementQuery::from_root(ui)
+                .match_descendants()
+                .match_id("GroupMenu::sheet")
+                .find_first()
+                .unwrap_or_else(|| panic!("{place}: no menu"));
+            assert!(
+                inside(&menu, 0.0, 0.0, size.width as f32, size.height as f32),
+                "{place}: {:?} {:?}",
+                menu.absolute_position(),
+                menu.size()
+            );
+            assert!(menu.size().height >= 100.0, "{place}: {:?}", menu.size());
+        },
+    );
+}
+
+/// The viewer on a touch screen, tablets too.
+fn touch_view(ui: &AppWindow) -> &AppWindow {
+    ui.set_touch(true);
+    ui.set_viewing(true);
+    ui
+}
+
+/// Phones and tablets: the tabs that open the menus lie on no part of a
+/// file that is worked on, whichever menu is open.
+#[test]
+fn menu_handles_cover_nothing_of_an_open_file() {
+    type Open = fn(&AppWindow);
+    let kinds: [(&str, Open); 4] = [
+        ("SheetView", |ui| {
+            touch_view(ui).global::<SheetBridge>().set_open(true)
+        }),
+        ("WordView", |ui| {
+            touch_view(ui).global::<WordBridge>().set_open(true)
+        }),
+        ("DeckView", |ui| {
+            touch_view(ui).global::<DeckBridge>().set_open(true)
+        }),
+        ("MdEditor", |ui| touch_view(ui).set_md_editing(true)),
+    ];
+    for (view, open) in kinds {
+        everywhere(view, open, |ui, place| {
+            // Nothing open, the toolbar, the menu at each side, and both.
+            for (top, start, end) in [
+                (false, false, false),
+                (true, false, false),
+                (false, true, false),
+                (false, false, true),
+                (true, false, true),
+            ] {
+                // Only text has a list of pages.
+                if start && view != "MdEditor" {
+                    continue;
+                }
+                ui.set_top_visible(top);
+                ui.set_top_pinned(top);
+                ui.set_start_visible(start);
+                ui.set_end_visible(end);
+                i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(300));
+                let place = format!("{place}, toolbar {top}, pages {start}, tools {end}");
+                let size = ui.window().size();
+                let file = ElementHandle::find_by_element_type_name(ui, view)
+                    .next()
+                    .unwrap_or_else(|| panic!("{place}: no file"));
+                let file = file.absolute_position().y;
+                let handles: Vec<_> =
+                    ElementHandle::find_by_element_type_name(ui, "EdgeHandle").collect();
+                assert!(!handles.is_empty(), "{place}: no handle");
+                for (i, handle) in handles.iter().enumerate() {
+                    let (p, s) = (handle.absolute_position(), handle.size());
+                    let label = handle.accessible_label();
+                    assert!(
+                        inside(handle, 0.0, 0.0, size.width as f32, file),
+                        "{place}: {label:?} is cut or covers the file: {p:?} {s:?}"
+                    );
+                    for other in &handles[i + 1..] {
+                        let (q, r) = (other.absolute_position(), other.size());
+                        assert!(
+                            p.x + s.width <= q.x + 0.5 || q.x + r.width <= p.x + 0.5,
+                            "{place}: {label:?} lies on {:?}",
+                            other.accessible_label()
+                        );
+                    }
+                }
+                // The tab of an open menu closes it; else that of the tools shows.
+                let label = match (start, end) {
+                    (true, _) => "Hide pages",
+                    (_, true) => "Hide tools",
+                    _ => "Show tools",
+                };
+                if !place.contains("Arabic") {
+                    assert!(
+                        ElementHandle::find_by_accessible_label(ui, label)
+                            .next()
+                            .is_some(),
+                        "{place}: no {label}"
+                    );
+                }
+            }
+        });
+    }
 }

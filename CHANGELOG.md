@@ -6,13 +6,24 @@ What changed for the people who use Hypercube. The full notes of each release ar
 
 ## 0.4.1
 
-A repair for Android. It installs over 0.4.0. [Notes](docs/releases/v0.4.1.md)
+The repair of a freeze on Android, and Office tools in tabs. It installs over 0.4.0.
+[Notes](docs/releases/v0.4.1.md)
+
+### Changed
+
+- The tools of Word, Excel and PowerPoint files stand in tabs (Home, Insert, Layout and so on), as in
+  Microsoft Office. A group's name opens the rest of its tools, and tabs for a table, picture, shape
+  or chart show while one is picked.
 
 ### Fixed
 
 - Android: the app froze when a new file was made, when photos were scanned, and about a minute
   after something was typed, and then opened on a blank page. What the freeze left on the device is
   cleared.
+- On phones and tablets a tap on the page of a Word file, or in a text on a slide, opens the screen
+  keyboard again after it was closed.
+- Phones and tablets: the tabs that open the menus no longer cover cells, text or buttons of an open
+  sheet, document, presentation or text file. They have a strip of their own above it.
 
 ## 0.4.0
 

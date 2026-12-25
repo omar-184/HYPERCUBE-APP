@@ -1,0 +1,450 @@
+// The tools of the Word, Excel and PowerPoint editors: a strip of tabs, and
+// under it the tools of the open tab. Each group has its everyday tools as
+// buttons, then a menu with all of its tools. `ribbon.rs` fills it.
+import { ListView } from "std-widgets.slint";
+import { Theme, Icon, IconButton } from "theme.slint";
+import { ToolLine, ToolsBridge } from "tools.slint";
+
+// A button of the row, a group's menu, or the line between two groups.
+export struct RibbonTool {
+    // An action of the editor, or `tool:ID` for a tool of its engine.
+    id: string,
+    icon: string,
+    // Drawn in place of an icon: "B".
+    letter: string,
+    label: string,
+    // The name stands beside the icon.
+    words: bool,
+    // Opens a menu.
+    menu: bool,
+    // The menu of a group; `id` is the group.
+    group: bool,
+    // Shows a value, such as the font's name, this wide.
+    value-w: length,
+    line: bool,
+}
+
+export global RibbonBridge {
+    in-out property <[string]> tabs;
+    in-out property <int> at;
+    in-out property <[RibbonTool]> row;
+    // Only the strip shows: more room for the page.
+    in-out property <bool> folded;
+    // The group whose menu is open, "" for none, and where it hangs.
+    in-out property <string> group;
+    in-out property <length> group-x;
+    in-out property <length> group-w;
+    in-out property <[ToolLine]> lines;
+    callback show-tab(int);
+    callback open-group(string);
+    // A tool of the engine.
+    callback press(string);
+}
+
+// Shows that more tools lie beyond an edge of the row, and goes there.
+component RowMore {
+    in-out property <length> at;
+    in property <length> total;
+    property <length> last: min(0px, root.width - root.total);
+    if root.at < -4px: Rectangle {
+        x: 0;
+        width: 30px;
+        background: Theme.surface;
+        IconButton {
+            width: 30px;
+            height: min(40px, parent.height);
+            y: (parent.height - self.height) / 2;
+            icon: "M15 6l-6 6 6 6";
+            label: @tr("More tools");
+            clicked => { root.at = min(0px, root.at + root.width * 0.7); }
+        }
+    }
+    if root.at > root.last + 4px: Rectangle {
+        x: root.width - self.width;
+        width: 30px;
+        background: Theme.surface;
+        IconButton {
+            width: 30px;
+            height: min(40px, parent.height);
+            y: (parent.height - self.height) / 2;
+            icon: "M9 6l6 6-6 6";
+            label: @tr("More tools");
+            clicked => { root.at = max(root.last, root.at - root.width * 0.7); }
+        }
+    }
+}
+
+component RibbonButton inherits Rectangle {
+    in property <RibbonTool> tool;
+    in property <string> value;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <bool> flip;
+    out property <bool> hovered: ta.has-hover;
+    callback clicked;
+    property <bool> valued: root.tool.value-w > 0px;
+    property <bool> pictured: root.tool.icon != "" || root.tool.letter != "";
+    property <length> chevron-w: root.tool.menu && root.tool.words ? 16px : 0px;
+    width: root.valued ? root.tool.value-w
+        : root.tool.words ? (root.pictured ? 34px : 9px) + name.preferred-width + 9px + root.chevron-w
+        : 34px;
+    height: 32px;
+    border-radius: 8px;
+    background: ta.pressed ? Theme.fill3 : root.on ? Theme.accent-tint : ta.has-hover && root.enabled ? Theme.fill4 : root.valued ? Theme.fill4 : transparent;
+    accessible-role: button;
+    accessible-label: root.tool.label;
+    accessible-checkable: root.on;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    // The icon or the letter, at the start.
+    Rectangle {
+        x: Theme.rtl ? parent.width - self.width : 0px;
+        width: 34px;
+        if root.tool.icon != "": Icon {
+            commands: root.tool.icon;
+            tint: root.enabled ? Theme.link : Theme.label3;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            transform-scale-x: root.flip ? -1 : 1;
+        }
+        if root.tool.letter != "": Text {
+            text: root.tool.letter;
+            color: root.enabled ? Theme.link : Theme.label3;
+            font-size: 17px;
+            font-weight: root.tool.letter == "B" ? 800 : 500;
+            font-italic: root.tool.letter == "I";
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.tool.letter == "U" || root.tool.letter == "A": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 25px;
+            width: 13px;
+            height: root.tool.letter == "A" ? 3px : 1.5px;
+            background: !root.enabled ? Theme.label3 : root.tool.letter == "A" ? #ff0000 : Theme.link;
+        }
+        if root.tool.letter == "S": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 16px;
+            width: 15px;
+            height: 1.5px;
+            background: root.enabled ? Theme.link : Theme.label3;
+        }
+    }
+    name := Text {
+        visible: root.tool.words;
+        x: Theme.rtl ? 9px + root.chevron-w : root.pictured ? 34px : 9px;
+        text: root.tool.label;
+        color: !root.enabled ? Theme.label3 : root.tool.group ? Theme.label2 : Theme.label;
+        font-size: Theme.footnote;
+        height: parent.height;
+        vertical-alignment: center;
+    }
+    if root.valued: Text {
+        x: Theme.rtl ? 22px : 8px;
+        width: parent.width - 30px;
+        text: root.value;
+        color: Theme.label;
+        font-size: Theme.subhead;
+        overflow: elide;
+        horizontal-alignment: Theme.rtl ? right : left;
+        vertical-alignment: center;
+    }
+    if root.valued || root.chevron-w > 0px: Icon {
+        x: Theme.rtl ? 6px : parent.width - 18px;
+        width: 12px;
+        height: 12px;
+        commands: "M5 9l7 7 7-7";
+        tint: Theme.label2;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+        mouse-cursor: pointer;
+    }
+}
+
+component RibbonTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    width: name.preferred-width + 22px;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.on;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        height: 28px;
+        width: parent.width - 2px;
+        border-radius: 7px;
+        background: ta.pressed ? Theme.fill3 : ta.has-hover ? Theme.fill4 : transparent;
+    }
+    name := Text {
+        text: root.text;
+        color: root.on ? Theme.link : Theme.label;
+        font-size: Theme.subhead;
+        font-weight: root.on ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.on: Rectangle {
+        y: parent.height - 3px;
+        width: parent.width - 22px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// The strip and the row. The editor says how each of its own buttons stands.
+export component Ribbon inherits Rectangle {
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    pure callback value(string) -> string;
+    pure callback is-on(string) -> bool;
+    pure callback is-enabled(string) -> bool;
+    pure callback is-flipped(string) -> bool;
+    // An action of the editor, where its button is, and how wide.
+    callback clicked(string, length, length);
+    // The name of the button under the pointer, and where.
+    out property <string> tip;
+    out property <length> tip-x;
+    property <length> strip-h: Theme.touch ? 40px : 36px;
+    property <bool> named: self.width >= 600px;
+    height: self.strip-h + (RibbonBridge.folded ? 0px : 44px) + 1px;
+    background: Theme.surface;
+    // Presses beside the buttons do not reach the page.
+    TouchArea { }
+
+    function press(tool: RibbonTool, x: length, w: length) {
+        root.tip = "";
+        if (tool.group) {
+            RibbonBridge.group-x = x;
+            RibbonBridge.group-w = w;
+            root.clicked("", x, w);
+            RibbonBridge.open-group(RibbonBridge.group == tool.id ? "" : tool.id);
+        } else {
+            RibbonBridge.group = "";
+            root.clicked(tool.id, x, w);
+        }
+    }
+
+    // Undo and redo, on every tab, at the start.
+    undo-pair := Rectangle {
+        x: Theme.rtl ? parent.width - self.width : 0px;
+        y: 0;
+        width: 78px;
+        height: root.strip-h;
+        RibbonButton {
+            x: Theme.rtl ? parent.width - self.width - 6px : 6px;
+            tool: { id: "undo", icon: "M9 14L4 9l5-5 M4 9h10a6 6 0 0 1 0 12h-3", label: @tr("Undo") };
+            enabled: root.can-undo;
+            clicked => { root.press(self.tool, 0px, 0px); }
+        }
+        RibbonButton {
+            x: Theme.rtl ? 2px : parent.width - self.width - 2px;
+            tool: { id: "redo", icon: "M15 14l5-5-5-5 M20 9H10a6 6 0 0 0 0 12h3", label: @tr("Redo") };
+            enabled: root.can-redo;
+            clicked => { root.press(self.tool, 0px, 0px); }
+        }
+    }
+    all := RibbonButton {
+        x: Theme.rtl ? 6px : parent.width - self.width - 6px;
+        y: (root.strip-h - self.height) / 2;
+        tool: { id: "tools", icon: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14 M16 16l5 5", label: @tr("All tools"), words: root.named };
+        on: ToolsBridge.open;
+        clicked => {
+            RibbonBridge.group = "";
+            root.clicked("", 0px, 0px);
+            ToolsBridge.toggle();
+        }
+    }
+    strip := Rectangle {
+        x: Theme.rtl ? all.x + all.width + 4px : undo-pair.width + 4px;
+        y: 0;
+        width: parent.width - undo-pair.width - all.width - 14px;
+        height: root.strip-h;
+        clip: true;
+        RowMore {
+            z: 1;
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            at <=> tabs.content-x;
+            total: tabs.content-width;
+        }
+        tabs := Flickable {
+            content-width: max(self.width, tab-row.preferred-width);
+            // Arabic starts at the right.
+            function to-start() { self.content-x = Theme.rtl ? self.width - self.content-width : 0px; }
+            init => { self.to-start(); }
+            changed width => { self.to-start(); }
+            changed content-width => { if (Theme.rtl) { self.to-start(); } }
+            tab-row := HorizontalLayout {
+                x: Theme.rtl ? tabs.content-width - self.preferred-width : 0;
+                width: self.preferred-width;
+                height: root.strip-h;
+                for _[i] in RibbonBridge.tabs.length: RibbonTab {
+                    property <int> place: Theme.rtl ? RibbonBridge.tabs.length - 1 - i : i;
+                    text: RibbonBridge.tabs[self.place];
+                    on: RibbonBridge.at == self.place;
+                    clicked => {
+                        root.clicked("", 0px, 0px);
+                        RibbonBridge.group = "";
+                        // The open tab again folds its tools away.
+                        if (self.on) {
+                            RibbonBridge.folded = !RibbonBridge.folded;
+                        } else {
+                            RibbonBridge.folded = false;
+                            RibbonBridge.show-tab(self.place);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !RibbonBridge.folded: Rectangle {
+        y: root.strip-h;
+        height: 44px;
+        RowMore {
+            z: 1;
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            at <=> bar.content-x;
+            total: bar.content-width;
+        }
+        bar := Flickable {
+            content-width: max(self.width, row.preferred-width);
+            property <int> tab: RibbonBridge.at;
+            function to-start() { self.content-x = Theme.rtl ? self.width - self.content-width : 0px; }
+            init => { self.to-start(); }
+            changed tab => { self.to-start(); }
+            changed width => { self.to-start(); }
+            changed content-width => { self.to-start(); }
+            row := HorizontalLayout {
+                x: Theme.rtl ? bar.content-width - self.preferred-width : 0;
+                width: self.preferred-width;
+                height: 44px;
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 2px;
+                for _[i] in RibbonBridge.row.length: Rectangle {
+                    property <RibbonTool> tool: RibbonBridge.row[Theme.rtl ? RibbonBridge.row.length - 1 - i : i];
+                    width: self.tool.line ? 9px : button.width;
+                    Rectangle {
+                        visible: parent.tool.line;
+                        width: 1px;
+                        height: 20px;
+                        background: Theme.separator;
+                    }
+                    button := RibbonButton {
+                        visible: !parent.tool.line;
+                        tool: parent.tool;
+                        value: root.value(parent.tool.id);
+                        enabled: parent.tool.group || root.is-enabled(parent.tool.id);
+                        flip: root.is-flipped(parent.tool.id);
+                        on: parent.tool.group ? RibbonBridge.group == parent.tool.id : root.is-on(parent.tool.id);
+                        clicked => { root.press(parent.tool, self.absolute-position.x - root.absolute-position.x, self.width); }
+                        changed hovered => {
+                            if (self.hovered && !parent.tool.words && RibbonBridge.group == "") {
+                                root.tip = parent.tool.label;
+                                root.tip-x = self.absolute-position.x - root.absolute-position.x + self.width / 2;
+                            } else if (root.tip == parent.tool.label) {
+                                root.tip = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.separator; }
+}
+
+// The menu of a group: all of its tools. It lies over the whole editor; a
+// press beside it closes it.
+export component GroupMenu inherits Rectangle {
+    in property <length> at-y;
+    TouchArea { clicked => { RibbonBridge.group = ""; } }
+    sheet := Rectangle {
+        property <length> line-h: Theme.touch ? 42px : 34px;
+        width: min(280px, root.width - 8px);
+        x: clamp(Theme.rtl ? RibbonBridge.group-x + RibbonBridge.group-w - self.width : RibbonBridge.group-x, 4px, max(root.width - self.width - 4px, 4px));
+        y: root.at-y;
+        height: max(self.line-h + 12px, min(RibbonBridge.lines.length * self.line-h + 12px, root.height - self.y - 8px));
+        background: Theme.sheet;
+        border-radius: 10px;
+        border-width: 0.5px;
+        border-color: Theme.separator;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000040;
+        TouchArea { }
+        ListView {
+            x: 6px;
+            y: 6px;
+            width: parent.width - 12px;
+            height: parent.height - 12px;
+            for l in RibbonBridge.lines: Rectangle {
+                height: sheet.line-h;
+                border-radius: 6px;
+                background: ta.has-hover ? Theme.fill4 : transparent;
+                accessible-role: button;
+                accessible-label: l.label;
+                accessible-action-default => { RibbonBridge.press(l.id); }
+                Text {
+                    x: Theme.rtl ? 26px : 10px;
+                    width: parent.width - 36px;
+                    text: l.label;
+                    color: l.off ? Theme.label3 : Theme.label;
+                    font-size: Theme.subhead;
+                    overflow: elide;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                    vertical-alignment: center;
+                }
+                if l.asks: Icon {
+                    x: Theme.rtl ? 6px : parent.width - self.width - 6px;
+                    width: 14px;
+                    height: 14px;
+                    commands: Theme.rtl ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7";
+                    tint: Theme.label3;
+                }
+                ta := TouchArea { mouse-cursor: pointer; clicked => { RibbonBridge.press(l.id); } }
+            }
+        }
+    }
+}
+
+// What a tool answered, while the "All tools" panel is not there to say it.
+export component ToolSaid inherits Rectangle {
+    in property <length> room;
+    width: min(said.preferred-width + 32px, root.room - 24px);
+    height: said.preferred-height + 20px;
+    border-radius: 12px;
+    background: Theme.dark ? #48484a : #1c1c1e;
+    accessible-role: text;
+    accessible-label: ToolsBridge.answer;
+    TouchArea { clicked => { ToolsBridge.answer = ""; } }
+    said := Text {
+        x: 16px;
+        y: 10px;
+        width: parent.width - 32px;
+        text: ToolsBridge.answer;
+        color: white;
+        font-size: Theme.footnote;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+    property <string> told: ToolsBridge.answer;
+    changed told => { away.restart(); }
+    away := Timer {
+        interval: 6s;
+        running: true;
+        triggered => { ToolsBridge.answer = ""; }
+    }
+}
