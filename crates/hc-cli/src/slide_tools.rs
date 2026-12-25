@@ -547,6 +547,22 @@ mod tests {
     }
 
     #[test]
+    fn an_equation_is_written_and_changed() {
+        let dir = std::env::temp_dir().join(format!("hc-equation-cli-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let r = |a: &[&str]| run(a).unwrap();
+        std::fs::write(p("a.pptx"), Deck::blank(false).unwrap().to_pptx().unwrap()).unwrap();
+        let step = r#"tool:insert.equation latex="\frac{a}{b} = \nu""#;
+        r(&["deck", &p("a.pptx"), &p("b.pptx"), step]).unwrap();
+        let text = open(&p("b.pptx")).unwrap().text();
+        assert!(text.contains("a/b=ν"), "{text}");
+        let said = r(&["deck", &p("a.pptx"), &p("c.pptx"), "tool:insert.equation"]);
+        assert!(said.unwrap_err().contains("Write the equation first"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn the_show_and_its_clips() {
         let dir = std::env::temp_dir().join(format!("hc-show-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

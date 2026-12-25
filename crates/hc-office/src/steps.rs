@@ -38,7 +38,8 @@ pub fn parse(step: &str) -> Result<(&str, Given), String> {
                 None => return Err(format!("{key}: the quote is not closed")),
                 Some((i, '"')) => break &quoted[i + 1..],
                 Some((i, '\\')) => match quoted[i + 1..].chars().next() {
-                    Some('n') => {
+                    // LaTeX has commands such as \nu.
+                    Some('n') if key != "latex" => {
                         chars.next();
                         value.push('\n');
                     }
@@ -319,6 +320,12 @@ mod tests {
                     pair("on", "yes"),
                 ]
             )
+        );
+        assert_eq!(
+            parse(r#"insert.equation latex="\nu = \frac{1}{2}""#)
+                .unwrap()
+                .1,
+            vec![pair("latex", r"\nu = \frac{1}{2}")]
         );
         assert!(parse("a.b rows").is_err());
         assert!(parse(r#"a.b t="x"#).is_err());

@@ -2391,6 +2391,7 @@ dependencies = [
  "craft-audio",
  "craft-cfb",
  "craft-drawingml",
+ "craft-math",
  "craft-opc",
  "craft-pptx",
  "craft-xml",
@@ -2423,7 +2424,6 @@ dependencies = [
 [[package]]
 name = "deckcraft-text"
 version = "0.20.0"
-source = "git+https://github.com/storytold/deckcraft?rev=1263edbb5bc542006fb620a59ca582cd8b2acae0#1263edbb5bc542006fb620a59ca582cd8b2acae0"
 dependencies = [
  "chrono",
  "craft",
@@ -3733,8 +3733,10 @@ version = "0.4.1"
 dependencies = [
  "cfb",
  "chrono",
+ "craft-math",
  "craft-offcrypto",
  "craft-proof",
+ "craft-xml",
  "deckcraft-anim",
  "deckcraft-engine",
  "deckcraft-fonts",

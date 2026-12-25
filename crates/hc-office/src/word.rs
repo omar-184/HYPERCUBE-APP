@@ -395,7 +395,7 @@ pub(crate) fn own_fonts() -> Vec<(Vec<u8>, String)> {
     files
 }
 
-fn fonts() {
+pub(crate) fn fonts() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         FontDb::global().add_document_fonts(own_fonts());

@@ -40,6 +40,8 @@ gridcraft-model = { git = "https://github.com/storytold/gridcraft", rev = "0c049
 gridcraft-core = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
 craft-proof = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 craft-offcrypto = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-math = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+craft-xml = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 gridcraft-chart = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
 
 # The engines ask for different versions of the libraries they share.
@@ -97,6 +99,8 @@ craft-font-store = { path = "vendor/craft-font-store" }
 # Made to fit that version; see vendor/deckcraft-pptx/Cargo.toml.
 [patch."https://github.com/storytold/deckcraft"]
 deckcraft-pptx = { path = "vendor/deckcraft-pptx" }
+# Sets equations; see vendor/deckcraft-text/Cargo.toml.
+deckcraft-text = { path = "vendor/deckcraft-text" }
 
 # Carries its Arabic font in the file; see vendor/gridcraft-pdf/Cargo.toml.
 [patch."https://github.com/storytold/gridcraft"]

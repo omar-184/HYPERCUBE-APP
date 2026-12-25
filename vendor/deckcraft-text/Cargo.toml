@@ -1,0 +1,28 @@
+# DeckCraft's text layout, from https://github.com/storytold/deckcraft at
+# 1263edbb5bc542006fb620a59ca582cd8b2acae0 (MIT or Apache-2.0), changed to
+# set equations as they are written by hand instead of as a line of letters:
+# src/math.rs is new, and src/lib.rs, src/layout.rs, src/shape.rs and
+# src/style.rs ask for it. The tests in a file of their own are left out. Drop this copy, and its
+# line in the root Cargo.toml, once DeckCraft draws equations itself.
+[package]
+name = "deckcraft-text"
+description = "DeckCraft text layout: runs to shaped glyph lines with bullets, indents, spacing, alignment, anchoring, autofit and caret hit testing"
+version = "0.20.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+craft = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4", features = ["text"] }
+deckcraft-model = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+deckcraft-geom = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+deckcraft-color = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+deckcraft-fonts = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff", "bmp"] }
+unicode-linebreak = "0.1"
+unicode-segmentation = "1"
+unicode-bidi = "0.3"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

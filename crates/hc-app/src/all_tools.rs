@@ -566,11 +566,12 @@ fn press(ui: &AppWindow, id: &str) {
     bridge.set_tool(name(tool.label, lang).into());
 }
 
-/// What a form starts from: what the active cell has now.
+/// What a form starts from: what the active cell or the picked equation has now.
 fn now(id: &str, key: &str) -> String {
-    with_state(|s| {
-        let st = s.sheet.as_ref()?;
-        Some(st.book.now(id, key))
+    with_state(|s| match (&s.deck, &s.sheet) {
+        (Some(st), _) => Some(st.deck.now(id, key)),
+        (_, Some(st)) => Some(st.book.now(id, key)),
+        _ => None,
     })
     .unwrap_or_default()
 }

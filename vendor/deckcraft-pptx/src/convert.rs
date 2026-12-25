@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use crate::equation;
+
 use craft_drawingml::chart as cd_chart;
 use craft_drawingml::diagram as cd_dgm;
 use craft_drawingml::style as cd_style;
@@ -74,11 +76,11 @@ fn color_base_from(b: cd_style::ColorBase) -> dm_style::ColorBase {
     }
 }
 
-fn color_ref_to(c: &dm_style::ColorRef) -> cd_style::ColorRef {
+pub(crate) fn color_ref_to(c: &dm_style::ColorRef) -> cd_style::ColorRef {
     cd_style::ColorRef { base: color_base_to(&c.base), mods: c.mods.clone() }
 }
 
-fn color_ref_from(c: cd_style::ColorRef) -> dm_style::ColorRef {
+pub(crate) fn color_ref_from(c: cd_style::ColorRef) -> dm_style::ColorRef {
     dm_style::ColorRef { base: color_base_from(c.base), mods: c.mods }
 }
 
@@ -795,6 +797,10 @@ fn run_props_from(r: cd_text::RunProps) -> dm_text::RunProps {
 }
 
 fn run_to(r: &dm_text::Run) -> cd_text::Run {
+    if let dm_text::RunKind::Math { omml } = &r.kind {
+        let (text, omml) = equation::settle(r, omml);
+        return cd_text::Run { text, props: run_props_to(&r.props), kind: cd_text::RunKind::Math { omml } };
+    }
     cd_text::Run {
         text: r.text.clone(),
         props: run_props_to(&r.props),
@@ -808,7 +814,7 @@ fn run_to(r: &dm_text::Run) -> cd_text::Run {
 }
 
 fn run_from(r: cd_text::Run) -> dm_text::Run {
-    dm_text::Run {
+    let mut run = dm_text::Run {
         text: r.text,
         props: run_props_from(r.props),
         kind: match r.kind {
@@ -817,10 +823,21 @@ fn run_from(r: cd_text::Run) -> dm_text::Run {
             cd_text::RunKind::Field { field } => dm_text::RunKind::Field { field },
             cd_text::RunKind::Math { omml } => dm_text::RunKind::Math { omml },
         },
-    }
+    };
+    equation::lift(&mut run);
+    run
 }
 
 fn paragraph_to(p: &dm_text::Paragraph) -> cd_text::Paragraph {
+    if let Some(omml) = equation::settle_side(p) {
+        let mut turned = p.clone();
+        for r in &mut turned.runs {
+            if let dm_text::RunKind::Math { omml: old } = &mut r.kind {
+                *old = omml.clone();
+            }
+        }
+        return paragraph_to(&turned);
+    }
     cd_text::Paragraph {
         level: p.level,
         props: para_props_to(&p.props),
@@ -831,13 +848,15 @@ fn paragraph_to(p: &dm_text::Paragraph) -> cd_text::Paragraph {
 }
 
 fn paragraph_from(p: cd_text::Paragraph) -> dm_text::Paragraph {
-    dm_text::Paragraph {
+    let mut para = dm_text::Paragraph {
         level: p.level,
         props: para_props_from(p.props),
         runs: p.runs.into_iter().map(run_from).collect(),
         def_props: run_props_from(p.def_props),
         end_props: run_props_from(p.end_props),
-    }
+    };
+    equation::lift_side(&mut para);
+    para
 }
 
 pub(crate) fn list_style_to_craft(l: &dm_text::ListStyle) -> cd_text::ListStyle {
