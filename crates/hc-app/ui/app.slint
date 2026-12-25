@@ -4606,7 +4606,7 @@ component Viewer inherits Rectangle {
         HorizontalLayout {
             x: Theme.rtl ? parent.width - self.width - 8px : 8px;
             width: min(self.preferred-width, root.narrow ? parent.width - end-group.width - 24px : Theme.rtl ? parent.width - centre.x - centre.width - 24px : centre.x - 24px);
-            spacing: 6px;
+            spacing: root.phone-bar ? 4px : 6px;
             if !Theme.rtl: IconButton {
                 y: 8px;
                 icon: "M15 6l-6 6 6 6";
@@ -4698,7 +4698,7 @@ component Viewer inherits Rectangle {
         end-group := HorizontalLayout {
             x: Theme.rtl ? 8px : parent.width - self.width - 8px;
             width: self.preferred-width;
-            spacing: 4px;
+            spacing: root.phone-bar ? 2px : 4px;
             if root.can-share && !root.more-share: IconButton {
                 y: 8px;
                 icon: "M12 15V3 M8 7l4-4 4 4 M5 12v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7";
