@@ -19,6 +19,8 @@ What changed for the people who use Hypercube. The full notes of each release ar
 
 ### Repaired
 
+- Phones and tablets: the tabs that open the menus no longer cover cells, text or buttons of an open
+  sheet, document, presentation or text file. They have a strip of their own above it.
 - Android: the app froze when a new file was made, when photos were scanned, and about a minute
   after something was typed, and then opened on a blank page. What the freeze left on the device is
   cleared.
