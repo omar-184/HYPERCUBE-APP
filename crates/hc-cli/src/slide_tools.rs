@@ -563,6 +563,26 @@ mod tests {
     }
 
     #[test]
+    fn an_svg_picture_is_added() {
+        let dir = std::env::temp_dir().join(format!("hc-svg-cli-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let r = |a: &[&str]| run(a).unwrap();
+        std::fs::write(p("a.pptx"), Deck::blank(false).unwrap().to_pptx().unwrap()).unwrap();
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><path d="M0 0h80v40z"/></svg>"#;
+        std::fs::write(p("flag.svg"), svg).unwrap();
+        for step in ["picture:", "tool:insert.picture path="] {
+            let step = format!("{step}{}", p("flag.svg"));
+            r(&["deck", &p("a.pptx"), &p("b.pptx"), &step]).unwrap();
+            let made = open(&p("b.pptx")).unwrap();
+            let picture = made.things(0).pop().unwrap();
+            assert_eq!((picture.kind, &*picture.name), ("picture", "Picture 3"));
+            assert_eq!(picture.rect[2..], [60.0, 30.0]);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn the_show_and_its_clips() {
         let dir = std::env::temp_dir().join(format!("hc-show-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

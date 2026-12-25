@@ -32,6 +32,7 @@ wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", rev = "485b2
 deckcraft-anim = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
 deckcraft-engine = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
 deckcraft-fonts = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
+deckcraft-pptx = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
 deckcraft-text = { git = "https://github.com/storytold/deckcraft", rev = "1263edbb5bc542006fb620a59ca582cd8b2acae0" }
 
 # The Excel editor's engine (GridCraft, MIT or Apache-2.0), pinned the same way.

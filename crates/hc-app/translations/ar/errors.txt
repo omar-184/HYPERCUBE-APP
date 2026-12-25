@@ -191,3 +191,5 @@ The equation cannot be written. = لا يمكن كتابة هذه المعادل
 {}: no such equation = {}: لا توجد معادلة بهذا الاسم
 LaTeX: {} is not known here = ‏LaTeX: الأمر {} غير معروف هنا
 Click in a text first. = انقر داخل نص أولًا.
+The SVG picture cannot be read: {} = تعذّرت قراءة صورة SVG: ‏{}
+The SVG picture is too large. = صورة SVG كبيرة جدًا.

@@ -1976,6 +1976,7 @@ fn named(word: &str, names: &[(&str, &str)]) -> String {
 /// left out, so that the engine uses its own.
 pub(crate) fn params(tool: &Tool, given: &[(String, String)]) -> Result<Value> {
     let mut map = Map::new();
+    let mut drawn = None;
     for (key, value) in given {
         let ask = tool
             .asks
@@ -2047,7 +2048,14 @@ pub(crate) fn params(tool: &Tool, given: &[(String, String)]) -> Result<Value> {
             Kind::Picture => {
                 let data =
                     std::fs::read(value).map_err(|e| OfficeError(format!("{value}: {e}")))?;
-                json!(crate::word::base64(&data))
+                if crate::svg::is_svg(&data) {
+                    let made = crate::svg::draw(&data)?;
+                    let png = json!(crate::word::base64(&made.png));
+                    drawn = Some(made);
+                    png
+                } else {
+                    json!(crate::word::base64(&data))
+                }
             }
         };
         match (key.split_once('.'), read) {
@@ -2074,6 +2082,13 @@ pub(crate) fn params(tool: &Tool, given: &[(String, String)]) -> Result<Value> {
         return Err(OfficeError(format!("{}: give {}", tool.id, ask.key)));
     }
     assemble(tool.id, &mut map);
+    crate::svg::in_place_of_path(tool.id, &mut map)?;
+    if let Some(made) = drawn.filter(|_| tool.id == "insert.picture") {
+        let said = |key: &str| map.get(key).and_then(Value::as_f64);
+        let (w, h) = crate::svg::on_sheet(&made, said("width"), said("height"));
+        map.insert("width".into(), json!(w));
+        map.insert("height".into(), json!(h));
+    }
     Ok(Value::Object(map))
 }
 

@@ -176,7 +176,7 @@ fn mime_types(extensions: &[String]) -> String {
             "ppt" => "application/vnd.ms-powerpoint",
             "csv" => "text/*",
             "md" | "markdown" => "text/*",
-            "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff" => "image/*",
+            "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "svg" => "image/*",
             _ => "*/*",
         };
         if !out.contains(&m) {

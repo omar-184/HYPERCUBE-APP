@@ -1249,10 +1249,16 @@ fn used(d: &mut Deck, id: &str, given: &[(&str, &str)]) -> Result<String> {
 
 /// The slide's own part of the saved file.
 fn slide_xml(d: &Deck) -> String {
+    slide_xml_of(d, 1)
+}
+
+fn slide_xml_of(d: &Deck, slide: usize) -> String {
     use std::io::Read;
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(d.to_pptx().unwrap())).unwrap();
     let mut xml = String::new();
-    let mut part = zip.by_name("ppt/slides/slide1.xml").unwrap();
+    let mut part = zip
+        .by_name(&format!("ppt/slides/slide{slide}.xml"))
+        .unwrap();
     part.read_to_string(&mut xml).unwrap();
     xml
 }
@@ -1407,4 +1413,48 @@ fn a_second_equation_stands_under_the_first() {
     };
     assert_eq!((&*first.text, &*second.text), ("a/b", "c^2"));
     assert!(second.rect[1] >= first.rect[1] + first.rect[3]);
+}
+
+/// The SVG files in the saved presentation.
+fn svgs(d: &Deck) -> Vec<Vec<u8>> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(d.to_pptx().unwrap())).unwrap();
+    let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+    let mut found = Vec::new();
+    for name in names.iter().filter(|n| n.ends_with(".svg")) {
+        let mut data = Vec::new();
+        zip.by_name(name).unwrap().read_to_end(&mut data).unwrap();
+        found.push(data);
+    }
+    found
+}
+
+#[test]
+fn an_svg_picture_is_shown_and_stays_in_the_file() {
+    use crate::svg::tests::RED;
+    let mut d = Deck::blank(false).unwrap();
+    d.act("add").unwrap();
+    d.key("Escape", PLAIN);
+    let id = d.add_picture(RED, "flag").unwrap();
+    let [x, y, w, h] = thing(&d, 1, "picture").rect;
+    assert_eq!((w, h), (72.0, 36.0));
+    let p = d.draw(1, 1.0).unwrap();
+    let dot = |x: f32, y: f32| {
+        let i = (y as usize * p.width as usize + x as usize) * 4;
+        p.rgba[i..i + 3].to_vec()
+    };
+    assert_eq!(dot(x + 18.0, y + 18.0), [0xC0, 0, 0]);
+    assert_eq!(dot(x + 54.0, y + 18.0), [255, 255, 255]);
+    assert_eq!(svgs(&d), [RED]);
+    assert!(slide_xml_of(&d, 2).contains("svgBlip"));
+    // Opened, changed and saved again, it is still there, once.
+    let mut back = again(&again(&d));
+    back.go_to(1);
+    back.place(id, [36.0, 72.0, 144.0, 72.0]).unwrap();
+    assert_eq!(svgs(&back), [RED]);
+    // It goes with its picture.
+    back.pick(thing(&back, 1, "picture").id);
+    back.act("delete").unwrap();
+    assert!(svgs(&back).is_empty());
+    assert!(d.add_picture(b"<svg", "broken").is_err());
 }

@@ -855,6 +855,11 @@ impl Word {
             Edit::DeleteRow => ("table.deleteRow", none()),
             Edit::DeleteColumn => ("table.deleteColumn", none()),
             Edit::DeleteTable => ("table.deleteTable", none()),
+            Edit::Picture(data) if crate::svg::is_svg(data) => {
+                let made = crate::svg::draw(data)?;
+                let told = json!({ "data": base64(&made.png), "width": made.width });
+                ("insert.picture", told)
+            }
             Edit::Picture(data) => ("insert.picture", json!({ "data": base64(data) })),
             Edit::Link(url) => ("insert.link", json!({ "url": url })),
         };
