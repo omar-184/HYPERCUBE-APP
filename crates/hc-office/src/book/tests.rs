@@ -85,6 +85,7 @@ const SCRIPTS: &[&str] = &[
     "@F1|:=SUM(C2:C5)|data.solver objective=F1; goal=max; variables=C2:C5; constraints=C2:C5 <= 40; reports=answer|@Sheet1!F1|data.solverSaveModel to=M1|data.solverLoadModel from=M1:M6|data.solverReport reports=answer|@Sheet1!F1|data.solverReset",
     "@C1:D5|data.analysisToolPak tool=descriptive; range=C1:D5; labels=yes; output=H1|data.analysisToolPak tool=regression; inputY=C2:C5; inputX=D2:D5|@Sheet1!A1|data.analysisToolPak tool=tTestEqual; range1=C2:C5; range2=D2:D5; alpha=0.05|data.analysisToolPak tool=randomNumberGeneration; distribution=normal; mean=1; standardDeviation=2; count=5; seed=1",
     // Pivot tables.
+    "@A1:D5|insert.pivotTable rows=Region; values=Sales; destination=H6|@H6|pivot.insertSlicer field=Region; columns=2|slicer.toggle value=East|slicer.toggle value=West; multi=yes|slicer.clear|pivot.insertTimeline field=Month; level=days|timeline.period from=2026-01-01|timeline.level level=years|object.move at=N9|slicer.clear|slicer.delete",
     "@A1:D5|insert.pivotTable rows=Region; values=Sales; function=average; columns=Month; destination=H3|@I5|pivot.showDetails|@Sheet1!A1:D5|insert.recommendedPivotTables|@Sheet1!H4|pivot.fieldList|pivot.list|pivot.addField field=Cost; area=values; func=max|pivot.valueSettings field=Cost; showAs=percentOfGrandTotal; numberFormat=0.0|pivot.sort field=Region; order=desc|pivot.filter field=Region; selected=East / West|pivot.filter field=Region|pivot.group field=Month; by=quarters|pivot.collapse field=Region|pivot.layout layout=tabular; subtotals=none|pivot.grandTotals mode=off|pivot.subtotals mode=top|pivot.reportLayout layout=compact|pivot.style style=PivotStyleMedium2|pivot.calculatedField name=Net; formula==Sales-Cost|insert.pivotChart type=bar|pivot.refresh|data.refreshAll|pivot.changeSource source=Sheet1!A1:D4|pivot.options enableShowDetails=yes|pivot.moveField field=Month; from=columns; to=rows|pivot.removeField field=Month|pivot.delete",
     // Formulas.
     "@F1|formulas.insertFunction name=VLOOKUP|formulas.functions search=lookup|formulas.financial|formulas.logical|formulas.text|formulas.dateTime|formulas.lookupReference|formulas.mathTrig|formulas.moreFunctions category=Statistical|formulas.recentlyUsed|formulas.defineName name=Rate; refersTo==Sheet1!$C$2|formulas.nameManager|formulas.useInFormula name=Rate|formulas.pasteName name=Rate|formulas.pasteName list=yes; at=J1|formulas.deleteName name=Rate|@A1:D5|formulas.createFromSelection top=yes|@F1|:=C2+C3|@F2|:=1/0|@F3|:=F2|@F1|formulas.tracePrecedents|formulas.selectPrecedents|formulas.traceDependents|formulas.selectDependents|@F3|formulas.traceError|formulas.removeArrows|formulas.errorChecking|formulas.evaluateFormula|formulas.evaluate formula==1+1|formulas.showFormulas|formulas.convertToNumber|formulas.calculateNow|formulas.calculateSheet|formulas.calculationOptions mode=manual|formulas.watchWindow add=Sheet1!F1|formulas.autoSum function=SUM",
@@ -823,4 +824,283 @@ fn slicers_stay_in_the_file() {
     let open = Book::open("a.xlsx", &locked, Some("s3cret")).unwrap();
     assert_eq!(open.sheet().slicers.len(), 3);
     assert_eq!(open.sheet().charts.len(), 1);
+}
+
+/// A year of sales, two in each month, with a PivotTable of them by region
+/// at H4.
+fn year() -> Book {
+    let mut b = Book::blank(false);
+    let row = |b: &mut Book, r: u32, cells: [&str; 3]| {
+        for (c, text) in cells.iter().enumerate() {
+            b.pick(r, c as u32);
+            b.enter(text).unwrap();
+        }
+    };
+    row(&mut b, 0, ["Date", "Region", "Sales"]);
+    for m in 1..=12u32 {
+        let (east, west) = (format!("2026-{m:02}-05"), format!("2026-{m:02}-20"));
+        row(&mut b, m * 2 - 1, [&east, "East", "1"]);
+        row(&mut b, m * 2, [&west, "West", "100"]);
+    }
+    play(&mut b, "@A1:C25").unwrap();
+    play(
+        &mut b,
+        "insert.pivotTable rows=Region; values=Sales; destination=H4",
+    )
+    .unwrap();
+    play(&mut b, "@H4").unwrap();
+    b
+}
+
+/// The value beside a label of the report.
+fn beside(b: &Book, label: &str) -> String {
+    (0..40)
+        .find(|r| b.shown(*r, 7) == label)
+        .map_or_else(String::new, |r| b.shown(r, 8))
+}
+
+#[test]
+fn slicers_filter_a_pivot_table() {
+    let mut b = year();
+    assert_eq!(beside(&b, "Grand Total"), "1212");
+    assert_eq!(b.choices("pivot.insertSlicer", "field").len(), 3);
+    assert_eq!(b.choices("pivot.insertTimeline", "field"), ["Date"]);
+    play(&mut b, "pivot.insertSlicer field=region").unwrap();
+    let slicer = b.chosen().unwrap();
+    assert_eq!((slicer.kind, &*slicer.name), ("slicer", "Slicer, Region"));
+    assert!(b.passing_tabs().contains(&"Slicer"));
+    // By hand: the second button is West.
+    assert!(b.press(slicer.id, 20.0, 32.0 + 26.0 + 5.0).unwrap());
+    assert_eq!(beside(&b, "Grand Total"), "1200");
+    assert_eq!(beside(&b, "East"), "");
+    // Again: all of them. Then by its tools.
+    assert!(b.press(slicer.id, 20.0, 32.0 + 26.0 + 5.0).unwrap());
+    assert_eq!(beside(&b, "Grand Total"), "1212");
+    play(&mut b, "slicer.toggle value=East").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "12");
+    b.act("undo").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "1212");
+    b.act("redo").unwrap();
+    play(&mut b, "slicer.toggle value=West; multi=yes").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "1212");
+    assert!(play(&mut b, "slicer.toggle value=South").is_err());
+    assert!(b.draw_object(slicer.id, 1.0).is_some());
+    // It moves and goes like any other thing on the sheet.
+    b.place(slicer.id, [30.0, 40.0, 150.0, 90.0]).unwrap();
+    assert_eq!(b.chosen().unwrap().rect, [30.0, 40.0, 150.0, 90.0]);
+    play(&mut b, "slicer.delete").unwrap();
+    assert!(b.objects().is_empty());
+    assert!(play(&mut b, "pivot.insertSlicer field=Nothing").is_err());
+}
+
+#[test]
+fn timelines_filter_a_pivot_table() {
+    let mut b = year();
+    assert!(play(&mut b, "timeline.period from=2026-03-01").is_err());
+    assert!(play(&mut b, "pivot.insertTimeline field=Region").is_err());
+    play(&mut b, "pivot.insertTimeline field=Date").unwrap();
+    let id = b.chosen().unwrap().id;
+    play(&mut b, "timeline.period from=2026-03-01; to=2026-05-10").unwrap();
+    assert_eq!(
+        (beside(&b, "East"), beside(&b, "West")),
+        ("3".into(), "200".into())
+    );
+    assert_eq!(b.now("timeline.period", "from"), "2026-03-01");
+    assert_eq!(b.now("timeline.period", "to"), "2026-05-10");
+    b.act("undo").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "1212");
+    assert_eq!(b.now("timeline.period", "from"), "");
+    // By hand: February, then April for all between, then all again.
+    let step = |i: f32| 22.0 + 48.0 * i + 10.0;
+    assert!(b.press(id, step(1.0), 85.0).unwrap());
+    assert_eq!(beside(&b, "Grand Total"), "101");
+    assert!(b.press(id, step(3.0), 85.0).unwrap());
+    assert_eq!(beside(&b, "Grand Total"), "303");
+    assert_eq!(b.now("timeline.period", "to"), "2026-04-30");
+    assert!(b.press(id, step(0.0), 85.0).unwrap());
+    assert_eq!(beside(&b, "Grand Total"), "101");
+    assert!(b.press(id, step(0.0), 85.0).unwrap());
+    assert_eq!(beside(&b, "Grand Total"), "1212");
+    // The arrow shows the second half of the year.
+    assert!(!b.press(id, 5.0, 85.0).unwrap(), "nothing before January");
+    assert!(b.press(id, step(6.0), 85.0).unwrap());
+    assert!(b.press(id, step(5.0), 85.0).unwrap());
+    assert_eq!(b.now("timeline.period", "from"), "2026-12-01");
+    play(&mut b, "timeline.level level=quarters").unwrap();
+    assert!(b.press(id, step(0.0), 85.0).unwrap());
+    assert_eq!(b.now("timeline.period", "to"), "2026-03-31");
+    assert!(b.draw_object(id, 1.0).is_some());
+    // A day that comes later is let through when the report is worked out.
+    b.pick(1, 2);
+    b.enter("51").unwrap();
+    b.pick(23, 0);
+    b.enter("2026-02-11").unwrap();
+    play(&mut b, "@H4").unwrap();
+    play(&mut b, "pivot.refresh").unwrap();
+    assert_eq!(beside(&b, "East"), "54");
+    // No day in it at all: an empty report.
+    play(&mut b, "timeline.period from=2030-01-01; to=2031-01-01").unwrap();
+    assert_eq!(beside(&b, "East"), "");
+    play(&mut b, "timeline.period").unwrap();
+    assert_eq!(beside(&b, "West"), "1200");
+    for wrong in [
+        "from=2026-02-31",
+        "from=soon",
+        "from=2026-05-01; to=2026-04-01",
+    ] {
+        assert!(
+            play(&mut b, &format!("timeline.period {wrong}")).is_err(),
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
+fn slicers_and_timelines_of_pivot_tables_stay_in_the_file() {
+    let part = |bytes: &[u8], name: &str| {
+        let package = crate::package::Package::read(bytes).unwrap();
+        package.text(name).unwrap_or_default()
+    };
+    let mut b = year();
+    for line in [
+        "pivot.insertSlicer field=Region; columns=2",
+        "pivot.insertTimeline field=Date",
+        "timeline.period from=2026-03-01; to=2026-05-10",
+        "slicer.toggle value=x",
+    ] {
+        play(&mut b, line).ok();
+    }
+    let slicer = b.objects()[0].id;
+    b.choose(Some(slicer));
+    play(&mut b, "slicer.toggle value=West").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "200");
+    let bytes = b.to_bytes("a.xlsx").unwrap();
+    // The period is a filter of its own, and has no row above the report.
+    let table = part(&bytes, "xl/pivotTables/pivotTable1.xml");
+    assert!(table.contains("type=\"dateBetween\""), "{table}");
+    assert!(!table.contains("pageField"), "{table}");
+    assert!(table.contains("<location ref=\"H4:I6\""), "{table}");
+    let cache = part(&bytes, "xl/pivotCache/pivotCacheDefinition1.xml");
+    assert!(cache.contains("<d v=\"2026-01-05T00:00:00\"/>"), "{cache}");
+    // Both are there again, set as they were, and still work.
+    let mut again = Book::open("a.xlsx", &bytes, None).unwrap();
+    let names = |b: &Book| -> Vec<String> { b.objects().into_iter().map(|o| o.name).collect() };
+    assert_eq!(names(&again), ["Slicer, Region", "Timeline, Date"]);
+    for (a, b) in b.objects().iter().zip(again.objects()) {
+        for (a, b) in a.rect.iter().zip(b.rect) {
+            assert!((a - b).abs() < 1.0, "{a} {b}");
+        }
+    }
+    assert!(again.wb().names.is_empty());
+    assert_eq!(again.now("timeline.period", "to"), "2026-05-10");
+    assert_eq!(beside(&again, "Grand Total"), "200");
+    play(&mut again, "@H4").unwrap();
+    play(&mut again, "pivot.refresh").unwrap();
+    assert_eq!(beside(&again, "Grand Total"), "200");
+    let id = again.objects()[0].id;
+    again.choose(Some(id));
+    play(&mut again, "slicer.clear").unwrap();
+    assert_eq!(beside(&again, "Grand Total"), "203");
+    let twice = again.to_bytes("a.xlsx").unwrap();
+    let thrice = Book::open("a.xlsx", &twice, None).unwrap();
+    assert_eq!(names(&thrice).len(), 2);
+    assert_eq!(thrice.now("timeline.period", "from"), "2026-03-01");
+    // Without them nothing of theirs is left.
+    for id in again.objects().iter().map(|o| o.id).collect::<Vec<_>>() {
+        again.remove(id).unwrap();
+    }
+    let none = again.to_bytes("a.xlsx").unwrap();
+    let package = crate::package::Package::read(&none).unwrap();
+    assert!(
+        !package
+            .names()
+            .any(|n| n.contains("licer") || n.contains("imeline"))
+    );
+}
+
+#[test]
+fn a_field_beside_the_report_is_kept_as_the_file_has_it() {
+    let mut b = year();
+    play(&mut b, "pivot.insertSlicer field=Sales").unwrap();
+    play(&mut b, "slicer.toggle value=1").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "12");
+    // It has a row above the report here, and in the file.
+    let bytes = b.to_bytes("a.xlsx").unwrap();
+    let package = crate::package::Package::read(&bytes).unwrap();
+    let table = package.text("xl/pivotTables/pivotTable1.xml").unwrap();
+    assert!(table.contains("<pageField fld=\"2\" item=\"0\""), "{table}");
+    let cache = package.text("xl/slicerCaches/slicerCache1.xml").unwrap();
+    assert!(
+        cache.contains("<i x=\"0\" s=\"1\"/><i x=\"1\"/>"),
+        "{cache}"
+    );
+    let mut b = Book::open("a.xlsx", &bytes, None).unwrap();
+    let id = b.objects()[0].id;
+    b.choose(Some(id));
+    play(&mut b, "slicer.toggle value=100").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "1200");
+    // Two more fields than there are rows for: the sheet makes room.
+    play(&mut b, "pivot.insertTimeline field=Date").unwrap();
+    play(&mut b, "timeline.period to=2026-01-31").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "100");
+    assert_eq!(beside(&b, "Sales"), "100");
+}
+
+#[test]
+fn slicers_know_how_the_report_groups_dates() {
+    let mut b = year();
+    play(&mut b, "pivot.addField field=Date; area=rows").unwrap();
+    play(&mut b, "pivot.group field=Date; by=quarters").unwrap();
+    play(&mut b, "pivot.insertSlicer field=Date").unwrap();
+    play(&mut b, "slicer.toggle value=Qtr2").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "303");
+    let bytes = b.to_bytes("a.xlsx").unwrap();
+    let mut b = Book::open("a.xlsx", &bytes, None).unwrap();
+    assert_eq!(b.objects()[0].name, "Slicer, Date");
+    play(&mut b, "@H4").unwrap();
+    play(&mut b, "pivot.refresh").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "303");
+    let id = b.objects()[0].id;
+    b.choose(Some(id));
+    play(&mut b, "slicer.clear").unwrap();
+    // Whole quarters of one year can be told apart, parts of them cannot.
+    play(&mut b, "pivot.insertTimeline field=Date").unwrap();
+    play(&mut b, "timeline.period from=2026-04-01; to=2026-09-30").unwrap();
+    assert_eq!(beside(&b, "Grand Total"), "606");
+    let wrong = play(&mut b, "timeline.period from=2026-04-01; to=2026-05-31");
+    assert!(wrong.unwrap_err().0.contains("cannot be told apart"));
+    assert_eq!(b.now("timeline.period", "to"), "2026-09-30");
+    let bytes = b.to_bytes("a.xlsx").unwrap();
+    let b = Book::open("a.xlsx", &bytes, None).unwrap();
+    assert_eq!(b.now("timeline.period", "to"), "2026-09-30");
+}
+
+#[test]
+fn slicers_and_timelines_are_printed() {
+    let mut b = year();
+    let green = |b: &mut Book| {
+        let pdf = b.to_pdf().unwrap();
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let doc = hc_pdf::Document::from_bytes(pdf).unwrap();
+        (1..=doc.page_count())
+            .map(|i| {
+                let page = doc.render(i, 800).unwrap();
+                let dots = page
+                    .rgba
+                    .chunks_exact(4)
+                    .map(|p| [p[0], p[1], p[2]].map(i32::from));
+                dots.filter(|[r, g, b]| g - r > 60 && g - b > 40).count()
+            })
+            .sum::<usize>()
+    };
+    let before = green(&mut b);
+    play(&mut b, "pivot.insertSlicer field=Region").unwrap();
+    let one = green(&mut b);
+    play(&mut b, "pivot.insertTimeline field=Date").unwrap();
+    let both = green(&mut b);
+    assert!(
+        one > before + 500 && both > one + 500,
+        "{before} {one} {both}"
+    );
+    assert_eq!(b.objects().len(), 2);
 }

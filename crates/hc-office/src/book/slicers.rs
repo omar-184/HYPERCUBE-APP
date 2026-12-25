@@ -18,11 +18,11 @@ use roxmltree::{Document, Node};
 use crate::Result;
 use crate::package::{Package, escape, resolve};
 
-const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const RELS_2007: &str = "http://schemas.microsoft.com/office/2007/relationships";
-const X14: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
-const X15: &str = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
+pub(super) const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+pub(super) const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+pub(super) const RELS_2007: &str = "http://schemas.microsoft.com/office/2007/relationships";
+pub(super) const X14: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+pub(super) const X15: &str = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
 const ON_DRAWING: &str = "http://schemas.microsoft.com/office/drawing/2010/slicer";
 const FOR_TABLES: &str = "http://schemas.microsoft.com/office/drawing/2012/slicer";
 const XDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
@@ -36,6 +36,17 @@ const EXT_SHEET: &str = "{3A4CF648-6AED-40f4-86FF-DC5316D8AED3}";
 /// Where the workbook lists its caches of tables.
 const EXT_BOOK: &str = "{46BE6895-7355-4a93-B00E-2C351335B9C9}";
 
+const DRAWING_2010: &str = "http://schemas.microsoft.com/office/drawing/2010/main";
+const TIMELINE: &str = "http://schemas.microsoft.com/office/drawing/2012/timeslicer";
+
+/// What a drawing holds.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Kind {
+    OfTable,
+    OfPivot,
+    Timeline,
+}
+
 /// Excel's measure of length for a dot of the screen.
 const PER_DOT: f64 = 9525.0;
 /// The height of a button as Excel makes it.
@@ -43,7 +54,7 @@ const ROW_HEIGHT: u32 = 241_300;
 /// The most button columns a slicer has.
 const MAX_COLUMNS: u32 = 20;
 
-const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+pub(super) const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 
 type Xml<'a, 'i> = Node<'a, 'i>;
 
@@ -52,7 +63,7 @@ fn kid<'a, 'i>(n: Xml<'a, 'i>, name: &str) -> Option<Xml<'a, 'i>> {
 }
 
 /// The parts a part leads to, of one kind.
-fn led(package: &Package, part: &str, kind: &str) -> Vec<String> {
+pub(super) fn led(package: &Package, part: &str, kind: &str) -> Vec<String> {
     (package.rels(part).into_iter())
         .filter(|r| !r.external && r.kind.rsplit('/').next() == Some(kind))
         .map(|r| resolve(part, &r.target))
@@ -60,14 +71,14 @@ fn led(package: &Package, part: &str, kind: &str) -> Vec<String> {
 }
 
 /// The workbook's own part.
-fn workbook_part(package: &Package) -> Option<String> {
+pub(super) fn workbook_part(package: &Package) -> Option<String> {
     let rels = package.rels("");
     let main = (rels.iter()).find(|r| r.kind.ends_with("/officeDocument"))?;
     Some(resolve("", &main.target))
 }
 
 /// The part of each sheet, by the sheet's name.
-fn sheet_parts(package: &Package, workbook: &str) -> BTreeMap<String, String> {
+pub(super) fn sheet_parts(package: &Package, workbook: &str) -> BTreeMap<String, String> {
     let xml = package.text(workbook).unwrap_or_default();
     let Ok(doc) = Document::parse(&xml) else {
         return BTreeMap::new();
@@ -149,7 +160,7 @@ pub(super) fn read(wb: &mut Workbook, file: &[u8]) {
             .filter_map(|s| {
                 let place = (led(&package, &part, "drawing").iter())
                     .filter_map(|p| package.text(p))
-                    .find_map(|xml| place_of(&xml, &s.name, sheet))?;
+                    .find_map(|xml| place_of(&xml, Kind::OfTable, &s.name, sheet))?;
                 let cache = caches.get(&s.cache)?;
                 let table = tables.iter().find(|t| t.id == cache.table)?;
                 let (_, column) = table.columns.iter().find(|(id, _)| *id == cache.column)?;
@@ -224,12 +235,16 @@ fn read_slicers(xml: &str) -> Vec<Told> {
         .collect()
 }
 
-/// Where the drawing puts the slicer of this name.
-fn place_of(xml: &str, name: &str, sheet: &Sheet) -> Option<Anchor> {
+/// Where the drawing puts the slicer or timeline of this name.
+pub(super) fn place_of(xml: &str, kind: Kind, name: &str, sheet: &Sheet) -> Option<Anchor> {
     let doc = Document::parse(xml).ok()?;
+    let of = match kind {
+        Kind::Timeline => ("timeslicer", TIMELINE),
+        _ => ("slicer", ON_DRAWING),
+    };
     let mark = (doc.descendants()).find(|n| {
-        n.tag_name().name() == "slicer"
-            && n.tag_name().namespace() == Some(ON_DRAWING)
+        n.tag_name().name() == of.0
+            && n.tag_name().namespace() == Some(of.1)
             && n.attribute("name") == Some(name)
     })?;
     let at = (mark.ancestors()).find(|n| n.tag_name().name().ends_with("Anchor"))?;
@@ -344,7 +359,7 @@ struct Made {
 }
 
 /// `name`, or the first of `name 1`, `name 2` that is free.
-fn free(name: &str, between: &str, taken: &mut Vec<String>) -> String {
+pub(super) fn free(name: &str, between: &str, taken: &mut Vec<String>) -> String {
     let mut own = name.to_string();
     for n in 1.. {
         if !taken.contains(&own.to_lowercase()) {
@@ -357,7 +372,7 @@ fn free(name: &str, between: &str, taken: &mut Vec<String>) -> String {
 }
 
 /// A part name that is not in the package.
-fn free_part(package: &Package, start: &str) -> String {
+pub(super) fn free_part(package: &Package, start: &str) -> String {
     (1..)
         .map(|n| format!("{start}{n}.xml"))
         .find(|p| package.get(p).is_none())
@@ -366,7 +381,7 @@ fn free_part(package: &Package, start: &str) -> String {
 
 /// `text` put before the first of these tags after `from`, or at the end of
 /// the outermost element.
-fn before(xml: &str, from: usize, tags: &[&str], text: &str) -> String {
+pub(super) fn before(xml: &str, from: usize, tags: &[&str], text: &str) -> String {
     let at = (tags.iter())
         .filter_map(|t| xml[from..].find(t).map(|i| i + from))
         .min()
@@ -376,7 +391,7 @@ fn before(xml: &str, from: usize, tags: &[&str], text: &str) -> String {
 }
 
 /// An extension put in the list a sheet or workbook ends with.
-fn with_extension(xml: &str, ext: &str, first: bool) -> String {
+pub(super) fn with_extension(xml: &str, ext: &str, first: bool) -> String {
     let close = xml.rfind("</extLst>").filter(|at| {
         // Others end inside something, like a rule of the sheet.
         xml[at + "</extLst>".len()..].trim_start().starts_with("</")
@@ -439,7 +454,7 @@ impl Made {
             &format!("/{own}"),
             false,
         );
-        draw(package, sheet, part, &drawn);
+        draw(package, sheet, part, Kind::OfTable, &drawn);
         let xml = package.text(part).unwrap_or_default();
         let ext = format!(
             "<ext uri=\"{EXT_SHEET}\" xmlns:x15=\"{X15}\"><x14:slicerList xmlns:x14=\"{X14}\">\
@@ -488,15 +503,7 @@ impl Made {
             names += &format!("<definedName name=\"{name}\">#N/A</definedName>");
         }
         let xml = package.text(book).unwrap_or_default();
-        let xml = if xml.contains("</definedNames>") {
-            before(&xml, 0, &["</definedNames>"], &names)
-        } else {
-            let from = (["</externalReferences>", "</functionGroups>", "</sheets>"].iter())
-                .find_map(|t| xml.find(t).map(|i| i + t.len()))
-                .unwrap_or(0);
-            let names = format!("<definedNames>{names}</definedNames>");
-            format!("{}{names}{}", &xml[..from], &xml[from..])
-        };
+        let xml = with_names(&xml, &names);
         let ext = format!(
             "<ext uri=\"{EXT_BOOK}\" xmlns:x15=\"{X15}\"><x15:slicerCaches xmlns:x14=\"{X14}\">\
              {list}</x15:slicerCaches></ext>"
@@ -505,8 +512,26 @@ impl Made {
     }
 }
 
+/// Names put in the workbook's list of them, which it gets if it has none.
+pub(super) fn with_names(xml: &str, names: &str) -> String {
+    if xml.contains("</definedNames>") {
+        return before(xml, 0, &["</definedNames>"], names);
+    }
+    let from = (["</externalReferences>", "</functionGroups>", "</sheets>"].iter())
+        .find_map(|t| xml.find(t).map(|i| i + t.len()))
+        .unwrap_or(0);
+    let names = format!("<definedNames>{names}</definedNames>");
+    format!("{}{names}{}", &xml[..from], &xml[from..])
+}
+
 /// Puts slicers on the drawing of a sheet, which it gets if it has none.
-fn draw(package: &mut Package, sheet: &Sheet, part: &str, slicers: &[(String, Anchor)]) {
+pub(super) fn draw(
+    package: &mut Package,
+    sheet: &Sheet,
+    part: &str,
+    kind: Kind,
+    slicers: &[(String, Anchor)],
+) {
     let own = led(package, part, "drawing").into_iter().next();
     let own = own.unwrap_or_else(|| {
         let own = free_part(package, "xl/drawings/drawing");
@@ -517,8 +542,7 @@ fn draw(package: &mut Package, sheet: &Sheet, part: &str, slicers: &[(String, An
         let rel = package.add_rel(part, &format!("{RELS}/drawing"), &format!("/{own}"), false);
         let xml = package.text(part).unwrap_or_default();
         let from = xml.find("</sheetData>").unwrap_or(0);
-        // What stands after a drawing in a sheet. A sheet with a slicer has
-        // a table, so that one is always found.
+        // What stands after a drawing in a sheet.
         let after = [
             "<legacyDrawing",
             "<picture",
@@ -529,7 +553,16 @@ fn draw(package: &mut Package, sheet: &Sheet, part: &str, slicers: &[(String, An
             "<tableParts",
         ];
         let mark = format!("<drawing xmlns:r=\"{RELS}\" r:id=\"{rel}\"/>");
-        package.set(part, before(&xml, from, &after, &mark).into_bytes());
+        let ends = (xml.trim_end().strip_suffix("</worksheet>"))
+            .filter(|x| x.trim_end().ends_with("</extLst>"))
+            .and_then(|x| x.rfind("<extLst>"));
+        let xml = match ends {
+            Some(at) if !after.iter().any(|t| xml[from..].contains(t)) => {
+                format!("{}{mark}{}", &xml[..at], &xml[at..])
+            }
+            _ => before(&xml, from, &after, &mark),
+        };
+        package.set(part, xml.into_bytes());
         own
     });
     let xml = package.text(&own).unwrap_or_default();
@@ -543,12 +576,12 @@ fn draw(package: &mut Package, sheet: &Sheet, part: &str, slicers: &[(String, An
     let mut all = String::new();
     for (name, a) in slicers {
         id += 1;
-        all += &anchored(sheet, a, &escape(name), id);
+        all += &anchored(sheet, a, kind, &escape(name), id);
     }
     package.set(&own, before(&xml, xml.len(), &[], &all).into_bytes());
 }
 
-fn anchored(sheet: &Sheet, a: &Anchor, name: &str, id: u32) -> String {
+fn anchored(sheet: &Sheet, a: &Anchor, kind: Kind, name: &str, id: u32) -> String {
     let emu = |v: f64| (v.max(0.0) * PER_DOT).round() as i64;
     let x = sheet.col_left(a.cell.col) + f64::from(a.dx);
     let y = sheet.row_top(a.cell.row) + f64::from(a.dy);
@@ -571,16 +604,35 @@ fn anchored(sheet: &Sheet, a: &Anchor, name: &str, id: u32) -> String {
         AnchorMode::MoveOnly => "oneCell",
         AnchorMode::Absolute => "absolute",
     };
+    let (needs, uri, mark, stand_in) = match kind {
+        Kind::OfTable => (
+            format!("xmlns:sle15=\"{FOR_TABLES}\" Requires=\"sle15\""),
+            ON_DRAWING,
+            format!("<sle:slicer xmlns:sle=\"{ON_DRAWING}\" name=\"{name}\"/>"),
+            "a table slicer. Table slicers are supported in Excel 2013 or later.",
+        ),
+        Kind::OfPivot => (
+            format!("xmlns:a14=\"{DRAWING_2010}\" Requires=\"a14\""),
+            ON_DRAWING,
+            format!("<sle:slicer xmlns:sle=\"{ON_DRAWING}\" name=\"{name}\"/>"),
+            "a slicer. Slicers are supported in Excel 2010 or later.",
+        ),
+        Kind::Timeline => (
+            format!("xmlns:tsle=\"{TIMELINE}\" Requires=\"tsle\""),
+            TIMELINE,
+            format!("<tsle:timeslicer xmlns:tsle=\"{TIMELINE}\" name=\"{name}\"/>"),
+            "a timeline. Timelines are supported in Excel 2013 or later.",
+        ),
+    };
     let (x, y, w, h) = (emu(x), emu(y), emu(w), emu(h));
     format!(
         "<xdr:twoCellAnchor xmlns:xdr=\"{XDR}\" xmlns:a=\"{DRAWING}\" editAs=\"{edit}\">{from}{to}\
          <mc:AlternateContent xmlns:mc=\"{COMPATIBLE}\">\
-         <mc:Choice xmlns:sle15=\"{FOR_TABLES}\" Requires=\"sle15\">\
+         <mc:Choice {needs}>\
          <xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr>\
          <xdr:cNvPr id=\"{id}\" name=\"{name}\"/><xdr:cNvGraphicFramePr/>\
          </xdr:nvGraphicFramePr><xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
-         <a:graphic><a:graphicData uri=\"{ON_DRAWING}\">\
-         <sle:slicer xmlns:sle=\"{ON_DRAWING}\" name=\"{name}\"/>\
+         <a:graphic><a:graphicData uri=\"{uri}\">{mark}\
          </a:graphicData></a:graphic></xdr:graphicFrame></mc:Choice>\
          <mc:Fallback><xdr:sp macro=\"\" textlink=\"\"><xdr:nvSpPr>\
          <xdr:cNvPr id=\"{id}\" name=\"{name}\"/><xdr:cNvSpPr><a:spLocks noTextEdit=\"1\"/></xdr:cNvSpPr>\
@@ -589,8 +641,7 @@ fn anchored(sheet: &Sheet, a: &Anchor, name: &str, id: u32) -> String {
          <a:solidFill><a:prstClr val=\"white\"/></a:solidFill>\
          <a:ln w=\"1\"><a:solidFill><a:prstClr val=\"green\"/></a:solidFill></a:ln></xdr:spPr>\
          <xdr:txBody><a:bodyPr vertOverflow=\"clip\" horzOverflow=\"clip\"/><a:lstStyle/>\
-         <a:p><a:r><a:rPr lang=\"en-US\" sz=\"1100\"/><a:t>This shape represents a table slicer. \
-         Table slicers are supported in Excel 2013 or later.</a:t></a:r></a:p></xdr:txBody></xdr:sp>\
+         <a:p><a:r><a:rPr lang=\"en-US\" sz=\"1100\"/><a:t>This shape represents {stand_in}</a:t></a:r></a:p></xdr:txBody></xdr:sp>\
          </mc:Fallback></mc:AlternateContent><xdr:clientData/></xdr:twoCellAnchor>"
     )
 }

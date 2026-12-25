@@ -198,9 +198,9 @@ impl Book {
     }
 
     /// Whether an empty answer to this tool means something: that an axis is
-    /// automatic again.
+    /// automatic again, or that a timeline lets everything through.
     pub fn clears(id: &str) -> bool {
-        axis_of(id).is_some()
+        axis_of(id).is_some() || super::pivot_slicers::clears(id)
     }
 
     /// Why one of the tools here cannot be used now; None for other tools.

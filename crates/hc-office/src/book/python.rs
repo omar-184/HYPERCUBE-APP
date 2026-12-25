@@ -91,12 +91,14 @@ impl Book {
     }
 
     /// What the cell in view has now for one of a tool's asks, to start
-    /// from: its Python code, or how an axis of the chosen chart is set.
+    /// from: its Python code, or how the chosen chart or timeline is set.
     pub fn now(&self, id: &str, key: &str) -> String {
         let (row, col) = self.cell();
         match (id, key) {
             (SET, "code") => self.python(row, col).unwrap_or_default().to_string(),
-            _ => self.axis_now(id, key).unwrap_or_default(),
+            _ => (self.axis_now(id, key))
+                .or_else(|| self.timeline_now(id, key))
+                .unwrap_or_default(),
         }
     }
 }

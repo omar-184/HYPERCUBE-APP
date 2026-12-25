@@ -23,6 +23,10 @@ What changed for the people who use Hypercube. The full notes of each release ar
   `=FILTERXML(A1,"//name")`; before, it always gave #VALUE!.
 - Excel: slicers of tables are read from Excel files and saved in them. Before, saving a file dropped
   its slicers, also the ones added here.
+- Excel: slicers and timelines for PivotTables, in the "PivotTable Analyze" tab. A slicer filters the
+  report by the buttons pressed; a timeline by a period of years, quarters, months or days. Both are
+  read from Excel files and saved in them.
+- Excel: slicers, timelines and check boxes on a sheet are printed and are in the PDF.
 - PowerPoint: presenter view, with the notes, the next slide, a clock and a timer. With a second
   screen the audience sees only the slides there; without one it opens with its button or Alt+F5.
 - In a slide show: a pen, a highlighter, an eraser, a laser pointer, a black or white screen, all

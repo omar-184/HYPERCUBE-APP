@@ -127,6 +127,37 @@ mod tests {
     }
 
     #[test]
+    fn slicers_and_timelines_filter_a_pivot_table() {
+        let dir = std::env::temp_dir().join(format!("hc-pivot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let rows =
+            "Date,Region,Sales\n2026-01-05,East,1\n2026-02-05,West,20\n2026-03-05,East,300\n";
+        std::fs::write(p("a.csv"), rows).unwrap();
+        let (a, b, c) = (p("a.csv"), p("b.xlsx"), p("c.csv"));
+        run(&[
+            "excel",
+            &a,
+            &b,
+            "at:A1",
+            "tool:insert.pivotTable rows=Region values=Sales",
+            "at:A3",
+            "tool:pivot.insertSlicer field=Region",
+            "tool:slicer.toggle value=East",
+            "tool:pivot.insertTimeline field=Date",
+            "tool:timeline.period from=2026-02-01 to=2026-12-31",
+        ])
+        .unwrap()
+        .unwrap();
+        let said = run(&["objects", &b]).unwrap().unwrap();
+        assert!(said.contains("Slicer, Region") && said.contains("Timeline, Date"));
+        run(&["excel", &b, &c, "at:A1"]).unwrap().unwrap();
+        let said = std::fs::read_to_string(&c).unwrap();
+        assert!(said.contains("Grand Total,300"), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn steps_change_a_workbook_as_the_buttons_do() {
         let dir = std::env::temp_dir().join(format!("hc-excel-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

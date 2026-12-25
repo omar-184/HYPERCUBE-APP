@@ -24,10 +24,11 @@ use gridcraft_chart::{HAlign, Measure, Prim, VAlign};
 use gridcraft_engine::cmd::{equation, slicer};
 use gridcraft_engine::math::{Item, PathCmd};
 use gridcraft_model::{
-    Anchor, Chart, Color, ControlKind, FormControl, Shape, ShapeKind, ShapeTextAlign,
-    ShapeTextAnchor, Sheet, Slicer,
+    Anchor, Chart, Color, ControlKind, FormControl, Image, Shape, ShapeKind, ShapeTextAlign,
+    ShapeTextAnchor, Sheet,
 };
 
+use super::pivot_slicers::{STEP_WIDTH, Shown, Timeline, track};
 use super::{Area, Book, fail, range, rgb};
 use crate::Result;
 use crate::word::Picture;
@@ -515,6 +516,18 @@ impl Book {
             }
         };
         for s in &sh.shapes {
+            if let Some(own) = &s.format.pivot {
+                let what = own.timeline.as_ref().map_or("Slicer", |_| "Timeline");
+                // It follows the cells it is about.
+                put(
+                    s.id,
+                    "slicer",
+                    named(what, &own.caption),
+                    &s.anchor,
+                    hash(s, rev),
+                );
+                continue;
+            }
             let (kind, name) = match s.kind {
                 ShapeKind::Equation => ("equation", named("Equation", &s.text)),
                 ShapeKind::Ink => ("shape", "Ink".into()),
@@ -580,6 +593,15 @@ impl Book {
         })
     }
 
+    /// What the engine calls an object: the slicers of PivotTables are
+    /// shapes to it.
+    pub(super) fn engine_kind(&self, o: &Object) -> &'static str {
+        match self.pivot_slicer(o.id) {
+            Some(_) => "shape",
+            None => o.kind,
+        }
+    }
+
     /// Moves and sizes an object: from the sheet's start, from the top,
     /// width and height.
     pub fn place(&mut self, id: u32, rect: [f32; 4]) -> Result<()> {
@@ -587,7 +609,7 @@ impl Book {
             .objects()
             .into_iter()
             .find(|o| o.id == id)
-            .map(|o| o.kind)
+            .map(|o| self.engine_kind(&o))
             .ok_or_else(|| fail("It is no longer on the sheet."))?;
         let sh = self.sheet();
         let (x, y) = (f64::from(rect[0].max(0.0)), f64::from(rect[1].max(0.0)));
@@ -650,7 +672,7 @@ impl Book {
     /// Takes an object off the sheet.
     pub fn remove(&mut self, id: u32) -> Result<()> {
         let kind = self.objects().into_iter().find(|o| o.id == id);
-        let kind = kind.map_or("shape", |o| o.kind);
+        let kind = kind.map_or("shape", |o| self.engine_kind(&o));
         self.run(
             "object.delete",
             serde_json::json!({ "kind": kind, "id": id }),
@@ -699,7 +721,8 @@ impl Book {
     pub fn press(&mut self, id: u32, x: f32, y: f32) -> Result<bool> {
         let sh = self.sheet();
         if let Some(s) = sh.slicers.iter().find(|s| s.id == id) {
-            let tiles = tiles(s, slicer::slicer_items(self.wb(), self.at(), s));
+            let items = slicer::slicer_items(self.wb(), self.at(), s);
+            let tiles = tiles(&s.anchor, s.columns, items);
             let hit = tiles.into_iter().find(|(r, ..)| {
                 (r[0]..r[0] + r[2]).contains(&x) && (r[1]..r[1] + r[3]).contains(&y)
             });
@@ -712,6 +735,17 @@ impl Book {
             )
             .map_err(crate::tools::plainly)?;
             return Ok(true);
+        }
+        if let Some(s) = sh.shapes.iter().find(|s| s.id == id)
+            && let Some(own) = &s.format.pivot
+        {
+            let Some(Shown::Buttons(items)) = self.shown_by(own, s.anchor.width) else {
+                return self.press_timeline(id, x, y);
+            };
+            let hit = (tiles(&s.anchor, own.columns, items).into_iter()).find(|(r, ..)| {
+                (r[0]..r[0] + r[2]).contains(&x) && (r[1]..r[1] + r[3]).contains(&y)
+            });
+            return hit.map_or(Ok(false), |(_, value, _)| self.press_pivot(id, &value));
         }
         let Some(c) = sh.controls.iter().find(|c| c.id == id).cloned() else {
             return Ok(false);
@@ -764,16 +798,75 @@ impl Book {
             paper.put(picture([0.0, 0.0, w, h]));
             return paper.draw(w, h, scale);
         }
+        // Slicers in a sheet that runs from the right do too.
+        let rtl = sh.right_to_left;
         if let Some(s) = sh.shapes.iter().find(|s| s.id == id) {
+            if let Some(own) = &s.format.pivot {
+                return match self.shown_by(own, s.anchor.width) {
+                    Some(Shown::Timeline(t)) => {
+                        draw_timeline(&s.anchor, &own.caption, &t, rtl, scale)
+                    }
+                    Some(Shown::Buttons(items)) => {
+                        draw_slicer(&s.anchor, &own.caption, own.columns, items, rtl, scale)
+                    }
+                    None => draw_slicer(&s.anchor, &own.caption, 1, Vec::new(), rtl, scale),
+                };
+            }
             return self.draw_shape(s, scale);
         }
         if let Some(s) = sh.slicers.iter().find(|s| s.id == id) {
-            return draw_slicer(s, slicer::slicer_items(wb, si, s), scale);
+            let title = if s.caption.is_empty() {
+                &s.column
+            } else {
+                &s.caption
+            };
+            let items = slicer::slicer_items(wb, si, s);
+            return draw_slicer(&s.anchor, title, s.columns, items, rtl, scale);
         }
         sh.controls
             .iter()
             .find(|c| c.id == id)
             .and_then(|c| draw_control(c, scale))
+    }
+
+    /// Puts pictures in the place of what the engine leaves off paper:
+    /// slicers, timelines and controls. This is for a copy to print.
+    pub(super) fn put_on_paper(&mut self) {
+        let of_pivot = |s: &gridcraft_model::Shape| s.format.pivot.is_some();
+        for at in 0..self.wb().sheets.len() {
+            let sh = &self.wb().sheets[at];
+            let shapes = sh.shapes.iter().filter(|s| of_pivot(s));
+            let all: Vec<(u32, Anchor)> = (shapes.map(|s| (s.id, s.anchor)))
+                .chain(sh.slicers.iter().map(|s| (s.id, s.anchor)))
+                .chain(sh.controls.iter().map(|c| (c.id, c.anchor)))
+                .collect();
+            if all.is_empty() {
+                continue;
+            }
+            self.go_to(at);
+            if self.at() != at {
+                continue;
+            }
+            let drawn: Vec<Image> = (all.into_iter())
+                .filter_map(|(id, anchor)| {
+                    let seen = self.draw_object(id, 3.0)?;
+                    Some(Image {
+                        id,
+                        anchor,
+                        data: Arc::new(seen.to_png()),
+                        mime: "image/png".into(),
+                        alt: String::new(),
+                    })
+                })
+                .collect();
+            let wb = self.s.doc_mut().ok().map(|d| Arc::make_mut(&mut d.wb));
+            if let Some(sheet) = wb.and_then(|wb| wb.sheet_mut(at)) {
+                sheet.shapes.retain(|s| !of_pivot(s));
+                sheet.slicers.clear();
+                sheet.controls.clear();
+                sheet.images.extend(drawn);
+            }
+        }
     }
 
     fn draw_chart(&self, c: &Chart, scale: f32) -> Option<Picture> {
@@ -1162,10 +1255,11 @@ const PALE: [u8; 4] = [0xF3, 0xF3, 0xF3, 255];
 const WHITE: [u8; 4] = [255; 4];
 const BLACK: [u8; 4] = [0, 0, 0, 255];
 
-/// Where each value of a slicer is, inside it.
-fn tiles(s: &Slicer, items: Vec<(String, bool)>) -> Vec<([f32; 4], String, bool)> {
-    let across = s.columns.clamp(1, 20) as usize;
-    let wide = (s.anchor.width - 12.0) / across as f32;
+/// Where each value of a slicer is, inside it, from the side the sheet
+/// begins with.
+fn tiles(a: &Anchor, columns: u32, items: Vec<(String, bool)>) -> Vec<([f32; 4], String, bool)> {
+    let across = columns.clamp(1, 20) as usize;
+    let wide = (a.width - 12.0) / across as f32;
     items
         .into_iter()
         .enumerate()
@@ -1174,12 +1268,12 @@ fn tiles(s: &Slicer, items: Vec<(String, bool)>) -> Vec<([f32; 4], String, bool)
             let rect = [6.0 + col * wide, 32.0 + row * 26.0, wide - 4.0, 22.0];
             (rect, value, on)
         })
-        .filter(|(r, ..)| r[1] + r[3] <= s.anchor.height)
+        .filter(|(r, ..)| r[1] + r[3] <= a.height)
         .collect()
 }
 
-fn draw_slicer(s: &Slicer, items: Vec<(String, bool)>, scale: f32) -> Option<Picture> {
-    let (w, h) = (s.anchor.width.max(20.0), s.anchor.height.max(20.0));
+/// The box of a slicer or timeline with its title.
+fn slicer_box(w: f32, h: f32, title: &str) -> Paper {
     let mut p = Paper::default();
     p.form(
         "rect",
@@ -1187,43 +1281,106 @@ fn draw_slicer(s: &Slicer, items: Vec<(String, bool)>, scale: f32) -> Option<Pic
         Some(WHITE),
         Some((GREY, 1.0)),
     );
-    let title = if s.caption.is_empty() {
-        &s.column
+    label(
+        &mut p,
+        title,
+        [0.0, 4.0, w, 24.0],
+        (13.0, true, BLACK),
+        None,
+    );
+    p
+}
+
+/// Words in a part of a slicer: their size, whether they are bold, and
+/// their colour. They begin where their language does unless told.
+fn label(
+    p: &mut Paper,
+    text: &str,
+    rect: [f32; 4],
+    (size, bold, color): (f32, bool, [u8; 4]),
+    align: Option<Align>,
+) {
+    let words = Words {
+        text,
+        size,
+        bold,
+        italic: false,
+        font: None,
+        color,
+    };
+    let own = if super::cells::is_rtl(text) {
+        Align::Right
     } else {
-        &s.caption
+        Align::Left
     };
-    let put = |p: &mut Paper, text: &str, rect: [f32; 4], bold: bool, color: [u8; 4]| {
-        let words = Words {
-            text,
-            size: 13.0,
-            bold,
-            italic: false,
-            font: None,
-            color,
-        };
-        let align = if super::cells::is_rtl(text) {
-            Align::Right
-        } else {
-            Align::Left
-        };
-        p.put(Drawn {
-            xfrm: Some(place([
-                rect[0] + 6.0,
-                rect[1],
-                (rect[2] - 12.0).max(1.0),
-                rect[3],
-            ])),
-            fill: Some(Fill::None),
-            line: Some(DeckLine::none()),
-            text: Some(body(&words, align, Hold::Middle, false)),
-            ..Drawn::default()
-        });
-    };
-    put(&mut p, title, [0.0, 4.0, w, 24.0], true, BLACK);
-    for (rect, value, on) in tiles(s, items) {
+    p.put(Drawn {
+        xfrm: Some(place([
+            rect[0] + 6.0,
+            rect[1],
+            (rect[2] - 12.0).max(1.0),
+            rect[3],
+        ])),
+        fill: Some(Fill::None),
+        line: Some(DeckLine::none()),
+        text: Some(body(&words, align.unwrap_or(own), Hold::Middle, false)),
+        ..Drawn::default()
+    });
+}
+
+/// The same place counted from the other side, where the sheet runs from
+/// the right.
+fn turned_over(rect: [f32; 4], w: f32, rtl: bool) -> [f32; 4] {
+    let x = if rtl { w - rect[0] - rect[2] } else { rect[0] };
+    [x, rect[1], rect[2], rect[3]]
+}
+
+fn draw_slicer(
+    a: &Anchor,
+    title: &str,
+    columns: u32,
+    items: Vec<(String, bool)>,
+    rtl: bool,
+    scale: f32,
+) -> Option<Picture> {
+    let (w, h) = (a.width.max(20.0), a.height.max(20.0));
+    let mut p = slicer_box(w, h, title);
+    for (rect, value, on) in tiles(a, columns, items) {
+        let rect = turned_over(rect, w, rtl);
         let (back, ink) = if on { (GREEN, WHITE) } else { (PALE, BLACK) };
         p.form("roundRect", rect, Some(back), None);
-        put(&mut p, &value, rect, false, ink);
+        label(&mut p, &value, rect, (13.0, false, ink), None);
+    }
+    p.draw(w, h, scale)
+}
+
+fn draw_timeline(a: &Anchor, title: &str, t: &Timeline, rtl: bool, scale: f32) -> Option<Picture> {
+    let (w, h) = (a.width.max(20.0), a.height.max(20.0));
+    let mut p = slicer_box(w, h, title);
+    let side = if rtl { Align::Right } else { Align::Left };
+    let small = (11.0, false, BLACK);
+    let (top, high) = track(h);
+    label(&mut p, &t.period, [0.0, 24.0, w, 16.0], small, Some(side));
+    for (x, own, over, on) in &t.steps {
+        let over_at = turned_over([*x, top - 34.0, 2.0 * STEP_WIDTH, 16.0], w, rtl);
+        if !over.is_empty() {
+            label(&mut p, over, over_at, (11.0, true, GREY), Some(side));
+        }
+        let own_at = turned_over([*x - 4.0, top - 19.0, STEP_WIDTH + 8.0, 16.0], w, rtl);
+        label(&mut p, own, own_at, small, Some(Align::Center));
+        let bar = turned_over([x + 1.0, top, STEP_WIDTH - 2.0, high], w, rtl);
+        p.form("rect", bar, Some(if *on { GREEN } else { PALE }), None);
+    }
+    let end = t.steps.last().map_or(0.0, |s| s.0) + STEP_WIDTH;
+    let start = t.steps.first().map_or(0.0, |s| s.0);
+    for (there, x, back) in [(t.more.0, start - 16.0, true), (t.more.1, end + 6.0, false)] {
+        if there {
+            let at = turned_over([x, top + high / 2.0 - 6.0, 10.0, 12.0], w, rtl);
+            let (l, r) = (at[0], at[0] + at[2]);
+            let (tip, foot) = if back != rtl { (l, r) } else { (r, l) };
+            let (y, mid) = (at[1], at[1] + at[3] / 2.0);
+            let d = format!("M {foot} {y} L {tip} {mid} L {foot} {} Z", y + at[3]);
+            p.path([w, h], d, Some(BLACK), None);
+        }
     }
     p.draw(w, h, scale)
 }
