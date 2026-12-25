@@ -235,6 +235,55 @@ adb shell am start -W -n "$pkg/.HypercubeActivity"
 sleep 15
 adb exec-out screencap -p > "$out/8-updated.png"
 
+# 9. the screen keyboard in a new document and a new presentation: closed
+# with Back, it opens again when the text is tapped
+adb shell pm clear "$pkg"   # no question about unsaved work in the way
+adb shell am start -W -n "$pkg/.HypercubeActivity"
+sleep 15
+adb shell settings put secure show_ime_with_hard_keyboard 1
+asked() { adb logcat -d | grep -c "ImeTracker: $pkg.*onRequestShow at ORIGIN_CLIENT"; }
+keyboard_is() {
+  for _ in 1 2 3 4 5 6; do
+    adb shell dumpsys input_method | grep -q "mInputShown=$1" && return 0
+    sleep 2
+  done
+  return 1
+}
+size="$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1)"
+for kind in word slides; do
+  # The slide lies in the middle of the screen. The tap goes inside its
+  # title's box: at its edge it would pick the box and not its text.
+  [ "$kind" = word ] && down=40 || down=48
+  at="$((${size%x*} / 2)) $((${size#*x} * down / 100))"
+  adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test "$kind"
+  sleep 10
+  adb shell input tap $at
+  sleep 2
+  keyboard_is true || { echo "$kind: no keyboard to begin with"; fail=1; }
+  adb exec-out screencap -p > "$out/9-$kind-first.png"
+  adb shell input keyevent KEYCODE_BACK
+  keyboard_is false || { echo "$kind: Back did not close the keyboard"; fail=1; }
+  sleep 2
+  adb exec-out screencap -p > "$out/9-$kind-closed.png"
+  before="$(asked)"
+  adb shell input tap $at
+  if keyboard_is true; then
+    echo "$kind: a tap brings the keyboard back (asked for $(($(asked) - before)) times)"
+  else
+    echo "$kind: the keyboard did not come back after a tap"
+    fail=1
+  fi
+  sleep 2
+  adb exec-out screencap -p > "$out/9-$kind-again.png"
+  for f in "$out/9-$kind"-*.png; do
+    if command -v convert > /dev/null && [ -s "$f" ]; then
+      echo "--- $(basename "$f") (JPEG, base64)"
+      convert "$f" -resize 360x -quality 60 jpg:- | base64 -w0
+      echo
+    fi
+  done
+done
+
 # small copies of the screenshots in the log, for reading where the
 # artifacts cannot be downloaded
 for f in "$out"/1-home.png "$out"/2-pdf.png "$out"/3-picker.png "$out"/4-picked.png "$out"/4b-saved.png "$out"/5-scan.png "$out"/6-camera.png "$out"/6b-sheet.png "$out"/6c-again.png "$out"/7-update.png "$out"/8-updated.png; do

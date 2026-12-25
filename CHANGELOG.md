@@ -11,6 +11,8 @@ What changed for the people who use Hypercube. The full notes of each release ar
 - Android: the app froze when a new file was made, when photos were scanned, and about a minute
   after something was typed, and then opened on a blank page. What the freeze left on the device is
   cleared.
+- On phones and tablets a tap on the page of a Word file, or in a text on a slide, opens the screen
+  keyboard again after it was closed.
 
 ## 0.4.0
 
