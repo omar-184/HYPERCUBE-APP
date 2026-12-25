@@ -52,9 +52,18 @@ pub(crate) fn prepare() {
 
 /// Runs `check` on a fresh window at every size, in English and Arabic.
 fn everywhere(name: &str, open: fn(&AppWindow), check: impl Fn(&AppWindow, &str)) {
+    at_sizes(&SIZES, name, open, check);
+}
+
+fn at_sizes(
+    sizes: &[(u32, u32)],
+    name: &str,
+    open: fn(&AppWindow),
+    check: impl Fn(&AppWindow, &str),
+) {
     prepare();
     for arabic in [false, true] {
-        for (w, h) in SIZES {
+        for &(w, h) in sizes {
             let ui = AppWindow::new().unwrap();
             slint::select_bundled_translation(if arabic { "ar" } else { "" }).unwrap();
             ui.global::<Theme>().set_rtl(arabic);
@@ -67,16 +76,21 @@ fn everywhere(name: &str, open: fn(&AppWindow), check: impl Fn(&AppWindow, &str)
                 "{name} {w}x{h} {}",
                 if arabic { "Arabic" } else { "English" }
             );
-            if let Some(dir) = std::env::var_os("HC_SHOTS") {
-                let shot = ui.window().take_snapshot().unwrap();
-                image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec())
-                    .unwrap()
-                    .save(std::path::Path::new(&dir).join(format!("{place}.png")))
-                    .unwrap();
-            }
+            shot(&ui, &place);
             check(&ui, &place);
             ui.hide().unwrap();
         }
+    }
+}
+
+/// Saves a picture of the window where `HC_SHOTS` says.
+fn shot(ui: &AppWindow, name: &str) {
+    if let Some(dir) = std::env::var_os("HC_SHOTS") {
+        let shot = ui.window().take_snapshot().unwrap();
+        image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec())
+            .unwrap()
+            .save(std::path::Path::new(&dir).join(format!("{name}.png")))
+            .unwrap();
     }
 }
 
@@ -817,5 +831,213 @@ fn menu_handles_cover_nothing_of_an_open_file() {
                 }
             }
         });
+    }
+}
+
+/// The toolbar of an open file, with every button that kind of file can have
+/// and more files open beside it.
+fn toolbar(ui: &AppWindow, kind: &str) {
+    ui.set_viewing(true);
+    ui.set_top_visible(true);
+    ui.set_top_pinned(true);
+    ui.set_can_print(true);
+    ui.set_can_share(ui.get_touch());
+    ui.set_md_unsaved(kind != "PDF");
+    ui.set_zoom_label("100 %".into());
+    ui.set_page_label("Page 118 of 1240".into());
+    ui.set_file_name("Discharge letters of December".into());
+    ui.set_active_tab(0);
+    ui.set_tabs(list((0..3).map(|i| TabItem {
+        name: format!("Discharge letters of December {i}").into(),
+        unsaved: i == 1,
+    })));
+    match kind {
+        "Word" => ui.global::<WordBridge>().set_open(true),
+        "Excel" => ui.global::<SheetBridge>().set_open(true),
+        "PowerPoint" => ui.global::<DeckBridge>().set_open(true),
+        "PDF" => ui.global::<ReadBridge>().set_on(true),
+        "new Markdown" => {
+            ui.set_md_open(true);
+            ui.set_md_editing(true);
+            ui.set_fresh(true);
+        }
+        _ => {
+            ui.set_md_open(true);
+            ui.global::<ReadBridge>().set_on(true);
+        }
+    }
+}
+
+/// Also the widths at which the toolbar changes.
+const BAR_SIZES: [(u32, u32); 11] = [
+    (360, 640),
+    (390, 844),
+    (559, 800),
+    (560, 800),
+    (640, 360),
+    (719, 900),
+    (720, 900),
+    (800, 1280),
+    (844, 390),
+    (959, 700),
+    (960, 700),
+];
+
+/// No button of the toolbar lies on another, and the name of the file can be
+/// read, whatever is open.
+#[test]
+fn the_toolbar_of_an_open_file_fits() {
+    type Open = fn(&AppWindow);
+    let kinds: [(&str, Open); 6] = [
+        ("Word", |ui| toolbar(ui, "Word")),
+        ("Excel", |ui| toolbar(ui, "Excel")),
+        ("PowerPoint", |ui| toolbar(ui, "PowerPoint")),
+        ("PDF", |ui| toolbar(ui, "PDF")),
+        ("Markdown", |ui| toolbar(ui, "Markdown")),
+        ("new Markdown", |ui| toolbar(ui, "new Markdown")),
+    ];
+    let wrong = std::cell::RefCell::new(Vec::new());
+    for (kind, open) in kinds {
+        at_sizes(&BAR_SIZES, &format!("bar {kind}"), open, |ui, place| {
+            let width = ui.window().size().width as f32;
+            let bar = ElementQuery::from_root(ui)
+                .match_descendants()
+                .match_id("Viewer::bar")
+                .find_first()
+                .unwrap_or_else(|| panic!("{place}: no toolbar"));
+            let (top, height) = (bar.absolute_position().y, bar.size().height);
+            let mut parts: Vec<(String, f32, f32)> = Vec::new();
+            bar.visit_descendants(|e| {
+                let (p, s) = (e.absolute_position(), e.size());
+                let label = e.accessible_label().unwrap_or_default().to_string();
+                if e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button)
+                    || e.id().as_deref() == Some("Viewer::name")
+                {
+                    parts.push((label, p.x, p.x + s.width));
+                    if !inside(&e, 0.0, top, width, top + height) {
+                        wrong
+                            .borrow_mut()
+                            .push(format!("{place}: {:?} is cut", parts.last()));
+                    }
+                    if e.id().as_deref() == Some("Viewer::name") && s.width < 64.0 {
+                        wrong
+                            .borrow_mut()
+                            .push(format!("{place}: the name has {} px", s.width));
+                    }
+                }
+                std::ops::ControlFlow::<()>::Continue(())
+            });
+            assert!(parts.len() >= 5, "{place}: {parts:?}");
+            parts.dedup();
+            for (i, a) in parts.iter().enumerate() {
+                for b in &parts[i + 1..] {
+                    if a.1 + 0.5 < b.2 && b.1 + 0.5 < a.2 {
+                        wrong
+                            .borrow_mut()
+                            .push(format!("{place}: {a:?} lies on {b:?}"));
+                    }
+                }
+            }
+        });
+    }
+    let wrong = wrong.into_inner();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What found no room in the toolbar is in its "More" menu, and works there.
+#[test]
+fn the_more_menu_has_the_rest_of_the_toolbar() {
+    type Open = fn(&AppWindow);
+    let kinds: [(&str, Open, &[&str]); 4] = [
+        (
+            "Word",
+            |ui| toolbar(ui, "Word"),
+            &["Share", "Print", "Export"],
+        ),
+        (
+            "PowerPoint",
+            |ui| toolbar(ui, "PowerPoint"),
+            &["Slide show", "Share", "Print", "Export"],
+        ),
+        ("PDF", |ui| toolbar(ui, "PDF"), &["Share", "Print"]),
+        (
+            "Markdown",
+            |ui| toolbar(ui, "Markdown"),
+            &["Find", "Share", "Export", "All Tools"],
+        ),
+    ];
+    for (kind, open, wanted) in kinds {
+        at_sizes(
+            &[(360, 640), (640, 360)],
+            &format!("more {kind}"),
+            open,
+            |ui, place| {
+                let arabic = place.ends_with("Arabic");
+                let more = if arabic { "المزيد" } else { "More" };
+                let button = ElementHandle::find_by_accessible_label(ui, more).next();
+                if place.contains("640x360") {
+                    assert!(button.is_none(), "{place}: there is room for all");
+                    return;
+                }
+                let button = button.unwrap_or_else(|| panic!("{place}: no menu"));
+                button.invoke_accessible_default_action();
+                i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(300));
+                shot(ui, &format!("{place} open"));
+                all_in_view(ui, place, "BarMenu", "BarMenuLine", wanted.len());
+                let lines: Vec<_> =
+                    ElementHandle::find_by_element_type_name(ui, "BarMenuLine").collect();
+                assert_eq!(lines.len(), wanted.len(), "{place}");
+                if !arabic {
+                    for (line, want) in lines.iter().zip(wanted) {
+                        assert_eq!(line.accessible_label().as_deref(), Some(*want), "{place}");
+                    }
+                }
+                // Esc closes it; choosing a line does too, and does its work.
+                ui.window()
+                    .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+                        text: slint::platform::Key::Escape.into(),
+                    });
+                assert!(!ui.get_bar_menu_open(), "{place}: Esc");
+                assert!(ui.get_viewing(), "{place}: Esc left the file");
+                ui.set_bar_menu_open(true);
+                let shared = std::rc::Rc::new(std::cell::Cell::new(false));
+                let told = shared.clone();
+                ui.on_share_file(move || told.set(true));
+                let share = if arabic { "مشاركة" } else { "Share" };
+                ElementHandle::find_by_accessible_label(ui, share)
+                    .next()
+                    .unwrap_or_else(|| panic!("{place}: no Share"))
+                    .invoke_accessible_default_action();
+                assert!(shared.get(), "{place}: nothing was shared");
+                assert!(!ui.get_bar_menu_open(), "{place}: still open");
+                if kind == "Word" {
+                    ui.set_bar_menu_open(true);
+                    let told = shared.clone();
+                    ui.global::<WordBridge>().on_export(move || told.set(false));
+                    let label = if arabic { "تصدير" } else { "Export" };
+                    ElementHandle::find_by_accessible_label(ui, label)
+                        .next()
+                        .unwrap_or_else(|| panic!("{place}: no Export"))
+                        .invoke_accessible_default_action();
+                    assert!(!shared.get(), "{place}: nothing was exported");
+                }
+                // A show takes the keys, so the slide must not ask for them.
+                if kind == "PowerPoint" {
+                    ui.set_bar_menu_open(true);
+                    let deck = ui.global::<DeckBridge>();
+                    let before = deck.get_focus();
+                    let label = if arabic {
+                        "عرض الشرائح"
+                    } else {
+                        "Slide show"
+                    };
+                    ElementHandle::find_by_accessible_label(ui, label)
+                        .next()
+                        .unwrap_or_else(|| panic!("{place}: no show"))
+                        .invoke_accessible_default_action();
+                    assert_eq!(deck.get_focus(), before, "{place}");
+                }
+            },
+        );
     }
 }

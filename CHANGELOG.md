@@ -4,10 +4,7 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
-## 0.4.1
-
-The repair of a freeze on Android, and Office tools in tabs. It installs over 0.4.0.
-[Notes](docs/releases/v0.4.1.md)
+## Next version
 
 ### New
 
@@ -19,6 +16,16 @@ The repair of a freeze on Android, and Office tools in tabs. It installs over 0.
 - F5 now starts a show with the first slide, as in PowerPoint; Shift+F5 and the button start with the
   slide in view.
 - `hc office presenter` lists each slide of a show with its steps, time and notes.
+
+### Fixed
+
+- The toolbar over an open file no longer puts buttons on each other on phones and upright tablets, and
+  the name of the file can be read again. Buttons without room are in its "More" menu.
+
+## 0.4.1
+
+The repair of a freeze on Android, and Office tools in tabs. It installs over 0.4.0.
+[Notes](docs/releases/v0.4.1.md)
 
 ### Changed
 
