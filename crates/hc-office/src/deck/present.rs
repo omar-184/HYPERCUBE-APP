@@ -64,7 +64,7 @@ pub const REHEARSE: &str = "show.rehearse";
 
 /// Whether a tool starts a slide show in the app.
 pub fn is_tool(id: &str) -> bool {
-    id == PRESENTER || id == REHEARSE
+    id == PRESENTER || id == REHEARSE || id == RECORD
 }
 
 pub(super) fn tools() -> impl Iterator<Item = Tool> {

@@ -203,3 +203,5 @@ Give the dates as in 2026-03-31 = اكتب التواريخ بهذا الشكل:
 {}: the slicer has no such button = {}: لا يوجد هذا الزر في المقسّم
 The last day must not be before the first = يجب ألا يسبق آخر يوم أول يوم
 A timeline takes a period instead = المخطط الزمني يأخذ فترة بدلًا من ذلك
+There is no recorded voice = لا يوجد صوت مسجّل
+{}: no such slide = {}: لا توجد شريحة بهذا الرقم

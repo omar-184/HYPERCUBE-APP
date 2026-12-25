@@ -1212,5 +1212,8 @@ msgstr "تبديل الشاشتين"
 msgid "Time on this slide"
 msgstr "الوقت على هذه الشريحة"
 
+msgid "Recording"
+msgstr "التسجيل جارٍ"
+
 msgid "Time since the start"
 msgstr "الوقت منذ البداية"

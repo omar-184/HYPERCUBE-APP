@@ -31,6 +31,10 @@ What changed for the people who use Hypercube. The full notes of each release ar
   screen the audience sees only the slides there; without one it opens with its button or Alt+F5.
 - In a slide show: a pen, a highlighter, an eraser, a laser pointer, a black or white screen, all
   slides to jump to, and a number and Enter to go to that slide. Drawings can stay on the slides.
+- "Record Slide Show" records your voice and the time of each slide. Both stay on the slides, so the
+  show runs by itself with your voice, in PowerPoint too. "Narration from a File" uses a sound file
+  instead, and "Clear Narration" takes the voices off. Android asks for the microphone the first time;
+  what it hears stays in the presentation.
 - "Rehearse Timings" measures each slide, and the show can then run by itself.
 - F5 now starts a show with the first slide, as in PowerPoint; Shift+F5 and the button start with the
   slide in view.

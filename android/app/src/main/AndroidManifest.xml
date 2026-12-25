@@ -4,6 +4,10 @@
     <!-- Only for the Scan screen's camera; asked for when it is first used. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Only to record a slide show with one's voice; asked for when that
+         is first used. What is heard stays in the presentation. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Only for updates: each time the app opens it reads the latest
          release number from api.github.com (this can be switched off), and
          downloads an update from this app's releases when Update is pressed.

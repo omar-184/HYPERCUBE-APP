@@ -108,6 +108,7 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
     private static final String STAMP = "as saved: ";
     private static final String SAVING = "saving";
     private static final int CAMERA_PERMISSION = 42;
+    private static final int MICROPHONE_PERMISSION = 43;
     /** Preview frames sent to Rust at most this often (milliseconds). */
     private static final long FRAME_GAP = 120;
 
@@ -993,6 +994,19 @@ public class HypercubeActivity extends NativeActivity implements LifecycleOwner 
             String a = answer;
             work.execute(() -> onInstall(a));
         }
+    }
+
+    // ----- microphone -------------------------------------------------
+
+    /** "yes" when the microphone may be used; else asks the person for it. */
+    public String microphoneAllowed() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+            return "yes";
+        }
+        runOnUiThread(() -> requestPermissions(
+                new String[] {Manifest.permission.RECORD_AUDIO}, MICROPHONE_PERMISSION));
+        return "asked";
     }
 
     // ----- camera -----------------------------------------------------

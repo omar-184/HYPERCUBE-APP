@@ -541,6 +541,7 @@ impl Deck {
             self.left = self.leavings();
         }
         self.show = None;
+        self.recording = false;
         self.silence();
     }
 

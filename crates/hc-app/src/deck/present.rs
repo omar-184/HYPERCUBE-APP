@@ -9,12 +9,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use hc_office::deck::{Go, Left, PRESENTER, REHEARSE, Screen, Spot, Standing, Stroke};
+use hc_office::deck::{
+    Go, Left, PRESENTER, RECORD, REHEARSE, Screen, Spot, Standing, Stroke, Voice,
+};
 use hc_ui::Language;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use super::{change, with_state};
 use crate::keys::latin;
+use crate::sound::Microphone;
 #[cfg(not(target_os = "android"))]
 use crate::ui::AudienceWindow;
 use crate::ui::{AppWindow, ShowBridge, ShowInk};
@@ -36,6 +39,15 @@ pub enum How {
     Plain,
     Presenter,
     Rehearse,
+    /// As a rehearsal, with the voice of the person who presents.
+    Record,
+}
+
+impl How {
+    /// One is alone with the slides, which wait.
+    fn alone(self) -> bool {
+        matches!(self, How::Rehearse | How::Record)
+    }
 }
 
 /// The show that is on.
@@ -46,6 +58,10 @@ struct Now {
     held: Duration,
     paused: bool,
     rehearsing: bool,
+    /// While the show is recorded: the microphone, and what it heard on
+    /// each slide that was left.
+    microphone: Option<Microphone>,
+    heard: Vec<(usize, Voice)>,
     /// The colour of the pen and of the highlighter.
     pen: [u8; 3],
     marker: [u8; 3],
@@ -65,6 +81,17 @@ impl Now {
             } else {
                 self.began.elapsed()
             }
+    }
+
+    /// What was heard until now belongs to this slide.
+    fn hear(&mut self, slide: usize) {
+        let Some(voice) = self.microphone.as_ref().map(Microphone::take) else {
+            return;
+        };
+        match self.heard.iter_mut().find(|(s, _)| *s == slide) {
+            Some((_, before)) => before.samples.extend(voice.samples),
+            None => self.heard.push((slide, voice)),
+        }
     }
 }
 
@@ -89,6 +116,7 @@ pub fn begins(id: &str) -> Option<How> {
     match id {
         PRESENTER => Some(How::Presenter),
         REHEARSE => Some(How::Rehearse),
+        RECORD => Some(How::Record),
         _ => None,
     }
 }
@@ -114,14 +142,40 @@ fn from_right(text: &str) -> bool {
     first.is_some_and(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFEFC))
 }
 
+/// Opens the microphone for a show that is recorded. When it cannot be
+/// used the person is told why, and there is no show.
+pub(super) fn listen(ui: &AppWindow) -> Option<Microphone> {
+    #[cfg(target_os = "android")]
+    if !crate::android::microphone_allowed() {
+        // The system asks now; the answer comes when it comes.
+        super::say(
+            ui,
+            "Allow the microphone, then press Record Slide Show again.".into(),
+            "اسمح باستخدام الميكروفون، ثم اضغط «تسجيل عرض الشرائح» مرة أخرى.".into(),
+        );
+        return None;
+    }
+    let opened = Microphone::open();
+    if let Err(e) = &opened {
+        super::say(
+            ui,
+            format!("The microphone cannot be used: {e}"),
+            format!("تعذّر استخدام الميكروفون: {e}"),
+        );
+    }
+    opened.ok()
+}
+
 /// The show was started in the presentation: its screens are set up.
-pub(super) fn begin(ui: &AppWindow, how: How) {
+pub(super) fn begin(ui: &AppWindow, how: How, microphone: Option<Microphone>) {
     let bridge = ui.global::<ShowBridge>();
     NOW.set(Some(Now {
         began: Instant::now(),
         held: Duration::ZERO,
         paused: false,
-        rehearsing: how == How::Rehearse,
+        rehearsing: how.alone(),
+        microphone,
+        heard: Vec::new(),
         pen: [0xE0, 0x20, 0x20],
         marker: [0xFF, 0xD6, 0x0A],
         seen: None,
@@ -131,7 +185,7 @@ pub(super) fn begin(ui: &AppWindow, how: How) {
     }));
     let size = with_state(|s| {
         let d = &mut s.deck.as_mut()?.deck;
-        if how == How::Rehearse {
+        if how.alone() {
             d.show_rehearse();
         }
         Some(d.size())
@@ -146,20 +200,28 @@ pub(super) fn begin(ui: &AppWindow, how: How) {
     bridge.set_typed("".into());
     bridge.set_slides_open(false);
     bridge.set_paused(false);
-    bridge.set_rehearsing(how == How::Rehearse);
+    bridge.set_rehearsing(how.alone());
+    bridge.set_recording(how == How::Record);
     // One rehearses alone, on one screen.
     #[cfg(not(target_os = "android"))]
-    let two = how != How::Rehearse && second_screen(ui);
+    let two = !how.alone() && second_screen(ui);
     #[cfg(target_os = "android")]
     let two = false;
     bridge.set_two(two);
     bridge.set_presenter(two || how == How::Presenter);
+    // What was heard while the screen was made ready is on no slide.
+    with_now(|n| n.microphone.as_ref().map(Microphone::take));
     second(ui);
 }
 
 /// The show is over: its screens are put away. What it left can be kept.
 pub(super) fn end(ui: &AppWindow, left: Left) {
-    let Some(now) = NOW.take() else { return };
+    let Some(mut now) = NOW.take() else { return };
+    if let Some(last) = now.seen.as_ref().map(|s| s.slide) {
+        now.hear(last);
+    }
+    let recorded = now.microphone.take().is_some();
+    let heard = std::mem::take(&mut now.heard);
     #[cfg(not(target_os = "android"))]
     if let Some(window) = now.audience {
         let _ = window.hide();
@@ -174,7 +236,9 @@ pub(super) fn end(ui: &AppWindow, left: Left) {
     bridge.set_next_image(Image::default());
     INK.with(|rows| rows.set_vec(Vec::new()));
     let Left { ink, spent } = left;
-    if now.rehearsing && !spent.is_empty() {
+    if recorded && !spent.is_empty() {
+        keep_recording(ui, spent, heard);
+    } else if now.rehearsing && !spent.is_empty() {
         let all: f32 = spent.iter().map(|(_, s)| s).sum();
         let all = time(Duration::from_secs_f32(all.max(0.0)));
         let text = match language() {
@@ -213,6 +277,42 @@ pub(super) fn end(ui: &AppWindow, left: Left) {
             },
         );
     }
+}
+
+/// Asks whether a recording stays on the slides.
+fn keep_recording(ui: &AppWindow, spent: Vec<(usize, f32)>, heard: Vec<(usize, Voice)>) {
+    let all: f32 = spent.iter().map(|(_, s)| s).sum();
+    let all = time(Duration::from_secs_f32(all.max(0.0)));
+    let text = if heard.iter().all(|(_, v)| v.is_silent()) {
+        match language() {
+            Language::English => format!(
+                "The slides took {all}, but the microphone heard nothing. If you keep it, only the times stay on the slides."
+            ),
+            Language::Arabic => format!(
+                "استغرقت الشرائح {all}، لكن الميكروفون لم يلتقط أي صوت. إذا احتفظت به فسيبقى التوقيت وحده على الشرائح."
+            ),
+        }
+    } else {
+        match language() {
+            Language::English => format!(
+                "It took {all}. If you keep it, your voice and the times stay on the slides, in place of an earlier recording of them."
+            ),
+            Language::Arabic => format!(
+                "استغرق {all}. إذا احتفظت به فسيبقى صوتك والتوقيت على الشرائح بدلًا من أي تسجيل سابق لها."
+            ),
+        }
+    };
+    ask::ask(
+        ui,
+        words("Keep this recording?", "هل تريد الاحتفاظ بهذا التسجيل؟"),
+        &text,
+        &[words("Do not keep", "عدم الاحتفاظ"), words("Keep", "احتفاظ")],
+        move |ui, answer| {
+            if answer == 1 {
+                change(ui, |d| d.keep_recording(&spent, &heard));
+            }
+        },
+    );
 }
 
 /// The file is closed in the middle of a show: nothing is asked.
@@ -312,6 +412,13 @@ pub(super) fn follow(ui: &AppWindow) {
     let before = with_now(|n| n.seen.replace(standing.clone())).flatten();
     if before.as_ref() == Some(&standing) {
         return;
+    }
+    if let Some(left) = before
+        .as_ref()
+        .map(|b| b.slide)
+        .filter(|b| *b != standing.slide)
+    {
+        with_now(|n| n.hear(left));
     }
     bridge.set_current(standing.slide as i32);
     bridge.set_step(standing.step as i32);
