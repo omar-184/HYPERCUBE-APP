@@ -8,6 +8,7 @@
 //! of the slide. Left and right always mean the sides of the slide,
 //! whichever way its text reads.
 
+mod equations;
 mod hands;
 mod ink;
 mod media;
@@ -337,6 +338,7 @@ pub(crate) fn fonts() {
             FontDb::global().add_font(data.0);
         }
         crate::fonts::load_for_slides();
+        equations::known();
     });
 }
 
@@ -479,7 +481,8 @@ impl Deck {
         // The engine draws each slide as a picture with its words, unseen,
         // over it. 300 dots to the inch is what printers want; slides full
         // of photos would make a huge file and get 150.
-        let made = |dpi: u32| file::pdf_bytes(&self.state().doc, &json!({ "dpi": dpi }));
+        let doc = equations::spelled_out(&self.state().doc);
+        let made = |dpi: u32| file::pdf_bytes(&doc, &json!({ "dpi": dpi }));
         let mut pdf = made(300).map_err(fail)?;
         if pdf.len() > self.count() * MOST_A_SLIDE {
             pdf = made(150).map_err(fail)?;
@@ -553,7 +556,7 @@ impl Deck {
             .doc
             .slides
             .get(i)
-            .map(|s| s.title())
+            .map(equations::title)
             .unwrap_or_default()
     }
 
@@ -563,7 +566,7 @@ impl Deck {
             .doc
             .slides
             .get(i)
-            .map(|s| s.notes_text())
+            .map(|s| equations::spelled(&s.notes))
             .unwrap_or_default()
     }
 
@@ -605,13 +608,13 @@ impl Deck {
                     .map(|r| {
                         r.cells
                             .iter()
-                            .map(|c| c.text.text())
+                            .map(|c| equations::spelled(&c.text))
                             .collect::<Vec<_>>()
                             .join("\t")
                     })
                     .collect::<Vec<_>>()
                     .join("\n"),
-                _ => sh.text.as_ref().map(|t| t.text()).unwrap_or_default(),
+                _ => sh.text.as_ref().map(equations::spelled).unwrap_or_default(),
             };
             let x = cmd::xfrm_of(&st.doc, &sel, sh);
             found.push(Thing {
@@ -916,15 +919,15 @@ impl Deck {
         static ALL: OnceLock<Vec<Tool>> = OnceLock::new();
         ALL.get_or_init(|| {
             let mut all = tools::offered(
-                hands::OWN
-                    .into_iter()
-                    .chain(Session::new().commands().into_iter().map(|c| Raw {
+                hands::OWN.into_iter().chain(equations::own()).chain(
+                    Session::new().commands().into_iter().map(|c| Raw {
                         engine: 'D',
                         id: c.id,
                         label: c.label,
                         place: c.menu.join(" › "),
                         params: c.params,
-                    })),
+                    }),
+                ),
                 tools::DECK_LEFT_OUT,
             );
             all.extend(present::tools());
@@ -981,6 +984,9 @@ impl Deck {
         }
         if crate::fonts::is_tool(id) {
             return crate::fonts::tool_off(id);
+        }
+        if equations::is_tool(id) {
+            return self.equation_off(id);
         }
         self.s
             .commands()
@@ -1089,6 +1095,9 @@ impl Deck {
         }
         if crate::fonts::is_tool(id) {
             return crate::fonts::use_tool(id, given);
+        }
+        if equations::is_tool(id) {
+            return self.use_equation(id, given);
         }
         if id == "review.spelling" {
             crate::languages::for_slides(self.languages());
@@ -1318,18 +1327,21 @@ impl Deck {
             .map(|s| s.name.clone())
             .collect::<Vec<_>>()
             .join(", ");
+        let equations = self.with_equations();
         let id = if cut { "edit.cut" } else { "edit.copy" };
         let done = self.run(id, json!({})).ok()?;
-        let plain = done["text"].as_str().unwrap_or_default().to_string();
+        let plain = equations::filled(done["text"].as_str().unwrap_or_default(), &equations);
         let text = if plain.trim().is_empty() {
             names
         } else {
             plain
         };
         self.copied = Some(text.clone());
+        let safe = |t: &String| t.replace('&', "&amp;").replace('<', "&lt;");
+        let html_safe: Vec<String> = equations.iter().map(safe).collect();
         Some(Copied {
             text,
-            html: done["html"].as_str().unwrap_or_default().to_string(),
+            html: equations::filled(done["html"].as_str().unwrap_or_default(), &html_safe),
         })
     }
 
@@ -1371,7 +1383,7 @@ impl Deck {
                 .map(|cell| &cell.text),
             _ => shape.text.as_ref(),
         };
-        body.map(|b2| deckcraft_engine::model::edit::text_range(b2, a, b))
+        body.map(|b2| equations::spelled(&deckcraft_engine::model::edit::slice(b2, a, b)))
             .unwrap_or_default()
     }
 

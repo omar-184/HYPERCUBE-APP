@@ -142,6 +142,7 @@ const DECK: Everyday = &[
     ("Insert", "Illustrations", &["shape", "tool:insert.chart", "tool:insert.smartArt", "tool:insert.icon"]),
     ("Insert", "Text", &["text-box", "tool:insert.slideNumber"]),
     ("Insert", "Links", &["link-bar"]),
+    ("Insert", "Symbols", &["tool:insert.equation"]),
     ("Insert", "Media", &["tool:insert.video", "tool:insert.audio"]),
     ("Draw", "Draw", &["draw"]),
     ("Design", "Themes", &["theme"]),

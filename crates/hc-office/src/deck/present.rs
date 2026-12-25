@@ -317,7 +317,11 @@ impl Deck {
 
     /// Runs several changes as one step to undo. If one cannot be made
     /// none is.
-    fn in_one(&mut self, label: &str, run: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+    pub(super) fn in_one(
+        &mut self,
+        label: &str,
+        run: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
         let st = self.state();
         let before = HistoryEntry {
             label: label.into(),

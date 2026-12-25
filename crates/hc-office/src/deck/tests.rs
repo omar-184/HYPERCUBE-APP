@@ -1237,3 +1237,174 @@ fn a_rehearsal_measures_each_slide_and_the_show_then_runs_by_itself() {
     d.show_tick();
     assert_eq!(d.show_at(), Some(1));
 }
+
+/// Uses a tool with what it is given.
+fn used(d: &mut Deck, id: &str, given: &[(&str, &str)]) -> Result<String> {
+    let given: Vec<_> = given
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    d.use_tool(id, &given)
+}
+
+/// The slide's own part of the saved file.
+fn slide_xml(d: &Deck) -> String {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(d.to_pptx().unwrap())).unwrap();
+    let mut xml = String::new();
+    let mut part = zip.by_name("ppt/slides/slide1.xml").unwrap();
+    part.read_to_string(&mut xml).unwrap();
+    xml
+}
+
+#[test]
+fn an_equation_goes_on_the_slide_and_into_the_file() {
+    let mut d = Deck::blank(false).unwrap();
+    let steps = d.state().history.undo.len();
+    used(
+        &mut d,
+        "insert.equation",
+        &[("latex", r"\frac{a}{b}+\sqrt{x}")],
+    )
+    .unwrap();
+    assert_eq!(d.state().history.undo.len(), steps + 1);
+    let box_ = d.things(0).pop().unwrap();
+    assert_eq!(box_.text, "a/b+√x");
+    assert_eq!(d.picked(), [box_.id]);
+    // The box grew to hold the fraction, and stands in the middle.
+    assert!(box_.rect[3] > 36.0, "{:?}", box_.rect);
+    assert!((middle(&box_).0 - 480.0).abs() < 1.0);
+    let xml = slide_xml(&d);
+    for part in [
+        "mc:AlternateContent",
+        "<a14:m",
+        "<m:oMathPara",
+        "<m:f>",
+        "<m:rad>",
+        "i=\"1\"",
+    ] {
+        assert!(xml.contains(part), "{part}: {xml}");
+    }
+    assert!(!xml.contains('\u{FFFC}'));
+    // It comes back the same, and is written the same again.
+    let back = again(&d);
+    assert_eq!(back.things(0).pop().unwrap().text, "a/b+√x");
+    let maths = |xml: &str| {
+        let from = xml.find("<m:oMathParaPr>").unwrap();
+        xml[from..xml.find("</a14:m>").unwrap()].to_string()
+    };
+    assert_eq!(maths(&slide_xml(&back)), maths(&xml));
+    d.undo();
+    assert!(!d.text().contains('√'));
+    d.redo();
+    assert!(d.text().contains("a/b+√x"));
+}
+
+#[test]
+fn an_equation_is_drawn_built_up() {
+    let mut d = Deck::blank(false).unwrap();
+    let empty = d.draw(0, 1.0).unwrap();
+    used(&mut d, "insert.equation", &[("latex", r"\frac{a}{b}")]).unwrap();
+    let with = d.draw(0, 1.0).unwrap();
+    // Rows of the picture that changed: letters over a line over letters.
+    let row = with.width as usize * 4;
+    let inked = |y: usize| {
+        let at = y * row..(y + 1) * row;
+        let pairs = with.rgba[at.clone()].iter().zip(&empty.rgba[at]);
+        pairs.filter(|(a, b)| a != b).count()
+    };
+    let rows: Vec<usize> = (0..with.height as usize)
+        .filter(|y| inked(*y) > 0)
+        .collect();
+    let tall = rows.last().unwrap() - rows.first().unwrap();
+    assert!((20..60).contains(&tall), "{tall}");
+    // In a PDF file it can be found and copied in plain letters.
+    let pdf = d.to_pdf().unwrap();
+    let file = std::env::temp_dir().join(format!("hc-equation-{}.pdf", std::process::id()));
+    std::fs::write(&file, pdf).unwrap();
+    let words = hc_pdf::Document::open(&file).unwrap().page_text(1).unwrap();
+    std::fs::remove_file(&file).ok();
+    assert!(words.contains("a/b"), "{words}");
+}
+
+#[test]
+fn an_equation_stands_in_a_line_and_goes_as_one_letter() {
+    let mut d = Deck::blank(false).unwrap();
+    let title = thing(&d, 0, "title");
+    d.run("text.edit", json!({ "id": title.id })).unwrap();
+    d.type_text("Area ");
+    used(&mut d, "insert.equation", &[("builtin", "area")]).unwrap();
+    d.type_text(" of a circle");
+    assert_eq!(d.title(0), "Area A=πr^2 of a circle");
+    assert!(slide_xml(&d).contains("<m:oMath "), "not in the line");
+    assert!(!slide_xml(&d).contains("<m:oMathPara"));
+    // Selected and copied it is words; taken out it is gone as a whole.
+    d.run("text.select", json!({ "anchor": [0, 5], "caret": [0, 6] }))
+        .unwrap();
+    assert_eq!(d.selected_text(), "A=πr^2");
+    assert_eq!(d.copy(false).unwrap().text, "A=πr^2");
+    d.key("Backspace", PLAIN);
+    assert_eq!(d.title(0), "Area  of a circle");
+    let copied = Copied {
+        text: "A=πr^2".into(),
+        html: String::new(),
+    };
+    d.paste(&copied).unwrap();
+    assert_eq!(d.title(0), "Area A=πr^2 of a circle");
+    assert!(slide_xml(&d).contains("<m:sSup>"), "pasted as words");
+}
+
+#[test]
+fn an_equation_is_changed_and_coloured() {
+    let mut d = Deck::blank(false).unwrap();
+    assert!(d.tool_off("equation.edit").is_some());
+    used(&mut d, "insert.equation", &[("linear", "x^2")]).unwrap();
+    assert_eq!(d.tool_off("equation.edit"), None);
+    assert_eq!(d.now("equation.edit", "latex"), "{x}^{2}");
+    d.act("size:40").unwrap();
+    d.act("color:C00000").unwrap();
+    d.act("right").unwrap();
+    used(&mut d, "equation.edit", &[("latex", "y^2")]).unwrap();
+    let xml = slide_xml(&d);
+    assert!(
+        xml.contains("sz=\"4000\"") && xml.contains("C00000"),
+        "{xml}"
+    );
+    assert!(xml.contains("<m:jc m:val=\"right\"/>"), "{xml}");
+    let mut back = again(&d);
+    let id = back.things(0).pop().unwrap().id;
+    back.pick(id);
+    assert_eq!(back.now("equation.edit", "latex"), "{y}^{2}");
+    assert_eq!(back.full_looks().size, Some(40.0));
+    // A ready one goes before the LaTeX the form started with.
+    let given = [("latex", "{y}^{2}"), ("builtin", "area")];
+    used(&mut back, "equation.edit", &given).unwrap();
+    assert!(back.things(0).pop().unwrap().text.starts_with("A="));
+    used(&mut back, "equation.edit", &[("latex", "y^2")]).unwrap();
+    // What is not LaTeX changes nothing.
+    let e = used(&mut back, "equation.edit", &[("latex", r"\nonsense{x}")]).unwrap_err();
+    assert!(e.to_string().starts_with("LaTeX: "), "{e}");
+    assert!(used(&mut back, "insert.equation", &[]).is_err());
+    assert_eq!(back.now("equation.edit", "latex"), "{y}^{2}");
+}
+
+#[test]
+fn a_second_equation_stands_under_the_first() {
+    let mut d = Deck::blank(false).unwrap();
+    for latex in [r"\frac{a}{b}", "c^2"] {
+        used(&mut d, "insert.equation", &[("latex", latex)]).unwrap();
+        // Out of the text, and then the box is let go.
+        d.key("Escape", PLAIN);
+        d.key("Escape", PLAIN);
+    }
+    let boxes: Vec<_> = d
+        .things(0)
+        .into_iter()
+        .filter(|t| t.kind == "text")
+        .collect();
+    let [.., first, second] = &boxes[..] else {
+        panic!("{boxes:?}");
+    };
+    assert_eq!((&*first.text, &*second.text), ("a/b", "c^2"));
+    assert!(second.rect[1] >= first.rect[1] + first.rect[3]);
+}

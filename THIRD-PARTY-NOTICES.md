@@ -35,7 +35,8 @@ program.
 Hypercube's Word editing is built on WordCraft (https://github.com/storytold/wordcraft),
 its PowerPoint editing on DeckCraft (https://github.com/storytold/deckcraft), and both on
 craft-libs (https://github.com/storytold/craft-libs), used here under the MIT License.
-`vendor/deckcraft-pptx` is DeckCraft's own file reader and writer, slightly changed.
+`vendor/deckcraft-pptx` is DeckCraft's own file reader and writer, slightly changed, and
+`vendor/deckcraft-text` its setting of text, changed for equations.
 `vendor/gridcraft-pdf` is the PDF writer of GridCraft (https://github.com/storytold/gridcraft),
 on which the Excel editing is built, changed to carry its fonts, also under the MIT License.
 `vendor/gridcraft-model` and `vendor/gridcraft-chart` are its workbook and its charts, changed

@@ -25,6 +25,9 @@ deckcraft-anim.workspace = true
 deckcraft-engine.workspace = true
 deckcraft-fonts.workspace = true
 deckcraft-text.workspace = true
+# Equations on slides, written with LaTeX.
+craft-math.workspace = true
+craft-xml.workspace = true
 # Workbooks are edited on the sheet with GridCraft's.
 # The same as the Craft engines use, for the date on this computer's clock.
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
