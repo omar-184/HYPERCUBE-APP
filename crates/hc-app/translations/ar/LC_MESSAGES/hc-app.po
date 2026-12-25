@@ -678,6 +678,9 @@ msgstr "التقاط صورة"
 msgid "Share"
 msgstr "مشاركة"
 
+msgid "More"
+msgstr "المزيد"
+
 msgid "Curved page"
 msgstr "صفحة منحنية"
 

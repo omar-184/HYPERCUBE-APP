@@ -22,6 +22,11 @@ What changed for the people who use Hypercube. The full notes of each release ar
   slide in view.
 - `hc office presenter` lists each slide of a show with its steps, time and notes.
 
+### Fixed
+
+- The toolbar over an open file no longer puts buttons on each other on phones and upright tablets, and
+  the name of the file can be read again. Buttons without room are in its "More" menu.
+
 ## 0.4.1
 
 The repair of a freeze on Android, and Office tools in tabs. It installs over 0.4.0.
