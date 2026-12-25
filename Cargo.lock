@@ -3396,7 +3396,6 @@ dependencies = [
 [[package]]
 name = "gridcraft-chart"
 version = "0.20.0"
-source = "git+https://github.com/storytold/gridcraft?rev=0c0490b28ffa4d5755fe4a50892eae231bf97e2a#0c0490b28ffa4d5755fe4a50892eae231bf97e2a"
 dependencies = [
  "gridcraft-calc",
  "gridcraft-core",
@@ -3481,7 +3480,6 @@ dependencies = [
 [[package]]
 name = "gridcraft-model"
 version = "0.20.0"
-source = "git+https://github.com/storytold/gridcraft?rev=0c0490b28ffa4d5755fe4a50892eae231bf97e2a#0c0490b28ffa4d5755fe4a50892eae231bf97e2a"
 dependencies = [
  "gridcraft-core",
  "gridcraft-formula",
