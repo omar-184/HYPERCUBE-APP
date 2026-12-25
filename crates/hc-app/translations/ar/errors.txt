@@ -173,3 +173,16 @@ there is no step {} = لا توجد خطوة {}
 The ruler shows only in Page Layout = تظهر المسطرة في عرض تخطيط الصفحة فقط
 Write Python as =PY("code",0), or use "Python in a Cell" under All tools = اكتب بايثون بصيغة =PY("code",0)، أو استخدم «بايثون في خلية» ضمن كل الأدوات
 Run macro '{}'? It came with a workbook you opened. Choose Yes under Approve to allow it = هل تريد تشغيل الماكرو «{}»؟ جاء مع ملف فتحته. اختر نعم تحت «موافقة» للسماح به
+Click a chart first = انقر على مخطط أولًا
+This chart has no such axis = ليس لهذا المخطط هذا المحور
+This kind of chart has no error bars = لا أشرطة خطأ لهذا النوع من المخططات
+This kind of chart has no secondary axis = لا محور ثانويًا لهذا النوع من المخططات
+The sheet is protected. Unprotect it first = الورقة محمية. ألغِ حمايتها أولًا
+The chart has no such series = لا توجد في المخطط سلسلة بهذا الرقم
+One series must stay on the first axis = يجب أن تبقى سلسلة واحدة على المحور الأول
+Give an amount of 0 or more = اكتب مقدارًا يساوي 0 أو أكثر
+Give the cells that hold the amounts, such as D2:D9 = اكتب الخلايا التي فيها المقادير، مثل D2:D9
+The step must be more than 0 = يجب أن تكون الخطوة أكبر من 0
+The largest value must be more than the smallest = يجب أن تكون أكبر قيمة أكبر من أصغر قيمة
+{}: not a block of cells = {}: ليست كتلة خلايا
+{}: not a number = {}: ليس رقمًا

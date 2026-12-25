@@ -1,0 +1,22 @@
+# GridCraft's charts, from https://github.com/storytold/gridcraft at
+# 0c0490b28ffa4d5755fe4a50892eae231bf97e2a (MIT or Apache-2.0), changed to
+# draw the limits, steps and number format of an axis, and error bars:
+# src/render/limits.rs and src/render/errors.rs are new, and src/axis.rs,
+# src/lib.rs, src/resolve.rs, src/render.rs, src/render/cartesian.rs and
+# src/render/frame.rs ask for them. The tests in files of their own are left
+# out. Drop this copy with ../gridcraft-model.
+[package]
+name = "gridcraft-chart"
+description = "GridCraft charts: data resolution, layout into toolkit-free primitives, sparklines and a small rasteriser"
+version = "0.20.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+gridcraft-core = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+gridcraft-formula = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+gridcraft-model = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+gridcraft-calc = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+gridcraft-numfmt = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
+serde = { version = "1", features = ["derive", "rc"] }

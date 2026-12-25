@@ -101,6 +101,9 @@ deckcraft-pptx = { path = "vendor/deckcraft-pptx" }
 # Carries its Arabic font in the file; see vendor/gridcraft-pdf/Cargo.toml.
 [patch."https://github.com/storytold/gridcraft"]
 gridcraft-pdf = { path = "vendor/gridcraft-pdf" }
+# Axis limits and error bars of charts; see their Cargo.toml.
+gridcraft-model = { path = "vendor/gridcraft-model" }
+gridcraft-chart = { path = "vendor/gridcraft-chart" }
 
 # The patched libraries the engines are written against.
 [patch.crates-io]

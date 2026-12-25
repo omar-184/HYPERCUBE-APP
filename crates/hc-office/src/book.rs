@@ -8,6 +8,7 @@
 //! inch, as Excel counts them, from the corner where the sheet starts: the
 //! top left, or the top right of a right-to-left sheet.
 
+mod axes;
 mod careful;
 mod cells;
 mod debug;
@@ -242,7 +243,7 @@ impl Book {
         }
         crate::package::check_size(bytes)?;
         let locked = craft_offcrypto::is_encrypted(bytes);
-        let (wb, _) = io::open_bytes_with_password(name, bytes, password).map_err(|e| {
+        let (mut wb, _) = io::open_bytes_with_password(name, bytes, password).map_err(|e| {
             let text = e.to_string();
             if text.contains(io::WRONG_PASSWORD) {
                 OfficeError(crate::WRONG_PASSWORD.into())
@@ -252,6 +253,7 @@ impl Book {
                 crate::unreadable(&text)
             }
         })?;
+        axes::read(&mut wb);
         let mut book = Self::of(name, wb, Trust::FromFile);
         book.password = password.filter(|_| locked).map(str::to_string);
         Ok(book)
@@ -327,7 +329,8 @@ impl Book {
         if plain::is_plain(name) {
             return Ok(self.plain_bytes(name));
         }
-        let plain = io::save_bytes(self.wb(), name).map_err(fail)?;
+        let made = io::save_bytes(self.wb(), name).map_err(fail)?;
+        let plain = axes::write(self.wb(), made)?;
         match &self.password {
             Some(password) => craft_offcrypto::encrypt(&plain, password).map_err(fail),
             None => Ok(plain),
@@ -381,6 +384,8 @@ impl Book {
     }
 
     fn run(&mut self, id: &str, params: Value) -> Result<Value> {
+        // What charts are told beyond the engine's own goes with them.
+        let before = axes::before(self.doc(), id, &params);
         let done = match self.s.execute_headless(id, params.clone()) {
             // It asks before it covers what is there. The person was asked
             // already ([`Book::move_deletes`]); undo brings it back.
@@ -391,6 +396,9 @@ impl Book {
             }
             done => done,
         };
+        if let (Some(before), Some(doc)) = (before, self.s.active_mut()) {
+            axes::follow(doc, &before);
+        }
         // Requests to open the engine's own windows mean nothing here.
         self.s.take_ui_requests();
         done.map_err(fail)
@@ -993,6 +1001,7 @@ impl Book {
             python::place(&mut all);
             debug::place(&mut all);
             all.extend(debug::tools());
+            all.extend(axes::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
             tools::settled(all)
@@ -1037,6 +1046,9 @@ impl Book {
     /// Why a tool cannot be used right now, if it cannot.
     pub fn tool_off(&self, id: &str) -> Option<String> {
         if let Some(why) = self.debug_off(id) {
+            return why;
+        }
+        if let Some(why) = self.axes_off(id) {
             return why;
         }
         if crate::fonts::is_tool(id) {
@@ -1122,6 +1134,9 @@ impl Book {
             return done;
         }
         if let Some(done) = self.use_debugger(id, given, &params) {
+            return done;
+        }
+        if let Some(done) = self.use_axes(id, given, &params) {
             return done;
         }
         let before = self.revision();
