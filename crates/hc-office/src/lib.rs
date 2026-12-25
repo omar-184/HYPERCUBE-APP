@@ -16,6 +16,7 @@ pub mod new;
 pub mod outside;
 pub mod package;
 pub mod steps;
+pub mod svg;
 pub mod tools;
 pub mod word;
 

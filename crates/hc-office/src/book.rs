@@ -928,7 +928,13 @@ impl Book {
 
     /// Puts a picture, told by its file's bytes, at the active cell.
     pub fn add_picture(&mut self, data: &[u8]) -> Result<()> {
-        let told = json!({ "base64": crate::word::base64(data) });
+        let told = if crate::svg::is_svg(data) {
+            let made = crate::svg::draw(data)?;
+            let (w, h) = crate::svg::on_sheet(&made, None, None);
+            json!({ "base64": crate::word::base64(&made.png), "width": w, "height": h })
+        } else {
+            json!({ "base64": crate::word::base64(data) })
+        };
         self.run("insert.picture", told)
             .map(|_| ())
             .map_err(tools::plainly)

@@ -603,8 +603,12 @@ fn pick_file(ui: &AppWindow, i: usize) {
     });
     let Some(kind) = kind else { return };
     let mut dialog = crate::dialog::FileDialog::new();
-    if matches!(kind, Kind::Picture | Kind::Files) {
-        dialog = dialog.add_filter("Pictures", &["png", "jpg", "jpeg", "gif"]);
+    match kind {
+        Kind::Picture => {
+            dialog = dialog.add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "svg"]);
+        }
+        Kind::Files => dialog = dialog.add_filter("Pictures", &["png", "jpg", "jpeg", "gif"]),
+        _ => {}
     }
     let w = ui.as_weak();
     let put = move |files: Vec<std::path::PathBuf>| {

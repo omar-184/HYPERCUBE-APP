@@ -653,3 +653,21 @@ fn todays_date_and_the_time_are_values_that_stay() {
     b.act("now").unwrap();
     assert!(b.text(1, 0).contains(':'), "{}", b.text(1, 0));
 }
+
+#[test]
+fn an_svg_picture_goes_on_the_sheet() {
+    let mut b = Book::blank(false);
+    b.add_picture(crate::svg::tests::RED).unwrap();
+    let all = b.objects();
+    assert_eq!((all[0].rect[2], all[0].rect[3]), (96.0, 48.0));
+    let p = b.draw_object(all[0].id, 1.0).unwrap();
+    assert!(count(&p, [0xC0, 0, 0]) > 2000);
+    // By the tool, with one side given.
+    let file = std::env::temp_dir().join(format!("hc-sheet-{}.svg", std::process::id()));
+    std::fs::write(&file, crate::svg::tests::RED).unwrap();
+    let line = format!("insert.picture base64={}; width=48", file.display());
+    play(&mut b, &line).unwrap();
+    std::fs::remove_file(&file).ok();
+    let last = b.objects().pop().unwrap();
+    assert_eq!((last.rect[2], last.rect[3]), (48.0, 24.0));
+}

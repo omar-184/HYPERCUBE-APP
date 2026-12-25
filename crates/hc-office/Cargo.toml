@@ -25,6 +25,7 @@ deckcraft-anim.workspace = true
 deckcraft-engine.workspace = true
 deckcraft-fonts.workspace = true
 deckcraft-text.workspace = true
+deckcraft-pptx.workspace = true
 # Equations on slides, written with LaTeX.
 craft-math.workspace = true
 craft-xml.workspace = true
@@ -44,6 +45,10 @@ sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
 # The list of fonts.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# SVG pictures drawn as dots, with the same drawer the interface uses.
+resvg = { version = "0.49", default-features = false, features = ["text", "raster-images"] }
+# Its fonts, read from the computer's font folders.
+fontdb = { version = "0.24", default-features = false, features = ["fs"] }
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 [dev-dependencies]

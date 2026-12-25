@@ -1524,7 +1524,7 @@ fn move_sheet(ui: &AppWindow, id: &str) {
 fn pick_picture(ui: &AppWindow) {
     let w = ui.as_weak();
     crate::dialog::FileDialog::new()
-        .add_filter("Pictures", &["png", "jpg", "jpeg", "gif"])
+        .add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "svg"])
         .pick_file(move |file| {
             let Some(ui) = w.upgrade() else { return };
             change(&ui, |b| {

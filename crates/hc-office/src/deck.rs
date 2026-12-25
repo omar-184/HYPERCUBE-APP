@@ -15,6 +15,7 @@ mod media;
 mod present;
 mod show;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Once, OnceLock};
 
@@ -342,6 +343,22 @@ pub(crate) fn fonts() {
     });
 }
 
+/// The presentation with the SVG files its pictures were drawn from.
+fn with_svgs(doc: &Presentation) -> Cow<'_, Presentation> {
+    let pictures = doc.media.iter().filter(|m| m.content_type == "image/png");
+    let found: Vec<_> = pictures
+        .filter_map(|m| Some((m.id, crate::svg::source_of(&m.data)?)))
+        .collect();
+    if found.is_empty() {
+        return Cow::Borrowed(doc);
+    }
+    let mut doc = doc.clone();
+    for (png, svg) in found {
+        deckcraft_pptx::svg::add_svg(&mut doc, png, svg);
+    }
+    Cow::Owned(doc)
+}
+
 impl Deck {
     /// Opens a presentation from its bytes: .pptx, or an old .ppt (which
     /// is only ever saved as a .pptx).
@@ -469,7 +486,8 @@ impl Deck {
 
     /// The file as .pptx bytes, with its password when it has one.
     pub fn to_pptx(&self) -> Result<Vec<u8>> {
-        let plain = file::save_bytes(&self.state().doc, "pptx").map_err(fail)?;
+        let doc = with_svgs(&self.state().doc);
+        let plain = file::save_bytes(&doc, "pptx").map_err(fail)?;
         match &self.password {
             Some(password) => craft_offcrypto::encrypt(&plain, password).map_err(fail),
             None => Ok(plain),
@@ -1099,6 +1117,17 @@ impl Deck {
         if equations::is_tool(id) {
             return self.use_equation(id, given);
         }
+        if id == "insert.picture"
+            && let Some((_, path)) = given.iter().find(|(k, _)| k == "path")
+            && path.to_ascii_lowercase().ends_with(".svg")
+        {
+            let data = std::fs::read(path).map_err(|e| OfficeError(format!("{path}: {e}")))?;
+            let name = given.iter().find(|(k, v)| k == "name" && !v.is_empty());
+            let stem = std::path::Path::new(path).file_stem();
+            let stem = stem.unwrap_or_default().to_string_lossy();
+            self.add_picture(&data, name.map_or(&*stem, |(_, v)| v))?;
+            return Ok(String::new());
+        }
         if id == "review.spelling" {
             crate::languages::for_slides(self.languages());
         }
@@ -1280,10 +1309,21 @@ impl Deck {
     /// number.
     pub fn add_picture(&mut self, data: &[u8], name: &str) -> Result<u32> {
         let before = self.picked();
-        self.run(
-            "insert.picture",
-            json!({ "data": base64(data), "name": name }),
-        )?;
+        let told = if crate::svg::is_svg(data) {
+            let made = crate::svg::draw_and_remember(data)?;
+            let mut told = json!({ "data": base64(&made.png), "name": name });
+            // In a place meant for it, it fills that; else it has its size.
+            if before.is_empty() {
+                let (w, h) = self.size();
+                let k = (w * 0.9 / made.width).min(h * 0.9 / made.height).min(1.0);
+                let (wide, high) = (made.width * k, made.height * k);
+                told["rect"] = json!([(w - wide) / 2.0, (h - high) / 2.0, wide, high]);
+            }
+            told
+        } else {
+            json!({ "data": base64(data), "name": name })
+        };
+        self.run("insert.picture", told)?;
         self.picked()
             .into_iter()
             .find(|id| !before.contains(id))

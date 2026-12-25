@@ -11,6 +11,7 @@ mod audio;
 mod cfb;
 mod convert;
 mod equation;
+pub mod svg;
 mod xml;
 
 pub use craft_pptx::MAX_TAG_BYTES;

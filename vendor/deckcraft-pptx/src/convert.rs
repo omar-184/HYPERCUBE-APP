@@ -183,7 +183,7 @@ fn picture_adjust_from(a: cd_style::PictureAdjust) -> dm_style::PictureAdjust {
 fn picture_fill_to(p: &dm_style::PictureFill) -> cd_style::PictureFill {
     cd_style::PictureFill {
         media: media_id_to(p.media),
-        svg: None,
+        svg: crate::svg::found(p.media).map(craft_pptx::MediaId),
         crop: p.crop,
         mode: picture_mode_to(&p.mode),
         alpha: p.alpha,
@@ -194,6 +194,9 @@ fn picture_fill_to(p: &dm_style::PictureFill) -> cd_style::PictureFill {
 }
 
 fn picture_fill_from(p: cd_style::PictureFill) -> dm_style::PictureFill {
+    if let Some(svg) = p.svg {
+        crate::svg::met(media_id_from(p.media), svg.0);
+    }
     dm_style::PictureFill {
         media: media_id_from(p.media),
         crop: p.crop,
@@ -2158,6 +2161,7 @@ fn media_item_to(m: &deckcraft_model::MediaItem) -> craft_pptx::MediaItem {
 }
 
 pub(crate) fn pres_to_craft(p: &deckcraft_model::Presentation) -> craft_pptx::Presentation {
+    crate::svg::begin_writing(p);
     craft_pptx::Presentation {
         slide_size: p.slide_size,
         notes_size: p.notes_size,
@@ -2282,6 +2286,7 @@ fn infer_date_format(slides: &[Arc<deckcraft_model::Slide>]) -> String {
 }
 
 pub(crate) fn pres_from_craft(p: craft_pptx::Presentation) -> deckcraft_model::Presentation {
+    crate::svg::begin();
     let slides: Vec<Arc<deckcraft_model::Slide>> = p.slides.into_iter().map(|s| Arc::new(slide_from((*s).clone()))).collect();
     let mut header_footer = deckcraft_model::HeaderFooter {
         date: p.header_footer.date,
@@ -2296,7 +2301,7 @@ pub(crate) fn pres_from_craft(p: craft_pptx::Presentation) -> deckcraft_model::P
     if header_footer.date && header_footer.date_format.is_empty() && header_footer.date_text.is_empty() {
         header_footer.date_format = infer_date_format(&slides);
     }
-    deckcraft_model::Presentation {
+    let mut made = deckcraft_model::Presentation {
         slide_size: p.slide_size,
         notes_size: p.notes_size,
         slides,
@@ -2372,5 +2377,7 @@ pub(crate) fn pres_from_craft(p: craft_pptx::Presentation) -> deckcraft_model::P
             .collect(),
         guides: p.guides.into_iter().map(|g| deckcraft_model::DrawGuide { vertical: g.vertical, pos: g.pos }).collect(),
         raw_ext: p.raw_ext,
-    }
+    };
+    crate::svg::settle(&mut made);
+    made
 }

@@ -177,6 +177,14 @@ fn tables_and_pictures_are_put_in() {
     let package = crate::package::Package::read(&size).unwrap();
     assert!(package.names().any(|n| n.contains("media/")));
     assert!(w.edit(&Edit::Picture(b"not a picture".to_vec())).is_err());
+    // An SVG goes in as dots, at the size it asks for: 72 by 36 points.
+    let mut w = blank();
+    let red = crate::svg::tests::RED.to_vec();
+    w.edit(&Edit::Picture(red)).unwrap();
+    let package = crate::package::Package::read(&w.to_docx().unwrap()).unwrap();
+    assert!(package.names().any(|n| n.ends_with(".png")));
+    let xml = package.text("word/document.xml").unwrap();
+    assert!(xml.contains(r#"cx="914400" cy="457200""#), "{xml}");
 }
 
 #[test]
