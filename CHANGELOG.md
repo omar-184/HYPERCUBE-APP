@@ -4,9 +4,11 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
-## Not released yet
+## 0.4.1
 
-### Repaired
+A repair for Android. It installs over 0.4.0. [Notes](docs/releases/v0.4.1.md)
+
+### Fixed
 
 - Android: the app froze when a new file was made, when photos were scanned, and about a minute
   after something was typed, and then opened on a blank page. What the freeze left on the device is
