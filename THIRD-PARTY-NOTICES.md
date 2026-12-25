@@ -40,7 +40,8 @@ craft-libs (https://github.com/storytold/craft-libs), used here under the MIT Li
 `vendor/gridcraft-pdf` is the PDF writer of GridCraft (https://github.com/storytold/gridcraft),
 on which the Excel editing is built, changed to carry its fonts, also under the MIT License.
 `vendor/gridcraft-model` and `vendor/gridcraft-chart` are its workbook and its charts, changed
-for the limits of axes and for error bars, under the same licence.
+for the limits of axes and for error bars, and `vendor/gridcraft-functions` its worksheet
+functions, changed for FILTERXML, all under the same licence.
 `vendor/craft-font-store` is our own stand-in for their font downloader and never goes online. `vendor/unicode-bidi-mirroring` (https://github.com/RazrFalcon/unicode-bidi-mirroring,
 MIT License, Copyright (c) 2020 Yevhenii Reizner) is that library with one repair.
 

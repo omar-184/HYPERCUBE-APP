@@ -113,6 +113,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn filterxml_works_in_a_typed_formula() {
+        let dir = std::env::temp_dir().join(format!("hc-xml-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        std::fs::write(p("a.csv"), "<t><s>Hb</s><s>12</s></t>\n").unwrap();
+        let formula = "type:=FILTERXML(A1,\"//s[2]\")*2";
+        let (a, b) = (p("a.csv"), p("b.csv"));
+        run(&["excel", &a, &b, "at:B1", formula]).unwrap().unwrap();
+        let said = std::fs::read_to_string(&b).unwrap();
+        assert!(said.trim_end().ends_with(",24"), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn steps_change_a_workbook_as_the_buttons_do() {
         let dir = std::env::temp_dir().join(format!("hc-excel-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

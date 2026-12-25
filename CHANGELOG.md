@@ -19,6 +19,8 @@ What changed for the people who use Hypercube. The full notes of each release ar
   them.
 - SVG pictures can be added to Word, Excel and PowerPoint files. A PowerPoint file keeps the SVG itself,
   sharp at any size, also when it came from PowerPoint; before, saving left only a copy made of dots.
+- Excel: FILTERXML works. It takes values out of XML text with an XPath, as in
+  `=FILTERXML(A1,"//name")`; before, it always gave #VALUE!.
 - PowerPoint: presenter view, with the notes, the next slide, a clock and a timer. With a second
   screen the audience sees only the slides there; without one it opens with its button or Alt+F5.
 - In a slide show: a pen, a highlighter, an eraser, a laser pointer, a black or white screen, all
