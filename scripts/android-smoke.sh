@@ -158,7 +158,57 @@ tap '^While using the app$' || tap '^Only this time$' || tap '^Allow$' || true
 sleep 12
 adb exec-out screencap -p > "$out/6-camera.png"
 
-# 5. an update installed from inside the app (the same APK again, which
+# 5. a word typed in a new sheet, and the copy that is made of unsaved work
+# after a minute. Versions up to 0.4.0 made folders without end here, and
+# froze; what they left kept the next start on a blank page.
+said() { adb logcat -d -s Hypercube:V | grep -c "$1"; }
+adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test sheet
+sleep 10
+adb shell input text hello
+sleep 3
+adb shell input keyevent KEYCODE_ENTER
+sleep 3
+adb exec-out screencap -p > "$out/6b-sheet.png"
+for i in $(seq 1 20); do
+  [ "$(said 'unsaved work copied')" -gt 0 ] && break
+  sleep 5
+done
+if [ "$(said 'unsaved work copied')" = 0 ]; then
+  echo "no copy was made of the sheet that was typed in"
+  fail=1
+fi
+adb shell am start -n "$pkg/.HypercubeActivity" --es hypercube.test leftovers
+for i in $(seq 1 24); do
+  sleep 5
+  [ "$(said 'leftovers made')" -gt 0 ] && break
+done
+[ "$(said 'leftovers made')" -gt 0 ] || { echo "the app did not answer after typing in a sheet"; fail=1; }
+adb shell am force-stop "$pkg"
+sleep 2
+starts="$(said 'window set up, running')"
+adb shell am start -W -n "$pkg/.HypercubeActivity"
+for i in $(seq 1 6); do
+  sleep 5
+  [ "$(said 'window set up, running')" -gt "$starts" ] && break
+done
+if [ "$(said 'window set up, running')" -gt "$starts" ]; then
+  echo "opened again beside what 0.4.0 leaves behind"
+else
+  echo "the app did not open again after it stopped with unsaved work"
+  fail=1
+fi
+for i in $(seq 1 12); do
+  [ "$(said 'offering 1 unsaved')" -gt 0 ] && break
+  sleep 5
+done
+if [ "$(said 'offering 1 unsaved')" = 0 ]; then
+  echo "the unsaved sheet was not offered"
+  fail=1
+fi
+sleep 3
+adb exec-out screencap -p > "$out/6c-again.png"
+
+# 6. an update installed from inside the app (the same APK again, which
 # Android treats the same way): Android asks, then replaces the app
 installed() { adb shell dumpsys package "$pkg" | grep -m1 lastUpdateTime; }
 before="$(installed)"
@@ -187,7 +237,7 @@ adb exec-out screencap -p > "$out/8-updated.png"
 
 # small copies of the screenshots in the log, for reading where the
 # artifacts cannot be downloaded
-for f in "$out"/1-home.png "$out"/2-pdf.png "$out"/3-picker.png "$out"/4-picked.png "$out"/4b-saved.png "$out"/5-scan.png "$out"/6-camera.png "$out"/7-update.png "$out"/8-updated.png; do
+for f in "$out"/1-home.png "$out"/2-pdf.png "$out"/3-picker.png "$out"/4-picked.png "$out"/4b-saved.png "$out"/5-scan.png "$out"/6-camera.png "$out"/6b-sheet.png "$out"/6c-again.png "$out"/7-update.png "$out"/8-updated.png; do
   if command -v convert > /dev/null && [ -s "$f" ]; then
     echo "--- $(basename "$f") (JPEG, base64)"
     convert "$f" -resize 360x -quality 60 jpg:- | base64 -w0
@@ -195,7 +245,7 @@ for f in "$out"/1-home.png "$out"/2-pdf.png "$out"/3-picker.png "$out"/4-picked.
   fi
 done
 
-# 3. what happened
+# 7. what happened
 adb logcat -d > "$out/logcat.txt"
 adb logcat -d -s Hypercube:V > "$out/hypercube-log.txt"
 adb shell dumpsys activity processes > "$out/processes.txt" 2>&1
