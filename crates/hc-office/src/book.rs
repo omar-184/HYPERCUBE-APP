@@ -16,6 +16,7 @@ mod draw;
 mod pages;
 mod python;
 mod ruler;
+mod slicers;
 mod spelling;
 
 use std::sync::{Arc, OnceLock};
@@ -254,6 +255,14 @@ impl Book {
             }
         })?;
         axes::read(&mut wb);
+        match (locked, password) {
+            (true, Some(p)) => {
+                if let Ok(open) = craft_offcrypto::decrypt(bytes, Some(p)) {
+                    slicers::read(&mut wb, &open);
+                }
+            }
+            _ => slicers::read(&mut wb, bytes),
+        }
         let mut book = Self::of(name, wb, Trust::FromFile);
         book.password = password.filter(|_| locked).map(str::to_string);
         Ok(book)
@@ -330,7 +339,7 @@ impl Book {
             return Ok(self.plain_bytes(name));
         }
         let made = io::save_bytes(self.wb(), name).map_err(fail)?;
-        let plain = axes::write(self.wb(), made)?;
+        let plain = slicers::write(self.wb(), axes::write(self.wb(), made)?)?;
         match &self.password {
             Some(password) => craft_offcrypto::encrypt(&plain, password).map_err(fail),
             None => Ok(plain),

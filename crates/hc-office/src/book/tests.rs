@@ -769,3 +769,58 @@ fn filterxml_reads_nothing_outside_and_stops_in_time() {
     assert_eq!(picked(&many, "//b[//b[//b[//b]]]"), "#VALUE!");
     assert!(started.elapsed().as_secs() < 30);
 }
+
+#[test]
+fn slicers_stay_in_the_file() {
+    let mut b = sample();
+    for line in [
+        "@A1:D5",
+        "insert.table header=yes; name=Sold",
+        "insert.slicer column=Region; at=F2; columns=2",
+        "insert.slicer column=Month; at=J2",
+        "insert.slicer column=Region; at=N2",
+        "slicer.toggle value=East",
+    ] {
+        play(&mut b, line).unwrap();
+    }
+    let bytes = b.to_bytes("a.xlsx").unwrap();
+    let mut again = Book::open("a.xlsx", &bytes, None).unwrap();
+    let (old, new) = (&b.sheet().slicers, &again.sheet().slicers);
+    assert_eq!(new.len(), 3);
+    for (o, n) in old.iter().zip(new) {
+        assert_eq!((&o.table, &o.column), (&n.table, &n.column));
+        assert_eq!((&o.caption, o.columns), (&n.caption, n.columns));
+        let (o, n) = (o.anchor, n.anchor);
+        assert_eq!((o.cell, o.mode), (n.cell, n.mode));
+        for (o, n) in [(o.dx, n.dx), (o.width, n.width), (o.height, n.height)] {
+            assert!((o - n).abs() < 0.1, "{o} {n}");
+        }
+    }
+    assert_eq!(new[2].selected, Some(vec!["East".to_string()]));
+    assert!(again.sheet().shapes.is_empty(), "no stand-ins beside them");
+    assert_eq!(again.wb().names.len(), 0, "no names of caches");
+    assert_eq!(again.height(2), 0.0, "West is out of view");
+    // They still work, and a second saving gives the same.
+    play(&mut again, "#slicer").unwrap();
+    play(&mut again, "slicer.clear").unwrap();
+    assert!(again.height(2) > 0.0);
+    let twice = again.to_bytes("a.xlsx").unwrap();
+    let thrice = Book::open("a.xlsx", &twice, None).unwrap();
+    assert_eq!(thrice.sheet().slicers.len(), 3);
+    // One that was taken away is gone, with its name.
+    play(&mut again, "#slicer").unwrap();
+    for _ in 0..3 {
+        play(&mut again, "slicer.delete").unwrap();
+    }
+    let none = again.to_bytes("a.xlsx").unwrap();
+    let package = crate::package::Package::read(&none).unwrap();
+    assert!(!package.names().any(|n| n.contains("licer")));
+    // Beside a chart, on another sheet, in a file with a password.
+    play(&mut b, "@A1:C5").unwrap();
+    play(&mut b, "insert.chart type=column; at=F15").unwrap();
+    b.set_password(Some("s3cret"));
+    let locked = b.to_bytes("a.xlsx").unwrap();
+    let open = Book::open("a.xlsx", &locked, Some("s3cret")).unwrap();
+    assert_eq!(open.sheet().slicers.len(), 3);
+    assert_eq!(open.sheet().charts.len(), 1);
+}
