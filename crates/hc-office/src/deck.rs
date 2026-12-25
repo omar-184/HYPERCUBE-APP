@@ -931,8 +931,47 @@ impl Deck {
             all.extend(crate::languages::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
-            all
+            tools::settled(all)
         })
+    }
+
+    /// The tabs of [`tools::PASSING`] that are of use now.
+    pub fn passing_tabs(&self) -> Vec<&'static str> {
+        use deckcraft_engine::Target;
+        let commands = self.s.commands();
+        let can = |id: &str| {
+            let command = commands.iter().find(|c| c.id == id);
+            command.is_some_and(|c| c.disabled_reason.is_none())
+        };
+        let on = self.s.active().map(|d| d.selection.target);
+        let st = self.state();
+        let text = st.selection.text.as_ref().map(|t| t.shape);
+        let picked: Vec<_> = (st.selection.shapes.iter().copied())
+            .chain(text)
+            .filter_map(|id| st.shape(id))
+            .map(|s| &s.kind)
+            .collect();
+        let is = |what: fn(&ShapeKind) -> bool| picked.iter().any(|k| what(k));
+        tools::PASSING
+            .into_iter()
+            .filter(|tab| match *tab {
+                "Table Design" | "Table Layout" => is(|k| matches!(k, ShapeKind::Table(_))),
+                "Picture Format" => is(|k| matches!(k, ShapeKind::Picture { .. })),
+                "Shape Format" => is(|k| {
+                    use ShapeKind::{Connector, Group, Shape};
+                    matches!(k, Shape | Group { .. } | Connector { .. })
+                }),
+                "Diagram Design" => deckcraft_engine::cmd::smartart::selected(st).is_some(),
+                "Chart Design" => is(|k| matches!(k, ShapeKind::Chart(_))),
+                "Playback" => is(|k| matches!(k, ShapeKind::Media(_))),
+                "Slide Master" => {
+                    matches!(on, Some(Target::Master { .. } | Target::Layout { .. }))
+                }
+                "Handout Master" => can("handout.placeholders"),
+                "Notes Master" => can("notes.placeholders"),
+                _ => false,
+            })
+            .collect()
     }
 
     /// Why a tool cannot be used right now, if it cannot.

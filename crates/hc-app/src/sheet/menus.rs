@@ -22,24 +22,13 @@ const SIZES: [f32; 14] = [
     8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0, 48.0, 72.0,
 ];
 
-const INSERT: Named = &[
+const CHARTS: Named = &[
     ("chart:column", "Column chart", "مخطط أعمدة"),
     ("chart:bar", "Bar chart", "مخطط أشرطة"),
     ("chart:line", "Line chart", "مخطط خطي"),
     ("chart:pie", "Pie chart", "مخطط دائري"),
     ("chart:scatter", "Scatter chart", "مخطط مبعثر"),
     ("ask:insert.chart", "Other chart", "مخطط آخر"),
-    ("table", "Table", "جدول"),
-    ("ask:insert.pivotTable", "Pivot table", "جدول محوري"),
-    ("picture-file", "Picture", "صورة"),
-    ("ask:insert.shape", "Shape", "شكل"),
-    ("ask:insert.textBox", "Text box", "مربع نص"),
-    ("run:insert.checkbox", "Boxes to tick", "خانات اختيار"),
-    ("ask:data.validation", "List to pick from", "قائمة للاختيار"),
-    ("ask:insert.link", "Link", "رابط"),
-    ("ask:review.newComment", "Comment", "تعليق"),
-    ("ask:insert.equation", "Equation", "معادلة"),
-    ("ask:insert.symbol", "Symbol", "رمز"),
 ];
 
 const SUM: Named = &[
@@ -326,7 +315,7 @@ pub fn items(kind: &str) -> (Vec<WordItem>, Vec<WordItem>) {
     let lang = language();
     let list = match kind {
         "color" | "fill" => return colors(kind, lang),
-        "insert" => named(INSERT, lang),
+        "charts" => named(CHARTS, lang),
         "sum" => named(SUM, lang),
         "borders" => named(BORDERS, lang),
         "place" => named(PLACE, lang),
@@ -455,7 +444,7 @@ pub fn filter_items(values: &[FilterValue], lang: Language) -> Vec<WordItem> {
 #[cfg(test)]
 fn all_named() -> Vec<&'static str> {
     [
-        INSERT, SUM, BORDERS, PLACE, CELLS, DATA, HERE, COLUMNS, ROWS, TAB, OBJECT, CHART,
+        CHARTS, SUM, BORDERS, PLACE, CELLS, DATA, HERE, COLUMNS, ROWS, TAB, OBJECT, CHART,
     ]
     .concat()
     .iter()

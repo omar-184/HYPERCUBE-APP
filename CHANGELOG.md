@@ -17,15 +17,21 @@ What changed for the people who use Hypercube. The full notes of each release ar
   slide in view.
 - `hc office presenter` lists each slide of a show with its steps, time and notes.
 
+### Changed
+
+- The tools of Word, Excel and PowerPoint files stand in tabs (Home, Insert, Layout and so on), as in
+  Microsoft Office. A group's name opens the rest of its tools, and tabs for a table, picture, shape
+  or chart show while one is picked.
+
 ### Repaired
 
-- Phones and tablets: the tabs that open the menus no longer cover cells, text or buttons of an open
-  sheet, document, presentation or text file. They have a strip of their own above it.
 - Android: the app froze when a new file was made, when photos were scanned, and about a minute
   after something was typed, and then opened on a blank page. What the freeze left on the device is
   cleared.
 - On phones and tablets a tap on the page of a Word file, or in a text on a slide, opens the screen
   keyboard again after it was closed.
+- Phones and tablets: the tabs that open the menus no longer cover cells, text or buttons of an open
+  sheet, document, presentation or text file. They have a strip of their own above it.
 
 ## 0.4.0
 

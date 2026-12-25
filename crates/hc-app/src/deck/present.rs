@@ -861,6 +861,23 @@ mod tests {
     }
 
     #[test]
+    fn a_show_begun_from_the_tabs_keeps_the_keys() {
+        let ui = show(How::Plain);
+        press(&ui, Key::Escape);
+        let b = ui.global::<DeckBridge>();
+        assert!(!b.get_showing());
+        for id in [PRESENTER, REHEARSE] {
+            // Each step of this number gives the keys to the slide's editor.
+            let before = b.get_focus();
+            crate::all_tools::use_tool(&ui, id);
+            assert!(b.get_showing(), "{id}");
+            assert_eq!(b.get_focus(), before, "{id}");
+            super::super::end_show(&ui);
+            assert!(b.get_focus() > before, "{id}");
+        }
+    }
+
+    #[test]
     fn the_audience_sees_ink_laser_and_black_screens() {
         let ui = show(How::Plain);
         let b = ui.global::<ShowBridge>();

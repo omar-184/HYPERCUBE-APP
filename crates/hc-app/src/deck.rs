@@ -257,6 +257,10 @@ pub fn close(ui: &AppWindow) {
 /// Gives the keyboard to the slide.
 pub(crate) fn focus(ui: &AppWindow) {
     let bridge = ui.global::<DeckBridge>();
+    // A tool of the tabs may have begun the show, which has the keys now.
+    if bridge.get_showing() {
+        return;
+    }
     bridge.set_focus(bridge.get_focus() + 1);
 }
 

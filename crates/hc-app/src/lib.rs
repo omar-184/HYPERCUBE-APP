@@ -53,6 +53,7 @@ mod password;
 mod reach;
 mod reader;
 mod recovery;
+mod ribbon;
 mod run_tool;
 mod scan;
 #[cfg(not(target_os = "android"))]
@@ -431,6 +432,7 @@ fn wire(ui: &AppWindow) {
     sheet::wire(ui);
     deck::wire(ui);
     all_tools::wire(ui);
+    ribbon::wire(ui);
     ask::wire(ui);
     reader::wire(ui);
     outside::wire(ui);
@@ -1208,6 +1210,7 @@ fn apply_look(ui: &AppWindow) {
     if let Err(e) = slint::select_bundled_translation(code) {
         eprintln!("translation {code:?} not loaded: {e}");
     }
+    ribbon::refresh(ui);
 }
 
 fn show_recent(ui: &AppWindow) {
