@@ -25,6 +25,9 @@ a .pptx file):
   hc office picture-move IN N ID X Y W H OUT  Move and size anything on slide N;
                                               points from its top-left corner
   hc office notes IN N                        A slide's speaker notes
+  hc office presenter IN [SLIDE]              What a presenter goes by: for each
+                                              slide of the show its steps, the
+                                              slide after it, its time and notes
   hc office show IN SLIDE CLICKS SECONDS OUT.png
                                               A picture of the slide show: from
                                               SLIDE, after so many clicks, and so
@@ -69,6 +72,37 @@ fn ext(path: &str) -> String {
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default()
+}
+
+/// The show as its presenter has it: all of it, or one slide.
+fn presenter(d: &Deck, only: Option<usize>) -> Result<String, String> {
+    let order = d.show_order();
+    if let Some(n) = only.filter(|n| !order.contains(n)) {
+        return Err(format!("slide {} is not in the show\n", n + 1));
+    }
+    let title = |i: usize| d.title(i).lines().next().unwrap_or_default().to_string();
+    let mut out = format!("{} in the show\n", crate::many(order.len(), "slide"));
+    for (at, i) in order.iter().enumerate() {
+        if only.is_some_and(|n| n != *i) {
+            continue;
+        }
+        out.push_str(&format!("  {}: {}\n", i + 1, title(*i)));
+        match d.steps(*i) {
+            0 => {}
+            n => out.push_str(&format!("     {}\n", crate::many(n, "step"))),
+        }
+        if let Some(seconds) = d.timing(*i) {
+            out.push_str(&format!("     goes on after {seconds} s\n"));
+        }
+        match order.get(at + 1) {
+            Some(next) => out.push_str(&format!("     next: {} {}\n", next + 1, title(*next))),
+            None => out.push_str("     next: the end\n"),
+        }
+        for line in d.notes(*i).lines() {
+            out.push_str(&format!("     | {line}\n"));
+        }
+    }
+    Ok(out)
 }
 
 fn open(path: &str) -> Result<Deck, String> {
@@ -237,6 +271,11 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
             let d = open(input)?;
             Ok(format!("{}\n", d.notes(slide(&d, n)?)))
         }
+        ["presenter", input] => presenter(&open(input)?, None),
+        ["presenter", input, n] => {
+            let d = open(input)?;
+            presenter(&d, Some(slide(&d, n)?))
+        }
         ["show", input, n, clicks, seconds, out] => {
             guard(out, &[input])?;
             let mut d = open(input)?;
@@ -375,6 +414,21 @@ mod tests {
             r(&["notes", &p("f.pptx"), "3"]).unwrap(),
             "Speaker note here\n"
         );
+        // Slide 1 is hidden, so the show does not have it.
+        let said = r(&["presenter", &p("f.pptx")]).unwrap();
+        assert!(said.starts_with("3 slides in the show\n  2: "), "{said}");
+        assert!(
+            said.contains("  3: Results\n     next: 4 ")
+                && said.contains("     | Speaker note here\n"),
+            "{said}"
+        );
+        assert!(said.contains("     next: the end\n"), "{said}");
+        let one = r(&["presenter", &p("f.pptx"), "3"]).unwrap();
+        assert!(
+            one.contains("3: Results") && !one.contains("  2: "),
+            "{one}"
+        );
+        assert!(r(&["presenter", &p("f.pptx"), "1"]).is_err());
         let said = convert(&p("f.pptx"), &p("f.pdf")).unwrap().unwrap();
         assert!(said.contains("3 pages"), "{said}");
         convert(&p("f.pptx"), &p("f.txt")).unwrap().unwrap();

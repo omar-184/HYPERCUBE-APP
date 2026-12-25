@@ -196,6 +196,53 @@ impl State {
     }
 }
 
+impl State {
+    /// The app with nothing open.
+    fn new(
+        settings: Settings,
+        system_language: Language,
+        settings_path: Option<PathBuf>,
+        pages: Rc<VecModel<PageItem>>,
+        jobs: Sender<Job>,
+    ) -> Self {
+        Self {
+            settings,
+            system_language,
+            settings_path,
+            outside: None,
+            outside_copy: None,
+            bars: Bars::default(),
+            bars_before: None,
+            place: hc_ui::place::Place::default(),
+            zoom: 1.0,
+            generation: 0,
+            file: None,
+            sizes: Vec::new(),
+            asked: Vec::new(),
+            current: 0,
+            scroll: 0.0,
+            pages,
+            jobs,
+            form_tool: "",
+            form_source: None,
+            form_files: Vec::new(),
+            form_results: Vec::new(),
+            form_job: hc_core::CancelToken::new(),
+            form_other: None,
+            form_rows: Vec::new(),
+            md: markdown::MdState::default(),
+            word: None,
+            sheet: None,
+            deck: None,
+            picture: Vec::new(),
+            reading: reader::Reading::default(),
+            tabs: tabs::AppTabs::default(),
+            restore: None,
+            after_open: None,
+        }
+    }
+}
+
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
@@ -210,6 +257,19 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
 
 fn language() -> Language {
     with_state(|s| s.language())
+}
+
+/// The state of an app with nothing open, for tests of a window.
+#[cfg(test)]
+pub(crate) fn state_for_tests() {
+    let (jobs, _) = channel();
+    STATE.set(Some(State::new(
+        Settings::default(),
+        Language::English,
+        None,
+        Rc::default(),
+        jobs,
+    )));
 }
 
 /// Writes where the app went wrong to `path`, so that a stop on Windows
@@ -283,43 +343,10 @@ pub fn run(args: Vec<PathBuf>, config_dir: Option<PathBuf>) -> Result<(), slint:
 
     let pages = Rc::new(VecModel::<PageItem>::default());
     ui.set_pages(ModelRc::from(pages.clone()));
-    STATE.with(|s| {
-        *s.borrow_mut() = Some(State {
-            settings,
-            system_language,
-            settings_path,
-            outside: None,
-            outside_copy: None,
-            bars: Bars::default(),
-            bars_before: None,
-            place,
-            zoom: 1.0,
-            generation: 0,
-            file: None,
-            sizes: Vec::new(),
-            asked: Vec::new(),
-            current: 0,
-            scroll: 0.0,
-            pages,
-            jobs,
-            form_tool: "",
-            form_source: None,
-            form_files: Vec::new(),
-            form_results: Vec::new(),
-            form_job: hc_core::CancelToken::new(),
-            form_other: None,
-            form_rows: Vec::new(),
-            md: markdown::MdState::default(),
-            word: None,
-            sheet: None,
-            deck: None,
-            picture: Vec::new(),
-            reading: reader::Reading::default(),
-            tabs: tabs::AppTabs::default(),
-            restore: None,
-            after_open: None,
-        })
-    });
+    STATE.set(Some(State {
+        place,
+        ..State::new(settings, system_language, settings_path, pages, jobs)
+    }));
 
     #[cfg(target_os = "android")]
     android::window_ready(&ui);

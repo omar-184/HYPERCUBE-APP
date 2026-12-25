@@ -18,9 +18,10 @@ import { AskPassword, PasswordBridge } from "password.slint";
 import { AskName, ChoicesBridge } from "choices.slint";
 import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
 import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
+import { ShowBridge, ShowInk, DeckThumb, DeckFilm, FilmLayer, SlideShow, AudienceWindow } from "show.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView, RulerView } from "sheet.slint";
 
-export { Theme, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile }
+export { Theme, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
 
 export struct PageItem {
     image: image,
@@ -1610,30 +1611,12 @@ export struct WordTrace {
     width: float,
 }
 
-// A slide in the list of slides.
-export struct DeckThumb {
-    image: image,
-    title: string,
-    hidden: bool,
-}
-
 // A point over the slide to take hold of: 0 sizes, 1 turns, 2 changes the
 // shape's form, 3 is a point of its outline, 4 the one pressed last.
 export struct DeckDot {
     x: length,
     y: length,
     kind: int,
-}
-
-// A film's picture over the slide, placed by parts of the slide's width and
-// height.
-export struct DeckFilm {
-    x: float,
-    y: float,
-    w: float,
-    h: float,
-    turn: angle,
-    picture: image,
 }
 
 // A presentation in view: the slide being edited with what is drawn over
@@ -1708,7 +1691,6 @@ export global DeckBridge {
     in-out property <bool> notes-open;
     in property <bool> drag-scrolls;
     in-out property <bool> showing;
-    in-out property <image> show-image;
     in-out property <[DeckFilm]> films;
     // The sound or film with a play button under it: where it is on the
     // slide by parts, what it does, and how far it is in seconds.
@@ -1742,9 +1724,6 @@ export global DeckBridge {
     callback zoomed(float);
     callback save;
     callback export;
-    callback show-key(string);
-    // A click in the show, by parts of the slide.
-    callback show-click(float, float);
 }
 
 component ToolButton inherits Rectangle {
@@ -1770,20 +1749,6 @@ component ToolButton inherits Rectangle {
         enabled: root.enabled;
         clicked => { root.clicked(); }
         mouse-cursor: pointer;
-    }
-}
-
-// The films that were started, over the slide that fills the parent.
-component FilmLayer inherits Rectangle {
-    for f in DeckBridge.films: Image {
-        x: f.x * root.width;
-        y: f.y * root.height;
-        width: f.w * root.width;
-        height: f.h * root.height;
-        source: f.picture;
-        image-fit: fill;
-        transform-origin: { x: self.width / 2, y: self.height / 2 };
-        transform-rotation: f.turn;
     }
 }
 
@@ -1858,51 +1823,6 @@ component ClipBar inherits Rectangle {
         color: Theme.label2;
         font-size: Theme.footnote;
         vertical-alignment: center;
-    }
-}
-
-// The slide show: one slide filling the screen; arrows, space or a click
-// move on, Esc ends. A click on a link, a film or a shape that starts
-// something does that instead.
-component SlideShow inherits Rectangle {
-    background: #000000;
-    // A question over the show had the keys.
-    property <bool> asked: AskBridge.text != "";
-    changed asked => { if (!self.asked) { keys.focus(); } }
-    Image {
-        source: DeckBridge.show-image;
-        width: parent.width;
-        height: parent.height;
-        image-fit: contain;
-    }
-    slide := FilmLayer {
-        width: min(parent.width, parent.height / DeckBridge.shape);
-        height: self.width * DeckBridge.shape;
-    }
-    TouchArea {
-        clicked => {
-            DeckBridge.show-click((self.mouse-x - slide.x) / slide.width, (self.mouse-y - slide.y) / slide.height);
-        }
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { DeckBridge.show-key("prev"); }
-        }
-    }
-    keys := FocusScope {
-        init => { self.focus(); }
-        key-pressed(event) => {
-            if ((event.text == Key.Escape || event.text == Key.Back)) { DeckBridge.show-key("end"); return accept; }
-            if (event.text == Key.RightArrow || event.text == Key.DownArrow || event.text == " " || event.text == Key.PageDown || event.text == Key.Return) {
-                DeckBridge.show-key(Theme.rtl && event.text == Key.RightArrow ? "prev" : "next");
-                return accept;
-            }
-            if (event.text == Key.LeftArrow || event.text == Key.UpArrow || event.text == Key.PageUp || event.text == Key.Backspace) {
-                DeckBridge.show-key(Theme.rtl && event.text == Key.LeftArrow ? "next" : "prev");
-                return accept;
-            }
-            if (event.text == Key.Home) { DeckBridge.show-key("first"); return accept; }
-            if (event.text == Key.End) { DeckBridge.show-key("last"); return accept; }
-            accept
-        }
     }
 }
 
@@ -3055,6 +2975,7 @@ component DeckView inherits Rectangle {
                         image-fit: fill;
                     }
                     if !DeckBridge.showing: FilmLayer {
+                        films: DeckBridge.films;
                         width: parent.width;
                         height: parent.height;
                     }
@@ -3306,7 +3227,7 @@ component DeckView inherits Rectangle {
         FocusScope {
             capture-key-pressed(event) => {
                 if (event.text == Key.Escape || event.text == Key.Back) { DeckBridge.action("focus"); return accept; }
-                if (event.text == Key.F5) { DeckBridge.action("show"); return accept; }
+                if (event.text == Key.F5) { DeckBridge.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt); return accept; }
                 reject
             }
             TextEdit {
@@ -6262,7 +6183,7 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if (root.viewing && DeckBridge.open && event.text == Key.F5) {
-                DeckBridge.action("show");
+                DeckBridge.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
                 return accept;
             }
             if (root.viewing && (root.md-open || WordBridge.open || DeckBridge.open || root.fresh) && event.modifiers.control && (event.text == "s" || event.text == "S")) {

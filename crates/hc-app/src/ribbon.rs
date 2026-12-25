@@ -152,8 +152,8 @@ const DECK: Everyday = &[
     ("Animations", "Animation", &["tool:animation.set"]),
     ("Animations", "Advanced Animation", &["tool:animation.add"]),
     ("Animations", "Timing", &["tool:animation.timing"]),
-    ("Slide Show", "Start Slide Show", &["show"]),
-    ("Slide Show", "Set Up", &["tool:slide.hide", "tool:show.setup"]),
+    ("Slide Show", "Start Slide Show", &["show", "tool:show.presenterView"]),
+    ("Slide Show", "Set Up", &["tool:slide.hide", "tool:show.setup", "tool:show.rehearse"]),
     ("Review", "Proofing", &["tool:review.spelling"]),
     ("Review", "Comments", &["tool:comment.add"]),
     ("View", "Master Views", &["tool:view.slideMaster"]),
@@ -335,6 +335,8 @@ const ICONS: &[(&[&str], &str)] = &[
     (&["object.move"], "M12 3v18 M3 12h18 M9.500 5.500L12 3l2.500 2.500 M9.500 18.500L12 21l2.500-2.500 M5.500 9.500L3 12l2.500 2.500 M18.500 9.500L21 12l-2.500 2.500"),
     (&["object.delete"], "M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5"),
     (&["show.setup"], "M4 4h16v11H4z M12 15v3 M8 21l4-3 4 3 M8 9.500h8"),
+    (&["show.presenterView"], "M3 4h18v14H3z M6 7h7v5H6z M16 7h2 M16 10h2 M6 15h12 M9 21h6"),
+    (&["show.rehearse"], "M12 6a7 7 0 1 0 0 14 7 7 0 1 0 0-14 M12 9.500V13l2.500 1.500 M9.500 3h5 M12 3v3"),
 ];
 
 /// The tabs of these tools, in order.

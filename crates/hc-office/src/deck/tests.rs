@@ -1101,3 +1101,139 @@ fn the_show_leaves_hidden_slides_out() {
     assert_eq!(d.show_at(), Some(2));
     assert_eq!(d.show_go(Go::Next), Went::Over);
 }
+
+fn line(from: Spot, to: Spot, color: [u8; 3]) -> Stroke {
+    Stroke {
+        points: vec![from, to],
+        color,
+        width: 3.0,
+        marker: false,
+    }
+}
+
+#[test]
+fn a_presenter_sees_what_comes_and_jumps_to_any_slide() {
+    let (mut d, _) = two_boxes();
+    d.use_tool("animation.add", &given(&[("effect", "fade")]))
+        .unwrap();
+    d.act("copy-slide").unwrap();
+    d.act("hide").unwrap();
+    assert_eq!(d.steps(0), 1);
+    assert!(d.standing().is_none());
+    d.show_start(0);
+    let at = |d: &Deck| d.standing().map(|s| (s.slide, s.next, s.step, s.steps));
+    // The hidden slide between them is left out.
+    assert_eq!(at(&d), Some((0, Some(2), 0, 1)));
+    d.show_go(Go::Next);
+    d.show_skip(5.0);
+    d.show_tick();
+    assert_eq!(at(&d), Some((0, Some(2), 1, 1)));
+    // It can still be gone to.
+    d.show_go(Go::Slide(1));
+    assert_eq!(at(&d).map(|s| s.0), Some(1));
+    d.show_go(Go::Slide(2));
+    assert_eq!(at(&d), Some((2, None, 0, 0)));
+    // No such slide: nothing happens.
+    assert_eq!(d.show_go(Go::Slide(9)), Went::On);
+    assert_eq!(d.show_at(), Some(2));
+}
+
+#[test]
+fn a_blank_screen_gives_the_slide_back_before_the_show_goes_on() {
+    let (mut d, _) = two_boxes();
+    d.show_start(0);
+    d.show_blank(Screen::Black);
+    assert_eq!(d.show_screen(), Screen::Black);
+    d.show_blank(Screen::White);
+    assert_eq!(d.show_screen(), Screen::White);
+    d.show_blank(Screen::White);
+    assert_eq!(d.show_screen(), Screen::Slide);
+    d.show_blank(Screen::Black);
+    d.show_go(Go::Next);
+    assert_eq!((d.show_screen(), d.show_at()), (Screen::Slide, Some(0)));
+    d.show_blank(Screen::Black);
+    d.show_click(OUTSIDE);
+    assert_eq!((d.show_screen(), d.show_at()), (Screen::Slide, Some(0)));
+    d.show_go(Go::Next);
+    assert_eq!(d.show_at(), Some(1));
+}
+
+#[test]
+fn ink_of_the_show_stays_with_its_slide_and_is_kept_when_asked() {
+    let (mut d, _) = two_boxes();
+    d.show_start(0);
+    d.show_ink_down(line((100.0, 300.0), (150.0, 300.0), [192, 0, 0]));
+    d.show_ink_to((200.0, 300.0));
+    d.show_ink_down(line((100.0, 400.0), (200.0, 400.0), [0, 0, 192]));
+    assert_eq!(d.show_ink().1.len(), 2);
+    assert_eq!(d.show_ink().1[0].points.len(), 3);
+    d.show_go(Go::Next);
+    assert!(d.show_ink().1.is_empty());
+    d.show_ink_down(line((10.0, 10.0), (20.0, 20.0), [0, 0, 0]));
+    d.show_ink_clear();
+    d.show_ink_down(Stroke {
+        points: vec![(50.0, 50.0)],
+        marker: true,
+        ..line((0.0, 0.0), (0.0, 0.0), [255, 230, 0])
+    });
+    d.show_go(Go::Back);
+    // Rubbed out between its points too, and nothing else.
+    let before = d.show_ink().0;
+    d.show_ink_rub((400.0, 400.0), 5.0);
+    assert_eq!(d.show_ink().0, before);
+    d.show_ink_rub((160.0, 402.0), 5.0);
+    assert_eq!(d.show_ink().1.len(), 1);
+    d.show_end();
+    let ink = d.show_left().ink;
+    assert_eq!(ink.len(), 2);
+    assert!(d.show_left().ink.is_empty());
+    // The presentation has not changed until the ink is kept.
+    assert_eq!(strokes(&d), 0);
+    assert!(d.show_ink().1.is_empty());
+    let steps = d.revision();
+    d.keep_ink(&ink).unwrap();
+    assert!(d.revision() > steps);
+    assert_eq!(d.current(), 0);
+    let mut d = again(&d);
+    assert_eq!(strokes(&d), 1);
+    d.go_to(1);
+    assert_eq!(strokes(&d), 1);
+    // All of it is one step to undo.
+    let (mut d, _) = two_boxes();
+    d.keep_ink(&ink).unwrap();
+    d.undo();
+    assert_eq!(strokes(&d), 0);
+    d.go_to(1);
+    assert_eq!(strokes(&d), 0);
+    assert!(d.things(0).iter().any(|t| t.kind == "shape"));
+}
+
+#[test]
+fn a_rehearsal_measures_each_slide_and_the_show_then_runs_by_itself() {
+    let (mut d, _) = two_boxes();
+    d.keep_timings(&[(0, 2.0)]).unwrap();
+    d.show_start(0);
+    d.show_rehearse();
+    d.show_skip(7.0);
+    // It waits for the person though the slide has a time.
+    assert_eq!(d.show_tick().next, None);
+    assert_eq!(d.show_at(), Some(0));
+    d.show_go(Go::Next);
+    d.show_skip(3.0);
+    let spent = d.show_spent();
+    assert_eq!(spent.len(), 2);
+    assert!((7.0..7.5).contains(&spent[0].1), "{spent:?}");
+    assert!((3.0..3.5).contains(&spent[1].1), "{spent:?}");
+    // Back on a slide its time goes on.
+    d.show_go(Go::Back);
+    d.show_skip(1.0);
+    assert!((8.0..8.5).contains(&d.show_spent()[0].1));
+    d.show_end();
+    d.keep_timings(&spent).unwrap();
+    let mut d = again(&d);
+    assert!(d.timing(0).is_some_and(|t| (7.0..7.5).contains(&t)));
+    d.show_start(0);
+    d.show_skip(8.0);
+    d.show_tick();
+    assert_eq!(d.show_at(), Some(1));
+}

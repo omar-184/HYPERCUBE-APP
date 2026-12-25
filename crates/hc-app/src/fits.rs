@@ -8,9 +8,10 @@ use slint::{
 };
 
 use crate::ui::{
-    AppWindow, AskBridge, ChoicesBridge, ContentsItem, DeckBridge, FormRow, LicencesBridge,
-    OcrBridge, PageItem, PageTile, PagesBridge, PasswordBridge, ReadBridge, RecentItem, ScanBridge,
-    ScanLook, ScanThumb, SheetBridge, TabItem, Theme, WordBridge,
+    AppWindow, AskBridge, ChoicesBridge, ContentsItem, DeckBridge, DeckThumb, FormRow,
+    LicencesBridge, OcrBridge, PageItem, PageTile, PagesBridge, PasswordBridge, ReadBridge,
+    RecentItem, ScanBridge, ScanLook, ScanThumb, SheetBridge, ShowBridge, ShowInk, TabItem, Theme,
+    WordBridge,
 };
 
 /// Small and usual phones upright and sideways, a tablet, a small laptop.
@@ -571,6 +572,104 @@ fn a_pdf_can_be_searched_and_copied_from() {
             .unwrap();
         assert!(field.size().width >= 80.0, "{place}: {:?}", field.size());
     });
+}
+
+/// A slide show with ink on its slide.
+fn slide_show(ui: &AppWindow) {
+    let touch = ui.get_touch();
+    ui.global::<Theme>().set_touch(touch);
+    let b = ui.global::<ShowBridge>();
+    b.set_image(picture(960, 540));
+    b.set_next_image(picture(960, 540));
+    b.set_has_next(true);
+    b.set_current(2);
+    b.set_step(1);
+    b.set_steps(3);
+    b.set_elapsed("1:02:05".into());
+    b.set_clock("10:45".into());
+    b.set_notes(
+        "Say hello, and that the numbers are from December. "
+            .repeat(20)
+            .into(),
+    );
+    b.set_slides(list((0..14).map(|i| DeckThumb {
+        image: picture(128, 72),
+        title: "Findings".into(),
+        hidden: i == 4,
+    })));
+    b.set_ink(list([ShowInk {
+        path: "M100 100 L500 300".into(),
+        color: slint::Color::from_rgb_u8(224, 32, 32),
+        width: 6.0,
+    }]));
+    b.set_tool("pen".into());
+    ui.global::<DeckBridge>().set_showing(true);
+}
+
+#[test]
+fn the_tools_of_a_slide_show_fit() {
+    everywhere("show", slide_show, |ui, place| {
+        all_in_view(ui, place, "SlideShow", "ShowButton", 11);
+        all_in_view(ui, place, "SlideShow", "Swatch", 6);
+    });
+    everywhere(
+        "show slides",
+        |ui| {
+            slide_show(ui);
+            ui.global::<ShowBridge>().set_slides_open(true);
+        },
+        |ui, place| {
+            let goes = ElementHandle::find_by_accessible_label(ui, "3 Findings").next();
+            assert!(goes.is_some(), "{place}");
+            let close = ElementHandle::find_by_accessible_label(ui, "Close");
+            let close = close.chain(ElementHandle::find_by_accessible_label(ui, "إغلاق"));
+            let size = ui.window().size();
+            let (w, h) = (size.width as f32, size.height as f32);
+            assert!(
+                close.into_iter().any(|e| inside(&e, 0.0, 0.0, w, h)),
+                "{place}"
+            );
+        },
+    );
+}
+
+#[test]
+fn the_presenters_screen_fits() {
+    everywhere(
+        "presenter",
+        |ui| {
+            slide_show(ui);
+            let b = ui.global::<ShowBridge>();
+            b.set_tool("".into());
+            b.set_two(true);
+            b.set_screen(1);
+            b.set_presenter(true);
+        },
+        |ui, place| {
+            // Time, notes, the screens to swap, and the bar.
+            all_in_view(ui, place, "PresenterScreen", "ShowButton", 15);
+            let size = ui.window().size();
+            let screen = ElementQuery::from_root(ui)
+                .match_descendants()
+                .match_inherits("PresenterScreen")
+                .find_first()
+                .unwrap();
+            for part in ["ShowStage", "Flickable"] {
+                let e = screen
+                    .query_descendants()
+                    .match_descendants()
+                    .match_inherits(part)
+                    .find_first()
+                    .unwrap_or_else(|| panic!("{place}: no {part}"));
+                assert!(
+                    inside(&e, 0.0, 0.0, size.width as f32, size.height as f32),
+                    "{place}: {part}"
+                );
+                // The notes keep room for some lines.
+                assert!(e.size().height >= 60.0, "{place}: {part} {:?}", e.size());
+            }
+        },
+    );
 }
 
 fn word_with(ui: &AppWindow, tab: &str, group: &str) {

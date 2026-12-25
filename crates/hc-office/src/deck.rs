@@ -11,6 +11,7 @@
 mod hands;
 mod ink;
 mod media;
+mod present;
 mod show;
 
 use std::collections::BTreeSet;
@@ -34,6 +35,7 @@ use crate::{NEEDS_PASSWORD, OfficeError, Result, WRONG_PASSWORD};
 
 pub use hands::{Hand, Paint, Points};
 pub use media::{Clip, Shot, SoundOut};
+pub use present::{Left, PRESENTER, REHEARSE, Screen, Standing, Stroke, is_tool as is_show_tool};
 pub use show::{Beat, Go, Went};
 
 /// A place on the slide, in points: across, down.
@@ -311,6 +313,8 @@ pub struct Deck {
     playing: media::Playing,
     /// The slide show, while it is on.
     show: Option<show::Show>,
+    /// What the last show left when it ended.
+    left: Left,
 }
 
 /// Bytes a slide may take in a PDF before its pictures are made coarser.
@@ -413,6 +417,7 @@ impl Deck {
             ruled: None,
             playing: media::Playing::default(),
             show: None,
+            left: Left::default(),
         };
         deck.mark_saved();
         Ok(deck)
@@ -922,6 +927,7 @@ impl Deck {
                     })),
                 tools::DECK_LEFT_OUT,
             );
+            all.extend(present::tools());
             all.extend(crate::languages::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
@@ -1074,6 +1080,9 @@ impl Deck {
         let tool = tools::find(Self::tools(), id)?;
         if let Some(done) = self.use_by_hand(id, given) {
             return done;
+        }
+        if present::is_tool(id) {
+            return Err(OfficeError(format!("{id}: used in the app only")));
         }
         if crate::languages::is_tool(id) {
             return crate::languages::use_tool(id, given);

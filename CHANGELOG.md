@@ -9,6 +9,17 @@ What changed for the people who use Hypercube. The full notes of each release ar
 The repair of a freeze on Android, and Office tools in tabs. It installs over 0.4.0.
 [Notes](docs/releases/v0.4.1.md)
 
+### New
+
+- PowerPoint: presenter view, with the notes, the next slide, a clock and a timer. With a second
+  screen the audience sees only the slides there; without one it opens with its button or Alt+F5.
+- In a slide show: a pen, a highlighter, an eraser, a laser pointer, a black or white screen, all
+  slides to jump to, and a number and Enter to go to that slide. Drawings can stay on the slides.
+- "Rehearse Timings" measures each slide, and the show can then run by itself.
+- F5 now starts a show with the first slide, as in PowerPoint; Shift+F5 and the button start with the
+  slide in view.
+- `hc office presenter` lists each slide of a show with its steps, time and notes.
+
 ### Changed
 
 - The tools of Word, Excel and PowerPoint files stand in tabs (Home, Insert, Layout and so on), as in

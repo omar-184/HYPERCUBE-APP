@@ -28,6 +28,8 @@ slint = { version = "1.19", features = ["unstable-fontique-012"] }
 dirs = "6"
 # The secret that programs outside must know.
 getrandom = "0.4"
+# The clock on the presenter's screen.
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
 
 # Desktops: the system's file dialogs and clipboard.
 [target.'cfg(not(target_os = "android"))'.dependencies]

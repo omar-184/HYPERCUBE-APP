@@ -671,6 +671,11 @@ fn run(ui: &AppWindow, tool: &'static Tool, given: &[(String, String)]) {
         crate::outside::switch(ui);
         return;
     }
+    if let Some(how) = deck::begins(tool.id) {
+        close(ui);
+        deck::start_show(ui, how, how == deck::How::Rehearse);
+        return;
+    }
     if crate::languages::is_own(tool.id) {
         crate::languages::run(ui, tool.id, given);
         return;
