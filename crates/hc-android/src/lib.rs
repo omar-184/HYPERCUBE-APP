@@ -68,7 +68,8 @@ mod android {
     }
 
     /// `HypercubeActivity.onTest(String action)`: the emulator check
-    /// pressing a button (`open`, `save`, `scan`, `camera` or `update`).
+    /// pressing a button (`open`, `save`, `scan`, `camera`, `sheet`,
+    /// `leftovers` or `update`).
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_app_hypercube_HypercubeActivity_onTest<'caller>(
         mut env: EnvUnowned<'caller>,

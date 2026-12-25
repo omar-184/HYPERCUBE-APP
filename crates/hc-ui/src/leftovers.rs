@@ -80,11 +80,11 @@ pub fn delete(paths: &[PathBuf]) -> u64 {
         .map(|path| {
             let before = size_of(path);
             let folder = fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
-            let _ = if folder {
-                fs::remove_dir_all(path)
+            if folder {
+                hc_core::claim::delete(path);
             } else {
-                fs::remove_file(path)
-            };
+                fs::remove_file(path).ok();
+            }
             before.saturating_sub(size_of(path))
         })
         .sum()
