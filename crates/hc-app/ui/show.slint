@@ -72,6 +72,8 @@ export global ShowBridge {
     in-out property <string> elapsed;
     in-out property <bool> paused;
     in-out property <bool> rehearsing;
+    // The microphone listens.
+    in-out property <bool> recording;
     // Time on this slide, in a rehearsal.
     in-out property <string> here;
     // The number typed so far, to go to that slide with Enter.
@@ -690,11 +692,21 @@ export component SlideShow inherits Rectangle {
     if !ShowBridge.presenter && ShowBridge.rehearsing: Rectangle {
         x: Theme.rtl ? root.width - self.width - 12px : 12px;
         y: 12px;
-        width: times.preferred-width + 28px;
+        width: times.preferred-width + (ShowBridge.recording ? 48px : 28px);
         height: 36px;
         border-radius: 18px;
         background: #1c1c1eeb;
+        if ShowBridge.recording: Rectangle {
+            x: Theme.rtl ? parent.width - self.width - 14px : 14px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: #ff3b30;
+            accessible-role: text;
+            accessible-label: @tr("Recording");
+        }
         times := Text {
+            x: (parent.width - self.width) / 2 + (ShowBridge.recording ? (Theme.rtl ? -10px : 10px) : 0px);
             text: ShowBridge.here + "   |   " + ShowBridge.elapsed;
             color: white;
             font-size: Theme.body;

@@ -483,6 +483,27 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_file_becomes_a_narration() {
+        let dir = std::env::temp_dir().join(format!("hc-narration-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let voice = hc_office::deck::Voice {
+            rate: 16_000,
+            samples: (0..16_000).map(|i| (i % 100 * 90) as i16).collect(),
+        };
+        std::fs::write(p("me.wav"), voice.to_wav()).unwrap();
+        let deck = hc_office::deck::Deck::blank(false).unwrap();
+        std::fs::write(p("a.pptx"), deck.to_pptx().unwrap()).unwrap();
+        let step = format!("tool:show.narrationFromFile path={}", p("me.wav"));
+        run(&["deck", &p("a.pptx"), &p("b.pptx"), &step])
+            .unwrap()
+            .unwrap();
+        let said = run(&["info", &p("b.pptx")]).unwrap().unwrap();
+        assert!(said.contains("(Audio "), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn steps_do_what_the_buttons_do() {
         let dir = std::env::temp_dir().join(format!("hc-deck-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

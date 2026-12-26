@@ -1494,12 +1494,18 @@ pub use present::{How, begins};
 
 /// Begins the show at the slide in view, or with its first slide.
 pub fn start_show(ui: &AppWindow, how: How, first: bool) {
+    let record = how == How::Record;
+    let microphone = if record { present::listen(ui) } else { None };
+    if record && microphone.is_none() {
+        return;
+    }
     let begun = with_state(|s| {
         let st = s.deck.as_mut()?;
         let current = if first { 0 } else { st.deck.current() };
         let list = st.deck.show_order();
         let at = list.iter().find(|i| **i >= current).or(list.first())?;
         st.show_at = *at;
+        st.deck.will_record(record);
         st.deck.show_start(*at).then_some(())
     });
     if begun.is_none() {
@@ -1507,7 +1513,7 @@ pub fn start_show(ui: &AppWindow, how: How, first: bool) {
     }
     media::clear(ui);
     ui.window().set_fullscreen(true);
-    present::begin(ui, how);
+    present::begin(ui, how, microphone);
     ui.global::<DeckBridge>().set_showing(true);
     media::beat(ui);
 }

@@ -13,6 +13,7 @@ mod hands;
 mod ink;
 mod media;
 mod present;
+mod record;
 mod show;
 
 use std::borrow::Cow;
@@ -38,6 +39,7 @@ use crate::{NEEDS_PASSWORD, OfficeError, Result, WRONG_PASSWORD};
 pub use hands::{Hand, Paint, Points};
 pub use media::{Clip, Shot, SoundOut};
 pub use present::{Left, PRESENTER, REHEARSE, Screen, Standing, Stroke, is_tool as is_show_tool};
+pub use record::{RECORD, Voice};
 pub use show::{Beat, Go, Went};
 
 /// A place on the slide, in points: across, down.
@@ -317,6 +319,8 @@ pub struct Deck {
     show: Option<show::Show>,
     /// What the last show left when it ended.
     left: Left,
+    /// Whether the show is being recorded.
+    recording: bool,
 }
 
 /// Bytes a slide may take in a PDF before its pictures are made coarser.
@@ -437,6 +441,7 @@ impl Deck {
             playing: media::Playing::default(),
             show: None,
             left: Left::default(),
+            recording: false,
         };
         deck.mark_saved();
         Ok(deck)
@@ -949,6 +954,7 @@ impl Deck {
                 tools::DECK_LEFT_OUT,
             );
             all.extend(present::tools());
+            all.extend(record::tools());
             all.extend(crate::languages::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
@@ -1002,6 +1008,9 @@ impl Deck {
         }
         if crate::fonts::is_tool(id) {
             return crate::fonts::tool_off(id);
+        }
+        if record::is_tool(id) {
+            return None;
         }
         if equations::is_tool(id) {
             return self.equation_off(id);
@@ -1113,6 +1122,9 @@ impl Deck {
         }
         if crate::fonts::is_tool(id) {
             return crate::fonts::use_tool(id, given);
+        }
+        if record::is_tool(id) {
+            return self.use_narration(id, given);
         }
         if equations::is_tool(id) {
             return self.use_equation(id, given);

@@ -18,7 +18,7 @@ use deckcraft_engine::model::{
 use deckcraft_engine::render::gif_frame;
 use deckcraft_engine::{MediaStatus, UiRequest};
 
-use super::Deck;
+use super::{Deck, record};
 use crate::word::Picture;
 
 /// Where sound goes: the app gives one that knows the computer's speakers.
@@ -506,6 +506,7 @@ impl Deck {
     /// unless it goes on across slides, and what starts by itself starts.
     pub(super) fn show_reaches(&mut self, slide: usize) {
         let doc = &self.s.active().expect("a deck has its document").doc;
+        let recording = self.recording;
         let p = &mut self.playing;
         let gone: Vec<ShapeId> = p
             .voices
@@ -522,6 +523,8 @@ impl Deck {
         for (shape, _) in on_slide(doc, slide) {
             if let ShapeKind::Media(m) = &shape.kind
                 && m.autoplay
+                // The voice that was recorded before would be recorded too.
+                && !(recording && record::is_voice(shape))
                 && !p.voices.contains_key(&shape.id)
             {
                 p.play(doc, shape.id, m, None, true);

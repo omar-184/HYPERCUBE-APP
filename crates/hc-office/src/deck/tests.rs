@@ -1458,3 +1458,89 @@ fn an_svg_picture_is_shown_and_stays_in_the_file() {
     assert!(svgs(&back).is_empty());
     assert!(d.add_picture(b"<svg", "broken").is_err());
 }
+
+#[test]
+fn a_recorded_voice_and_its_times_stay_on_the_slides() {
+    let voice = |seconds: usize, rate: u32| Voice {
+        rate,
+        samples: (0..rate as usize * seconds)
+            .map(|i| if i % 100 < 50 { 6000 } else { -6000 })
+            .collect(),
+    };
+    let mut d = Deck::blank(false).unwrap();
+    d.use_tool("slide.new", &[]).unwrap();
+    d.use_tool("slide.new", &[]).unwrap();
+    d.go_to(1);
+    let silent = Voice {
+        rate: 48_000,
+        samples: vec![3; 48_000],
+    };
+    let heard = [(0, voice(2, 48_000)), (1, silent), (2, voice(1, 16_000))];
+    d.keep_recording(&[(0, 2.5), (1, 1.0), (2, 1.2)], &heard)
+        .unwrap();
+    assert_eq!(d.current(), 1);
+    assert_eq!(d.narrated(), [0, 2], "silence is not kept");
+    assert_eq!(d.timing(0), Some(2.5));
+    assert_eq!(d.timing(2), Some(1.2));
+    let bytes = d.to_pptx().unwrap();
+    let mut again = Deck::open("a.pptx", &bytes).unwrap();
+    assert_eq!(again.narrated(), [0, 2]);
+    let length = again.clips(0)[0].length;
+    assert!((length - 2.0).abs() < 0.05, "{length}");
+    // In the show it starts by itself and is not seen; while another one
+    // is recorded it is not heard.
+    assert!(again.show_start(0));
+    assert!(again.tick());
+    again.show_end();
+    again.will_record(true);
+    assert!(again.show_start(0));
+    assert!(!again.tick());
+    again.show_end();
+    assert!(again.show_start(0) && again.tick());
+    again.show_end();
+    // Another take is in place of the first.
+    again
+        .keep_recording(&[(0, 1.0)], &[(0, voice(1, 48_000))])
+        .unwrap();
+    assert_eq!(again.clips(0).len(), 1);
+    assert_eq!(again.narrated(), [0, 2]);
+    again.use_tool("show.clearNarration", &[]).unwrap();
+    assert!(again.narrated().is_empty());
+    assert!(again.use_tool("show.clearNarration", &[]).is_err());
+    again.undo();
+    assert_eq!(again.narrated(), [0, 2]);
+    d.undo();
+    assert!(d.narrated().is_empty() && d.timing(0).is_none());
+}
+
+#[test]
+fn a_sound_file_becomes_the_voice_of_a_slide() {
+    let dir = std::env::temp_dir().join(format!("hc-voice-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("mine.wav");
+    let samples = (0..44_100).map(|i| (i % 200 * 50) as i16).collect();
+    std::fs::write(
+        &path,
+        Voice {
+            rate: 44_100,
+            samples,
+        }
+        .to_wav(),
+    )
+    .unwrap();
+    let mut d = Deck::blank(false).unwrap();
+    d.use_tool("slide.new", &[]).unwrap();
+    let told = |k: &str, v: &str| (k.to_string(), v.to_string());
+    let path = path.to_string_lossy();
+    let id = "show.narrationFromFile";
+    d.use_tool(id, &[told("path", &path), told("slide", "2")])
+        .unwrap();
+    assert_eq!(d.narrated(), [1]);
+    assert!((d.timing(1).unwrap() - 1.0).abs() < 0.05);
+    assert!(
+        d.use_tool(id, &[told("path", &path), told("slide", "9")])
+            .is_err()
+    );
+    assert!(d.use_tool(id, &[told("path", "/no/such.wav")]).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

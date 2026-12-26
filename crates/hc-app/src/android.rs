@@ -587,6 +587,12 @@ pub fn share(path: &std::path::Path) -> bool {
     call_with_text("shareFile", &path.to_string_lossy())
 }
 
+/// Whether the app may use the microphone. The first time the system asks
+/// the person, and this is not yet so.
+pub fn microphone_allowed() -> bool {
+    call_for_text("microphoneAllowed", None).as_deref() == Some("yes")
+}
+
 /// Starts the camera preview; frames arrive in [`frame`].
 pub fn camera_start() -> bool {
     call_with_text("cameraStart", "")
