@@ -15,6 +15,7 @@ mod media;
 mod present;
 mod record;
 mod show;
+mod video;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -41,6 +42,7 @@ pub use media::{Clip, Shot, SoundOut};
 pub use present::{Left, PRESENTER, REHEARSE, Screen, Standing, Stroke, is_tool as is_show_tool};
 pub use record::{RECORD, Voice};
 pub use show::{Beat, Go, Went};
+pub use video::{Film, HEIGHTS, VIDEO};
 
 /// A place on the slide, in points: across, down.
 pub type Spot = (f32, f32);
@@ -955,6 +957,7 @@ impl Deck {
             );
             all.extend(present::tools());
             all.extend(record::tools());
+            all.push(video::tool());
             all.extend(crate::languages::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
@@ -1009,7 +1012,7 @@ impl Deck {
         if crate::fonts::is_tool(id) {
             return crate::fonts::tool_off(id);
         }
-        if record::is_tool(id) {
+        if record::is_tool(id) || id == VIDEO {
             return None;
         }
         if equations::is_tool(id) {
@@ -1114,7 +1117,7 @@ impl Deck {
         if let Some(done) = self.use_by_hand(id, given) {
             return done;
         }
-        if present::is_tool(id) {
+        if present::is_tool(id) || id == VIDEO {
             return Err(OfficeError(format!("{id}: used in the app only")));
         }
         if crate::languages::is_tool(id) {

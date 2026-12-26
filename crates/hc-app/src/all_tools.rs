@@ -317,6 +317,9 @@ pub fn use_tool(ui: &AppWindow, id: &str) {
     let Some(tool) = tools().iter().find(|t| t.id == id) else {
         return;
     };
+    if id == deck::video::VIDEO && deck::video::asks_to_stop(ui) {
+        return;
+    }
     let open = ui.global::<ToolsBridge>().get_open();
     if !open && off(id).is_none() && tool.asks.iter().any(|a| !by_hand(tool, a)) {
         toggle(ui);
@@ -448,6 +451,10 @@ fn hint(id: &str, lang: Language) -> &'static str {
             "A line for each level: the kind of number, then how it looks, such as\ndecimal %1.\nlowerLetter (%2)\nbullet •",
             "سطر لكل مستوى: نوع الترقيم ثم شكله، مثل\ndecimal %1.\nlowerLetter (%2)\nbullet •",
         ),
+        deck::video::VIDEO => (
+            "Left empty: 1080 pixels high, and 5 seconds for each slide that has no time of its own.",
+            "إذا تُركت فارغة: ارتفاع 1080 بكسل، و5 ثوانٍ لكل شريحة ليس لها توقيت خاص.",
+        ),
         _ => ("", ""),
     };
     match lang {
@@ -495,6 +502,9 @@ fn press(ui: &AppWindow, id: &str) {
     };
     if let Some(why) = off(id) {
         say(ui, &cannot(&why), true);
+        return;
+    }
+    if tool.id == deck::video::VIDEO && deck::video::asks_to_stop(ui) {
         return;
     }
     if tool.asks.is_empty() {
@@ -683,6 +693,11 @@ fn run(ui: &AppWindow, tool: &'static Tool, given: &[(String, String)]) {
     if let Some(how) = deck::begins(tool.id) {
         close(ui);
         deck::start_show(ui, how, how == deck::How::Rehearse);
+        return;
+    }
+    if tool.id == deck::video::VIDEO {
+        close(ui);
+        deck::video::make(ui, given);
         return;
     }
     if crate::languages::is_own(tool.id) {

@@ -80,6 +80,9 @@ struct Change {
 pub(super) struct Show {
     pub(super) state: ShowState,
     start: Instant,
+    /// The time of the show where no clock runs: it is made into a film,
+    /// picture by picture, and goes on when told to.
+    pub(super) film: Option<f64>,
     /// Seconds that were jumped over.
     skipped: f64,
     pub(super) timeline: Timeline,
@@ -325,7 +328,8 @@ fn morph(doc: &Presentation, from: usize, to: usize, t: f64, scale: f64) -> Opti
 
 impl Show {
     fn now(&self) -> f64 {
-        self.start.elapsed().as_secs_f64() + self.skipped
+        self.film
+            .unwrap_or_else(|| self.start.elapsed().as_secs_f64() + self.skipped)
     }
 
     /// Seconds since the slide that is on was reached.
@@ -504,6 +508,7 @@ impl Deck {
         let mut show = Show {
             state: ShowState::start_at(doc, at),
             start: Instant::now(),
+            film: None,
             skipped: 0.0,
             timeline: Timeline::default(),
             placed: Placed::default(),
@@ -747,6 +752,7 @@ impl Deck {
             }
         } else if show.change.is_none()
             && !show.presenting.rehearsing
+            && show.film.is_none()
             && let Some(after) = show.state.advance_after(doc)
         {
             let idle = now - show.step_over.max(show.slide_since);
@@ -790,6 +796,53 @@ impl Deck {
             next,
             over: false,
         }
+    }
+
+    /// Whether one slide is giving way to another now.
+    pub(super) fn show_changes(&self) -> bool {
+        self.show.as_ref().is_some_and(|s| s.change.is_some())
+    }
+
+    /// In a film nobody clicks: goes on when it is time to. A slide stays
+    /// for as long as it is set to, or `seconds`, and at least until its
+    /// animations and sounds are over; its clicks are spread over that
+    /// time. True when the last slide has been.
+    pub(super) fn film_goes_on(&mut self, seconds: f64) -> bool {
+        let doc = &self.s.active().expect("a deck has its document").doc;
+        let Some(show) = self.show.as_mut() else {
+            return true;
+        };
+        if show.change.is_some() || show.state.playing || show.state.trigger_playing() {
+            return false;
+        }
+        let stay = show.state.advance_after(doc).unwrap_or(seconds);
+        let (steps, step) = (show.timeline.steps(), show.state.step);
+        let here = show.now() - show.reached;
+        if step < steps {
+            // Rounding must not cost the last picture of a slide.
+            if here + 1e-6 < stay * (step + 1) as f64 / (steps + 1) as f64 {
+                return false;
+            }
+        } else if here + 1e-6 < stay || self.playing.keeps_film(doc, show.state.slide) {
+            return false;
+        } else if (show.state)
+            .visible_step(doc, show.state.slide, true, 1)
+            .is_none()
+        {
+            return true;
+        }
+        show.drawn = None;
+        let what = show.state.next(doc);
+        self.show_did(what) == Went::Over
+    }
+
+    /// How much of the time of its slide a film has done, 0 to 1.
+    pub(super) fn film_part(&self, seconds: f64) -> f32 {
+        let doc = &self.state().doc;
+        self.show.as_ref().map_or(0.0, |s| {
+            let stay = s.state.advance_after(doc).unwrap_or(seconds);
+            (s.here() / stay.max(0.001)).clamp(0.0, 1.0) as f32
+        })
     }
 
     /// The show at this moment, at `scale` pixels to the point.

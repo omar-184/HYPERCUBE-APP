@@ -1544,3 +1544,107 @@ fn a_sound_file_becomes_the_voice_of_a_slide() {
     assert!(d.use_tool(id, &[told("path", "/no/such.wav")]).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A film made of a show, and what comes back when it is read.
+fn filmed(d: &Deck, how: Film) -> Arc<Vec<u8>> {
+    let out = std::io::Cursor::new(Vec::new());
+    let made = d.film(how, out, &mut |_| true).unwrap();
+    Arc::new(made.unwrap().into_inner())
+}
+
+fn length(film: &Arc<Vec<u8>>) -> f64 {
+    let info = deckcraft_engine::media::probe(film).unwrap();
+    info.duration()
+}
+
+const SMALL: Film = Film {
+    height: 120,
+    seconds: 0.5,
+};
+
+#[test]
+fn a_show_becomes_a_film_with_its_voice() {
+    use deckcraft_engine::media::{audio, poster_frame};
+    let mut d = Deck::blank(false).unwrap();
+    d.use_tool("design.background", &[("color".into(), "C00000".into())])
+        .unwrap();
+    d.use_tool("slide.new", &[]).unwrap();
+    let silent = filmed(&d, SMALL);
+    assert!((length(&silent) - 1.0).abs() < 0.1, "{}", length(&silent));
+    assert!(audio::decode(&silent).is_err(), "nothing to hear");
+    // Colours come through: red, then white.
+    let near = |at: f64, rgb: [i32; 3]| {
+        let f = poster_frame(&silent, at).unwrap();
+        assert_eq!((f.width % 2, f.height), (0, 120));
+        for (c, wanted) in rgb.iter().enumerate() {
+            let got = i32::from(f.rgba[c]);
+            assert!((got - wanted).abs() < 8, "{at}: {got} for {wanted}");
+        }
+    };
+    near(0.2, [0xC0, 0, 0]);
+    near(0.8, [255, 255, 255]);
+    // A slide stays until its voice is over.
+    let voice = Voice {
+        rate: 16_000,
+        samples: (0..16_000)
+            .map(|i| if i % 40 < 20 { 9000 } else { -9000 })
+            .collect(),
+    };
+    d.keep_recording(&[(1, 0.2)], &[(1, voice)]).unwrap();
+    let film = filmed(&d, SMALL);
+    assert!((length(&film) - 1.5).abs() < 0.15, "{}", length(&film));
+    let heard = audio::decode(&film).unwrap();
+    let loud = |from: f64, to: f64| {
+        let at = |t: f64| (t * f64::from(heard.rate)) as usize;
+        let sum: f32 = (at(from)..at(to)).map(|i| heard.at(i, 0).powi(2)).sum();
+        (sum / (at(to) - at(from)) as f32).sqrt()
+    };
+    assert!(loud(0.1, 0.4) < 0.01, "{}", loud(0.1, 0.4));
+    assert!(loud(0.7, 1.3) > 0.1, "{}", loud(0.7, 1.3));
+    // The presentation itself is as it was.
+    assert_eq!(d.show_at(), None);
+}
+
+#[test]
+fn a_film_of_a_show_has_its_films_and_its_order() {
+    use deckcraft_engine::media::poster_frame;
+    let mut d = Deck::blank(false).unwrap();
+    d.use_tool("insert.video", &[("path".into(), FILM.into())])
+        .unwrap();
+    d.use_tool("media.options", &[("autoplay".into(), "true".into())])
+        .unwrap();
+    let long = f64::from(d.clips(0)[0].length);
+    let film = filmed(&d, SMALL);
+    assert!(
+        (length(&film) - long.max(0.5)).abs() < 0.15,
+        "{long} {}",
+        length(&film)
+    );
+    // It moves.
+    let first = poster_frame(&film, 0.1).unwrap().rgba;
+    let later = poster_frame(&film, long * 0.8).unwrap().rgba;
+    assert_ne!(first, later);
+    // A hidden slide is left out.
+    let mut d = Deck::blank(false).unwrap();
+    d.use_tool("slide.new", &[]).unwrap();
+    d.use_tool("slide.new", &[]).unwrap();
+    d.use_tool("slide.hide", &[]).unwrap();
+    let film = filmed(&d, SMALL);
+    assert!((length(&film) - 1.0).abs() < 0.1, "{}", length(&film));
+}
+
+#[test]
+fn a_film_can_be_stopped_and_leaves_no_half_file() {
+    let d = Deck::blank(false).unwrap();
+    let path = std::env::temp_dir().join(format!("hc-film-{}.mp4", std::process::id()));
+    assert!(!d.film_to(SMALL, &path, &mut |_| false).unwrap());
+    assert!(!path.exists() && !path.with_extension("mp4.part").exists());
+    assert!(d.film_to(SMALL, &path, &mut |_| true).unwrap());
+    let begins = std::fs::read(&path).unwrap();
+    assert_eq!(&begins[4..8], b"ftyp");
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        d.film_to(SMALL, &path.join("no/such.mp4"), &mut |_| true)
+            .is_err()
+    );
+}
