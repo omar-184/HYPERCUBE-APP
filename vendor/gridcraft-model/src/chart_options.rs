@@ -18,6 +18,37 @@ pub struct ChartOptions {
     pub across: AxisOptions,
     /// Error bars, by the place of their series in the chart.
     pub error_bars: BTreeMap<usize, ErrorBars>,
+    /// Set for a chart drawn as a map of the world. Its kind is `Treemap`, which keeps the same: a
+    /// name and a size for each.
+    pub map: Option<MapOptions>,
+}
+
+/// What a map chart shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MapArea {
+    /// The part of the world the data is in, or all of it when it is spread out.
+    #[default]
+    Automatic,
+    /// Only the places in the data.
+    Data,
+    World,
+}
+
+/// A map chart: each place in the colour of its value.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapOptions {
+    /// The colours of the smallest, the middle and the largest value.
+    pub low: Option<[u8; 3]>,
+    pub middle: Option<[u8; 3]>,
+    pub high: Option<[u8; 3]>,
+    pub area: MapArea,
+    /// Write the names of the places in the data.
+    pub names: bool,
+    /// The values are words, each with a colour of its own.
+    pub words: bool,
+    /// What Excel keeps of the map in the file (`cx:geography`), as it is written there.
+    pub kept: Option<String>,
 }
 
 impl ChartOptions {

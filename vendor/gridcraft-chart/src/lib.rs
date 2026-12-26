@@ -16,12 +16,14 @@ mod render;
 mod resolve;
 mod sparkline;
 mod trend;
+pub mod world;
 
 pub use gridcraft_model::{Chart, ChartKind, ChartOptions, LegendPos, SparklineKind, Trendline, TrendlineKind};
 use serde::{Deserialize, Serialize};
 
 pub use axis::{Scale, format_number, nice_scale};
 pub use raster::rasterize;
+pub use render::map_misses;
 pub use render::{ChartLabels, Swatch, legend_entries, legend_entries_with, render, render_with_labels, supports_trendline};
 pub use resolve::{
     default_palette, formula_is_volatile, formula_is_volatile_with, has_volatile_name, has_volatile_series, has_volatile_series_with, resolve,
@@ -147,6 +149,9 @@ pub struct ChartData {
     /// The limits, steps and number formats set for the axes.
     #[serde(default)]
     pub options: ChartOptions,
+    /// The values of a map chart that colours by words.
+    #[serde(default)]
+    pub words: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

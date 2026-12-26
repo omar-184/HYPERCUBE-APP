@@ -1,8 +1,8 @@
 # GridCraft's workbook in memory, from https://github.com/storytold/gridcraft
 # at 0c0490b28ffa4d5755fe4a50892eae231bf97e2a (MIT or Apache-2.0), with
 # src/chart_options.rs added and named in src/lib.rs, and
-# `Sheet::chart_options` in src/sheet.rs: the limits of a chart's axes and
-# its error bars, which the original has no place for. Drop this copy, and
+# `Sheet::chart_options` in src/sheet.rs: the limits of a chart's axes,
+# its error bars and its map, which the original has no place for. Drop this copy, and
 # its line in the root Cargo.toml, once GridCraft has them.
 [package]
 name = "gridcraft-model"

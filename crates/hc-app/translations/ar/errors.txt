@@ -176,6 +176,10 @@ The ruler shows only in Page Layout = تظهر المسطرة في عرض تخط
 Write Python as =PY("code",0), or use "Python in a Cell" under All tools = اكتب بايثون بصيغة =PY("code",0)، أو استخدم «بايثون في خلية» ضمن كل الأدوات
 Run macro '{}'? It came with a workbook you opened. Choose Yes under Approve to allow it = هل تريد تشغيل الماكرو «{}»؟ جاء مع ملف فتحته. اختر نعم تحت «موافقة» للسماح به
 Click a chart first = انقر على مخطط أولًا
+Click a map chart first = انقر على مخطط خريطة أولًا
+Select two columns first: the countries or states, and a value for each = حدّد عمودين أولًا: الدول أو الولايات، وقيمة لكل منها
+None of these names is on the map = لا يوجد أي من هذه الأسماء على الخريطة
+Not on the map: {} = غير موجود على الخريطة: {}
 This chart has no such axis = ليس لهذا المخطط هذا المحور
 This kind of chart has no error bars = لا أشرطة خطأ لهذا النوع من المخططات
 This kind of chart has no secondary axis = لا محور ثانويًا لهذا النوع من المخططات

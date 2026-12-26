@@ -13,6 +13,7 @@ mod careful;
 mod cells;
 mod debug;
 mod draw;
+mod maps;
 mod pages;
 mod pivot_parts;
 mod pivot_slicers;
@@ -246,7 +247,13 @@ impl Book {
         }
         crate::package::check_size(bytes)?;
         let locked = craft_offcrypto::is_encrypted(bytes);
-        let (mut wb, _) = io::open_bytes_with_password(name, bytes, password).map_err(|e| {
+        // A file with maps, or what is under the password of one, as the
+        // engine can read it.
+        let under = (locked.then_some(password).flatten())
+            .and_then(|p| craft_offcrypto::decrypt(bytes, Some(p)).ok());
+        let (ready, kept) = maps::open(under.as_deref().unwrap_or(bytes)).unzip();
+        let of_file = ready.as_deref().unwrap_or(bytes);
+        let (mut wb, _) = io::open_bytes_with_password(name, of_file, password).map_err(|e| {
             let text = e.to_string();
             if text.contains(io::WRONG_PASSWORD) {
                 OfficeError(crate::WRONG_PASSWORD.into())
@@ -257,18 +264,10 @@ impl Book {
             }
         })?;
         axes::read(&mut wb);
-        match (locked, password) {
-            (true, Some(p)) => {
-                if let Ok(open) = craft_offcrypto::decrypt(bytes, Some(p)) {
-                    slicers::read(&mut wb, &open);
-                    pivot_parts::read(&mut wb, &open);
-                }
-            }
-            _ => {
-                slicers::read(&mut wb, bytes);
-                pivot_parts::read(&mut wb, bytes);
-            }
-        }
+        maps::read(&mut wb, &kept.unwrap_or_default());
+        let open = under.as_deref().unwrap_or(bytes);
+        slicers::read(&mut wb, open);
+        pivot_parts::read(&mut wb, open);
         let mut book = Self::of(name, wb, Trust::FromFile);
         book.password = password.filter(|_| locked).map(str::to_string);
         Ok(book)
@@ -350,7 +349,7 @@ impl Book {
             .then(|| pivot_parts::prepare(wb))
             .flatten();
         let made = io::save_bytes(ready.as_ref().unwrap_or(wb), name).map_err(fail)?;
-        let mut plain = slicers::write(wb, axes::write(wb, made)?)?;
+        let mut plain = slicers::write(wb, maps::write(wb, axes::write(wb, made)?)?)?;
         if let Some(ready) = &ready {
             plain = pivot_parts::write(wb, ready, plain)?;
         }
@@ -410,6 +409,7 @@ impl Book {
     fn run(&mut self, id: &str, params: Value) -> Result<Value> {
         // What charts are told beyond the engine's own goes with them.
         self.before_pivots(id);
+        let new_kind = matches!(id, "chart.changeType" | "chart.set") && params["type"].is_string();
         let before = axes::before(self.doc(), id, &params);
         let done = match self.s.execute_headless(id, params.clone()) {
             // It asks before it covers what is there. The person was asked
@@ -423,6 +423,9 @@ impl Book {
         };
         if let (Some(before), Some(doc)) = (before, self.s.active_mut()) {
             axes::follow(doc, &before);
+        }
+        if done.is_ok() && new_kind {
+            self.no_map();
         }
         if done.is_ok() {
             self.after_pivots(id);
@@ -1036,6 +1039,7 @@ impl Book {
             debug::place(&mut all);
             all.extend(debug::tools());
             all.extend(axes::tools());
+            all.extend(maps::tools());
             all.extend(pivot_slicers::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
@@ -1084,6 +1088,9 @@ impl Book {
             return why;
         }
         if let Some(why) = self.axes_off(id) {
+            return why;
+        }
+        if let Some(why) = self.map_off(id) {
             return why;
         }
         if let Some(why) = self.pivot_slicer_off(id) {
@@ -1178,6 +1185,9 @@ impl Book {
             return done;
         }
         if let Some(done) = self.use_axes(id, given, &params) {
+            return done;
+        }
+        if let Some(done) = self.use_map(id, &params) {
             return done;
         }
         if let Some(done) = self.use_pivot_slicer(id, &params) {

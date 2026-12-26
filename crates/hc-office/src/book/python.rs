@@ -98,6 +98,7 @@ impl Book {
             (SET, "code") => self.python(row, col).unwrap_or_default().to_string(),
             _ => (self.axis_now(id, key))
                 .or_else(|| self.timeline_now(id, key))
+                .or_else(|| self.map_now(id, key))
                 .unwrap_or_default(),
         }
     }
