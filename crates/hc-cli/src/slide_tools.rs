@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use hc_office::deck::{Deck, Go, Went};
+use hc_office::deck::{Deck, Film, Go, HEIGHTS, Went};
 use hc_office::steps::{deck as deck_step, rect, slide, stem, thing};
 
 use crate::edit_tools::guard;
@@ -25,6 +25,12 @@ a .pptx file):
   hc office picture-move IN N ID X Y W H OUT  Move and size anything on slide N;
                                               points from its top-left corner
   hc office notes IN N                        A slide's speaker notes
+  hc office video IN OUT.mp4 [HEIGHT] [SECONDS]
+                                             The show as a film with its
+                                             animations, voices and films: 2160,
+                                             1080 (as it is), 720 or 480 pixels
+                                             high, and so many seconds (5) for a
+                                             slide that has no time of its own
   hc office presenter IN [SLIDE]              What a presenter goes by: for each
                                               slide of the show its steps, the
                                               slide after it, its time and notes
@@ -128,6 +134,26 @@ fn save(d: &Deck, out: &str, inputs: &[&str]) -> Result<String, String> {
         "wrote {out} ({})\n",
         crate::many(d.count(), "slide")
     ))
+}
+
+/// The show as an MP4 file.
+fn video(d: &Deck, out: &str, given: &[&str]) -> Result<String, String> {
+    if ext(out) != "mp4" {
+        return Err(format!("{out}: write a .mp4 file\n"));
+    }
+    let mut how = Film::default();
+    if let Some(h) = given.first() {
+        let high = h.parse().ok().filter(|h| HEIGHTS.contains(h));
+        how.height = high.ok_or(format!("{h}: give 2160, 1080, 720 or 480\n"))?;
+    }
+    if let Some(s) = given.get(1) {
+        let seconds = s.parse().ok().filter(|s| (0.1..=3600.0).contains(s));
+        how.seconds = seconds.ok_or(format!("{s}: give a number of seconds\n"))?;
+    }
+    d.film_to(how, Path::new(out), &mut |_| true)
+        .map_err(|e| format!("{out}: {e}\n"))?;
+    let slides = crate::many(d.show_order().len(), "slide");
+    Ok(format!("wrote {out} ({slides})\n"))
 }
 
 /// Runs a presentation `hc office ...` command; None when the file is not
@@ -275,6 +301,10 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
         ["presenter", input, n] => {
             let d = open(input)?;
             presenter(&d, Some(slide(&d, n)?))
+        }
+        ["video", input, out, rest @ ..] => {
+            guard(out, &[input])?;
+            video(&open(input)?, out, rest)
         }
         ["show", input, n, clicks, seconds, out] => {
             guard(out, &[input])?;
@@ -480,6 +510,27 @@ mod tests {
         let png = r(&["page", &p("j.pptx"), "2", &p("page.png")]).unwrap();
         assert!(png.contains("1500 x 1125"), "{png}");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_show_is_written_as_a_film() {
+        let dir = std::env::temp_dir().join(format!("hc-video-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let deck = hc_office::deck::Deck::blank(false).unwrap();
+        std::fs::write(p("a.pptx"), deck.to_pptx().unwrap()).unwrap();
+        let r = |rest: &[&str]| {
+            let (a, out) = (p("a.pptx"), p(rest[0]));
+            let all = [&["video", &a, &out], &rest[1..]].concat();
+            run(&all).unwrap()
+        };
+        assert!(r(&["b.mp4", "480", "0.2"]).unwrap().contains("(1 slide)"));
+        assert_eq!(&std::fs::read(p("b.mp4")).unwrap()[4..8], b"ftyp");
+        assert!(r(&["b.avi"]).is_err());
+        assert!(r(&["c.mp4", "481"]).is_err());
+        assert!(r(&["c.mp4", "480", "0"]).is_err());
+        assert!(!dir.join("c.mp4").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

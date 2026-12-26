@@ -9,6 +9,7 @@
 
 mod media;
 mod present;
+pub mod video;
 
 use std::collections::HashSet;
 use std::fmt::Write as _;

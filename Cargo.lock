@@ -3733,9 +3733,12 @@ version = "0.4.1"
 dependencies = [
  "cfb",
  "chrono",
+ "craft-audio",
  "craft-math",
+ "craft-media",
  "craft-offcrypto",
  "craft-proof",
+ "craft-video",
  "craft-xml",
  "deckcraft-anim",
  "deckcraft-engine",

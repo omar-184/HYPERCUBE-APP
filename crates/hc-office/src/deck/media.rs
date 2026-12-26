@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use deckcraft_engine::cmd::arrange::child_to_parent;
 use deckcraft_engine::geom::Xfrm;
@@ -26,6 +26,9 @@ pub use deckcraft_engine::media::AudioOut as SoundOut;
 
 /// Films drawn at once; more play their sound only.
 const MOST_FILMS: usize = 8;
+
+/// How long a film of the show waits for one picture of a film in it.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// A sound or a film on a slide.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +101,8 @@ pub(super) struct Playing {
     /// Whether that is the slide of the show, not of the editor.
     show: bool,
     start: Instant,
+    /// The time where no clock runs: see [`super::video`].
+    pub(super) film: Option<f64>,
     lengths: HashMap<usize, (Arc<Vec<u8>>, f64)>,
 }
 
@@ -110,6 +115,7 @@ impl Default for Playing {
             slide: 0,
             show: false,
             start: Instant::now(),
+            film: None,
             lengths: HashMap::new(),
         }
     }
@@ -183,7 +189,8 @@ fn goes_on(clip: &MediaClip, doc: &Presentation, id: ShapeId, slide: usize) -> b
 
 impl Playing {
     fn now(&self) -> f64 {
-        self.start.elapsed().as_secs_f64()
+        self.film
+            .unwrap_or_else(|| self.start.elapsed().as_secs_f64())
     }
 
     fn state(&self, id: ShapeId) -> Option<PlayState> {
@@ -291,6 +298,24 @@ impl Playing {
                     s.state == PlayState::Playing && s.error.is_none() && s.duration > 0.0
                 })
         })
+    }
+
+    /// Whether a film of the show has to stay on a slide: a sound or film
+    /// on it plays that has an end.
+    pub(super) fn keeps_film(&self, doc: &Presentation, slide: usize) -> bool {
+        self.voices.iter().any(|(id, v)| {
+            !v.clip.loop_play
+                && !v.clip.play_across_slides
+                && is_clip(doc, slide, *id)
+                && self.player.status(key(*id)).is_some_and(|s| {
+                    s.state == PlayState::Playing && s.error.is_none() && s.duration > 0.0
+                })
+        })
+    }
+
+    /// Whether a sound that was started is still being read.
+    pub(super) fn is_reading(&self) -> bool {
+        (self.voices.keys()).any(|id| self.state(*id) == Some(PlayState::Loading))
     }
 
     fn stop(&mut self, id: ShapeId) {
@@ -571,8 +596,11 @@ impl Deck {
             let Some(status) = p.player.status(key(*id)) else {
                 continue;
             };
-            if let Some(f) = v.feed.as_mut().and_then(|f| f.frame_at(status.position))
-                && v.frame.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &f))
+            if let Some(f) = v.feed.as_mut().and_then(|f| match p.film {
+                // No picture may be missed for want of time.
+                Some(_) => f.frame_at_blocking(status.position, PATIENCE),
+                None => f.frame_at(status.position),
+            }) && v.frame.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &f))
             {
                 v.frame = Some(f);
                 v.fresh = true;

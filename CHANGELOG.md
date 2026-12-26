@@ -31,6 +31,9 @@ What changed for the people who use Hypercube. The full notes of each release ar
   screen the audience sees only the slides there; without one it opens with its button or Alt+F5.
 - In a slide show: a pen, a highlighter, an eraser, a laser pointer, a black or white screen, all
   slides to jump to, and a number and Enter to go to that slide. Drawings can stay on the slides.
+- "Create a Video" saves a slide show as an MP4 file, with its transitions, animations, voices, sounds
+  and films, 480 to 2160 pixels high. Slides without a time of their own stay for 5 seconds, or as
+  many as you say. It is made on the device while you go on working.
 - "Record Slide Show" records your voice and the time of each slide. Both stay on the slides, so the
   show runs by itself with your voice, in PowerPoint too. "Narration from a File" uses a sound file
   instead, and "Clear Narration" takes the voices off. Android asks for the microphone the first time;
