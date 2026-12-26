@@ -71,6 +71,10 @@ pub(super) fn legend_entries_capped(chart: &Chart, data: &ChartData, labels: &Ch
     if chart.legend == LegendPos::None {
         return vec![];
     }
+    if let (Some(told), ChartKind::Treemap) = (&data.options.map, chart.kind) {
+        // A map in shades has a scale instead, which it draws itself.
+        return if told.words { super::map::legend(data) } else { vec![] };
+    }
     match chart.kind {
         // Pie, doughnut (Excel's default `varyColors=1`, so every ring repeats the category colours
         // and the legend names categories rather than series), treemap and sunburst.
