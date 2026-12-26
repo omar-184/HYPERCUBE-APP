@@ -14,6 +14,8 @@ mod cells;
 mod debug;
 mod draw;
 mod pages;
+mod pivot_parts;
+mod pivot_slicers;
 mod python;
 mod ruler;
 mod slicers;
@@ -259,9 +261,13 @@ impl Book {
             (true, Some(p)) => {
                 if let Ok(open) = craft_offcrypto::decrypt(bytes, Some(p)) {
                     slicers::read(&mut wb, &open);
+                    pivot_parts::read(&mut wb, &open);
                 }
             }
-            _ => slicers::read(&mut wb, bytes),
+            _ => {
+                slicers::read(&mut wb, bytes);
+                pivot_parts::read(&mut wb, bytes);
+            }
         }
         let mut book = Self::of(name, wb, Trust::FromFile);
         book.password = password.filter(|_| locked).map(str::to_string);
@@ -338,8 +344,16 @@ impl Book {
         if plain::is_plain(name) {
             return Ok(self.plain_bytes(name));
         }
-        let made = io::save_bytes(self.wb(), name).map_err(fail)?;
-        let plain = slicers::write(self.wb(), axes::write(self.wb(), made)?)?;
+        let wb = self.wb();
+        // The engine's own kind of file holds everything as it is.
+        let ready = (!name.to_lowercase().ends_with(".json"))
+            .then(|| pivot_parts::prepare(wb))
+            .flatten();
+        let made = io::save_bytes(ready.as_ref().unwrap_or(wb), name).map_err(fail)?;
+        let mut plain = slicers::write(wb, axes::write(wb, made)?)?;
+        if let Some(ready) = &ready {
+            plain = pivot_parts::write(wb, ready, plain)?;
+        }
         match &self.password {
             Some(password) => craft_offcrypto::encrypt(&plain, password).map_err(fail),
             None => Ok(plain),
@@ -355,6 +369,7 @@ impl Book {
         }
         let title = self.doc().title.clone();
         let mut paper = Self::of(&title, wb, Trust::Local);
+        paper.put_on_paper();
         let done = paper.run("file.exportPdf", json!({ "sheets": "all" }))?;
         let pdf = (done["base64"].as_str())
             .and_then(io::base64_decode)
@@ -394,6 +409,7 @@ impl Book {
 
     fn run(&mut self, id: &str, params: Value) -> Result<Value> {
         // What charts are told beyond the engine's own goes with them.
+        self.before_pivots(id);
         let before = axes::before(self.doc(), id, &params);
         let done = match self.s.execute_headless(id, params.clone()) {
             // It asks before it covers what is there. The person was asked
@@ -407,6 +423,9 @@ impl Book {
         };
         if let (Some(before), Some(doc)) = (before, self.s.active_mut()) {
             axes::follow(doc, &before);
+        }
+        if done.is_ok() {
+            self.after_pivots(id);
         }
         // Requests to open the engine's own windows mean nothing here.
         self.s.take_ui_requests();
@@ -1017,6 +1036,7 @@ impl Book {
             debug::place(&mut all);
             all.extend(debug::tools());
             all.extend(axes::tools());
+            all.extend(pivot_slicers::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
             tools::settled(all)
@@ -1066,6 +1086,9 @@ impl Book {
         if let Some(why) = self.axes_off(id) {
             return why;
         }
+        if let Some(why) = self.pivot_slicer_off(id) {
+            return why;
+        }
         if crate::fonts::is_tool(id) {
             return crate::fonts::tool_off(id);
         }
@@ -1091,6 +1114,9 @@ impl Book {
         }
         if crate::fonts::is_tool(id) {
             return crate::fonts::choices(id);
+        }
+        if let ("field", Some(fields)) = (key, self.pivot_fields(id)) {
+            return fields;
         }
         let wb = self.wb();
         let s = self.sheet();
@@ -1152,6 +1178,9 @@ impl Book {
             return done;
         }
         if let Some(done) = self.use_axes(id, given, &params) {
+            return done;
+        }
+        if let Some(done) = self.use_pivot_slicer(id, &params) {
             return done;
         }
         let before = self.revision();
@@ -1229,7 +1258,7 @@ impl Book {
                 .or_else(|| map.get("ids").and_then(|v| v.get(0)))
                 .and_then(Value::as_u64);
             if let Some(o) = self.objects().iter().find(|o| Some(u64::from(o.id)) == n) {
-                map.insert("kind".into(), json!(o.kind));
+                map.insert("kind".into(), json!(self.engine_kind(o)));
             }
         }
     }

@@ -7,6 +7,7 @@
 pub mod b64;
 pub mod cell;
 pub mod chart_options;
+pub mod pivot_slicer;
 mod cellmap;
 pub mod custom_properties;
 pub mod features;
@@ -21,6 +22,7 @@ pub mod style;
 pub mod workbook;
 
 pub use cell::{Cell, CellPicture, Formula};
+pub use pivot_slicer::{PivotSlicer, PivotTimeline, TimelineLevel};
 pub use chart_options::{AxisOptions, ChartOptions, ErrorAmount, ErrorBars, ErrorSide};
 pub use custom_properties::CustomProperties;
 pub use features::*;

@@ -1361,6 +1361,10 @@ pub struct ShapeFormat {
     pub anchor: Option<ShapeTextAnchor>,
     /// Paragraphs run right to left (`a:pPr rtl`).
     pub rtl: bool,
+    /// The shape stands for a slicer or timeline of a PivotTable. Kept here, so that it is moved,
+    /// copied, deleted and undone with the shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<Box<crate::PivotSlicer>>,
 }
 
 impl ShapeFormat {

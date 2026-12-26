@@ -126,7 +126,10 @@ const SHEET: Everyday = &[
     ("Chart Design", "Data", &["tool:chart.selectData"]),
     ("Shape Format", "Arrange", &["tool:object.move", "tool:object.delete"]),
     ("PivotTable Analyze", "PivotTable", &["tool:pivot.addField"]),
+    ("PivotTable Analyze", "Filter", &["tool:pivot.insertSlicer", "tool:pivot.insertTimeline"]),
     ("PivotTable Analyze", "Data", &["tool:pivot.refresh"]),
+    ("Slicer", "Slicer", &["tool:slicer.clear"]),
+    ("Slicer", "Timeline", &["tool:timeline.period", "tool:timeline.level"]),
 ];
 
 #[rustfmt::skip]
@@ -249,6 +252,11 @@ const MENUS: [&str; 6] = ["table", "charts", "sum", "slide", "theme", "backgroun
 #[rustfmt::skip]
 const ICONS: &[(&[&str], &str)] = &[
     (&["edit.formatPainter", "format.painter"], "M5 4h12v5H5z M17 6h3v6h-9v3 M9 15h4v6H9z"),
+    (&["pivot.insertSlicer"], "M5 3h14v18H5z M5 7.500h14 M8 11h8 M8 14.500h8 M8 18h8"),
+    (&["pivot.insertTimeline"], "M3 6h18v12H3z M3 10h18 M8 14h7 M8 12.500v3 M15 12.500v3"),
+    (&["slicer.clear"], "M4 5h16l-6 7v7l-4-2v-5z M16 15l5 5 M21 15l-5 5"),
+    (&["timeline.period"], "M4 5h16v15H4z M4 9h16 M8 3v4 M16 3v4 M8 14.500h8"),
+    (&["timeline.level"], "M4 7h16 M4 5v4 M20 5v4 M4 16h16 M4 14v4 M9.300 14v4 M14.700 14v4 M20 14v4"),
     (&["insert.coverPage"], "M6 3h12v18H6z M9 8h6 M9 11h6 M10.500 17h3"),
     (&["insert.shape"], "M4 4h9v9H4z M10 15a5 5 0 1 0 5-5"),
     (&["insert.chart", "chart.type", "chart.changeType"], "M4 4v16h16 M8 16v-5 M12 16V7 M16 16v-7"),
