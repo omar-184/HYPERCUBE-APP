@@ -20,6 +20,7 @@ use deckcraft_engine::render::{
 };
 
 use super::present::{Presenting, Screen};
+use super::zooms::Dive;
 use super::{Deck, Spot};
 use crate::word::Picture;
 
@@ -72,6 +73,8 @@ struct Change {
     long: f64,
     /// Going back runs the change of the slide that is left, backwards.
     back: bool,
+    /// It goes into a zoom or out of one instead.
+    dive: Option<Dive>,
     /// The two slides, drawn once.
     drawn: Option<Drawn>,
 }
@@ -88,6 +91,10 @@ pub(super) struct Show {
     pub(super) timeline: Timeline,
     placed: Placed,
     change: Option<Change>,
+    /// The zoom the next change goes into or out of, and the one the show
+    /// is in.
+    dive: Option<Dive>,
+    dived: Option<Dive>,
     /// When the slide came, when its step began, and when the last ended.
     slide_since: f64,
     step_since: f64,
@@ -248,7 +255,7 @@ impl Drawn {
 }
 
 /// Threads to draw with, leaving one for the rest of the app.
-fn threads() -> u16 {
+pub(super) fn threads() -> u16 {
     std::thread::available_parallelism().map_or(1, |n| n.get().clamp(2, 9) as u16 - 1)
 }
 
@@ -383,7 +390,11 @@ impl Show {
             .get(if back { from.unwrap_or(i) } else { i })
             .and_then(|s| s.transition.as_ref())
             .filter(|t| t.kind != "none" && t.duration_ms > 0 && !doc.show.without_animation);
-        self.change = set.map(|t| Change {
+        let dive = self
+            .dive
+            .take()
+            .filter(|_| from.is_some() && !doc.show.without_animation);
+        self.change = set.filter(|_| dive.is_none()).map(|t| Change {
             from,
             kind: t.kind.clone(),
             option: t.option.clone(),
@@ -391,14 +402,41 @@ impl Show {
             long: f64::from(t.duration_ms) / 1000.0,
             // A shape that went from here to there goes back the same way.
             back: back && t.kind != "morph",
+            dive: None,
             drawn: None,
         });
+        if let Some(dive) = dive {
+            self.change = Some(Change {
+                from,
+                kind: "none".into(),
+                option: String::new(),
+                start: now,
+                long: dive.seconds,
+                back: false,
+                dive: Some(dive),
+                drawn: None,
+            });
+        }
         self.slide_since = now;
         // What moves by itself waits for the slide to have come.
         self.step_since = now + self.change.as_ref().map_or(0.0, |c| c.long);
         self.step_over = self.step_since;
         self.told = -1.0;
         self.drawn = None;
+    }
+
+    /// The next step or slide, or back out of the zoom the show is in.
+    fn onward(&mut self, doc: &Presentation) -> ShowAction {
+        let zoomed = self.state.zoom;
+        let what = self.state.next(doc);
+        if let (Some((home, _)), None, ShowAction::Slide(to)) = (zoomed, self.state.zoom, what)
+            && home == to
+        {
+            self.dive = (self.dived.take())
+                .filter(|d| d.slide == to)
+                .map(|d| Dive { out: true, ..d });
+        }
+        what
     }
 
     /// The change is cut short: the slide stands there at once.
@@ -501,6 +539,7 @@ impl Deck {
     /// Begins the slide show at a slide. False when there is none to show.
     pub fn show_start(&mut self, at: usize) -> bool {
         self.silence();
+        self.draw_zooms();
         let doc = &self.state().doc;
         if at >= doc.slides.len() {
             return false;
@@ -513,6 +552,8 @@ impl Deck {
             timeline: Timeline::default(),
             placed: Placed::default(),
             change: None,
+            dive: None,
+            dived: None,
             slide_since: 0.0,
             step_since: 0.0,
             step_over: 0.0,
@@ -636,7 +677,7 @@ impl Deck {
         }
         show.change = None;
         let what = match to {
-            Go::Next => show.state.next(doc),
+            Go::Next => show.onward(doc),
             Go::Back => show.state.prev(doc),
             Go::First => match show.state.first_index(doc) {
                 Some(i) => show.state.goto(doc, i),
@@ -688,6 +729,15 @@ impl Deck {
             }
             let before_it = show.state.trigger_stamps();
             let done = show.state.click(doc, line, &hits, &shown, now, before);
+            if matches!(done, Click::Show(ShowAction::Slide(_))) {
+                let rect = show.placed.shapes.iter().find(|s| Some(s.id) == top);
+                show.dive = rect.and_then(|s| Dive::into(doc, slide, s.id, &s.rect));
+                show.dived = show.dive;
+                // The engine follows the link of a shape without this.
+                let last = rect.and_then(|s| s.link.as_ref()?.zoom_return);
+                let last = last.and_then(|id| doc.slide_index(id));
+                show.state.zoom = last.map(|last| (slide, last));
+            }
             // The sounds and films that a click on a shape starts.
             let begun = show.state.trigger_stamps();
             for new in begun.iter().filter(|b| !before_it.contains(b)) {
@@ -760,7 +810,7 @@ impl Deck {
             let sound = show.state.step >= show.timeline.steps()
                 && self.playing.keeps_slide(doc, show.state.slide);
             if show.state.auto_advance_due(doc, idle) && !sound {
-                what = show.state.next(doc);
+                what = show.onward(doc);
             } else {
                 wait = Some((after - idle).max(0.1) as f32);
             }
@@ -832,7 +882,7 @@ impl Deck {
             return true;
         }
         show.drawn = None;
-        let what = show.state.next(doc);
+        let what = show.onward(doc);
         self.show_did(what) == Went::Over
     }
 
@@ -909,7 +959,12 @@ impl Deck {
                 show.skipped -= began.elapsed().as_secs_f64();
             }
             let aspect = doc.slide_size.width / doc.slide_size.height.max(1.0);
-            let made = drawn.mixed(&layers(c, t, aspect));
+            let made = match (&c.dive, &drawn) {
+                (Some(dive), Drawn::Whole(p)) if p.old_back.is_some() => {
+                    dive.mixed(p.old_back.as_ref()?, &p.new_back, t)
+                }
+                _ => drawn.mixed(&layers(c, t, aspect)),
+            };
             c.drawn = Some(drawn);
             return picture(made);
         }

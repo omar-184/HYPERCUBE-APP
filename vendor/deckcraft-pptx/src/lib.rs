@@ -13,6 +13,7 @@ mod convert;
 mod equation;
 pub mod svg;
 mod xml;
+pub mod zoom;
 
 pub use craft_pptx::MAX_TAG_BYTES;
 /// The bounded XML reader the importer uses, for callers that read kept fragments (a shape's
@@ -678,6 +679,7 @@ pub fn import(bytes: &[u8]) -> Result<Presentation, PptxError> {
     preflight_slides(bytes)?;
     let mut pres = craft_pptx::import(bytes, &DeckDefaults).map(convert::pres_from_craft)?;
     post_import_timing(bytes, &mut pres);
+    zoom::settle(bytes, &mut pres);
     Ok(pres)
 }
 
@@ -697,6 +699,7 @@ pub fn import_report(bytes: &[u8]) -> Result<(Presentation, Vec<String>, Vec<Str
     missing.extend(lost);
     let mut pres = convert::pres_from_craft(p);
     post_import_timing(bytes, &mut pres);
+    zoom::settle(bytes, &mut pres);
     Ok((pres, missing, warnings))
 }
 
@@ -707,6 +710,7 @@ pub fn import_with_chart_budget(bytes: &[u8], points: usize) -> Result<Presentat
     preflight_slides(bytes)?;
     let mut pres = craft_pptx::import_with_chart_budget(bytes, &DeckDefaults, points).map(convert::pres_from_craft)?;
     post_import_timing(bytes, &mut pres);
+    zoom::settle(bytes, &mut pres);
     Ok(pres)
 }
 
@@ -1005,7 +1009,10 @@ fn patch_exported_slides(p: &Presentation, bytes: Vec<u8>) -> Result<Vec<u8>, Pp
     let slide_media: Vec<Vec<(u32, &deckcraft_model::MediaClip)>> = p.slides.iter().map(|s| collect_export_media(&s.shapes)).collect();
     let slide_grp_pics: Vec<std::collections::HashSet<u32>> = p.slides.iter().map(|s| collect_grp_fill_pic_spids(&s.shapes)).collect();
     let slide_adjs: Vec<Vec<(u32, &[f64])>> = p.slides.iter().map(|s| collect_large_geom_adjs(&s.shapes)).collect();
-    if slide_media.iter().all(Vec::is_empty) && slide_grp_pics.iter().all(std::collections::HashSet::is_empty) && slide_adjs.iter().all(Vec::is_empty)
+    let slide_zooms: Vec<Vec<zoom::Written>> =
+        if zoom::any(p) { p.slides.iter().map(|s| zoom::written(p, &s.shapes, |shapes, visit| assign_spids(shapes, visit))).collect() } else { vec![] };
+    if slide_zooms.iter().all(Vec::is_empty)
+        && slide_media.iter().all(Vec::is_empty) && slide_grp_pics.iter().all(std::collections::HashSet::is_empty) && slide_adjs.iter().all(Vec::is_empty)
     {
         return Ok(bytes);
     }
@@ -1018,12 +1025,14 @@ fn patch_exported_slides(p: &Presentation, bytes: Vec<u8>) -> Result<Vec<u8>, Pp
         && let Ok(pres_el) = craft_drawingml::xmlx::parse(pres_bytes)
         && let Some(list) = pres_el.child(craft_xml::Local("sldIdLst"))
     {
+        let targets = zoom::Targets::of(&pres_el, |s| zoom::creation_id(pkg.get(pres_rels.target(s.attr_local("r:id")?)?)?));
         for (i, s) in list.children(craft_xml::Local("sldId")).enumerate() {
+            let zooms = slide_zooms.get(i).map(Vec::as_slice).unwrap_or(&[]);
             let media = slide_media.get(i).map(Vec::as_slice).unwrap_or(&[]);
             let grp_pics = slide_grp_pics.get(i);
             let adjs = slide_adjs.get(i).map(Vec::as_slice).unwrap_or(&[]);
             let need_grp = grp_pics.is_some_and(|g| !g.is_empty());
-            if media.is_empty() && !need_grp && adjs.is_empty() {
+            if media.is_empty() && !need_grp && adjs.is_empty() && zooms.is_empty() {
                 continue;
             }
             if let Some(target) = s.attr_local("r:id").and_then(|rid| pres_rels.target(rid))
@@ -1037,6 +1046,9 @@ fn patch_exported_slides(p: &Presentation, bytes: Vec<u8>) -> Result<Vec<u8>, Pp
                 }
                 if !adjs.is_empty() {
                     patched = patch_large_geom_adjs(&patched, adjs);
+                }
+                if !zooms.is_empty() {
+                    patched = zoom::patch(&patched, zooms, &targets, i);
                 }
                 patches.insert(target.to_string(), patched);
             }

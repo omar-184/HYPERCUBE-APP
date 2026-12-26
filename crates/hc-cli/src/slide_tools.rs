@@ -37,7 +37,9 @@ a .pptx file):
   hc office show IN SLIDE CLICKS SECONDS OUT.png
                                               A picture of the slide show: from
                                               SLIDE, after so many clicks, and so
-                                              long after the last one
+                                              long after the last one. 2,on:ID,1
+                                              clicks twice, then on thing ID (from
+                                              info), then once more
   hc office clips IN [FOLDER]                 The sounds and films on the slides;
                                               copies of them into FOLDER
   hc office to-pdf|to-text IN OUT             All slides as pages or text
@@ -164,6 +166,36 @@ pub fn run(all: &[&str]) -> Option<Result<String, String>> {
         return None;
     }
     Some(run_slides(all))
+}
+
+/// The clicks of a show that `2,on:ID,1` tells of: on a thing, or anywhere.
+fn clicks_of(told: &str) -> Result<Vec<Option<u32>>, String> {
+    let mut all = Vec::new();
+    for part in told.split(',') {
+        let wrong = || format!("{part}: give a number of clicks, or on:ID\n");
+        match part.strip_prefix("on:") {
+            Some(id) => all.push(Some(id.parse().map_err(|_| wrong())?)),
+            None => {
+                let n: usize = part.parse().map_err(|_| wrong())?;
+                all.resize(all.len() + n.min(100_000), None);
+            }
+        }
+    }
+    Ok(all)
+}
+
+/// A click in the show, on a thing or anywhere.
+fn click(d: &mut Deck, on: Option<u32>) -> Result<Went, String> {
+    let Some(id) = on else {
+        return Ok(d.show_go(Go::Next));
+    };
+    let at = d.show_at().unwrap_or(0);
+    let things = d.things(at);
+    let Some(it) = things.iter().find(|t| t.id == id) else {
+        return Err(format!("{id}: not on slide {}\n", at + 1));
+    };
+    let [x, y, w, h] = it.rect;
+    Ok(d.show_click((x + w / 2.0, y + h / 2.0)))
 }
 
 fn info(input: &str) -> Result<String, String> {
@@ -309,9 +341,7 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
         ["show", input, n, clicks, seconds, out] => {
             guard(out, &[input])?;
             let mut d = open(input)?;
-            let clicks: u32 = clicks
-                .parse()
-                .map_err(|_| format!("{clicks}: give a number of clicks\n"))?;
+            let clicks = clicks_of(clicks)?;
             let seconds = seconds
                 .parse()
                 .ok()
@@ -320,10 +350,19 @@ fn run_slides(all: &[&str]) -> Result<String, String> {
             let from = slide(&d, n)?;
             d.show_start(from);
             let ended = || format!("{input}: the show is over by then\n");
-            for _ in 0..clicks {
-                // Each click finds the last one played out.
-                d.show_skip(600.0);
-                if d.show_tick().over || d.show_go(Go::Next) == Went::Over {
+            for on in clicks {
+                // Each click finds the last one played out. A thing is
+                // clicked before the slide goes on by itself.
+                if on.is_none() {
+                    d.show_skip(600.0);
+                }
+                for _ in 0..2_400 {
+                    if on.is_none() || !d.show_tick().moving {
+                        break;
+                    }
+                    d.show_skip(0.25);
+                }
+                if d.show_tick().over || click(&mut d, on)? == Went::Over {
                     return Err(ended());
                 }
             }
@@ -693,6 +732,39 @@ mod tests {
         assert!(show("3", "3.png").unwrap_err().contains("over"));
         let png = |n: &str| std::fs::read(p(n)).unwrap();
         assert!(png("0.png") != png("1.png"), "the film came with no fade");
+        // A click on a zoom moves into its slide, and a click after it back.
+        let added = "add add slide:1 tool:insert.zoom_slides=3";
+        let steps: Vec<String> = added.split(' ').map(|s| s.replace('_', " ")).collect();
+        let mut line = vec!["deck".to_string(), p("a.pptx"), p("z.pptx")];
+        line.extend(steps);
+        r(&line.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+        let info = r(&["info", &p("z.pptx")]).unwrap();
+        let id = info.split("picture ").nth(1).unwrap();
+        let id = id.split(' ').next().unwrap();
+        let zoom = |clicks: &str, out: &str| {
+            r(&[
+                "deck",
+                &p("z.pptx"),
+                &p("y.pptx"),
+                &format!("pick:{id}"),
+                "tool:zoom.options return=yes",
+            ])
+            .unwrap();
+            r(&["show", &p("y.pptx"), "1", clicks, "2", &p(out)])
+        };
+        let on = format!("on:{id}");
+        assert!(zoom(&on, "4.png").unwrap().contains("(slide 3)"));
+        assert!(
+            zoom(&format!("{on},1"), "5.png")
+                .unwrap()
+                .contains("(slide 1)")
+        );
+        assert!(
+            zoom("on:9999", "6.png")
+                .unwrap_err()
+                .contains("not on slide 1")
+        );
+        assert!(zoom("on:x", "6.png").unwrap_err().contains("clicks"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -630,6 +630,7 @@ const FIXES: &[(&str, &str, &str)] = &[
     ("D:slide.reuse", "path", "!file"),
     ("D:slide.reuse", "data", "-"),
     ("D:slide.reuse", "slides", "places"),
+    ("D:insert.zoom", "kind", "slide|section|summary"),
     ("D:insert.zoom", "slides", "places"),
     ("D:insert.zoom", "sections", "places"),
     ("D:show.customShow", "slides", "places"),

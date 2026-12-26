@@ -31,6 +31,10 @@ What changed for the people who use Hypercube. The full notes of each release ar
   screen the audience sees only the slides there; without one it opens with its button or Alt+F5.
 - In a slide show: a pen, a highlighter, an eraser, a laser pointer, a black or white screen, all
   slides to jump to, and a number and Enter to go to that slide. Drawings can stay on the slides.
+- "Zoom" in the Insert tab: in the show a click moves into the slide in the picture, and with "Return to
+  Zoom" back out of it. The picture follows its slide when that changes. "Zoom Options" sets the way
+  back, the seconds of the movement and the background. Zooms of PowerPoint files are read and saved
+  as zooms; before, saving left a plain picture with a link.
 - "Create a Video" saves a slide show as an MP4 file, with its transitions, animations, voices, sounds
   and films, 480 to 2160 pixels high. Slides without a time of their own stay for 5 seconds, or as
   many as you say. It is made on the device while you go on working.

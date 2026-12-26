@@ -424,8 +424,11 @@ impl Deck {
             .then(|| "equations cannot stand in the notes".into())
     }
 
-    /// What a form for a tool starts from: the equation that is picked.
+    /// What a form for a tool starts from: the equation or zoom that is picked.
     pub fn now(&self, id: &str, key: &str) -> String {
+        if zooms::is_tool(id) {
+            return self.zoom_now(key);
+        }
         if id != EDIT || key != "latex" {
             return String::new();
         }
