@@ -628,7 +628,12 @@ impl Deck {
     }
 
     /// The pictures of the films that were started, to lay over the slide.
+    /// None while slides change: the film is in the picture of its slide,
+    /// which moves.
     pub fn shots(&mut self) -> Vec<Shot> {
+        if self.show_changes() {
+            return Vec::new();
+        }
         let doc = &self.s.active().expect("a deck has its document").doc;
         let size = (doc.slide_size.width, doc.slide_size.height);
         let p = &mut self.playing;

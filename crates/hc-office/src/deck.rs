@@ -16,6 +16,7 @@ mod present;
 mod record;
 mod show;
 mod video;
+mod zooms;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -323,6 +324,7 @@ pub struct Deck {
     left: Left,
     /// Whether the show is being recorded.
     recording: bool,
+    zooms: zooms::Zooms,
 }
 
 /// Bytes a slide may take in a PDF before its pictures are made coarser.
@@ -444,7 +446,10 @@ impl Deck {
             show: None,
             left: Left::default(),
             recording: false,
+            zooms: zooms::Zooms::default(),
         };
+        deck.zooms
+            .note(&deck.s.active().expect("a deck has its document").doc);
         deck.mark_saved();
         Ok(deck)
     }
@@ -493,7 +498,8 @@ impl Deck {
 
     /// The file as .pptx bytes, with its password when it has one.
     pub fn to_pptx(&self) -> Result<Vec<u8>> {
-        let doc = with_svgs(&self.state().doc);
+        let doc = self.with_zooms();
+        let doc = with_svgs(&doc);
         let plain = file::save_bytes(&doc, "pptx").map_err(fail)?;
         match &self.password {
             Some(password) => craft_offcrypto::encrypt(&plain, password).map_err(fail),
@@ -506,7 +512,8 @@ impl Deck {
         // The engine draws each slide as a picture with its words, unseen,
         // over it. 300 dots to the inch is what printers want; slides full
         // of photos would make a huge file and get 150.
-        let doc = equations::spelled_out(&self.state().doc);
+        let doc = self.with_zooms();
+        let doc = equations::spelled_out(&doc);
         let made = |dpi: u32| file::pdf_bytes(&doc, &json!({ "dpi": dpi }));
         let mut pdf = made(300).map_err(fail)?;
         if pdf.len() > self.count() * MOST_A_SLIDE {
@@ -521,7 +528,19 @@ impl Deck {
     }
 
     fn run(&mut self, id: &str, params: Value) -> Result<Value> {
+        let (slide, revision) = (self.current(), self.revision());
         let done = self.s.execute(id, &params).map_err(fail);
+        if self.revision() != revision {
+            if let ("insert.zoom", Ok(answer)) = (id, &done) {
+                self.zooms_added(answer);
+            }
+            let doc = &self.s.active().expect("a deck has its document").doc;
+            self.zooms.note(doc);
+        }
+        // Seen again, a zoom shows what its slide has become.
+        if self.current() != slide {
+            self.draw_zooms();
+        }
         // Of what it asks of its own window only playing means something
         // here.
         self.asked_to_play();
@@ -958,6 +977,7 @@ impl Deck {
             all.extend(present::tools());
             all.extend(record::tools());
             all.push(video::tool());
+            all.push(zooms::tool());
             all.extend(crate::languages::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
@@ -1017,6 +1037,9 @@ impl Deck {
         }
         if equations::is_tool(id) {
             return self.equation_off(id);
+        }
+        if zooms::is_tool(id) {
+            return self.zoom_off();
         }
         self.s
             .commands()
@@ -1132,6 +1155,9 @@ impl Deck {
         if equations::is_tool(id) {
             return self.use_equation(id, given);
         }
+        if zooms::is_tool(id) {
+            return self.use_zoom(given);
+        }
         if id == "insert.picture"
             && let Some((_, path)) = given.iter().find(|(k, _)| k == "path")
             && path.to_ascii_lowercase().ends_with(".svg")
@@ -1149,7 +1175,12 @@ impl Deck {
         let mut params = tools::params(tool, given)?;
         self.complete(id, &mut params)?;
         let before = self.revision();
-        let answer = self.run(id, params).map_err(tools::plainly)?;
+        let answer = if id == "picture.change" {
+            self.with_cover(|d| d.run(id, params))
+        } else {
+            self.run(id, params)
+        };
+        let answer = answer.map_err(tools::plainly)?;
         Ok(tools::tell(&answer, self.revision() != before))
     }
 

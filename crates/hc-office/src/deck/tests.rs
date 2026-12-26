@@ -1648,3 +1648,195 @@ fn a_film_can_be_stopped_and_leaves_no_half_file() {
             .is_err()
     );
 }
+
+/// Three slides of one color each, with a zoom of the third on the first.
+fn with_a_zoom(step: &[(&str, &str)]) -> (Deck, u32) {
+    let mut d = Deck::blank(false).unwrap();
+    for color in ["FF0000", "00FF00", "0000FF"] {
+        if color != "FF0000" {
+            d.act("add").unwrap();
+        }
+        d.act(&format!("background:{color}")).unwrap();
+    }
+    d.go_to(0);
+    let step: Vec<(String, String)> = step
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    d.use_tool("insert.zoom", &step).unwrap();
+    let id = thing(&d, d.current(), "picture").id;
+    (d, id)
+}
+
+/// The color of a place on a slide of the show or of the editor, given as
+/// parts of its width and height.
+fn color_at(p: &crate::word::Picture, x: f64, y: f64) -> [u8; 3] {
+    let at = |v: f64, side: u32| ((v * f64::from(side)) as usize).min(side as usize - 1);
+    let i = (at(y, p.height) * p.width as usize + at(x, p.width)) * 4;
+    [p.rgba[i], p.rgba[i + 1], p.rgba[i + 2]]
+}
+
+const GREEN: [u8; 3] = [0, 255, 0];
+
+#[test]
+fn a_show_moves_into_a_zoom_and_back() {
+    let (mut d, id) = with_a_zoom(&[("kind", "slide"), ("slides", "3")]);
+    d.pick(id);
+    d.use_tool(
+        "zoom.options",
+        &[
+            ("return".into(), "yes".into()),
+            ("seconds".into(), "2".into()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(d.now("zoom.options", "return"), "yes");
+    assert_eq!(d.now("zoom.options", "seconds"), "2");
+    d.place(id, [480.0, 270.0, 240.0, 135.0]).unwrap();
+    // In a file it is a zoom of PowerPoint's, and stays one.
+    for mut d in [again(&d), again(&again(&d))] {
+        assert!(d.show_start(0));
+        d.show_tick();
+        let still = d.show_picture(0.5).unwrap();
+        assert_eq!(color_at(&still, 0.6, 0.6), BLUE);
+        assert_eq!(color_at(&still, 0.9, 0.9), RED);
+        d.show_click((600.0, 337.0));
+        assert_eq!(d.show_at(), Some(2));
+        // Half way the picture has grown, and the slide around it too.
+        d.show_picture(0.5);
+        d.show_skip(1.0);
+        assert!(d.show_tick().moving);
+        let half = d.show_picture(0.5).unwrap();
+        assert_eq!(color_at(&half, 0.05, 0.05), RED);
+        assert_eq!(color_at(&half, 0.8, 0.8), BLUE);
+        d.show_skip(1.5);
+        d.show_tick();
+        let there = d.show_picture(0.5).unwrap();
+        assert_eq!(color_at(&there, 0.05, 0.05), BLUE);
+        // And back out of it, to where it was.
+        d.show_go(Go::Next);
+        assert_eq!(d.show_at(), Some(0));
+        d.show_picture(0.5);
+        d.show_skip(1.0);
+        assert!(d.show_tick().moving);
+        let half = d.show_picture(0.5).unwrap();
+        assert_eq!(color_at(&half, 0.05, 0.05), RED);
+        assert_eq!(color_at(&half, 0.8, 0.8), BLUE);
+        d.show_skip(1.5);
+        d.show_tick();
+        let home = d.show_picture(0.5).unwrap();
+        assert_eq!(home.rgba, still.rgba);
+        // The show goes on from there.
+        d.show_go(Go::Next);
+        assert_eq!(d.show_at(), Some(1));
+    }
+}
+
+#[test]
+fn a_zoom_shows_its_slide_as_it_is_now() {
+    let (mut d, id) = with_a_zoom(&[("kind", "slide"), ("slides", "3")]);
+    d.place(id, [480.0, 270.0, 240.0, 135.0]).unwrap();
+    d.mark_saved();
+    d.go_to(2);
+    d.go_to(0);
+    assert!(!d.changed());
+    let zoomed = |d: &Deck| color_at(&d.draw(0, 0.5).unwrap(), 0.6, 0.6);
+    d.go_to(2);
+    d.act("background:00FF00").unwrap();
+    // Saved from the other slide it is right too.
+    assert_eq!(zoomed(&again(&d)), GREEN);
+    d.go_to(0);
+    assert_eq!(zoomed(&d), GREEN);
+    assert!(d.undo());
+    d.go_to(0);
+    assert_eq!(zoomed(&d), BLUE);
+    // A picture of one's own stays, and it is still a zoom.
+    d.pick(id);
+    let own = std::env::temp_dir().join(format!("hc-cover-{}.png", std::process::id()));
+    let dot = d.draw(1, 0.1).unwrap().to_png();
+    std::fs::write(&own, dot).unwrap();
+    d.use_tool(
+        "picture.change",
+        &[("path".into(), own.display().to_string())],
+    )
+    .unwrap();
+    std::fs::remove_file(&own).unwrap();
+    d.go_to(2);
+    d.act("background:FF0000").unwrap();
+    d.go_to(0);
+    assert_eq!(zoomed(&d), GREEN);
+    let mut d = again(&d);
+    d.pick(id);
+    assert_eq!(d.tool_off("zoom.options"), None);
+    d.pick_nothing();
+    assert!(d.tool_off("zoom.options").is_some());
+}
+
+#[test]
+fn a_zoom_of_a_section_comes_back_at_its_end() {
+    let mut d = Deck::blank(false).unwrap();
+    for _ in 0..4 {
+        d.act("add").unwrap();
+    }
+    d.go_to(1);
+    let name = |n: &str| vec![("name".to_string(), n.to_string())];
+    d.use_tool("section.add", &name("One")).unwrap();
+    d.go_to(3);
+    d.use_tool("section.add", &name("Two")).unwrap();
+    d.go_to(0);
+    let kind = |k: &str| ("kind".to_string(), k.to_string());
+    d.use_tool(
+        "insert.zoom",
+        &[kind("section"), ("sections".into(), "2".into())],
+    )
+    .unwrap();
+    // The section gets one more slide.
+    d.go_to(2);
+    d.act("add").unwrap();
+    d.go_to(0);
+    let file = d.to_pptx().unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&file)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("ppt/slides/slide1.xml").unwrap(), &mut xml)
+        .unwrap();
+    assert!(xml.contains("<psez:sectionZmObj sectionId=\"{"), "{xml}");
+    let mut d = open(&file);
+    let at = middle(&thing(&d, 0, "picture"));
+    d.show_start(0);
+    d.show_click(at);
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        seen.push(d.show_at().unwrap());
+        d.show_skip(600.0);
+        d.show_tick();
+        d.show_go(Go::Next);
+    }
+    assert_eq!(seen, [1, 2, 3, 0, 1]);
+}
+
+#[test]
+fn a_film_moves_with_its_slide_while_slides_change() {
+    let (mut d, _) = with_film();
+    d.use_tool("media.options", &[("autoplay".into(), "true".into())])
+        .unwrap();
+    d.use_tool(
+        "transition.set",
+        &[
+            ("kind".into(), "push".into()),
+            ("duration".into(), "60".into()),
+        ],
+    )
+    .unwrap();
+    d.show_start(0);
+    // Its first picture is there, but not laid over the slides that move.
+    for _ in 0..500 {
+        d.show_tick();
+        if d.clips(0)[0].started && d.shots().is_empty() {
+            break;
+        }
+    }
+    assert!(d.show_tick().moving && d.shots().is_empty());
+    d.show_go(Go::Next);
+    d.show_tick();
+    film_until(&mut d, |_| true);
+}
