@@ -30,6 +30,14 @@ then kept beside it, as \"NAME (Hypercube backup)\"):
   hc office objects IN                      Charts, pictures, shapes and the
                                             like, with their numbers
   hc office object IN [SHEET] NUMBER OUT.png    A picture of one of them
+  hc office queries IN                      Its queries (Get & Transform): their
+                                            steps, and the files they read
+  hc office refresh IN OUT [--read]         Reads those files again and brings
+                                            the tables up to date. Without
+                                            --read it only says which files.
+      In `hc office excel`, tool:query.fromFile path=FILE makes a query, and
+      the other tool:query.… steps change it. For a query the workbook came
+      with, put read-queries first: it lets the steps read its files
 ";
 
 fn open(path: &str, password: Option<&str>) -> Result<Book, String> {
@@ -52,8 +60,54 @@ pub fn run(args: &[&str]) -> Option<Result<String, String>> {
         ["objects", input] => objects(input),
         ["object", input, id, out] => picture(input, None, id, out),
         ["object", input, sheet, id, out] => picture(input, Some(sheet), id, out),
+        ["queries", input] => queries(input),
+        ["refresh", input, out] => refresh(input, out, false),
+        ["refresh", input, out, "--read"] => refresh(input, out, true),
         _ => return None,
     })
+}
+
+fn queries(input: &str) -> Result<String, String> {
+    let mut out = String::new();
+    for q in open(input, None)?.queries() {
+        let place = q
+            .table
+            .map_or("on no sheet".into(), |(s, r)| format!("{s}, {r}"));
+        out.push_str(&format!("{}: {place}\n", q.name));
+        for (i, step) in q.steps.iter().enumerate() {
+            out.push_str(&format!("  {}. {step}\n", i + 1));
+        }
+        for file in q.files {
+            out.push_str(&format!("  reads {file}\n"));
+        }
+    }
+    if out.is_empty() {
+        out.push_str("it has no queries\n");
+    }
+    Ok(out)
+}
+
+/// Every query's table again from its file. The workbook names the files, so
+/// nothing is read before the person says so.
+fn refresh(input: &str, out: &str, read: bool) -> Result<String, String> {
+    const ALL: &str = "data.refreshAll";
+    let mut b = open(input, None)?;
+    if !b.queries().iter().any(|q| q.table.is_some()) {
+        return Err(format!("{input}: it has no queries on its sheets\n"));
+    }
+    let files = b.files_to_ask(ALL);
+    if !read && !files.is_empty() {
+        return Err(format!(
+            "The queries read these files. Add --read to let them:\n  {}\n",
+            files.join("\n  ")
+        ));
+    }
+    b.allow_files(&files);
+    let said = b.use_tool(ALL, &[]).map_err(|e| format!("{e}\n"))?;
+    let bytes = b.to_bytes(out).map_err(|e| format!("{out}: {e}\n"))?;
+    let kept = crate::recover_tools::keep_old(input, out)?;
+    write(out, &bytes)?;
+    Ok(format!("{said}\n{kept}wrote {out}\n"))
 }
 
 fn objects(input: &str) -> Result<String, String> {
@@ -97,6 +151,11 @@ fn change(input: &str, out: &str, steps: &[&str]) -> Result<String, String> {
     let mut said = String::new();
     let mut copied = None;
     for s in steps {
+        if *s == "read-queries" {
+            let files = b.files_to_ask("data.refreshAll");
+            b.allow_files(&files);
+            continue;
+        }
         if let Some(line) = steps::book(&mut b, s, &mut copied).map_err(|e| format!("{e}\n"))? {
             said.push_str(&line);
             said.push('\n');
@@ -123,6 +182,43 @@ mod tests {
         run(&["excel", &a, &b, "at:B1", formula]).unwrap().unwrap();
         let said = std::fs::read_to_string(&b).unwrap();
         assert!(said.trim_end().ends_with(",24"), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn queries_are_made_listed_and_refreshed() {
+        let dir = std::env::temp_dir().join(format!("hc-queries-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let (a, b, c, d) = (p("lab.csv"), p("b.xlsx"), p("c.xlsx"), p("d.csv"));
+        std::fs::write(&a, "Test,Value\nHb,12\nNa,140\nK,4\n").unwrap();
+        std::fs::write(p("one.csv"), "x\n").unwrap();
+        let from = format!("tool:query.fromFile path=\"{a}\"");
+        let sort = "tool:query.sortRows column=Value order=descending";
+        let said = run(&["excel", &p("one.csv"), &b, &from, sort]).unwrap();
+        assert!(said.unwrap().contains("lab: 3 rows"));
+        let list = run(&["queries", &b]).unwrap().unwrap();
+        assert!(
+            list.contains("lab: lab, A1:B4") && list.contains("4. Sorted Rows"),
+            "{list}"
+        );
+        assert!(list.contains(&format!("reads {a}")));
+        std::fs::write(&a, "Test,Value\nHb,12\nNa,145\n").unwrap();
+        let asked = run(&["refresh", &b, &c]).unwrap().unwrap_err();
+        assert!(asked.contains("--read") && asked.contains(&a), "{asked}");
+        run(&["refresh", &b, &c, "--read"]).unwrap().unwrap();
+        run(&["excel", &c, &d, "sheet:lab"]).unwrap().unwrap();
+        let text = std::fs::read_to_string(&d).unwrap();
+        assert_eq!(
+            text.lines().collect::<Vec<_>>(),
+            ["Test,Value", "Na,145", "Hb,12"]
+        );
+        let gone = "tool:query.removeStep step=\"Sorted Rows\"";
+        assert!(run(&["excel", &c, &d, "sheet:lab", gone]).unwrap().is_err());
+        run(&["excel", &c, &d, "read-queries", "sheet:lab", gone])
+            .unwrap()
+            .unwrap();
+        assert!(run(&["refresh", &p("one.csv"), &c]).unwrap().is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

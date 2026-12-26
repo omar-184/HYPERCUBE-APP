@@ -95,6 +95,10 @@ fn arabic(text: &str) -> String {
     if let Some(told) = exact(text).or_else(|| system(text)) {
         return told;
     }
+    // Several things said, a line each.
+    if text.contains('\n') {
+        return text.lines().map(arabic).collect::<Vec<_>>().join("\n");
+    }
     // "NAME: what went wrong", also after words that are Arabic already.
     for (at, _) in text.match_indices(": ") {
         let (before, after) = (&text[..at], &text[at + 2..]);

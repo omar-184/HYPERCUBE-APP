@@ -18,6 +18,11 @@ mod pages;
 mod pivot_parts;
 mod pivot_slicers;
 mod python;
+mod queries;
+mod query_data;
+mod query_place;
+#[cfg(test)]
+mod query_tests;
 mod ruler;
 mod slicers;
 mod spelling;
@@ -43,6 +48,8 @@ pub use debug::{Go, Run, Stand, Step};
 pub use draw::{Note, Object};
 pub use pages::{Page, Paging, Paper, Words};
 pub use plain::Table;
+pub use queries::Query;
+pub(crate) use query_data::parts_of;
 pub use ruler::Margin;
 pub use script::{Area, cell_name, col_name, parse_cell};
 pub use typed::{month_first, set_month_first};
@@ -186,6 +193,8 @@ pub struct Book {
     copied: Option<String>,
     /// The macro being debugged.
     debug: Option<debug::Run>,
+    /// The files queries may read: the person picked them, or said yes.
+    allowed: std::collections::HashSet<String>,
 }
 
 /// What a tool wants typed in the cell in view, before the person goes on.
@@ -301,6 +310,7 @@ impl Book {
             csv_bom: None,
             copied: None,
             debug: None,
+            allowed: Default::default(),
         };
         book.mark_saved();
         book
@@ -1040,6 +1050,7 @@ impl Book {
             all.extend(debug::tools());
             all.extend(axes::tools());
             all.extend(maps::tools());
+            all.extend(queries::tools());
             all.extend(pivot_slicers::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
@@ -1074,6 +1085,7 @@ impl Book {
             .filter(|tab| match *tab {
                 "Table Design" => sheet.table_at(at).is_some(),
                 "PivotTable Analyze" | "PivotTable Design" => pivot,
+                "Query" => self.query_table_here().is_some(),
                 "Chart Design" => picked == Some("chart"),
                 "Slicer" => picked == Some("slicer"),
                 "Shape Format" => picked.is_some_and(|k| k != "chart" && k != "slicer"),
@@ -1091,6 +1103,9 @@ impl Book {
             return why;
         }
         if let Some(why) = self.map_off(id) {
+            return why;
+        }
+        if let Some(why) = self.query_off(id) {
             return why;
         }
         if let Some(why) = self.pivot_slicer_off(id) {
@@ -1124,6 +1139,9 @@ impl Book {
         }
         if let ("field", Some(fields)) = (key, self.pivot_fields(id)) {
             return fields;
+        }
+        if let Some(words) = self.query_choices(id, key) {
+            return words;
         }
         let wb = self.wb();
         let s = self.sheet();
@@ -1188,6 +1206,9 @@ impl Book {
             return done;
         }
         if let Some(done) = self.use_map(id, &params) {
+            return done;
+        }
+        if let Some(done) = self.use_query(id, &params) {
             return done;
         }
         if let Some(done) = self.use_pivot_slicer(id, &params) {

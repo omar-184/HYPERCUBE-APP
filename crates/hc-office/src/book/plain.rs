@@ -26,7 +26,7 @@ pub struct Table {
 }
 
 /// Whether the text's first letter is Arabic.
-fn arabic(text: &str) -> bool {
+pub(super) fn arabic(text: &str) -> bool {
     text.chars()
         .find(|c| c.is_alphabetic())
         .is_some_and(|c| matches!(c, '\u{0600}'..='\u{06FF}' | '\u{0750}'..='\u{077F}'))
@@ -196,7 +196,7 @@ pub(super) fn fit_numbers(wb: &mut Workbook, sheet: usize) {
 
 /// Makes the columns of a sheet that says no widths (a text file, a table)
 /// as wide as their text, up to about forty letters.
-fn fit_columns(sh: &mut Sheet, wb: &Workbook) {
+pub(super) fn fit_columns(sh: &mut Sheet, wb: &Workbook) {
     let mut wide: std::collections::BTreeMap<u32, usize> = Default::default();
     for (c, _) in sh.cells.iter().take(100_000) {
         let n = full_text(wb, sh, c.row, c.col)
@@ -216,7 +216,7 @@ fn fit_columns(sh: &mut Sheet, wb: &Workbook) {
 }
 
 /// A name a sheet can have, not yet taken.
-fn free_name(wb: &Workbook, name: &str) -> String {
+pub(super) fn free_name(wb: &Workbook, name: &str) -> String {
     let base: String = name
         .trim()
         .trim_matches('\'')

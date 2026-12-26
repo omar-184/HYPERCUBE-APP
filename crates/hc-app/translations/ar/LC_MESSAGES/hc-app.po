@@ -1217,3 +1217,12 @@ msgstr "التسجيل جارٍ"
 
 msgid "Time since the start"
 msgstr "الوقت منذ البداية"
+
+msgid "Steps of {}"
+msgstr "خطوات {}"
+
+msgid "Remove the step {}"
+msgstr "إزالة الخطوة {}"
+
+msgid "Refresh"
+msgstr "تحديث"

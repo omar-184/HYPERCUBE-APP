@@ -204,7 +204,7 @@ fn known(open: &Open) -> &'static [Tool] {
 
 /// Tools that reach past the open file's own contents, by how their names
 /// start.
-const REFUSED: [&str; 12] = [
+const REFUSED: [&str; 13] = [
     "outside.",
     "zotero.",
     "languages.",
@@ -217,6 +217,7 @@ const REFUSED: [&str; 12] = [
     "mailings.printDocuments",
     "fonts.",
     "review.addToDictionary",
+    "query.",
 ];
 
 /// Why a program may not use a tool, told these things.
