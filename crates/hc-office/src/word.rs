@@ -327,6 +327,8 @@ pub struct Word {
     outside: Copied,
     /// What the spelling check found.
     found: spelling::Found,
+    /// Two parts of the document are in view.
+    split: bool,
 }
 
 /// The styles every file can use, whether it lists them or not.
@@ -473,6 +475,7 @@ impl Word {
         s.prefs.check_spelling = false;
         Self {
             s,
+            split: false,
             grip: None,
             drag: None,
             hand: None,
@@ -884,6 +887,10 @@ impl Word {
                 t.tab = "Review".into();
                 t.group = "Proofing".into();
             }
+            // "Split" is also a transition, which has another name in Arabic.
+            if let Some(t) = all.iter_mut().find(|t| t.id == views::SPLIT) {
+                t.label = "Split Window";
+            }
             all.extend(zotero::tools());
             all.extend(crate::languages::tools());
             all.extend(crate::fonts::tools());
@@ -1051,6 +1058,10 @@ impl Word {
                 return Ok(on.into());
             }
             spelling::NEXT => return self.next_doubt(),
+            views::SPLIT => {
+                self.set_split(!self.split());
+                return Ok(String::new());
+            }
             _ => {}
         }
         let mut params = tools::params(tool, given)?;

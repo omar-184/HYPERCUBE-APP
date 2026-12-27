@@ -917,6 +917,25 @@ fn the_reading_view_fits_the_screen_and_changes_nothing() {
 }
 
 #[test]
+fn two_parts_are_for_the_screen_only() {
+    let mut w = from("Text");
+    let file = w.to_docx().unwrap();
+    using(&mut w, "view.split", &[]);
+    assert!(w.split());
+    // The reading view has the screen to itself, until it ends.
+    using(&mut w, "view.readMode", &[]);
+    assert!(!w.split());
+    w.stop_reading();
+    assert!(w.split());
+    using(&mut w, "view.split", &[]);
+    assert!(!w.split() && !w.changed());
+    using(&mut w, "view.readMode", &[]);
+    using(&mut w, "view.split", &[]);
+    assert!(w.split() && !w.reading());
+    assert_eq!(w.to_docx().unwrap(), file);
+}
+
+#[test]
 fn paper_and_lines_are_for_the_screen_only() {
     let mut w = from("| a | b |\n|---|---|\n| c | d |\n");
     using(&mut w, "view.paperColor", &[("value", "cream")]);

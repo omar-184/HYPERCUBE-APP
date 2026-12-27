@@ -349,6 +349,7 @@ Delete Columns = حذف أعمدة
 Delete Table = حذف الجدول
 Delete Cells = حذف خلايا
 Merge Cells = دمج الخلايا
+Split Window = تقسيم النافذة
 Split Cells = تقسيم الخلايا
 Split Table = تقسيم الجدول
 AutoFit = احتواء تلقائي

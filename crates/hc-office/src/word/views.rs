@@ -20,6 +20,8 @@ use super::{Rect, Trace, Word};
 const PRINT: &str = "view.printLayout";
 /// Turns the reading view on.
 pub(super) const READ: &str = "view.readMode";
+/// Shows two parts of the document at once.
+pub(super) const SPLIT: &str = "view.split";
 const REPLAY: &str = "draw.replay";
 
 /// The least and the most the reading view makes the text.
@@ -99,6 +101,20 @@ impl Word {
     /// screen, to read and not to write.
     pub fn reading(&self) -> bool {
         self.s.view.read_mode
+    }
+
+    /// Whether the document is shown in two parts, one above the other. The
+    /// reading view has all of the screen.
+    pub fn split(&self) -> bool {
+        self.split && !self.reading()
+    }
+
+    /// Shows the document in two parts, or in one.
+    pub fn set_split(&mut self, on: bool) {
+        if on && self.reading() {
+            self.stop_reading();
+        }
+        self.split = on;
     }
 
     /// How large the reading view shows the text; 1 is as the file says.

@@ -28,6 +28,9 @@ What changed for the people who use Hypercube. The full notes of each release ar
   file again and does the same steps; columns you added beside them stay. Each step can be taken out. The
   queries are saved as Excel's own. A file you did not pick yourself is read only after the app asks.
 - `hc office queries` lists the queries of a workbook, and `hc office refresh` runs them again.
+- Word: "Split Window" in the View tab shows two parts of a document, one above the other. Each scrolls on
+  its own, and a click in either one writes there. The line between them can be dragged; pressing it
+  twice, or dragging it to an end, makes the document whole again.
 - PowerPoint: equations. "Equation" in the Insert tab takes LaTeX, the typed form of Word or a ready
   one, on its own or in a line of text. Equations of a PowerPoint file show as they are written, with
   their fractions, roots and sums, on screen, in the show and in print, and "Edit Equation" changes
