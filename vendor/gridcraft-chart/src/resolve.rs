@@ -693,7 +693,12 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
     } else {
         default_palette(&wb.theme, n.min(PALETTE_CYCLE))
     };
-    ChartData { categories, category_levels, series, palette, options }
+    let by_words = options.map.as_ref().is_some_and(|m| m.words);
+    let words = match chart.series.first().filter(|_| by_words) {
+        Some(s) => eval_list_in(wb, sheet, &s.values, limit, 0).iter().map(value_text).collect(),
+        None => vec![],
+    };
+    ChartData { categories, category_levels, series, palette, options, words }
 }
 
 #[cfg(test)]

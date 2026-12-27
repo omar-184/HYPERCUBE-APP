@@ -17,6 +17,7 @@ mod kinds;
 mod legend;
 mod limits;
 mod lines;
+mod map;
 mod table;
 mod trend;
 
@@ -25,6 +26,7 @@ use frame::{Bx, axis_titles, chart_title};
 use kinds::{box_whisker, doughnut, funnel, histogram, pareto, pie, radar, stock, treemap, waterfall};
 pub use legend::{ChartLabels, Swatch, legend_entries, legend_entries_with};
 use legend::{draw_legend, legend_entries_capped};
+pub use map::map_misses;
 pub use trend::supports_trendline;
 
 pub(crate) const TEXT: Rgba = [0x59, 0x59, 0x59, 0xFF];
@@ -132,6 +134,7 @@ fn sanitize_vals(v: &[Option<f64>]) -> Vec<Option<f64>> {
 pub(crate) fn sanitize(d: &ChartData) -> ChartData {
     ChartData {
         options: d.options.clone(),
+        words: d.words.iter().take(MAX_POINTS).cloned().collect(),
         palette: d.palette.iter().take(MAX_POINTS).copied().collect(),
         categories: d.categories.iter().take(MAX_POINTS).cloned().collect(),
         category_levels: d.category_levels.iter().take(3).map(|l| l.iter().take(MAX_POINTS).cloned().collect()).collect(),
@@ -249,6 +252,9 @@ pub fn render_with_labels(chart: &Chart, data: &ChartData, w: f32, h: f32, m: &d
 
 fn draw_kind(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
     use ChartKind::*;
+    if let (Some(told), Treemap) = (&data.options.map, chart.kind) {
+        return map::map(ctx, chart, data, told, area);
+    }
     match chart.kind {
         Pie => pie(ctx, chart, data, area, 0.0, false),
         Doughnut => doughnut(ctx, chart, data, area),

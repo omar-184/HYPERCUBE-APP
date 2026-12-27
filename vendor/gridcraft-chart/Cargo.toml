@@ -3,7 +3,9 @@
 # draw the limits, steps and number format of an axis, and error bars:
 # src/render/limits.rs and src/render/errors.rs are new, and src/axis.rs,
 # src/lib.rs, src/resolve.rs, src/render.rs, src/render/cartesian.rs and
-# src/render/frame.rs ask for them. The tests in files of their own are left
+# src/render/frame.rs ask for them. src/world.rs and src/render/map.rs draw a
+# chart as a map, from data/world.bin (tools/make-world.py, Natural Earth's
+# public domain map). The tests in files of their own are left
 # out. Drop this copy with ../gridcraft-model.
 [package]
 name = "gridcraft-chart"

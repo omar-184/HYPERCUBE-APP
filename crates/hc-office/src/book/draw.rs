@@ -869,7 +869,7 @@ impl Book {
         }
     }
 
-    fn draw_chart(&self, c: &Chart, scale: f32) -> Option<Picture> {
+    pub(super) fn draw_chart(&self, c: &Chart, scale: f32) -> Option<Picture> {
         let (w, h) = (c.anchor.width.max(8.0), c.anchor.height.max(8.0));
         let data = gridcraft_chart::resolve(self.wb(), self.at(), c);
         let made = gridcraft_chart::render(c, &data, w, h, &Widths);

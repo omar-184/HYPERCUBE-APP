@@ -13,6 +13,10 @@ What changed for the people who use Hypercube. The full notes of each release ar
   series can be put on the secondary axis.
 - Excel charts: error bars, by a fixed amount, a percentage, the standard deviation, the standard
   error, or from cells. These and the axes are read from Excel files, saved in them and printed.
+- Excel: map charts, in the charts menu of the Insert tab. They color the countries of the world, or the
+  states and provinces of nine large ones, by a value or a word, from names in English or Arabic. The map
+  is in the app, so it works offline. "Map Options" sets the colors, the area and the names. Map charts of
+  Excel files are read and saved; before, saving a file dropped them.
 - PowerPoint: equations. "Equation" in the Insert tab takes LaTeX, the typed form of Word or a ready
   one, on its own or in a line of text. Equations of a PowerPoint file show as they are written, with
   their fractions, roots and sums, on screen, in the show and in print, and "Edit Equation" changes

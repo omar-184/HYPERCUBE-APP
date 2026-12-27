@@ -627,6 +627,9 @@ pub(super) fn follow(doc: &mut DocState, was: &Before) {
 fn with_series(o: &ChartOptions, old: &Chart, new: &Chart, moved: &Moved) -> ChartOptions {
     let mut made = o.clone();
     made.error_bars.clear();
+    if !super::maps::stays(new) {
+        made.map = None;
+    }
     let count = new.series.len();
     for (i, bars) in &o.error_bars {
         let own = old.series.get(*i).map(|s| &s.values);
@@ -820,6 +823,7 @@ fn read_options(xml: &str) -> ChartOptions {
         error_bars: (p.series.iter().enumerate())
             .filter_map(|(i, s)| Some((i, read_bars(*s)?)))
             .collect(),
+        map: None,
     }
 }
 

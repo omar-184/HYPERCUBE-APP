@@ -447,6 +447,10 @@ fn hint(id: &str, lang: Language) -> &'static str {
             "Give the slides it shows, such as 3 or 2, 5. For sections give their numbers instead. A summary makes a new slide with all of them. In the show, a click moves into the slide.",
             "اكتب الشرائح التي يعرضها، مثل 3 أو 2, 5. وللأقسام اكتب أرقامها بدلًا من ذلك. والملخص ينشئ شريحة جديدة تضمها كلها. وفي العرض يدخل النقر إلى الشريحة.",
         ),
+        "insert.mapChart" => (
+            "Select the countries or states and a value for each first. The map is in the app: nothing is fetched from the internet.",
+            "حدّد أولًا الدول أو الولايات وقيمة لكل منها. الخريطة داخل التطبيق، ولا يُجلب شيء من الإنترنت.",
+        ),
         "zoom.options" => (
             "Return to Zoom: after the slide the show comes back here. With 0 seconds the slide comes with its own transition.",
             "العودة إلى التكبير: يعود العرض إلى هنا بعد الشريحة. ومع 0 ثانية تأتي الشريحة بانتقالها الخاص.",

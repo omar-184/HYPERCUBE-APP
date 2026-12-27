@@ -40,10 +40,13 @@ craft-libs (https://github.com/storytold/craft-libs), used here under the MIT Li
 `vendor/gridcraft-pdf` is the PDF writer of GridCraft (https://github.com/storytold/gridcraft),
 on which the Excel editing is built, changed to carry its fonts, also under the MIT License.
 `vendor/gridcraft-model` and `vendor/gridcraft-chart` are its workbook and its charts, changed
-for the limits of axes and for error bars, and `vendor/gridcraft-functions` its worksheet
+for the limits of axes, for error bars and for maps, and `vendor/gridcraft-functions` its worksheet
 functions, changed for FILTERXML, all under the same licence.
 `vendor/craft-font-store` is our own stand-in for their font downloader and never goes online. `vendor/unicode-bidi-mirroring` (https://github.com/RazrFalcon/unicode-bidi-mirroring,
 MIT License, Copyright (c) 2020 Yevhenii Reizner) is that library with one repair.
+
+The outlines of countries and states in `vendor/gridcraft-chart/data/world.bin` are made with
+Natural Earth (https://www.naturalearthdata.com), which is in the public domain.
 
 The fonts that come with WordCraft (Inter, Source Sans 3, Source Serif 4 and JetBrains
 Mono), Noto Sans Arabic, and Hypercube Signs (cut from Noto Sans, Noto Sans Math, Noto

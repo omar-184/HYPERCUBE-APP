@@ -206,6 +206,22 @@ mod tests {
         let again = "tool:chart.axisValue max=5";
         let wrong = run(&["excel", &d, &e, steps[0], again]).unwrap();
         assert!(wrong.unwrap_err().contains("more than the smallest"));
+        // A map of the same file, and names it does not know.
+        let map = [
+            "at:F1",
+            "type:Egypt",
+            "at:G1",
+            "type:5",
+            "at:F2",
+            "type:Mars",
+            "at:G2",
+            "type:7",
+        ];
+        let mut args = vec!["excel", c.as_str(), e.as_str()];
+        args.extend(map);
+        args.extend(["at:F1:G2", "tool:insert.mapChart names=yes"]);
+        let said = run(&args).unwrap().unwrap();
+        assert!(said.contains("Not on the map: Mars"), "{said}");
         let mut book = open(&c, None).unwrap();
         assert_eq!(book.shown(3, 1), "152");
         assert_eq!(book.shown(2, 0), "Sodium");
