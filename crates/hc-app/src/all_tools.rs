@@ -507,6 +507,14 @@ fn hint(id: &str, lang: Language) -> &'static str {
             "Select the countries or states and a value for each first. The map is in the app: nothing is fetched from the internet.",
             "حدّد أولًا الدول أو الولايات وقيمة لكل منها. الخريطة داخل التطبيق، ولا يُجلب شيء من الإنترنت.",
         ),
+        "insert.solidChart" | "chart.solidType" => (
+            "A pie of pie shows the small slices in a second pie or bar beside the first. Its slices are chosen with Second Plot of the Pie.",
+            "تعرض الدائرة من دائرة الشرائح الصغيرة في دائرة ثانية أو شريط بجانب الأولى. وتُختار شرائحها من «الرسم الثاني للدائرة».",
+        ),
+        "chart.secondPlot" => (
+            "The amount is how many of the last slices go to the second plot, or the value or percent below which a slice goes there. Automatic needs none.",
+            "المقدار هو عدد الشرائح الأخيرة التي تنتقل إلى الرسم الثاني، أو القيمة أو النسبة التي تنتقل إليه كل شريحة أقل منها. والتلقائي لا يحتاج إلى مقدار.",
+        ),
         "query.fromFile" => (
             "The file comes in as a table on a new sheet, and what you do to it on the Query tab is kept as steps. When the file changes, Refresh reads it again and does the steps again.",
             "يدخل الملف جدولًا في ورقة جديدة، ويُحفظ ما تفعله به في تبويب الاستعلام خطوات. وعندما يتغير الملف يقرؤه «تحديث» من جديد ويعيد الخطوات.",

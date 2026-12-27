@@ -17,6 +17,11 @@ What changed for the people who use Hypercube. The full notes of each release ar
   states and provinces of nine large ones, by a value or a word, from names in English or Arabic. The map
   is in the app, so it works offline. "Map Options" sets the colors, the area and the names. Map charts of
   Excel files are read and saved; before, saving a file dropped them.
+- Excel: pies, columns and bars in 3-D, clustered, stacked or 100% stacked, and pie of pie and bar of
+  pie, in the charts menu of the Insert tab. "Change to 3-D or Pie of Pie" makes one of a chart that is
+  there, "3-D Rotation" turns it, and "Second Plot of the Pie" chooses the slices that go apart. Those of
+  Excel files are shown as they are and saved; before, they were shown flat, and changing one made it flat
+  in the file.
 - Excel: queries, as in Power Query. "Get Data from a File" in the Data tab brings a CSV or Excel file in as a
   table, and the "Query" tab cleans it up: headers, types, removing, renaming and splitting columns,
   filtering, sorting, removing duplicates, replacing values, and groups with totals. "Refresh" reads the

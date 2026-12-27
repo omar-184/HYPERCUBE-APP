@@ -39,6 +39,7 @@ use crate::word::Copied;
 use crate::{OfficeError, Result};
 
 mod plain;
+mod plots;
 mod script;
 mod typed;
 pub use crate::tools::grid::FORMATS;
@@ -436,6 +437,7 @@ impl Book {
         }
         if done.is_ok() && new_kind {
             self.no_map();
+            self.no_shape();
         }
         if done.is_ok() {
             self.after_pivots(id);
@@ -1050,6 +1052,7 @@ impl Book {
             all.extend(debug::tools());
             all.extend(axes::tools());
             all.extend(maps::tools());
+            all.extend(plots::tools());
             all.extend(queries::tools());
             all.extend(pivot_slicers::tools());
             all.extend(crate::fonts::tools());
@@ -1103,6 +1106,9 @@ impl Book {
             return why;
         }
         if let Some(why) = self.map_off(id) {
+            return why;
+        }
+        if let Some(why) = self.plot_off(id) {
             return why;
         }
         if let Some(why) = self.query_off(id) {
@@ -1206,6 +1212,9 @@ impl Book {
             return done;
         }
         if let Some(done) = self.use_map(id, &params) {
+            return done;
+        }
+        if let Some(done) = self.use_plot(id, &params) {
             return done;
         }
         if let Some(done) = self.use_query(id, &params) {

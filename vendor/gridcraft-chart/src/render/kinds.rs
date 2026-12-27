@@ -427,16 +427,16 @@ fn largest_slices(vals: &[f64], cap: usize) -> Vec<(usize, f64)> {
 }
 
 /// One ring's geometry and separator stroke: the slices of a ring differ only in angle and colour.
-struct Ring {
-    cx: f32,
-    cy: f32,
-    outer: f32,
-    inner: f32,
-    stroke: Option<(Rgba, f32)>,
+pub(super) struct Ring {
+    pub(super) cx: f32,
+    pub(super) cy: f32,
+    pub(super) outer: f32,
+    pub(super) inner: f32,
+    pub(super) stroke: Option<(Rgba, f32)>,
 }
 
 /// A wedge of `ring`, split at 12 o'clock when it crosses the end of the circle.
-fn wedge(ctx: &mut Ctx, ring: &Ring, a0: f32, sweep: f32, fill: Rgba) {
+pub(super) fn wedge(ctx: &mut Ctx, ring: &Ring, a0: f32, sweep: f32, fill: Rgba) {
     let Ring { cx, cy, outer, inner, stroke } = *ring;
     // A slice that starts past 12 o'clock still has to be split against 12 o'clock, not against
     // its unwrapped start: otherwise the half after TAU is drawn from 0 over its neighbours.
@@ -450,6 +450,10 @@ fn wedge(ctx: &mut Ctx, ring: &Ring, a0: f32, sweep: f32, fill: Rgba) {
     // o'clock, painting the white separator straight through the slice.
     ctx.out.push(Prim::Wedge { cx, cy, r_outer: outer, r_inner: inner, a0, a1: TAU, fill, stroke: None });
     ctx.out.push(Prim::Wedge { cx, cy, r_outer: outer, r_inner: inner, a0: 0.0, a1: a1 - TAU, fill, stroke: None });
+    // Where they meet, the softened edges of both would let the background through.
+    if outer - inner > 2.0 {
+        ctx.line(vec![[cx, cy - outer + 1.0], [cx, cy - inner - 0.5]], fill, 1.0);
+    }
     if let Some((color, width)) = stroke {
         // One outline for the whole slice: the outer and inner arcs run through 12 o'clock, and
         // the two radial edges at the slice's own start and end close the path.

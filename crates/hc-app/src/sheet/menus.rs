@@ -29,6 +29,11 @@ const CHARTS: Named = &[
     ("chart:pie", "Pie chart", "مخطط دائري"),
     ("chart:scatter", "Scatter chart", "مخطط مبعثر"),
     ("ask:insert.mapChart", "Map chart", "مخطط خريطة"),
+    (
+        "ask:insert.solidChart",
+        "3-D chart and more",
+        "مخطط ثلاثي الأبعاد وغيره",
+    ),
     ("ask:insert.chart", "Other chart", "مخطط آخر"),
 ];
 

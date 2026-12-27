@@ -11,7 +11,7 @@ use super::{
 // ---------------------------------------------------------------- cartesian (column/bar/line/area/combo)
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fam {
+pub(super) enum Fam {
     Col,
     ColStack,
     Col100,
@@ -26,7 +26,7 @@ enum Fam {
 /// Stack accumulator: (axis, family) key with positive and negative running sums.
 type Stack = ((bool, Fam), Vec<f64>, Vec<f64>);
 
-fn family(k: ChartKind) -> Fam {
+pub(super) fn family(k: ChartKind) -> Fam {
     use ChartKind::*;
     match k {
         ColumnStacked | BarStacked => Fam::ColStack,
@@ -176,7 +176,7 @@ impl BarSink {
     }
 }
 
-fn series_spans(data: &ChartData, fams: &[Fam], sec: &[bool], ncat: usize) -> Vec<Vec<Option<(f64, f64)>>> {
+pub(super) fn series_spans(data: &ChartData, fams: &[Fam], sec: &[bool], ncat: usize) -> Vec<Vec<Option<(f64, f64)>>> {
     // Totals for 100% stacking, per axis and family (100% columns, lines and areas stack apart).
     let mut totals: Vec<((bool, Fam), Vec<f64>)> = Vec::new();
     for (i, s) in data.series.iter().enumerate() {
@@ -262,7 +262,7 @@ fn error_ends(data: &ChartData, i: usize, (base, top): (f64, f64), j: usize, lo:
     Some((base + lo * share, base + hi * share))
 }
 
-fn axis_scales(data: &ChartData, fams: &[Fam], sec: &[bool], spans: &[Vec<Option<(f64, f64)>>]) -> Vec<(Scale, Fmt)> {
+pub(super) fn axis_scales(data: &ChartData, fams: &[Fam], sec: &[bool], spans: &[Vec<Option<(f64, f64)>>]) -> Vec<(Scale, Fmt)> {
     // Axis scales.
     let mut axes: Vec<(Scale, Fmt)> = Vec::new();
     for axis in [false, true] {
@@ -300,7 +300,7 @@ fn axis_scales(data: &ChartData, fams: &[Fam], sec: &[bool], spans: &[Vec<Option
     axes
 }
 
-fn column_slots(fams: &[Fam], sec: &[bool]) -> (Vec<usize>, f32) {
+pub(super) fn column_slots(fams: &[Fam], sec: &[bool]) -> (Vec<usize>, f32) {
     // Column slots: each clustered series gets one, each stack group shares one.
     let mut slot_keys: Vec<(bool, Fam, usize)> = Vec::new();
     let mut slot_of = vec![0usize; fams.len()];

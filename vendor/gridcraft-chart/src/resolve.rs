@@ -688,6 +688,8 @@ pub fn resolve(wb: &Workbook, sheet: usize, chart: &Chart) -> ChartData {
     }
     let n = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
     let categories = categories.unwrap_or_else(|| (1..=n).map(|i| i.to_string()).collect());
+    // The slice that stands for the second plot of a pie has a colour of its own.
+    let n = n + usize::from(options.of_pie.is_some());
     let palette = if matches!(chart.style, 1 | 9) {
         (0..n.min(PALETTE_CYCLE)).map(|i| chart_style_series_color(&wb.theme, chart.style, i, n)).collect()
     } else {

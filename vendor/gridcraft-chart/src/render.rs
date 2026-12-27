@@ -11,6 +11,7 @@ use crate::trend::{auto_name, fit_trendline, moving_average};
 use crate::{ChartData, ErrorMarks, HAlign, Measure, Prim, Rgba, SeriesData, VAlign};
 
 mod cartesian;
+mod depth;
 mod errors;
 mod frame;
 mod kinds;
@@ -18,6 +19,7 @@ mod legend;
 mod limits;
 mod lines;
 mod map;
+mod of_pie;
 mod table;
 mod trend;
 
@@ -26,6 +28,7 @@ use frame::{Bx, axis_titles, chart_title};
 use kinds::{box_whisker, doughnut, funnel, histogram, pareto, pie, radar, stock, treemap, waterfall};
 pub use legend::{ChartLabels, Swatch, legend_entries, legend_entries_with};
 use legend::{draw_legend, legend_entries_capped};
+pub use depth::can_have_depth;
 pub use map::map_misses;
 pub use trend::supports_trendline;
 
@@ -255,7 +258,12 @@ fn draw_kind(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
     if let (Some(told), Treemap) = (&data.options.map, chart.kind) {
         return map::map(ctx, chart, data, told, area);
     }
+    if let (Some(told), Pie) = (&data.options.of_pie, chart.kind) {
+        return of_pie::of_pie(ctx, chart, data, told, area);
+    }
+    let solid = data.options.depth.as_ref().filter(|_| can_have_depth(chart));
     match chart.kind {
+        Pie if solid.is_some() => depth::pie(ctx, chart, data, solid, area),
         Pie => pie(ctx, chart, data, area, 0.0, false),
         Doughnut => doughnut(ctx, chart, data, area),
         Sunburst => pie(ctx, chart, data, area, 0.2, true),
@@ -265,6 +273,12 @@ fn draw_kind(ctx: &mut Ctx, chart: &Chart, data: &ChartData, area: Bx) {
         _ => {
             let area = axis_titles(ctx, chart, area);
             if !area.ok() {
+                return;
+            }
+            let bars = matches!(chart.kind, BarClustered | BarStacked | BarStacked100);
+            if let Some(told) = solid
+                && depth::columns(ctx, chart, data, told, area, bars)
+            {
                 return;
             }
             match chart.kind {

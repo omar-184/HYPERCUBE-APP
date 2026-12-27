@@ -1774,6 +1774,17 @@ const ASKED: &[(&str, &str)] = &[
 
 /// Names for choices whose engine name says too little.
 const CHOICES: &[(&str, &str)] = &[
+    ("column3D", "3-D columns"),
+    ("columnStacked3D", "3-D stacked columns"),
+    ("columnStacked100In3D", "3-D 100% stacked columns"),
+    ("bar3D", "3-D bars"),
+    ("barStacked3D", "3-D stacked bars"),
+    ("barStacked100In3D", "3-D 100% stacked bars"),
+    ("pie3D", "3-D pie"),
+    ("pieOfPie", "Pie of pie"),
+    ("barOfPie", "Bar of pie"),
+    ("lessThan", "Less than"),
+    ("lessThanPercent", "Less than, in percent"),
     ("asc", "Ascending"),
     ("desc", "Descending"),
     ("cols", "Columns"),

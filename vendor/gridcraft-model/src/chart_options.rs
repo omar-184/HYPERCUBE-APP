@@ -1,5 +1,5 @@
 //! What a chart is told beyond GridCraft's own [`crate::Chart`]: the limits, steps and
-//! number format of its axes, and the error bars of its series. Kept beside the sheet's charts
+//! number format of its axes, the error bars of its series, and the kinds it does not know. Kept beside the sheet's charts
 //! (`Sheet::chart_options`), so that a copy of the sheet and every undo step carry it.
 
 use std::collections::BTreeMap;
@@ -21,6 +21,63 @@ pub struct ChartOptions {
     /// Set for a chart drawn as a map of the world. Its kind is `Treemap`, which keeps the same: a
     /// name and a size for each.
     pub map: Option<MapOptions>,
+    /// Set for a pie whose smallest slices are drawn apart, in a second pie or a bar beside it.
+    pub of_pie: Option<OfPie>,
+    /// Set for a pie, column or bar chart drawn as solids.
+    pub depth: Option<Depth>,
+}
+
+/// Which slices of a pie go to the second plot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum PieSplit {
+    /// The last third of them.
+    #[default]
+    Automatic,
+    /// This many, from the end.
+    Last(u32),
+    /// Those with a value under this.
+    Below(f64),
+    /// Those under this many hundredths of the whole.
+    BelowPercent(f64),
+}
+
+/// A pie of pie, or a bar of pie.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OfPie {
+    /// The second plot is a bar.
+    pub bar: bool,
+    pub split: PieSplit,
+    /// The size of the second plot in hundredths of the first: 5 to 200.
+    pub size: u16,
+    /// The room between them, in hundredths of what is usual: 0 to 500.
+    pub gap: u16,
+}
+
+impl Default for OfPie {
+    fn default() -> Self {
+        OfPie { bar: false, split: PieSplit::Automatic, size: 75, gap: 100 }
+    }
+}
+
+/// How a chart of solids is looked at.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Depth {
+    /// Degrees it is seen from above: 0 to 90.
+    pub tilt: u16,
+    /// Degrees it is turned: 0 to 359. A pie turns around its middle.
+    pub turn: u16,
+    /// How deep it is, in hundredths of what is usual: 20 to 2000.
+    pub deep: u16,
+    /// The shape of the columns as the file names it (`cylinder`); they are drawn as boxes.
+    pub shape: String,
+}
+
+impl Depth {
+    /// As Excel starts with, for a pie or for columns and bars.
+    pub fn new(pie: bool) -> Self {
+        let (tilt, turn) = if pie { (30, 0) } else { (15, 20) };
+        Depth { tilt, turn, deep: 100, shape: "box".into() }
+    }
 }
 
 /// What a map chart shows.
