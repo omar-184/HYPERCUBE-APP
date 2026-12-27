@@ -22,6 +22,9 @@ use crate::ribbon::{self, tabs};
 use crate::ui::{AppWindow, ToolAsk, ToolLine, ToolStep, ToolsBridge};
 use crate::{deck, language, sheet, with_state, word};
 
+/// The tab with what is done to a query.
+const QUERY_TAB: &str = "Query";
+
 /// What the panel holds between presses.
 #[derive(Default)]
 struct Panel {
@@ -172,6 +175,58 @@ fn list(ui: &AppWindow) {
     });
     bridge.set_lines(ModelRc::new(VecModel::from(lines)));
     show_debug(ui);
+    show_query(ui);
+}
+
+/// The name of a step in the language of the app: Excel writes them in
+/// English, with a number after the second of a kind.
+fn step_name(step: &str, lang: Language) -> String {
+    let plain = step.trim_end_matches(|c: char| c.is_ascii_digit());
+    let shown = name(plain, lang);
+    if shown == plain {
+        return step.into();
+    }
+    format!("{shown} {}", &step[plain.len()..])
+        .trim_end()
+        .into()
+}
+
+/// Shows the steps of the query the active cell is in, on the tab of
+/// queries.
+fn show_query(ui: &AppWindow) {
+    let bridge = ui.global::<ToolsBridge>();
+    let on = tabs(tools()).get(bridge.get_tab().max(0) as usize) == Some(&QUERY_TAB);
+    let query = on
+        .then(|| with_state(|s| s.sheet.as_ref()?.book.query_here()))
+        .flatten();
+    let Some(query) = query else {
+        if !bridge.get_query_name().is_empty() {
+            bridge.set_query_name("".into());
+            bridge.set_query_steps(ModelRc::default());
+        }
+        return;
+    };
+    let lang = language();
+    let steps: Vec<SharedString> = (query.steps.iter())
+        .map(|s| step_name(s, lang).into())
+        .collect();
+    let now = bridge.get_query_steps();
+    if now.iter().ne(steps.iter().cloned()) {
+        bridge.set_query_steps(ModelRc::new(VecModel::from(steps)));
+    }
+    bridge.set_query_name(query.name.into());
+}
+
+/// Takes a step out of the query, by its place in the panel's list.
+fn remove_step(ui: &AppWindow, i: usize) {
+    let step = with_state(|s| {
+        let query = s.sheet.as_ref()?.book.query_here()?;
+        query.steps.get(i).cloned()
+    });
+    let tool = tools().iter().find(|t| t.id == "query.removeStep");
+    if let (Some(step), Some(tool)) = (step, tool) {
+        run(ui, tool, &[("step".into(), step)]);
+    }
 }
 
 /// The steps of a macro, as the panel lists them.
@@ -258,6 +313,7 @@ pub fn refresh(ui: &AppWindow) {
         return;
     }
     show_debug(ui);
+    show_query(ui);
     if !bridge.get_tool().is_empty() {
         return;
     }
@@ -451,6 +507,22 @@ fn hint(id: &str, lang: Language) -> &'static str {
             "Select the countries or states and a value for each first. The map is in the app: nothing is fetched from the internet.",
             "حدّد أولًا الدول أو الولايات وقيمة لكل منها. الخريطة داخل التطبيق، ولا يُجلب شيء من الإنترنت.",
         ),
+        "query.fromFile" => (
+            "The file comes in as a table on a new sheet, and what you do to it on the Query tab is kept as steps. When the file changes, Refresh reads it again and does the steps again.",
+            "يدخل الملف جدولًا في ورقة جديدة، ويُحفظ ما تفعله به في تبويب الاستعلام خطوات. وعندما يتغير الملف يقرؤه «تحديث» من جديد ويعيد الخطوات.",
+        ),
+        "query.splitColumn" => (
+            "Write the sign between the parts, such as - or a comma. Write space or tab for those.",
+            "اكتب العلامة بين الأجزاء، مثل - أو فاصلة. وللمسافة اكتب: مسافة، وللجدولة اكتب: tab.",
+        ),
+        "query.groupBy" => (
+            "One row for each value of the column, with a total of another column. Count needs no other column.",
+            "صف واحد لكل قيمة في العمود، مع إجمالي عمود آخر. والعدد لا يحتاج إلى عمود آخر.",
+        ),
+        "query.removeDuplicates" => (
+            "Leave the column empty to compare whole rows.",
+            "اترك العمود فارغًا لمقارنة الصفوف كاملة.",
+        ),
         "zoom.options" => (
             "Return to Zoom: after the slide the show comes back here. With 0 seconds the slide comes with its own transition.",
             "العودة إلى التكبير: يعود العرض إلى هنا بعد الشريحة. ومع 0 ثانية تأتي الشريحة بانتقالها الخاص.",
@@ -621,15 +693,22 @@ fn show_value(ui: &AppWindow, i: usize, text: &str) {
 fn pick_file(ui: &AppWindow, i: usize) {
     let kind = PANEL.with_borrow(|p| {
         let (tool, _) = p.form.as_ref()?;
-        Some(tool.asks.get(i)?.kind.clone())
+        Some((
+            tool.asks.get(i)?.kind.clone(),
+            tool.id.starts_with("query."),
+        ))
     });
-    let Some(kind) = kind else { return };
+    let Some((kind, of_query)) = kind else { return };
     let mut dialog = crate::dialog::FileDialog::new();
     match kind {
         Kind::Picture => {
             dialog = dialog.add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "svg"]);
         }
         Kind::Files => dialog = dialog.add_filter("Pictures", &["png", "jpg", "jpeg", "gif"]),
+        Kind::File if of_query => {
+            let ends = ["csv", "tsv", "txt", "xlsx", "xlsm", "xls", "ods"];
+            dialog = dialog.add_filter("CSV / Excel", &ends);
+        }
         _ => {}
     }
     let w = ui.as_weak();
@@ -729,6 +808,9 @@ fn run_on_file(ui: &AppWindow, tool: &'static Tool, given: &[(String, String)]) 
     if sheet::is_open() && !sheet::flush(ui) {
         return;
     }
+    if sheet::is_open() && asks_to_read(ui, tool, given) {
+        return;
+    }
     if sheet::is_open() {
         let lost = sheet::lost_by(|b| b.tool_deletes(tool.id, given));
         if !lost.is_empty() {
@@ -738,6 +820,74 @@ fn run_on_file(ui: &AppWindow, tool: &'static Tool, given: &[(String, String)]) 
         }
     }
     use_now(ui, tool, given);
+}
+
+/// Asks before queries read files that the person did not pick in the open
+/// workbook, which may come from someone else. True while it asks.
+fn asks_to_read(ui: &AppWindow, tool: &'static Tool, given: &[(String, String)]) -> bool {
+    let files = with_state(|s| Some(s.sheet.as_ref()?.book.files_to_ask(tool.id)));
+    let Some(files) = files.filter(|f| !f.is_empty()) else {
+        return false;
+    };
+    let lang = language();
+    let (title, text) = match lang {
+        Language::English => (
+            "Let the query read these files?",
+            "The workbook asks for them. Allow it only if you know the workbook and the files.",
+        ),
+        Language::Arabic => (
+            "السماح للاستعلام بقراءة هذه الملفات؟",
+            "يطلبها هذا المصنف. اسمح بذلك فقط إذا كنت تعرف المصنف والملفات.",
+        ),
+    };
+    // A path runs from left to right in Arabic text too.
+    let mut list: Vec<String> = (files.iter().take(6))
+        .map(|f| format!("\u{2066}{f}\u{2069}"))
+        .collect();
+    if files.len() > 6 {
+        list.push(match lang {
+            Language::English => format!("and {} more", files.len() - 6),
+            Language::Arabic => format!("و{} أخرى", files.len() - 6),
+        });
+    }
+    let text = format!("{}\n\n{text}", list.join("\n"));
+    let answers = match lang {
+        Language::English => ["Cancel", "Allow"],
+        Language::Arabic => ["إلغاء", "سماح"],
+    };
+    let given = given.to_vec();
+    crate::ask::ask(ui, title, &text, &answers, move |ui, answer| {
+        if answer == 1 {
+            with_state(|s| {
+                if let Some(st) = &mut s.sheet {
+                    st.book.allow_files(&files);
+                }
+            });
+            run_on_file(ui, tool, &given);
+        }
+    });
+    true
+}
+
+/// After a tool of queries: back to the list with the steps, where the new
+/// one shows.
+fn to_steps(ui: &AppWindow, id: &str) {
+    let bridge = ui.global::<ToolsBridge>();
+    if !id.starts_with("query.") || !bridge.get_open() {
+        return;
+    }
+    back(ui);
+    if id == "query.fromFile" {
+        let at = tabs(tools()).iter().position(|t| *t == QUERY_TAB);
+        bridge.set_tab(at.unwrap_or(0) as i32);
+        bridge.set_query("".into());
+    }
+    list(ui);
+}
+
+/// On Android a file that was picked is a copy inside the app.
+fn is_copy(id: &str) -> bool {
+    cfg!(target_os = "android") && matches!(id, "query.refresh" | "data.refreshAll")
 }
 
 fn use_now(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
@@ -777,7 +927,21 @@ fn use_now(ui: &AppWindow, tool: &Tool, given: &[(String, String)]) {
         show_debug(ui);
         return;
     }
+    if done.is_ok() {
+        to_steps(ui, tool.id);
+    }
     match done {
+        Ok(answer) if is_copy(tool.id) => {
+            let more = match language() {
+                Language::English => {
+                    "This device gave the app a copy of the file. If the file has changed since, use Change Source and pick it again."
+                }
+                Language::Arabic => {
+                    "أعطى هذا الجهاز التطبيقَ نسخة من الملف. إذا تغيّر الملف بعدها فاستخدم «تغيير المصدر» واختره من جديد."
+                }
+            };
+            say(ui, &format!("{answer}\n{more}"), false);
+        }
         Ok(answer) => {
             let text = match (answer.is_empty(), language()) {
                 // How a switch stands now.
@@ -870,6 +1034,8 @@ pub fn wire(ui: &AppWindow) {
         };
         debug(&w.unwrap(), &go);
     });
+    let w = ui.as_weak();
+    bridge.on_remove_step(move |i| remove_step(&w.unwrap(), i.max(0) as usize));
     let w = ui.as_weak();
     bridge.on_stop_before(move |path| {
         let ui = w.unwrap();

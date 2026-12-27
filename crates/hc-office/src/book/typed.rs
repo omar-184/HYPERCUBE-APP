@@ -34,7 +34,7 @@ const DATE_TIME: &str = "d mmm yyyy hh:mm";
 
 /// Arabic and Persian digits and signs of a number or date as ASCII; None
 /// when the text holds anything else.
-fn latin(text: &str) -> Option<String> {
+pub(super) fn latin(text: &str) -> Option<String> {
     let mut any = false;
     let mut out = String::new();
     for c in text.chars() {

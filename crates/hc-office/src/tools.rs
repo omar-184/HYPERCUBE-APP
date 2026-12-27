@@ -229,7 +229,7 @@ pub(crate) fn settled(mut all: Vec<Tool>) -> Vec<Tool> {
 /// Tabs that are of use only while something is open or picked: the caret is
 /// in a table, a picture is picked. Each editor's `passing_tabs` tells which
 /// of them are now.
-pub const PASSING: [&str; 17] = [
+pub const PASSING: [&str; 18] = [
     "Table Design",
     "Table Layout",
     "Picture Format",
@@ -247,6 +247,7 @@ pub const PASSING: [&str; 17] = [
     "PivotTable Analyze",
     "PivotTable Design",
     "Slicer",
+    "Query",
 ];
 
 /// Where the tools go that the engines keep in side panes and menus.

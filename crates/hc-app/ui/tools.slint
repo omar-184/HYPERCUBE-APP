@@ -59,6 +59,11 @@ export global ToolsBridge {
     in-out property <[ToolStep]> steps;
     in-out property <int> step-at;
     in-out property <string> changed-cells;
+    // The query whose table the active cell is in, on its own tab.
+    in-out property <string> query-name;
+    in-out property <[string]> query-steps;
+    // Takes a step out, by its place.
+    callback remove-step(int);
     // "step", "on", "keep" or "undo".
     callback debug(string);
     callback stop-before(string);
@@ -223,6 +228,59 @@ component DebugView inherits VerticalLayout {
     }
 }
 
+// The steps of a query, each with a cross that takes it out.
+component QueryView inherits Rectangle {
+    height: 34px + min(ToolsBridge.query-steps.length, 6) * 34px + 6px;
+    border-radius: 8px;
+    background: Theme.fill4;
+    clip: true;
+    Text {
+        x: 10px;
+        y: 0;
+        width: parent.width - 20px;
+        height: 34px;
+        text: @tr("Steps of {}", ToolsBridge.query-name);
+        color: Theme.label;
+        font-size: Theme.subhead;
+        font-weight: 600;
+        overflow: elide;
+        vertical-alignment: center;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+    list := ListView {
+        y: 34px;
+        width: parent.width;
+        height: parent.height - 40px;
+        property <int> count: ToolsBridge.query-steps.length;
+        // The last step, which was just added, is in view.
+        changed count => {
+            self.content-y = -max(0px, self.count * 34px - self.visible-height);
+        }
+        for step[i] in ToolsBridge.query-steps: Rectangle {
+            height: 34px;
+            Text {
+                x: Theme.rtl ? 40px : 10px;
+                width: parent.width - 50px;
+                height: parent.height;
+                text: (i + 1) + ". " + step;
+                color: Theme.label;
+                font-size: Theme.footnote;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            // The first one reads the file, and stays.
+            if i > 0: IconButton {
+                x: Theme.rtl ? 2px : parent.width - self.width - 2px;
+                y: (parent.height - self.height) / 2;
+                icon: "M7 7l10 10 M17 7L7 17";
+                label: @tr("Remove the step {}", step);
+                clicked => { ToolsBridge.remove-step(i); }
+            }
+        }
+    }
+}
+
 export component ToolsPanel inherits Rectangle {
     background: Theme.surface;
     // Presses here do not reach the page under it.
@@ -308,6 +366,13 @@ export component ToolsPanel inherits Rectangle {
                         horizontal-alignment: Theme.rtl ? right : left;
                     }
                 }
+            }
+            if ToolsBridge.tool == "" && ToolsBridge.query == "" && ToolsBridge.query-name != "": QueryView { }
+            if ToolsBridge.tool == "" && ToolsBridge.query == "" && ToolsBridge.query-name != "": TextButton {
+                height: 40px;
+                filled: true;
+                text: @tr("Refresh");
+                clicked => { ToolsBridge.press("query.refresh"); }
             }
             if ToolsBridge.tool == "" && ToolsBridge.debugged == "": ListView {
                 vertical-stretch: 1;

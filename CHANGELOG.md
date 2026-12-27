@@ -17,6 +17,12 @@ What changed for the people who use Hypercube. The full notes of each release ar
   states and provinces of nine large ones, by a value or a word, from names in English or Arabic. The map
   is in the app, so it works offline. "Map Options" sets the colors, the area and the names. Map charts of
   Excel files are read and saved; before, saving a file dropped them.
+- Excel: queries, as in Power Query. "Get Data from a File" in the Data tab brings a CSV or Excel file in as a
+  table, and the "Query" tab cleans it up: headers, types, removing, renaming and splitting columns,
+  filtering, sorting, removing duplicates, replacing values, and groups with totals. "Refresh" reads the
+  file again and does the same steps; columns you added beside them stay. Each step can be taken out. The
+  queries are saved as Excel's own. A file you did not pick yourself is read only after the app asks.
+- `hc office queries` lists the queries of a workbook, and `hc office refresh` runs them again.
 - PowerPoint: equations. "Equation" in the Insert tab takes LaTeX, the typed form of Word or a ready
   one, on its own or in a line of text. Equations of a PowerPoint file show as they are written, with
   their fractions, roots and sums, on screen, in the show and in print, and "Edit Equation" changes

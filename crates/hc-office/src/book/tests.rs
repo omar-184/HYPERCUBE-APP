@@ -141,6 +141,8 @@ fn every_tool_does_something_a_person_would_ask() {
     let missed: Vec<&str> = Book::tools()
         .iter()
         .map(|t| t.id)
+        // Tried in `query_tests`, with files.
+        .filter(|id| !id.starts_with("query."))
         .filter(|id| !used.iter().any(|u| u == id) && !ELSEWHERE.contains(id))
         .collect();
     assert!(missed.is_empty(), "not tried: {missed:?}");

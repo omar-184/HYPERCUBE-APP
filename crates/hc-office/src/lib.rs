@@ -15,6 +15,7 @@ pub mod markdown;
 pub mod new;
 pub mod outside;
 pub mod package;
+mod query;
 pub mod steps;
 pub mod svg;
 pub mod tools;
