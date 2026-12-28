@@ -1035,7 +1035,6 @@ pub(crate) const WORD_LEFT_OUT: LeftOut = &[
     ("view.state", Why::OwnWay),
     ("view.newWindow", Why::OwnWay),
     ("view.switchWindows", Why::OwnWay),
-    ("view.split", Why::OwnWay),
     ("view.arrangeAll", Why::OwnWay),
     ("view.sideBySide", Why::OwnWay),
     ("view.syncScroll", Why::OwnWay),

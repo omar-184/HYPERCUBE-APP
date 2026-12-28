@@ -61,6 +61,10 @@ pub struct WordState {
     zoom: f32,
     /// The view: its top left in the pages, and its size.
     view: (f32, f32, f32, f32),
+    /// The same for the other part of a document shown in two.
+    other: (f32, f32, f32, f32),
+    /// Whether the part written in is the lower one.
+    low: bool,
     drawn: Vec<Drawn>,
     /// The last press: when, where, and which in a row.
     press: Option<(Instant, f32, f32, u32)>,
@@ -81,6 +85,8 @@ impl WordState {
             stack: Stack::default(),
             zoom: 1.0,
             view: (0.0, 0.0, 0.0, 0.0),
+            other: (0.0, 0.0, 0.0, 0.0),
+            low: false,
             drawn: Vec::new(),
             press: None,
             zotero: None,
@@ -123,6 +129,8 @@ impl WordState {
             }
         }
         self.flowed = flows;
+        let was = (self.stack.scale(), self.stack.width());
+        let other = self.stack.locate(0.0, self.other.1);
         let sizes = self.word.pages();
         // A narrow screen shows the page's whole width.
         if !flows && !self.picked && wide > 0.0 {
@@ -132,6 +140,14 @@ impl WordState {
         if let Some(bodies) = self.word.bodies() {
             self.stack = std::mem::take(&mut self.stack).joined(&bodies);
         }
+        // The other part keeps its place on the pages, whatever their size.
+        if let Some((page, _, y)) = other
+            && was != (self.stack.scale(), self.stack.width())
+        {
+            self.other.1 = self.stack.place(page, 0.0, y, 0.0, 0.0).1;
+        }
+        let to = self.stack.within((self.other.0, self.other.1), self.other);
+        (self.other.0, self.other.1) = to;
         let Some(at) = mark.and_then(|m| self.word.find_mark(&m)) else {
             return false;
         };
@@ -226,6 +242,7 @@ pub fn open(ui: &AppWindow, path: PathBuf) {
 pub fn resume(ui: &AppWindow, path: PathBuf, st: WordState) {
     let name = file_name(&path);
     let (x, y) = (st.view.0, st.view.1);
+    let (other, low) = (st.other, st.low);
     with_state(|s| {
         s.generation += 1;
         s.file = Some(path.clone());
@@ -247,9 +264,12 @@ pub fn resume(ui: &AppWindow, path: PathBuf, st: WordState) {
     bridge.set_open(true);
     ui.set_viewing(true);
     sync_bars(ui);
+    bridge.set_low(low);
     show(ui, false);
     bridge.set_scroll_x(-x);
     bridge.set_scroll_y(-y);
+    bridge.set_other_x(-other.0);
+    bridge.set_other_y(-other.1);
     focus(ui);
     // Zotero waited while another file was in view.
     crate::zotero::go_on(ui);
@@ -261,7 +281,9 @@ pub fn close(ui: &AppWindow) {
     crate::all_tools::close(ui);
     let bridge = ui.global::<WordBridge>();
     bridge.set_open(false);
+    bridge.set_split(false);
     bridge.set_pages(ModelRc::default());
+    bridge.set_other_pages(ModelRc::default());
     bridge.set_marks(ModelRc::default());
 }
 
@@ -309,7 +331,8 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
     // A change that waits is shown with this, where the caret is.
     let follow = follow | UNSEEN.replace(false);
     let bridge = ui.global::<WordBridge>();
-    let Some((size, scroll, looks, undo, redo, changed, zoom_now)) = with_state(|s| {
+    split(ui);
+    let Some((size, scroll, other, looks, undo, redo, changed, zoom_now)) = with_state(|s| {
         let st = s.word.as_mut()?;
         let kept = st.lay();
         let caret = st.word.caret();
@@ -329,6 +352,7 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
         Some((
             (st.stack.width(), st.stack.height()),
             scroll,
+            (st.other.0, st.other.1),
             st.word.looks(),
             st.word.can_undo(),
             st.word.can_redo(),
@@ -343,6 +367,10 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
     if let Some((x, y)) = scroll {
         bridge.set_scroll_x(-x);
         bridge.set_scroll_y(-y);
+    }
+    if bridge.get_split() {
+        bridge.set_other_x(-other.0);
+        bridge.set_other_y(-other.1);
     }
     bridge.set_can_undo(undo);
     bridge.set_can_redo(redo);
@@ -372,6 +400,60 @@ pub(crate) fn show(ui: &AppWindow, follow: bool) {
     crate::all_tools::refresh(ui);
 }
 
+/// Shows the document in two parts, or in one, as its Split Window says.
+/// The second part begins where the first one is.
+fn split(ui: &AppWindow) {
+    let bridge = ui.global::<WordBridge>();
+    let on = with_state(|s| {
+        let st = s.word.as_mut()?;
+        let on = st.word.split();
+        if on && !bridge.get_split() && st.other.3 == 0.0 {
+            st.other = st.view;
+        }
+        Some(on)
+    });
+    if let Some(on) = on.filter(|on| *on != bridge.get_split()) {
+        bridge.set_split(on);
+        if !on {
+            bridge.set_other_pages(ModelRc::default());
+        }
+    }
+}
+
+/// The other part of the document becomes the one that is written in.
+fn change_part(ui: &AppWindow) {
+    settle(ui);
+    let bridge = ui.global::<WordBridge>();
+    let Some((view, other, low)) = with_state(|s| {
+        let st = s.word.as_mut()?;
+        std::mem::swap(&mut st.view, &mut st.other);
+        st.low = !st.low;
+        Some((st.view, st.other, st.low))
+    }) else {
+        return;
+    };
+    bridge.set_low(low);
+    bridge.set_scroll_x(-view.0);
+    bridge.set_scroll_y(-view.1);
+    bridge.set_other_x(-other.0);
+    bridge.set_other_y(-other.1);
+}
+
+/// The document whole again, where it was written in.
+fn whole(ui: &AppWindow) {
+    with_state(|s| {
+        if let Some(st) = s.word.as_mut() {
+            st.word.set_split(false);
+            st.other = (0.0, 0.0, 0.0, 0.0);
+            st.low = false;
+        }
+    });
+    let bridge = ui.global::<WordBridge>();
+    bridge.set_low(false);
+    bridge.set_part(0.5);
+    show(ui, false);
+}
+
 /// "Page 2 of 5", for the page the caret is on or the one in view.
 fn label(ui: &AppWindow) {
     let text = with_state(|s| {
@@ -396,6 +478,7 @@ fn draw(ui: &AppWindow) {
     let ratio = ui.window().scale_factor();
     let Some(Seen {
         pages,
+        others,
         marks,
         doubts,
         caret,
@@ -414,71 +497,16 @@ fn draw(ui: &AppWindow) {
         let ink = replay(st);
         let look = st.word.look();
         let mut kept = std::mem::take(&mut st.drawn);
-        let mut pages = Vec::new();
-        for page in seen.clone() {
-            let Some((x, y, w, h)) = st.stack.page(page) else {
-                continue;
-            };
-            let key = (look, (w * ratio).round() as u32);
-            let (top, end) = st.stack.band(page);
-            let cut = h > TALL;
-            let pieces = if cut {
-                let at = |y: f32| ((y / PIECE).max(0.0)) as usize;
-                at(from - y)..at((to - y).min(h - 1.0)) + 1
-            } else {
-                0..1
-            };
-            for piece in pieces {
-                let above = piece as f32 * PIECE;
-                let tall = if cut { PIECE.min(h - above) } else { h };
-                let had = |d: &Drawn| (d.page, d.piece, d.key) == (page, piece, key);
-                let image = match kept.iter().position(had) {
-                    Some(i) => kept.swap_remove(i).image,
-                    None => {
-                        let scale = st.stack.scale();
-                        let drawn = if cut {
-                            let (top, tall) = (above / scale, tall / scale);
-                            st.word.draw_part(page, top, tall, scale * ratio)
-                        } else {
-                            st.word.draw(page, scale * ratio)
-                        };
-                        let Some(p) = drawn else { continue };
-                        let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                            &p.rgba, p.width, p.height,
-                        );
-                        Image::from_rgba8_premultiplied(pixels)
-                    }
-                };
-                st.drawn.push(Drawn {
-                    page,
-                    piece,
-                    key,
-                    image: image.clone(),
-                });
-                let (top, end) = if cut { (0.0, tall) } else { (top, end) };
-                pages.push(WordPage {
-                    x,
-                    y: y + above + top,
-                    w,
-                    h: end - top,
-                    above: top,
-                    whole: tall,
-                    piece: cut,
-                    image,
-                });
-            }
+        let pages = pages_in(st, ratio, st.view, look, &mut kept);
+        let mut others = (Vec::new(), Vec::new());
+        if st.word.split() {
+            others.0 = pages_in(st, ratio, st.other, look, &mut kept);
+            let (from, to) = (st.other.1, st.other.1 + st.other.3);
+            others.1 = marked(st);
+            others.1.retain(|m| m.y < to && m.y + m.h > from);
         }
-        let marks: Vec<WordMark> = st
-            .word
-            .selection()
-            .into_iter()
-            .filter(|r| seen.contains(&r.page))
-            .map(|r| {
-                let (x, y, w, h) = st.stack.place(r.page, r.x, r.y, r.w, r.h);
-                WordMark { x, y, w, h }
-            })
-            .filter(near)
-            .collect();
+        let mut marks = marked(st);
+        marks.retain(near);
         let mut doubts = (Vec::new(), Vec::new());
         for page in seen.clone() {
             for d in st.word.doubts(page) {
@@ -517,6 +545,7 @@ fn draw(ui: &AppWindow) {
         }
         Some(Seen {
             pages,
+            others,
             marks,
             doubts,
             caret,
@@ -535,6 +564,11 @@ fn draw(ui: &AppWindow) {
     }
     let bridge = ui.global::<WordBridge>();
     bridge.set_pages(ModelRc::new(VecModel::from(pages)));
+    if bridge.get_split() {
+        bridge.set_other_pages(ModelRc::new(VecModel::from(others.0)));
+        let marks = if over.picked { Vec::new() } else { others.1 };
+        bridge.set_other_marks(ModelRc::new(VecModel::from(marks)));
+    }
     let thing = over.picked;
     // A picked thing has its frame; the marks are for text.
     let marks = if thing { Vec::new() } else { marks };
@@ -568,9 +602,95 @@ fn draw(ui: &AppWindow) {
     }
 }
 
+/// The pages of a part of the document in view, drawn unless they are among
+/// those already drawn.
+fn pages_in(
+    st: &mut WordState,
+    ratio: f32,
+    view: (f32, f32, f32, f32),
+    look: u64,
+    kept: &mut Vec<Drawn>,
+) -> Vec<WordPage> {
+    let (from, to) = (view.1 - MARGIN, view.1 + view.3 + MARGIN);
+    let mut pages = Vec::new();
+    for page in st.stack.visible(from, to - from) {
+        let Some((x, y, w, h)) = st.stack.page(page) else {
+            continue;
+        };
+        let key = (look, (w * ratio).round() as u32);
+        let (top, end) = st.stack.band(page);
+        let cut = h > TALL;
+        let pieces = if cut {
+            let at = |y: f32| ((y / PIECE).max(0.0)) as usize;
+            at(from - y)..at((to - y).min(h - 1.0)) + 1
+        } else {
+            0..1
+        };
+        for piece in pieces {
+            let above = piece as f32 * PIECE;
+            let tall = if cut { PIECE.min(h - above) } else { h };
+            let had = |d: &Drawn| (d.page, d.piece, d.key) == (page, piece, key);
+            // Both parts of a document may show the same page.
+            let again = st.drawn.iter().find(|d| had(d)).map(|d| d.image.clone());
+            let new = again.is_none();
+            let had = kept.iter().position(had);
+            let image = match (again, had) {
+                (Some(image), _) => image,
+                (_, Some(i)) => kept.swap_remove(i).image,
+                _ => {
+                    let scale = st.stack.scale();
+                    let drawn = if cut {
+                        let (top, tall) = (above / scale, tall / scale);
+                        st.word.draw_part(page, top, tall, scale * ratio)
+                    } else {
+                        st.word.draw(page, scale * ratio)
+                    };
+                    let Some(p) = drawn else { continue };
+                    let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                        &p.rgba, p.width, p.height,
+                    );
+                    Image::from_rgba8_premultiplied(pixels)
+                }
+            };
+            if new {
+                st.drawn.push(Drawn {
+                    page,
+                    piece,
+                    key,
+                    image: image.clone(),
+                });
+            }
+            let (top, end) = if cut { (0.0, tall) } else { (top, end) };
+            pages.push(WordPage {
+                x,
+                y: y + above + top,
+                w,
+                h: end - top,
+                above: top,
+                whole: tall,
+                piece: cut,
+                image,
+            });
+        }
+    }
+    pages
+}
+
+/// The selected text, on all pages.
+fn marked(st: &mut WordState) -> Vec<WordMark> {
+    let all = st.word.selection().into_iter();
+    all.map(|r| {
+        let (x, y, w, h) = st.stack.place(r.page, r.x, r.y, r.w, r.h);
+        WordMark { x, y, w, h }
+    })
+    .collect()
+}
+
 /// All that is in view.
 struct Seen {
     pages: Vec<WordPage>,
+    /// The pages of the other part of the document, and its marks.
+    others: (Vec<WordPage>, Vec<WordMark>),
     marks: Vec<WordMark>,
     /// Unknown words, and slips of grammar.
     doubts: (Vec<WordMark>, Vec<WordMark>),
@@ -1007,6 +1127,7 @@ fn act(ui: &AppWindow, id: &str) {
             return;
         }
         "close-bar" => bridge.set_bar("".into()),
+        "whole" => whole(ui),
         "print" => {
             print(ui);
             return;
@@ -1583,6 +1704,17 @@ pub fn wire(ui: &AppWindow) {
         }
     });
     let w = ui.as_weak();
+    bridge.on_other_scrolled(move |x, y, width, height| {
+        with_state(|s| {
+            if let Some(st) = s.word.as_mut() {
+                st.other = (x, y, width, height);
+            }
+        });
+        draw(&w.unwrap());
+    });
+    let w = ui.as_weak();
+    bridge.on_change_part(move || change_part(&w.unwrap()));
+    let w = ui.as_weak();
     bridge.on_pressed(move |x, y, shift, ctrl, finger| {
         press(&w.unwrap(), x, y, (shift, ctrl), finger)
     });
@@ -1665,7 +1797,102 @@ pub fn wire(ui: &AppWindow) {
 
 #[cfg(test)]
 mod tests {
+    use slint::Model;
+
     use super::*;
+
+    /// A window with a document of six pages, "Page 1" to "Page 6".
+    fn six_pages() -> AppWindow {
+        crate::fits::prepare();
+        crate::state_for_tests();
+        let ui = AppWindow::new().unwrap();
+        wire(&ui);
+        ui.window().set_size(slint::PhysicalSize::new(800, 1000));
+        ui.show().unwrap();
+        let blank = hc_office::new::blank(hc_office::new::Kind::Word, false).unwrap();
+        let mut word = Word::open("a.docx", &blank).unwrap();
+        for page in 1..=6 {
+            if page > 1 {
+                word.edit(&Edit::PageBreak).unwrap();
+            }
+            word.edit(&Edit::Type(format!("Page {page}"))).unwrap();
+        }
+        word.go(Move::Start, false);
+        resume(&ui, "a.docx".into(), WordState::new(word));
+        wait(&ui);
+        ui
+    }
+
+    /// Lets the window lay itself out and draw.
+    fn wait(ui: &AppWindow) {
+        for _ in 0..3 {
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+            ui.window().take_snapshot().unwrap();
+        }
+    }
+
+    fn click(ui: &AppWindow, x: f32, y: f32) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        wait(ui);
+    }
+
+    #[test]
+    fn two_parts_of_a_document_are_seen_and_written_in() {
+        let ui = six_pages();
+        let bridge = ui.global::<WordBridge>();
+        crate::all_tools::use_tool(&ui, "view.split");
+        wait(&ui);
+        assert!(bridge.get_split() && !bridge.get_low());
+        let view = |other: bool| {
+            with_state(|s| {
+                let st = s.word.as_ref().unwrap();
+                if other { st.other } else { st.view }
+            })
+        };
+        let (upper, lower) = (view(false), view(true));
+        assert!(upper.3 > 200.0 && (upper.3 - lower.3).abs() < 10.0);
+        // The lower part goes to the last page; the upper one stays.
+        bridge.set_other_y(-(bridge.get_content_h() - lower.3));
+        wait(&ui);
+        assert!(bridge.get_other_pages().row_count() > 0);
+        assert_eq!((view(false).1, bridge.get_scroll_y()), (upper.1, 0.0));
+        let last = view(true).1;
+        assert!(last > 3000.0);
+        // A click there writes there.
+        click(&ui, 400.0, 800.0);
+        assert!(bridge.get_low());
+        assert_eq!((view(false).1, view(true).1), (last, 0.0));
+        let caret = with_state(|s| s.word.as_mut().unwrap().word.caret()).unwrap();
+        assert_eq!(caret.page, 5);
+        bridge.invoke_typed("\u{200b}!".into());
+        wait(&ui);
+        assert_eq!(view(true).1, 0.0, "the other part does not move");
+        // A larger page leaves each part where it was.
+        set_zoom(&ui, |z| z * 1.5);
+        wait(&ui);
+        assert!(view(false).1 > last && view(true).1 < 20.0);
+        // Its tab was left and is back.
+        let st = with_state(|s| s.word.take()).unwrap();
+        close(&ui);
+        assert!(!bridge.get_split());
+        let kept = st.view.1;
+        resume(&ui, "a.docx".into(), st);
+        wait(&ui);
+        assert!(bridge.get_split() && bridge.get_low());
+        assert_eq!(view(false).1, kept);
+        // One part again: the one written in.
+        act(&ui, "whole");
+        wait(&ui);
+        assert!(!bridge.get_split() && !bridge.get_low());
+        assert!(view(false).3 > 1.9 * upper.3 && view(false).1 > last);
+        assert_eq!(bridge.get_other_pages().row_count(), 0);
+    }
 
     #[test]
     fn every_button_and_menu_item_means_something() {

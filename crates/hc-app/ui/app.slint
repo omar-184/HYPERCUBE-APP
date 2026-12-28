@@ -2013,6 +2013,19 @@ export global WordBridge {
     // Dragging scrolls the pages (Android); elsewhere a mouse drag selects.
     in property <bool> drag-scrolls;
     callback scrolled(length, length, length, length);
+    // The document in two parts: the one that is written in, above or
+    // below ("low"), and the other, which only shows its place. `part` is
+    // the upper one's share of the height.
+    in-out property <bool> split;
+    in-out property <bool> low;
+    in-out property <float> part: 0.5;
+    in-out property <[WordPage]> other-pages;
+    in-out property <[WordMark]> other-marks;
+    in-out property <length> other-x;
+    in-out property <length> other-y;
+    callback other-scrolled(length, length, length, length);
+    // The other part was pressed: from now on it is the one written in.
+    callback change-part();
     // A picture, shape or text box is picked, with its frame over the
     // pages: where it is drawn, its path, whether it is only a hint, its
     // points and the lines it falls in with.
@@ -2407,12 +2420,20 @@ component WordView inherits Rectangle {
         WordBridge.action(id);
     }
 
+    // The room for the pages. Reading, the way out stands above the text
+    // and not on it.
+    property <length> room-y: ribbon.height + root.bar-h + (WordBridge.reading ? 52px : 0px);
+    property <length> room-h: self.height - self.room-y - self.side-h;
+    // Two parts need the height; with a keyboard on the screen there may
+    // be only enough for the one that is written in.
+    property <bool> halves: WordBridge.split && self.room-h >= 240px;
+    property <length> top-h: clamp(round(self.room-h * WordBridge.part / 1px) * 1px, 80px, self.room-h - 88px);
+
     area := Rectangle {
         x: Theme.rtl ? root.side-w : 0px;
-        // Reading, the way out stands above the text and not on it.
-        y: ribbon.height + root.bar-h + (WordBridge.reading ? 52px : 0px);
+        y: root.room-y + (root.halves && WordBridge.low ? root.top-h + 8px : 0px);
         width: parent.width - root.side-w;
-        height: parent.height - self.y - root.side-h;
+        height: !root.halves ? root.room-h : WordBridge.low ? root.room-h - root.top-h - 8px : root.top-h;
         clip: true;
         pinch := ScaleRotateGestureHandler {
             property <float> last: 1;
@@ -2682,6 +2703,131 @@ component WordView inherits Rectangle {
             at <=> flick.content-x;
             shown: flick.width;
             total: flick.content-width;
+        }
+    }
+
+    if root.halves: other := Rectangle {
+        x: area.x;
+        y: WordBridge.low ? root.room-y : root.room-y + root.top-h + 8px;
+        width: area.width;
+        height: root.room-h - root.top-h - 8px;
+        states [
+            above when WordBridge.low: { height: root.top-h; }
+        ]
+        clip: true;
+        look := Flickable {
+            width: other.width;
+            height: other.height;
+            content-width: flick.content-width;
+            content-height: max(self.height, WordBridge.content-h);
+            content-x <=> WordBridge.other-x;
+            content-y <=> WordBridge.other-y;
+            interactive: WordBridge.drag-scrolls;
+            function moved-to() { WordBridge.other-scrolled(-self.content-x, -self.content-y, self.width, self.height); }
+            changed content-x => { self.moved-to(); }
+            changed content-y => { self.moved-to(); }
+            changed width => { self.moved-to(); }
+            changed height => { self.moved-to(); }
+            init => { self.moved-to(); }
+            for p in WordBridge.other-pages: Rectangle {
+                x: p.x;
+                y: p.y;
+                width: p.w;
+                height: p.h;
+                background: Theme.paper;
+                drop-shadow-blur: p.piece ? 0px : 8px;
+                drop-shadow-color: #00000033;
+                clip: true;
+                Image {
+                    y: -p.above;
+                    width: parent.width;
+                    height: p.whole;
+                    source: p.image;
+                    image-fit: fill;
+                }
+            }
+            for m in WordBridge.other-marks: Rectangle {
+                x: m.x;
+                y: m.y;
+                width: max(m.w, 3px);
+                height: m.h;
+                background: Theme.accent.with-alpha(28%);
+            }
+            aim := TouchArea {
+                width: look.content-width;
+                height: look.content-height;
+                mouse-cursor: text;
+                property <bool> panning;
+                property <length> px;
+                property <length> py;
+                pointer-event(e) => {
+                    if (e.button != PointerEventButton.left) { return; }
+                    if (e.kind == PointerEventKind.down) {
+                        self.px = self.mouse-x;
+                        self.py = self.mouse-y;
+                        self.panning = !WordBridge.drag-scrolls && e.touch-finger-id != 0;
+                    } else if (e.kind == PointerEventKind.up) {
+                        self.panning = false;
+                        if (abs(self.mouse-x - self.px) < 8px && abs(self.mouse-y - self.py) < 8px) {
+                            // The places of both change over; what is on
+                            // the page stays where it is.
+                            self.px = self.mouse-x;
+                            self.py = self.mouse-y;
+                            WordBridge.change-part();
+                            WordBridge.tapped(self.px, self.py);
+                        }
+                    } else if (e.kind == PointerEventKind.cancel) {
+                        self.panning = false;
+                    }
+                }
+                moved => {
+                    if (self.panning) {
+                        look.content-x = clamp(look.content-x + self.mouse-x - self.px, look.width - look.content-width, 0px);
+                        look.content-y = clamp(look.content-y + self.mouse-y - self.py, look.height - look.content-height, 0px);
+                    }
+                }
+                scroll-event(e) => {
+                    if (e.modifiers.control) {
+                        WordBridge.zoomed(e.delta-y > 0px ? 1.1 : 0.9);
+                        return accept;
+                    }
+                    reject
+                }
+            }
+        }
+        SheetBar {
+            x: Theme.rtl ? 0 : parent.width - self.width;
+            width: 12px;
+            height: parent.height;
+            y: 0;
+            upright: true;
+            at <=> look.content-y;
+            shown: look.height;
+            total: look.content-height;
+        }
+    }
+    // Between the two: dragged, it moves; pressed twice or dragged to an
+    // end, it goes and the document is whole again.
+    if root.halves: Rectangle {
+        x: area.x;
+        y: root.room-y + root.top-h;
+        width: area.width;
+        height: 8px;
+        background: edge.has-hover || edge.pressed ? Theme.accent.with-alpha(35%) : Theme.separator;
+        Rectangle { width: 36px; height: 3px; border-radius: 1.5px; background: Theme.label2; }
+        edge := TouchArea {
+            // A finger needs more than the line to hold.
+            y: -8px;
+            height: parent.height + 16px;
+            mouse-cursor: ns-resize;
+            property <length> to: parent.y + self.y + self.mouse-y - root.room-y;
+            moved => { WordBridge.part = clamp(self.to / root.room-h, 0, 1); }
+            double-clicked => { WordBridge.action("whole"); }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && (self.to < 40px || self.to > root.room-h - 40px)) {
+                    WordBridge.action("whole");
+                }
+            }
         }
     }
 
