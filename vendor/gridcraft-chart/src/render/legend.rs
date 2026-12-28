@@ -81,7 +81,11 @@ pub(super) fn legend_entries_capped(chart: &Chart, data: &ChartData, labels: &Ch
         ChartKind::Pie | ChartKind::Doughnut | ChartKind::Treemap | ChartKind::Sunburst => {
             let n = first_len(data).min(points_per_series(data.series.len()));
             let n = area.map_or(n, |area| legend_capacity(chart.legend, area, n));
-            (0..n).map(|j| (cat_label(data, j).into_owned(), point_color(data, j), Swatch::Box)).collect()
+            let mut all: Vec<_> = (0..n).map(|j| (cat_label(data, j).into_owned(), point_color(data, j), Swatch::Box)).collect();
+            if chart.kind == ChartKind::Pie && data.options.of_pie.is_some() {
+                all.extend(super::of_pie::legend(data));
+            }
+            all
         }
         ChartKind::Histogram | ChartKind::Funnel | ChartKind::Stock => vec![],
         ChartKind::Pareto => match data.series.first() {

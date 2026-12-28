@@ -630,6 +630,7 @@ fn with_series(o: &ChartOptions, old: &Chart, new: &Chart, moved: &Moved) -> Cha
     if !super::maps::stays(new) {
         made.map = None;
     }
+    super::plots::settle(&mut made, new);
     let count = new.series.len();
     for (i, bars) in &o.error_bars {
         let own = old.series.get(*i).map(|s| &s.values);
@@ -651,14 +652,14 @@ fn with_series(o: &ChartOptions, old: &Chart, new: &Chart, moved: &Moved) -> Cha
 
 // ---- In the file ---------------------------------------------------------
 
-type Xml<'a, 'i> = Node<'a, 'i>;
+pub(super) type Xml<'a, 'i> = Node<'a, 'i>;
 
-fn kid<'a, 'i>(n: Xml<'a, 'i>, name: &str) -> Option<Xml<'a, 'i>> {
+pub(super) fn kid<'a, 'i>(n: Xml<'a, 'i>, name: &str) -> Option<Xml<'a, 'i>> {
     n.children()
         .find(|c| c.is_element() && c.tag_name().name() == name)
 }
 
-fn val<'a>(n: Xml<'a, '_>, name: &str) -> Option<&'a str> {
+pub(super) fn val<'a>(n: Xml<'a, '_>, name: &str) -> Option<&'a str> {
     kid(n, name)?.attribute("val")
 }
 
@@ -823,7 +824,7 @@ fn read_options(xml: &str) -> ChartOptions {
         error_bars: (p.series.iter().enumerate())
             .filter_map(|(i, s)| Some((i, read_bars(*s)?)))
             .collect(),
-        map: None,
+        ..ChartOptions::default()
     }
 }
 
@@ -837,7 +838,9 @@ pub(super) fn read(wb: &mut Workbook) {
         for chart in &kept.charts {
             let part = chart.parts.iter().find(|p| p.name == chart.part);
             let Some(part) = part else { continue };
-            let o = read_options(&String::from_utf8_lossy(&part.data));
+            let xml = String::from_utf8_lossy(&part.data);
+            let mut o = read_options(&xml);
+            (o.of_pie, o.depth) = super::plots::read(&xml);
             if !o.is_empty() {
                 Arc::make_mut(sheet).chart_options.insert(chart.id, o);
             }
@@ -867,7 +870,9 @@ pub(super) fn write(wb: &Workbook, file: Vec<u8>) -> Result<Vec<u8>> {
             continue;
         };
         let wanted = sheet.chart_options.get(&chart.id).unwrap_or(&none);
-        if let Some(xml) = with_options(&xml, wanted) {
+        let shaped = super::plots::with_shape(&xml, wanted);
+        let now = shaped.as_deref().unwrap_or(&xml);
+        if let Some(xml) = with_options(now, wanted).or(shaped) {
             package.set(&name, xml.into_bytes());
             changed = true;
         }
@@ -898,20 +903,11 @@ fn with_options(xml: &str, wanted: &ChartOptions) -> Option<String> {
     if edits.is_empty() {
         return None;
     }
-    edits.sort_by_key(|(r, _)| (r.start, r.end));
-    let mut out = String::with_capacity(xml.len() + 512);
-    let mut from = 0;
-    for (range, text) in edits {
-        out.push_str(&xml[from..range.start]);
-        out.push_str(&text);
-        from = range.end;
-    }
-    out.push_str(&xml[from..]);
-    Some(out)
+    Some(super::maps::edited(xml, edits))
 }
 
 /// What stands before the names of a part's elements: `c:`.
-fn prefix(xml: &str, n: Xml) -> String {
+pub(super) fn prefix(xml: &str, n: Xml) -> String {
     let tag = xml[n.range().start + 1..].split(['>', ' ', '/', '\t', '\r', '\n']);
     let tag = tag.into_iter().next().unwrap_or_default();
     tag.split_once(':')

@@ -302,6 +302,24 @@ mod tests {
         let again = "tool:chart.axisValue max=5";
         let wrong = run(&["excel", &d, &e, steps[0], again]).unwrap();
         assert!(wrong.unwrap_err().contains("more than the smallest"));
+        // A solid chart keeps its turn in the file, and a flat one has none.
+        let solid = "tool:insert.solidChart kind=column3D";
+        let turn = "tool:chart.rotation3D turn=30";
+        run(&[
+            "excel",
+            &c,
+            &e,
+            steps[0],
+            "tool:chart.solidType kind=bar3D",
+            turn,
+        ])
+        .unwrap()
+        .unwrap();
+        let more = "tool:chart.rotation3D tilt=9";
+        run(&["excel", &e, &e, steps[0], more]).unwrap().unwrap();
+        let wrong = run(&["excel", &c, &e, steps[0], turn]).unwrap();
+        assert!(wrong.unwrap_err().contains("3-D chart first"));
+        run(&["excel", &c, &e, "at:A1:B3", solid]).unwrap().unwrap();
         // A map of the same file, and names it does not know.
         let map = [
             "at:F1",

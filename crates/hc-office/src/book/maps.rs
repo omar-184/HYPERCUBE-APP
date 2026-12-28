@@ -364,7 +364,7 @@ pub(super) struct Kept {
 /// Text to put in place of a stretch of a part.
 type Edit = (std::ops::Range<usize>, String);
 
-fn edited(xml: &str, mut edits: Vec<Edit>) -> String {
+pub(super) fn edited(xml: &str, mut edits: Vec<Edit>) -> String {
     edits.sort_by_key(|(r, _)| (r.start, r.end));
     let mut out = String::with_capacity(xml.len() + 512);
     let mut from = 0;

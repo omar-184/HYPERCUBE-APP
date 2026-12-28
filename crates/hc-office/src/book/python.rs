@@ -99,6 +99,7 @@ impl Book {
             _ => (self.axis_now(id, key))
                 .or_else(|| self.timeline_now(id, key))
                 .or_else(|| self.map_now(id, key))
+                .or_else(|| self.plot_now(id, key))
                 .or_else(|| self.query_now(id, key))
                 .unwrap_or_default(),
         }

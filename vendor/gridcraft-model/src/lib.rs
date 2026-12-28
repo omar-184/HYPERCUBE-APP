@@ -23,7 +23,7 @@ pub mod workbook;
 
 pub use cell::{Cell, CellPicture, Formula};
 pub use pivot_slicer::{PivotSlicer, PivotTimeline, TimelineLevel};
-pub use chart_options::{AxisOptions, ChartOptions, ErrorAmount, ErrorBars, ErrorSide, MapArea, MapOptions};
+pub use chart_options::{AxisOptions, ChartOptions, Depth, ErrorAmount, ErrorBars, ErrorSide, MapArea, MapOptions, OfPie, PieSplit};
 pub use custom_properties::CustomProperties;
 pub use features::*;
 pub use macros::*;
