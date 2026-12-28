@@ -531,6 +531,14 @@ fn hint(id: &str, lang: Language) -> &'static str {
             "Leave the column empty to compare whole rows.",
             "اترك العمود فارغًا لمقارنة الصفوف كاملة.",
         ),
+        "insert.model3d" => (
+            "GLB, glTF, OBJ, STL, PLY, FBX and 3MF files are read, on this device only. Pictures that belong to an OBJ or glTF file must be in the same folder. Afterwards, turn the model with the 3D Model tab.",
+            "تُقرأ ملفات GLB و glTF و OBJ و STL و PLY و FBX و 3MF على هذا الجهاز فقط. ويجب أن تكون الصور التابعة لملف OBJ أو glTF في المجلد نفسه. وبعد الإدراج أدر النموذج من تبويب «نموذج ثلاثي الأبعاد».",
+        ),
+        "model3d.rotate" => (
+            "The model turns about its x axis (up and down), then y (left and right), then z (like the hands of a clock). An angle left empty stays as it is.",
+            "يدور النموذج حول المحور x (أعلى وأسفل) ثم y (يمينًا ويسارًا) ثم z (مثل عقارب الساعة). والزاوية المتروكة فارغة تبقى كما هي.",
+        ),
         "zoom.options" => (
             "Return to Zoom: after the slide the show comes back here. With 0 seconds the slide comes with its own transition.",
             "العودة إلى التكبير: يعود العرض إلى هنا بعد الشريحة. ومع 0 ثانية تأتي الشريحة بانتقالها الخاص.",
@@ -704,9 +712,12 @@ fn pick_file(ui: &AppWindow, i: usize) {
         Some((
             tool.asks.get(i)?.kind.clone(),
             tool.id.starts_with("query."),
+            tool.id == "insert.model3d",
         ))
     });
-    let Some((kind, of_query)) = kind else { return };
+    let Some((kind, of_query, of_model)) = kind else {
+        return;
+    };
     let mut dialog = crate::dialog::FileDialog::new();
     match kind {
         Kind::Picture => {
@@ -716,6 +727,9 @@ fn pick_file(ui: &AppWindow, i: usize) {
         Kind::File if of_query => {
             let ends = ["csv", "tsv", "txt", "xlsx", "xlsm", "xls", "ods"];
             dialog = dialog.add_filter("CSV / Excel", &ends);
+        }
+        Kind::File if of_model => {
+            dialog = dialog.add_filter("3D", &hc_office::models::KINDS);
         }
         _ => {}
     }

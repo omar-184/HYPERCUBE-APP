@@ -14,6 +14,7 @@ Every tool of the Office editors, as in their \"All tools\" panel:
   They are steps of `hc office word`, `hc office excel` and `hc office deck`:
       'tool:references.toc'
       'tool:insert.table rows=3 cols=4'
+      'tool:insert.model3d path=PART.stl view=\"Above Left\"'
       'tool:insert.link url=https://example.org text=\"Read more\"'
     Quote what has spaces; \\n in quotes starts a new line.
 ";

@@ -12,6 +12,7 @@ pub mod kinds;
 pub mod languages;
 pub mod legacy;
 pub mod markdown;
+pub mod models;
 pub mod new;
 pub mod outside;
 pub mod package;

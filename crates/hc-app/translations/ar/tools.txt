@@ -2558,3 +2558,20 @@ Removed Duplicates = إزالة المكرر
 Replaced Value = استبدال قيمة
 Split Column by Delimiter = تقسيم عمود بفاصل
 Grouped Rows = تجميع الصفوف
+
+# 3D models
+3D Model = نموذج ثلاثي الأبعاد
+3D Model Views = طرق عرض النموذج
+3D Model Angles = زوايا النموذج
+Turn Model Left = تدوير النموذج يسارًا
+Turn Model Right = تدوير النموذج يمينًا
+Turn Model Up = تدوير النموذج إلى أعلى
+Turn Model Down = تدوير النموذج إلى أسفل
+X Rotation = الدوران حول X
+Y Rotation = الدوران حول Y
+Z Rotation = الدوران حول Z
+Front = أمامي
+Above Left = من أعلى اليسار
+Above Right = من أعلى اليمين
+Above Back Left = من أعلى الخلف يسارًا
+Above Back Right = من أعلى الخلف يمينًا

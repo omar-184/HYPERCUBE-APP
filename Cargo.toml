@@ -46,6 +46,8 @@ craft-audio = { git = "https://github.com//storytold/craft-libs", rev = "c09cc99
 craft-media = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4", default-features = false }
 craft-video = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4", default-features = false }
 craft-math = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+# 3D models: reading them. `Cargo.toml` of hc-office names the kinds of file.
+craft-mesh = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4", default-features = false }
 craft-xml = { git = "https://github.com//storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 gridcraft-chart = { git = "https://github.com/storytold/gridcraft", rev = "0c0490b28ffa4d5755fe4a50892eae231bf97e2a" }
 
