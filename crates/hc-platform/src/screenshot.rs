@@ -1,5 +1,5 @@
 //! Screenshots of the whole screen or of one window, as pictures for the
-//! Scan screen and `hc screenshot`. Taken on this computer only; nothing
+//! Scan screen, the Office editors and `hc scan screenshot`. Taken on this computer only; nothing
 //! is sent anywhere.
 
 use image::RgbImage;
@@ -7,6 +7,8 @@ use image::RgbImage;
 /// A window that can be captured.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowInfo {
+    /// What the system calls it by, while it is open.
+    pub id: u32,
     /// Its title bar text.
     pub title: String,
     /// The program it belongs to.
@@ -68,6 +70,8 @@ mod system {
         Ok(Window::all()
             .map_err(failed)?
             .into_iter()
+            // The program's own window is not one to take.
+            .filter(|w| w.pid().is_ok_and(|p| p != std::process::id()))
             .filter(|w| !w.is_minimized().unwrap_or(true))
             .filter(|w| !w.title().unwrap_or_default().trim().is_empty())
             .collect())
@@ -76,9 +80,12 @@ mod system {
     pub fn windows() -> Result<Vec<WindowInfo>, ScreenshotError> {
         Ok(open()?
             .iter()
-            .map(|w| WindowInfo {
-                title: w.title().unwrap_or_default(),
-                app: w.app_name().unwrap_or_default(),
+            .filter_map(|w| {
+                Some(WindowInfo {
+                    id: w.id().ok()?,
+                    title: w.title().unwrap_or_default(),
+                    app: w.app_name().unwrap_or_default(),
+                })
             })
             .collect())
     }
@@ -96,6 +103,19 @@ mod system {
                         .contains(&want)
             })
             .ok_or_else(|| ScreenshotError::NoWindow(name.to_string()))?;
+        taken(w)
+    }
+
+    pub fn window_of(it: &WindowInfo) -> Result<RgbImage, ScreenshotError> {
+        let all = open()?;
+        let w = all
+            .iter()
+            .find(|w| w.id().is_ok_and(|id| id == it.id))
+            .ok_or_else(|| ScreenshotError::NoWindow(it.title.clone()))?;
+        taken(w)
+    }
+
+    fn taken(w: &Window) -> Result<RgbImage, ScreenshotError> {
         let img = w.capture_image().map_err(failed)?;
         Ok(DynamicImage::ImageRgba8(img).to_rgb8())
     }
@@ -115,6 +135,10 @@ mod system {
     }
 
     pub fn window(_name: &str) -> Result<RgbImage, ScreenshotError> {
+        Err(ScreenshotError::NotHere)
+    }
+
+    pub fn window_of(_it: &WindowInfo) -> Result<RgbImage, ScreenshotError> {
         Err(ScreenshotError::NotHere)
     }
 }
@@ -163,6 +187,11 @@ pub fn window(name: &str) -> Result<RgbImage, ScreenshotError> {
     system::window(name)
 }
 
+/// One of the windows that [`windows`] told of, if it is still open.
+pub fn window_of(it: &WindowInfo) -> Result<RgbImage, ScreenshotError> {
+    system::window_of(it)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +223,12 @@ mod tests {
             window("no window is called this 8c1f").unwrap_err(),
             ScreenshotError::NoWindow("no window is called this 8c1f".into())
         );
+        // The windows there are can be told apart.
+        let all = windows().unwrap();
+        let mut ids: Vec<u32> = all.iter().map(|w| w.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), all.len());
     }
 
     #[test]

@@ -31,6 +31,10 @@ What changed for the people who use Hypercube. The full notes of each release ar
 - Word: "Split Window" in the View tab shows two parts of a document, one above the other. Each scrolls on
   its own, and a click in either one writes there. The line between them can be dragged; pressing it
   twice, or dragging it to an end, makes the document whole again.
+- Word, Excel and PowerPoint, on Windows: "Screenshot" in the Insert tab adds a picture of an open window,
+  of the whole screen, or of a part of it that you drag over. Hypercube steps aside while the screen is
+  taken, and the picture goes nowhere but into the file.
+- `hc scan screenshot` takes `--part X,Y,W,H` for a part of the picture.
 - PowerPoint: equations. "Equation" in the Insert tab takes LaTeX, the typed form of Word or a ready
   one, on its own or in a line of text. Equations of a PowerPoint file show as they are written, with
   their fractions, roots and sums, on screen, in the show and in print, and "Edit Equation" changes

@@ -79,7 +79,7 @@ pub struct WordState {
 }
 
 impl WordState {
-    fn new(word: Word) -> Self {
+    pub(crate) fn new(word: Word) -> Self {
         Self {
             word,
             stack: Stack::default(),
@@ -889,6 +889,11 @@ fn only_read(ui: &AppWindow) -> bool {
     reading
 }
 
+/// Puts a picture, told by its file's bytes, where the text is written.
+pub fn add_picture(ui: &AppWindow, data: Vec<u8>) {
+    change(ui, &Edit::Picture(data));
+}
+
 /// Makes a change and shows it, or says why it could not be made.
 fn change(ui: &AppWindow, edit: &Edit) -> bool {
     // Changes that are marked say who made them.
@@ -1071,7 +1076,11 @@ fn menu_items(kind: &str) -> Vec<WordItem> {
 /// A toolbar button, menu item or shortcut.
 fn act(ui: &AppWindow, id: &str) {
     let bridge = ui.global::<WordBridge>();
-    if matches!(id, "undo" | "redo" | "cut" | "paste" | "picture" | "draw") && only_read(ui) {
+    if matches!(
+        id,
+        "undo" | "redo" | "cut" | "paste" | "picture" | "screenshot" | "draw"
+    ) && only_read(ui)
+    {
         return;
     }
     match id {
@@ -1120,6 +1129,10 @@ fn act(ui: &AppWindow, id: &str) {
             bridge.set_find_status("".into());
             bridge.set_bar(bar.into());
             bridge.set_focus_bar(bridge.get_focus_bar() + 1);
+            return;
+        }
+        "screenshot" => {
+            crate::capture::start(ui);
             return;
         }
         "draw" => {

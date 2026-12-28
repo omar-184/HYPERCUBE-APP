@@ -38,8 +38,10 @@ Scanner (photos of pages; everything stays on this computer):
   hc scan id-card OUT FRONT [BACK] [--filter F]
                                              An ID card's sides on one A4 page at real size
                                              (OUT .pdf, or a picture); F defaults to auto
-  hc scan screenshot OUT [--window NAME]     The main screen, or the first window whose title
-                                             or program contains NAME (Windows for now)
+  hc scan screenshot OUT [--window NAME] [--part X,Y,W,H]
+                                             The screens, or the first window whose title or
+                                             program contains NAME, whole or a part of it in
+                                             dots (Windows for now)
   hc scan windows                            List the windows a screenshot can take
   hc scan devices                            List the scanners and cameras (Windows for now)
   hc scan from-scanner OUT.pdf [--scanner NAME] [--glass|--feeder] [--gray] [--dpi N]
@@ -63,6 +65,7 @@ struct Opts<'a> {
     curved: Option<bool>,
     searchable: bool,
     window: Option<&'a str>,
+    part: Option<[u32; 4]>,
     device: Option<&'a str>,
     source: hc_platform::scanner::Source,
     grey: bool,
@@ -86,6 +89,7 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
         curved: None,
         searchable: false,
         window: None,
+        part: None,
         device: None,
         source: hc_platform::scanner::Source::Auto,
         grey: false,
@@ -135,6 +139,7 @@ fn opts<'a>(args: &[&'a str]) -> Result<Opts<'a>, String> {
             "--not-curved" => o.curved = Some(false),
             "--searchable" => o.searchable = true,
             "--window" => o.window = Some(value()?),
+            "--part" => o.part = Some(area_of(value()?)?),
             "--scanner" | "--camera" => o.device = Some(value()?),
             "--glass" => o.source = hc_platform::scanner::Source::Glass,
             "--feeder" => o.source = hc_platform::scanner::Source::Feeder,
@@ -305,7 +310,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
         "screenshot" => {
             let [out] = o.rest.as_slice() else {
                 return Err(format!(
-                    "usage: hc scan screenshot OUT [--window NAME]\n\n{HELP}"
+                    "usage: hc scan screenshot OUT [--window NAME] [--part X,Y,W,H]\n\n{HELP}"
                 ));
             };
             let img = match o.window {
@@ -313,6 +318,10 @@ pub fn run(args: &[String]) -> Result<String, String> {
                 None => screenshot::screen(),
             }
             .map_err(|e| format!("{e}\n"))?;
+            let img = match o.part {
+                Some(part) => part_of(&img, part)?,
+                None => img,
+            };
             save(&hc_imaging::Page::Colour(img), out, "")
         }
         "windows" => {
@@ -390,6 +399,7 @@ fn from_scanner(o: &Opts) -> Result<String, String> {
         curved: Some(false),
         searchable: o.searchable,
         window: None,
+        part: None,
         device: None,
         source: o.source,
         grey: o.grey,
@@ -413,6 +423,19 @@ fn from_camera(o: &Opts) -> Result<String, String> {
         .wait_for_picture(5000)
         .ok_or("the camera gave no picture\n")?;
     save(&hc_imaging::Page::Colour((*img).clone()), out, "")
+}
+
+fn part_of(img: &image::RgbImage, [x, y, w, h]: [u32; 4]) -> Result<image::RgbImage, String> {
+    let fits = |at: u32, size: u32, all: u32| {
+        size > 0 && at.checked_add(size).is_some_and(|end| end <= all)
+    };
+    if !fits(x, w, img.width()) || !fits(y, h, img.height()) {
+        let (all_w, all_h) = img.dimensions();
+        return Err(format!(
+            "that part is not inside the picture, which is {all_w} x {all_h} dots\n"
+        ));
+    }
+    Ok(image::imageops::crop_imm(img, x, y, w, h).to_image())
 }
 
 fn area_of(text: &str) -> Result<[u32; 4], String> {
@@ -708,6 +731,18 @@ mod tests {
             "{size:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_part_of_a_screenshot_is_cut_out() {
+        let img = image::RgbImage::from_fn(6, 4, |x, y| image::Rgb([x as u8, y as u8, 0]));
+        let part = part_of(&img, [2, 1, 3, 2]).unwrap();
+        assert_eq!(part.dimensions(), (3, 2));
+        assert_eq!(part.get_pixel(0, 0).0, [2, 1, 0]);
+        assert_eq!(part_of(&img, [0, 0, 6, 4]).unwrap(), img);
+        for outside in [[4, 0, 3, 1], [0, 0, 0, 2], [u32::MAX, 0, 2, 2]] {
+            assert!(part_of(&img, outside).unwrap_err().contains("6 x 4"));
+        }
     }
 
     #[test]

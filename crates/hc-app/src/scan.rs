@@ -500,38 +500,25 @@ fn paste(ui: &AppWindow) {
 /// Hides the window, takes a screenshot of the screen, brings the window
 /// back and adds the screenshot as a page (Crop picks an area of it).
 fn screenshot(ui: &AppWindow) {
-    ui.window().set_minimized(true);
-    let weak = ui.as_weak();
-    // Give the window time to get out of the way.
-    slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {
-        let weak = weak.clone();
-        std::thread::spawn(move || {
-            let taken = hc_platform::screenshot::screen()
-                .map_err(|e| e.to_string())
-                .and_then(|img| {
-                    let file = unused(&work_dir()?.join("Screenshot.png"));
-                    img.save(&file).map_err(|e| e.to_string())?;
-                    Ok(file)
+    let keep = |img: image::RgbImage| {
+        let file = unused(&work_dir()?.join("Screenshot.png"));
+        img.save(&file).map_err(|e| e.to_string())?;
+        Ok(file)
+    };
+    crate::capture::screen(ui, keep, |ui, taken| match taken {
+        Ok(file) => {
+            let job = with(|s| {
+                let i = s.session.add_screenshot(file.clone());
+                s.thumbs.push(ScanThumb {
+                    picture: Image::default(),
+                    ready: false,
                 });
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.window().set_minimized(false);
-                match taken {
-                    Ok(file) => {
-                        let job = with(|s| {
-                            let i = s.session.add_screenshot(file.clone());
-                            s.thumbs.push(ScanThumb {
-                                picture: Image::default(),
-                                ready: false,
-                            });
-                            (i, file, s.session.pages()[i].settings.clone())
-                        });
-                        show(&ui);
-                        load_in_background(&ui, vec![job]);
-                    }
-                    Err(e) => ui.global::<ScanBridge>().set_status(crate::errors::told(e)),
-                }
+                (i, file, s.session.pages()[i].settings.clone())
             });
-        });
+            show(ui);
+            load_in_background(ui, vec![job]);
+        }
+        Err(e) => ui.global::<ScanBridge>().set_status(crate::errors::told(e)),
     });
 }
 

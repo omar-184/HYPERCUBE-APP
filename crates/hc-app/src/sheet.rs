@@ -70,7 +70,7 @@ pub struct SheetState {
 }
 
 impl SheetState {
-    fn new(book: Book) -> Self {
+    pub(crate) fn new(book: Book) -> Self {
         let zoom = zoom::clamp(f32::from(book.view().zoom) / 100.0);
         Self {
             book,
@@ -1443,6 +1443,10 @@ pub(crate) fn act(ui: &AppWindow, id: &str) {
             }
         }
         "picture-file" => pick_picture(ui),
+        "screenshot" => {
+            crate::capture::start(ui);
+            return;
+        }
         "find" => {
             bridge.set_find_status("".into());
             bridge.set_bar("find".into());
@@ -1519,6 +1523,11 @@ fn move_sheet(ui: &AppWindow, id: &str) {
         }
         change(ui, |b| b.use_tool("sheet.move", &given).map(|_| ()));
     }
+}
+
+/// Puts a picture, told by its file's bytes, at the active cell.
+pub fn add_picture(ui: &AppWindow, data: &[u8]) {
+    change(ui, |b| b.add_picture(data));
 }
 
 fn pick_picture(ui: &AppWindow) {

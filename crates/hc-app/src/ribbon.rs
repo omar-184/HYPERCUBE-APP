@@ -49,7 +49,7 @@ const WORD: Everyday = &[
     ("Home", "Editing", &["find"]),
     ("Insert", "Pages", &["page-break", "tool:insert.coverPage"]),
     ("Insert", "Tables", &["table"]),
-    ("Insert", "Illustrations", &["picture", "tool:insert.shape", "tool:insert.chart"]),
+    ("Insert", "Illustrations", &["picture", "screenshot", "tool:insert.shape", "tool:insert.chart"]),
     ("Insert", "Links", &["link-bar"]),
     ("Insert", "Header & Footer", &["tool:insert.header", "tool:insert.footer", "tool:insert.pageNumber"]),
     ("Insert", "Text", &["tool:insert.textBox"]),
@@ -97,7 +97,7 @@ const SHEET: Everyday = &[
     ("Home", "Editing", &["sum", "data", "find"]),
     ("Insert", "Tables", &["tool:insert.pivotTable", "table"]),
     ("Insert", "Charts", &["charts"]),
-    ("Insert", "Illustrations", &["picture-file", "tool:insert.shape"]),
+    ("Insert", "Illustrations", &["picture-file", "screenshot", "tool:insert.shape"]),
     ("Insert", "Controls", &["tool:insert.checkbox"]),
     ("Insert", "Links", &["tool:insert.link"]),
     ("Insert", "Text", &["tool:insert.textBox"]),
@@ -146,7 +146,7 @@ const DECK: Everyday = &[
     ("Home", "Drawing", &["fill", "line", "arrange"]),
     ("Home", "Editing", &["find"]),
     ("Insert", "Tables", &["table"]),
-    ("Insert", "Images", &["picture"]),
+    ("Insert", "Images", &["picture", "screenshot"]),
     ("Insert", "Illustrations", &["shape", "tool:insert.chart", "tool:insert.smartArt", "tool:insert.icon"]),
     ("Insert", "Text", &["text-box", "tool:insert.slideNumber"]),
     ("Insert", "Links", &["link-bar", "tool:insert.zoom"]),
@@ -214,6 +214,7 @@ const OWN: &[Own] = &[
     ("spacing", "M11 6h9 M11 12h9 M11 18h9 M5 4v16 M3 6l2-2 2 2 M3 18l2 2 2-2", "Line spacing", "تباعد الأسطر"),
     ("table", "M4 5h16v14H4z M4 10h16 M4 14.500h16 M10 5v14 M15 5v14", "Table", "جدول"),
     ("picture", "M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15 9h0.100", "Picture", "صورة"),
+    ("screenshot", "M4 8V4h4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M8 9h8v6H8z", "Screenshot", "لقطة شاشة"),
     ("draw", "M4 20l1-4L16 5l3 3L8 19z M14 7l3 3", "Draw", "رسم"),
     ("link-bar", "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1 M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1", "Link", "رابط"),
     ("page-break", "M6 3v6h12V3 M6 21v-6h12v6 M3 12h3 M10.500 12h3 M18 12h3", "New page", "صفحة جديدة"),
@@ -490,6 +491,7 @@ fn row(tools: &[Tool], everyday: Everyday, tab: &str, lang: Language) -> Vec<Rib
         row.extend(
             named
                 .flat_map(|e| e.2)
+                .filter(|id| **id != "screenshot" || crate::capture::available())
                 .filter_map(|id| button(id, words, tools, lang)),
         );
         if !of_group(tools, tab, group).is_empty() {

@@ -13,6 +13,7 @@ import { LicencesBridge, LicencesSheet } from "licences.slint";
 import { ToolsPanel, ToolsBridge } from "tools.slint";
 import { Ribbon, RibbonBridge, GroupMenu, ToolSaid } from "ribbon.slint";
 import { Question, AskBox, AskBridge } from "ask.slint";
+import { ScreenChoice, ScreenPart, CaptureBridge } from "capture.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
 import { AskName, ChoicesBridge } from "choices.slint";
@@ -21,7 +22,7 @@ import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
 import { ShowBridge, ShowInk, DeckThumb, DeckFilm, FilmLayer, SlideShow, AudienceWindow } from "show.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView, RulerView } from "sheet.slint";
 
-export { Theme, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
+export { Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
 
 export struct PageItem {
     image: image,
@@ -6779,6 +6780,12 @@ export component AppWindow inherits Window {
             done => { root.sheet-closed(); }
         }
         if PasswordBridge.name != "": AskPassword {
+            done => { root.page-keys(); }
+        }
+        if CaptureBridge.step == "choose": ScreenChoice {
+            done => { root.page-keys(); }
+        }
+        if CaptureBridge.step == "part": ScreenPart {
             done => { root.page-keys(); }
         }
         // Always in sight while programs outside may come in.

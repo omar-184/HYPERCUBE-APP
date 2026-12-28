@@ -8,10 +8,10 @@ use slint::{
 };
 
 use crate::ui::{
-    AppWindow, AskBridge, ChoicesBridge, ContentsItem, DeckBridge, DeckThumb, FormRow,
-    LicencesBridge, OcrBridge, PageItem, PageTile, PagesBridge, PasswordBridge, ReadBridge,
-    RecentItem, ScanBridge, ScanLook, ScanThumb, SheetBridge, ShowBridge, ShowInk, TabItem, Theme,
-    WordBridge,
+    AppWindow, AskBridge, CaptureBridge, ChoicesBridge, ContentsItem, DeckBridge, DeckThumb,
+    FormRow, LicencesBridge, OcrBridge, PageItem, PageTile, PagesBridge, PasswordBridge,
+    ReadBridge, RecentItem, ScanBridge, ScanLook, ScanThumb, SheetBridge, ShowBridge, ShowInk,
+    TabItem, Theme, WordBridge,
 };
 
 /// Small and usual phones upright and sideways, a tablet, a small laptop.
@@ -336,6 +336,36 @@ fn the_signature_sheet_fits() {
             all_in_view(ui, place, "Sheet", "TextButton", 3);
             body_in_view(ui, place);
         },
+    );
+}
+
+#[test]
+fn screenshots_fit() {
+    everywhere(
+        "screenshot",
+        |ui| {
+            let b = ui.global::<CaptureBridge>();
+            b.set_windows(texts(&["A rather long name of a window - Program"; 20]));
+            b.set_step("choose".into());
+        },
+        |ui, place| {
+            all_in_view(ui, place, "Sheet", "TextButton", 1);
+            body_in_view(ui, place);
+        },
+    );
+    everywhere(
+        "screenshot part",
+        |ui| {
+            let b = ui.global::<CaptureBridge>();
+            b.set_picture(picture(320, 180));
+            b.set_ratio(320.0 / 180.0);
+            b.set_left(0.2);
+            b.set_right(0.6);
+            b.set_top(0.3);
+            b.set_bottom(0.8);
+            b.set_step("part".into());
+        },
+        |ui, place| all_in_view(ui, place, "ScreenPart", "TextButton", 2),
     );
 }
 
