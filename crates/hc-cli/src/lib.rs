@@ -30,6 +30,7 @@ mod new_tools;
 mod ocr_tools;
 mod office_tools;
 mod page_tools;
+mod pdf_edit_tools;
 mod recover_tools;
 mod scan_tools;
 mod settings_tools;
@@ -251,8 +252,8 @@ fn owner_asked(args: &[String]) -> Option<String> {
     };
     let takes = match cmd.as_str() {
         "text" | "images" => "copied",
-        "info" | "render" | "print" | "find" | "links" | "to-images" | "unlock" | "merge"
-        | "from-images" => return None,
+        "info" | "blocks" | "render" | "print" | "find" | "links" | "to-images" | "unlock"
+        | "merge" | "from-images" => return None,
         // with no OUT these only show something
         _ if rest.is_empty() => return None,
         _ => "changed",
@@ -340,10 +341,11 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             new_tools::HELP,
             page_tools::HELP,
             edit_tools::HELP,
+            pdf_edit_tools::HELP,
             structure_tools::HELP,
             markup_tools::HELP,
             form_tools::HELP,
@@ -376,6 +378,12 @@ fn run(args: &[String]) -> Result<String, String> {
         Some("settings") => settings_tools::run(&args[1..]),
         Some("clean") => clean_tools::run(&args[1..]),
         Some("pdf") => pdf(&args[1..]),
+        Some("edit") => {
+            if let Some(note) = owner_asked(&args[1..]) {
+                eprint!("{note}");
+            }
+            pdf_edit_tools::run(&args[1..])
+        }
         Some("md") => md_tools::run(&args[1..]),
         Some("new") => new_tools::run(&args[1..]),
         Some("ocr") => ocr_tools::run(&args[1..]),

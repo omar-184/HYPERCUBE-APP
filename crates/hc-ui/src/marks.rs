@@ -31,10 +31,6 @@ pub enum MarkKind {
     CheckBox,
     /// A form dropdown: the bar's text gives its options.
     Dropdown,
-    /// New text written in the box.
-    AddText,
-    /// The text in the box written again with the bar's text.
-    Retype,
     /// A picture fitted inside (its file is the mark's text).
     Picture,
     /// Read the text inside the box (OCR) and copy it.
@@ -55,8 +51,6 @@ impl MarkKind {
             MarkKind::TextField => ("Text box", "مربع نص"),
             MarkKind::CheckBox => ("Check box", "مربع اختيار"),
             MarkKind::Dropdown => ("Dropdown", "قائمة منسدلة"),
-            MarkKind::AddText => ("Add text", "إضافة نص"),
-            MarkKind::Retype => ("Change text", "تغيير النص"),
             MarkKind::Picture => ("Picture", "صورة"),
             MarkKind::ReadText => ("Copy text", "نسخ النص"),
         };
@@ -69,16 +63,13 @@ impl MarkKind {
     /// Whether the mark carries text typed on the bar.
     pub fn takes_text(self) -> bool {
         use MarkKind::*;
-        matches!(
-            self,
-            Note | TextField | CheckBox | Dropdown | AddText | Retype
-        )
+        matches!(self, Note | TextField | CheckBox | Dropdown)
     }
 
     /// Whether the bar's text must be filled in first.
     pub fn needs_text(self) -> bool {
         use MarkKind::*;
-        matches!(self, Note | Dropdown | AddText)
+        matches!(self, Note | Dropdown)
     }
 
     /// What the bar's text box asks for.
@@ -97,14 +88,6 @@ impl MarkKind {
                 "Name: options separated by commas, e.g. City: Cairo, Giza",
                 "الاسم: الخيارات مفصولة بفواصل، مثل المدينة: القاهرة، الجيزة",
             ),
-            AddText => (
-                "Text to add, then drag a box",
-                "النص المراد إضافته، ثم اسحب مربعًا",
-            ),
-            Retype => (
-                "New text (empty deletes), then drag over the old text",
-                "النص الجديد (فارغ للحذف)، ثم اسحب فوق النص القديم",
-            ),
             _ => ("", ""),
         };
         match lang {
@@ -122,7 +105,7 @@ pub fn kinds(tool: &str) -> &'static [MarkKind] {
         "annotate" => &[Highlight, Underline, StrikeOut, Box, Note],
         "sign" => &[Sign],
         "form" => &[TextField, CheckBox, Dropdown],
-        "edit" => &[Retype, AddText, Picture],
+        "picture" => &[Picture],
         "ocr-area" => &[ReadText],
         _ => &[],
     }
@@ -171,6 +154,9 @@ impl Refused {
 /// Smallest box side kept, as a fraction of the page.
 const MIN_SIDE: f32 = 0.006;
 
+/// About how tall a line of text is, as a fraction of the page.
+const LINE: f32 = 0.016;
+
 /// The boxes drawn so far, oldest first.
 #[derive(Debug, Clone, Default)]
 pub struct Marks {
@@ -191,7 +177,17 @@ impl Marks {
         if kind.needs_text() && text.is_empty() {
             return Err(Refused::NoText);
         }
-        let (mut w, mut h) = (w.abs(), h.abs());
+        let (mut y, mut w, mut h) = (y, w.abs(), h.abs());
+        // Along a line of text the pointer goes nearly straight: the mark is
+        // then as tall as a line.
+        let over_text = matches!(
+            kind,
+            MarkKind::Highlight | MarkKind::Underline | MarkKind::StrikeOut
+        );
+        if over_text && w >= MIN_SIDE && h < LINE {
+            y -= (LINE - h) / 2.0;
+            h = LINE;
+        }
         if kind == MarkKind::Note {
             w = w.max(0.04);
             h = h.max(0.03);
@@ -300,8 +296,7 @@ mod tests {
         assert_eq!(kinds("sign"), &[MarkKind::Sign]);
         assert!(kinds("merge").is_empty());
         assert_eq!(kinds("form").len(), 3);
-        assert_eq!(kinds("edit")[0], MarkKind::Retype);
-        assert!(MarkKind::Retype.takes_text() && !MarkKind::Retype.needs_text());
+        assert_eq!(kinds("picture"), &[MarkKind::Picture]);
         assert_ne!(MarkKind::Dropdown.prompt(Language::Arabic), "");
         for k in kinds("annotate") {
             assert_ne!(k.label(Language::Arabic), k.label(Language::English));
@@ -319,6 +314,11 @@ mod tests {
             m.add(1, (0.5, 0.5, 0.0, 0.0), MarkKind::Note, " "),
             Err(Refused::NoText)
         );
+        // Straight along a line of text.
+        m.add(1, (0.2, 0.5, 0.3, 0.0), MarkKind::Highlight, "")
+            .unwrap();
+        let line = m.undo().unwrap();
+        assert!(line.h > 0.01 && line.y < 0.5 && line.y + line.h > 0.5);
         m.add(2, (0.5, 0.5, 0.0, 0.0), MarkKind::Note, " check ")
             .unwrap();
         let note = &m.list()[0];

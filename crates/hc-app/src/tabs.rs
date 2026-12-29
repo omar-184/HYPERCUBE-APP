@@ -3,7 +3,7 @@
 //! One file is in view at a time; the others wait in their tabs. A Word
 //! file, spreadsheet or presentation keeps its whole state (edits, undo,
 //! place) in its tab; Markdown keeps its unsaved text in the editor's
-//! drafts; a PDF keeps its page and zoom and is opened again. New files
+//! drafts; a PDF keeps its changes, its page and zoom, and is opened again. New files
 //! live in a scratch folder until their first Save asks where to put them.
 
 use std::path::{Path, PathBuf};
@@ -22,6 +22,7 @@ pub struct Parked {
     word: Option<word::WordState>,
     sheet: Option<sheet::SheetState>,
     deck: Option<deck::DeckState>,
+    pdf: Option<crate::pdf_edit::PdfState>,
     /// The page in view and the zoom.
     place: Option<(usize, f32)>,
 }
@@ -34,6 +35,7 @@ pub type AppTabs = Tabs<Parked>;
 pub fn leave(ui: &AppWindow) {
     // What is being typed in a cell goes with its file.
     let half_typed = sheet::park_typing(ui);
+    crate::pdf_edit::settle(ui);
     crate::marking::park(ui);
     let unsaved = ui.get_md_unsaved() || half_typed;
     let name = ui.get_file_name().to_string();
@@ -42,6 +44,7 @@ pub fn leave(ui: &AppWindow) {
         let word = s.word.take();
         let sheet = s.sheet.take();
         let mut deck = s.deck.take();
+        let pdf = s.pdf.take();
         // Nothing plays in a file that is out of view.
         if let Some(d) = &mut deck {
             d.deck.silence();
@@ -61,6 +64,7 @@ pub fn leave(ui: &AppWindow) {
                 word,
                 sheet,
                 deck,
+                pdf,
                 place,
             };
         }
@@ -107,6 +111,10 @@ pub fn show(ui: &AppWindow, i: usize) {
         return;
     };
     ui.set_message(SharedString::new());
+    match parked.pdf {
+        Some(pdf) => with_state(|s| s.pdf = Some(pdf)),
+        None => crate::pdf_edit::close(ui),
+    }
     if let Some(st) = parked.word {
         markdown::close(ui);
         sheet::close(ui);
@@ -241,6 +249,7 @@ fn close_now(ui: &AppWindow, i: usize) {
     };
     crate::marking::forget(&tab.path);
     crate::recovery::forget(&tab.path);
+    crate::pdf_edit::forget(&tab.path);
     if tab.fresh {
         std::fs::remove_file(&tab.path).ok();
     }
@@ -250,6 +259,7 @@ fn close_now(ui: &AppWindow, i: usize) {
             s.word = None;
             s.sheet = None;
             s.deck = None;
+            s.pdf = None;
         });
         match next {
             Some(n) => show(ui, n),
@@ -274,7 +284,7 @@ pub fn save_in_view(ui: &AppWindow) -> bool {
     } else if ui.get_md_open() {
         markdown::save(ui)
     } else {
-        save_new_pdf(ui)
+        crate::pdf_edit::save(ui)
     }
 }
 
@@ -510,8 +520,7 @@ fn version_of(text: &str) -> u64 {
     h.finish()
 }
 
-/// The open files with changes that are not saved. Not PDFs: drawn marks
-/// and pages have no file of their own yet.
+/// The open files with changes that are not saved.
 pub fn unsaved_work(ui: &AppWindow) -> Vec<Work> {
     let in_view = ui.get_md_unsaved();
     let text = ui.get_md_open().then(|| version_of(&ui.get_md_text()));
@@ -537,6 +546,12 @@ pub fn unsaved_work(ui: &AppWindow) -> Vec<Work> {
                 b.book.changed().then(|| b.book.revision())
             } else if let Some(d) = deck {
                 d.deck.changed().then(|| d.deck.revision())
+            } else if let Some(p) = if here {
+                s.pdf.as_ref()
+            } else {
+                t.parked.pdf.as_ref()
+            } {
+                p.work().map(|(_, version)| version)
             } else if here {
                 text
             } else {
@@ -578,6 +593,12 @@ pub fn bytes_of(ui: &AppWindow, path: &Path) -> Option<(String, Vec<u8>)> {
             Some((ext.into(), b.book.to_bytes(&format!("a.{ext}")).ok()?))
         } else if let Some(d) = deck {
             Some(("pptx".into(), d.deck.to_pptx().ok()?))
+        } else if let Some(p) = if here {
+            s.pdf.as_ref()
+        } else {
+            t.parked.pdf.as_ref()
+        } {
+            Some(("pdf".into(), std::fs::read(p.work()?.0).ok()?))
         } else {
             let text = if here {
                 text?
@@ -588,22 +609,6 @@ pub fn bytes_of(ui: &AppWindow, path: &Path) -> Option<(String, Vec<u8>)> {
             Some(("md".into(), text.into_bytes()))
         }
     })
-}
-
-/// A new file changed by a tool now lives at `to`: its tab and the view
-/// follow it (it is still new).
-pub fn moved(from: &Path, to: &Path) {
-    let to = &hc_core::files::real(to);
-    with_state(|s| {
-        if let Some(i) = s.tabs.find(from)
-            && let Some(t) = s.tabs.get_mut(i)
-        {
-            t.path = to.to_path_buf();
-        }
-        if s.file.as_deref() == Some(from) {
-            s.file = Some(to.to_path_buf());
-        }
-    });
 }
 
 /// After the first Save of a new file: the tab is now that file.
@@ -631,36 +636,6 @@ pub fn saved_as(ui: &AppWindow, from: &Path, to: &Path) {
         save_settings();
     }
     show_tabs(ui);
-}
-
-/// A new PDF's Save: the pages as they are, copied where the person picks.
-fn save_new_pdf(ui: &AppWindow) -> bool {
-    let Some(path) = with_state(|s| s.file.clone()) else {
-        return false;
-    };
-    if !is_fresh(&path) {
-        return true;
-    }
-    let Some(out) = save_target(&path, path.clone()) else {
-        return false;
-    };
-    match std::fs::copy(&path, &out) {
-        Ok(_) => {
-            saved_as(ui, &path, &out);
-            with_state(|s| s.file = Some(hc_core::files::real(&out)));
-            ui.set_file_name(file_name(&out).into());
-            ui.set_md_unsaved(false);
-            show_tabs(ui);
-            true
-        }
-        Err(e) => {
-            ui.set_page_label(crate::errors::told(match language() {
-                Language::English => format!("Could not save: {e}"),
-                Language::Arabic => format!("تعذّر الحفظ: {e}"),
-            }));
-            false
-        }
-    }
 }
 
 /// Where the first Save of a new file starts: the Documents folder.
@@ -726,9 +701,9 @@ pub fn new_file(ui: &AppWindow, id: &str) {
         s.tabs.add(path.clone(), file_name(&path), true);
     });
     show_tabs(ui);
-    // Typing starts at once: a PDF gets Add text once its page is in.
+    // Typing starts at once: a PDF gets a line of text once its page is in.
     if kind == NewKind::Pdf {
-        with_state(|s| s.after_open = Some("edit"));
+        with_state(|s| s.after_open = Some("new"));
     }
     crate::open_in_view(ui, path);
     match kind {

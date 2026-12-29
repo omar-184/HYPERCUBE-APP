@@ -8,6 +8,21 @@ What changed for the people who use Hypercube. The full notes of each release ar
 
 ### New
 
+- PDF: the text of a page can be changed on the page itself. "Edit text" shows what can be changed: click a
+  paragraph, a heading or a cell of a table and type. Lines wrap again as you type, and the block can be
+  made wider or narrower, moved, and deleted. Font, size, color, bold, italic, underline, strike-out,
+  alignment, direction and line spacing work on what is selected. "Add text" writes anywhere on a page. The
+  PDF's own font is kept when it has the letters; when it does not, the app says which font it uses instead.
+  Arabic is written and joined from right to left.
+- PDF: tabs over an open PDF, as in Word, Excel and PowerPoint: Home, Insert, Comment, Pages, Form, Protect
+  and Convert, with every PDF tool in them.
+- PDF: undo and redo, find and replace, and Save into the opened file, which is kept beside it as
+  "NAME (Hypercube backup)". "Save as a copy" is in the Home tab. Highlights, notes, pictures, signatures
+  and form boxes now go into the open PDF too, and can be undone; before, each made another file.
+  Blackening still makes a new file, because a backup would keep what was hidden.
+- PDF: changes that are not saved come back after the app was stopped, as for Office files. A PDF signed with
+  a certificate is changed only after the app asks, because any change breaks the signature.
+- `hc edit` lists, changes, styles, moves, adds and deletes the text of a PDF.
 - Excel charts: the smallest and largest value of an axis, the step between its labels and their
   number format, for the value axis, the secondary one and the horizontal one of a scatter chart. A
   series can be put on the secondary axis.

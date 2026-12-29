@@ -102,7 +102,7 @@ fn draw(
     scale: f32,
     ui: &slint::Weak<AppWindow>,
 ) {
-    let Ok(mut doc) = hc_pdf::Document::open(file) else {
+    let Ok(mut doc) = hc_pdf::Document::open(&crate::pdf_edit::now(file)) else {
         return;
     };
     let count = doc.page_count();

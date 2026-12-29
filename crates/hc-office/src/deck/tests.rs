@@ -1696,6 +1696,8 @@ fn a_show_moves_into_a_zoom_and_back() {
     // In a file it is a zoom of PowerPoint's, and stays one.
     for mut d in [again(&d), again(&again(&d))] {
         assert!(d.show_start(0));
+        // Only `show_skip` moves the time on, however slow the computer is.
+        d.show.as_mut().unwrap().film = Some(0.0);
         d.show_tick();
         let still = d.show_picture(0.5).unwrap();
         assert_eq!(color_at(&still, 0.6, 0.6), BLUE);

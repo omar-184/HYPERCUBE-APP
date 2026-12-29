@@ -3787,12 +3787,14 @@ dependencies = [
 name = "hc-pdf"
 version = "0.4.1"
 dependencies = [
+ "fontdb",
  "getrandom 0.3.4",
  "hc-core",
  "image",
  "lopdf",
  "pdfium-render",
  "rustybuzz",
+ "subsetter",
  "unicode-bidi",
  "unicode-normalization",
 ]

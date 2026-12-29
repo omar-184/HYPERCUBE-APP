@@ -16,6 +16,7 @@ use pdfium_render::prelude::*;
 
 mod carry;
 pub mod edit;
+pub mod editor;
 pub mod extract;
 pub mod forms;
 pub mod hidden;
@@ -285,21 +286,7 @@ impl Document {
     /// Draws a page (pages count from 1) at the given width in pixels,
     /// keeping its proportions, with form fields and annotations.
     pub fn render(&self, page: usize, width: u32) -> Result<Bitmap> {
-        let p = self.page(page)?;
-        let width = i32::try_from(width.clamp(16, 8000)).unwrap_or(8000);
-        let config = PdfRenderConfig::new()
-            .set_target_width(width)
-            .render_form_data(true)
-            .render_annotations(true);
-        let bitmap = p
-            .render_with_config(&config)
-            .map_err(crate::told::working)?;
-        let rgba = bitmap.as_image().map_err(crate::told::working)?.to_rgba8();
-        Ok(Bitmap {
-            width: rgba.width(),
-            height: rgba.height(),
-            rgba: rgba.into_raw(),
-        })
+        draw(&self.page(page)?, width)
     }
 
     /// A page's text as the PDF engine lists it, with nothing put right:
@@ -315,6 +302,24 @@ impl Document {
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.doc.save_to_bytes().map_err(crate::told::working)
     }
+}
+
+/// Draws a page at a width in pixels, with its forms and comments.
+fn draw(page: &PdfPage, width: u32) -> Result<Bitmap> {
+    let width = i32::try_from(width.clamp(16, 8000)).unwrap_or(8000);
+    let config = PdfRenderConfig::new()
+        .set_target_width(width)
+        .render_form_data(true)
+        .render_annotations(true);
+    let bitmap = page
+        .render_with_config(&config)
+        .map_err(crate::told::working)?;
+    let rgba = bitmap.as_image().map_err(crate::told::working)?.to_rgba8();
+    Ok(Bitmap {
+        width: rgba.width(),
+        height: rgba.height(),
+        rgba: rgba.into_raw(),
+    })
 }
 
 impl Bitmap {

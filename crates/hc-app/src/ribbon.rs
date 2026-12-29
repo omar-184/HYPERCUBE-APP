@@ -1,4 +1,5 @@
-//! The ribbon over a Word file, a workbook or a presentation: the engines'
+//! The ribbon over a Word file, a workbook, a presentation or a PDF. In the
+//! Office editors it has the engines'
 //! tools by tab and group, as people know them from Microsoft Office. A group
 //! has its everyday tools as buttons, then a menu with all of its tools, so
 //! none is more than a tab and a menu away.
@@ -194,6 +195,10 @@ type Own = (&'static str, &'static str, &'static str, &'static str);
 
 #[rustfmt::skip]
 const OWN: &[Own] = &[
+    ("edit-text", "M4 5h10 M9 5v10 M7 15h4 M13 19l1-3 5-5 2 2-5 5z", "Edit text", "تحرير النص"),
+    ("add-text", "M4 6V4h12v2 M10 4v12 M8 16h4 M18 14v6 M15 17h6", "Add text", "إضافة نص"),
+    ("delete-text", "M5 7h14 M10 7V4h4v3 M7 7l1 13h8l1-13 M10 11v5 M14 11v5", "Delete this text", "حذف هذا النص"),
+    ("save-copy", "M8 8h12v12H8z M4 16V4h12 M14 11v6 M11 14h6", "Save as a copy", "حفظ كنسخة"),
     ("cut", "M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M20 4L8.1 15.9 M14.5 14.5L20 20 M8.1 8.1L12 12", "Cut", "قص"),
     ("copy", "M9 9h11v11H9z M5 15H4V4h11v1", "Copy", "نسخ"),
     ("paste", "M9 4H6v17h12V4h-3 M9 2h6v4H9z", "Paste", "لصق"),
@@ -255,6 +260,64 @@ const OWN: &[Own] = &[
     ("sort-down", "M7 5v14 M4 16l3 3 3-3 M13 4h5l-5 6h5 M13 20l2.500-6 2.500 6 M14 18h3", "Sort Z to A", "ترتيب تنازلي"),
     ("filter", "M4 5h16l-6 7v6l-4 2v-8z", "Filter", "تصفية"),
     ("show", "M4 4h16v11H4z M10 7l4 2.500-4 2.500z M12 15v3 M8 21l4-3 4 3", "Start the show", "بدء العرض"),
+];
+
+/// The tabs over a PDF: every tool that works on an open PDF is in one.
+/// `pdf:ID` is a tool of the app; the others are the PDF editor's own.
+#[rustfmt::skip]
+const PDF: Everyday = &[
+    ("Home", "Edit", &["edit-text", "add-text"]),
+    ("Home", "Clipboard", &["paste", "cut", "copy"]),
+    ("Home", "Font", &["font", "size", "bold", "italic", "underline", "strike", "color"]),
+    ("Home", "Paragraph", &["left", "center", "right", "justify", "ltr", "rtl", "spacing"]),
+    ("Home", "Block", &["delete-text"]),
+    ("Home", "Editing", &["find"]),
+    ("Home", "File", &["save-copy"]),
+    ("Insert", "Text", &["add-text"]),
+    ("Insert", "Illustrations", &["pdf:picture"]),
+    ("Insert", "Sign", &["pdf:sign"]),
+    ("Insert", "Pages", &["pdf:page-numbers", "pdf:watermark", "pdf:overlay"]),
+    ("Insert", "Links", &["pdf:bookmarks"]),
+    ("Comment", "Text", &["pdf:highlight", "pdf:underline", "pdf:strike-out"]),
+    ("Comment", "Draw", &["pdf:box", "pdf:note"]),
+    ("Pages", "Order", &["pdf:organize", "pdf:rotate", "pdf:sort"]),
+    ("Pages", "Files", &["pdf:merge", "pdf:split", "pdf:extract-pages", "pdf:remove-pages"]),
+    ("Pages", "Size", &["pdf:crop", "pdf:page-size", "pdf:n-up"]),
+    ("Form", "Fill", &["pdf:fill-form"]),
+    ("Form", "Fields", &["pdf:text-field", "pdf:check-box", "pdf:dropdown"]),
+    ("Form", "Finish", &["pdf:flatten"]),
+    ("Protect", "Hide", &["pdf:redact"]),
+    ("Protect", "Lock", &["pdf:protect", "pdf:unlock"]),
+    ("Protect", "Data", &["pdf:metadata", "pdf:remove-metadata"]),
+    ("Convert", "Read", &["pdf:ocr", "pdf:ocr-area"]),
+    ("Convert", "To", &["pdf:from-pdf", "pdf:pdf-to-images", "pdf:extract-images"]),
+    ("Convert", "File", &["pdf:compress", "pdf:web-optimize", "pdf:repair"]),
+    ("Convert", "Look", &["pdf:compare", "pdf:viewer-prefs"]),
+];
+
+/// The names of its tabs that the Office editors do not have.
+const PDF_TABS: [(&str, &str); 7] = [
+    ("Home", "الرئيسية"),
+    ("Insert", "إدراج"),
+    ("Comment", "التعليقات"),
+    ("Pages", "الصفحات"),
+    ("Form", "النماذج"),
+    ("Protect", "الحماية"),
+    ("Convert", "التحويل"),
+];
+
+/// The buttons of the PDF's tabs that start one kind of a tool.
+#[rustfmt::skip]
+const PDF_KINDS: &[Own] = &[
+    ("picture", "M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15 9h0.100", "Picture", "صورة"),
+    ("highlight", "M4 21h16 M8 17v-4l8-9 4 3.5-8 9.500z M8 13l4 3.500", "Highlight", "تظليل"),
+    ("underline", "M7 4v7a5 5 0 0 0 10 0V4 M5 20h14", "Underline", "تسطير"),
+    ("strike-out", "M4 12h16 M16 7a4 4 0 0 0-4-3c-2.500 0-4 1.500-4 3.500 0 1.500 1 2.500 2 3 M8 16a4 4 0 0 0 4 4c2.500 0 4.500-1.500 4.500-4 0-1-0.300-1.500-0.800-2", "Strike out", "شطب"),
+    ("box", "M4 6h16v12H4z", "Box", "مربع"),
+    ("note", "M4 4h16v12h-8l-4 4v-4H4z M8 8h8 M8 12h5", "Note", "ملاحظة"),
+    ("text-field", "M3 7h18v10H3z M7 10v4 M6 10h2 M6 14h2", "Text box", "مربع نص"),
+    ("check-box", "M4 4h16v16H4z M8 12l3 3 5-6", "Check box", "مربع اختيار"),
+    ("dropdown", "M3 7h18v10H3z M14 11l2 2 2-2", "Dropdown", "قائمة منسدلة"),
 ];
 
 /// The own actions that open a menu, and show it with an arrow where their
@@ -422,6 +485,8 @@ fn everyday() -> Everyday {
         WORD
     } else if deck::is_open() {
         DECK
+    } else if crate::pdf_edit::is_open() {
+        PDF
     } else {
         SHEET
     }
@@ -450,6 +515,13 @@ fn of_group<'a>(tools: &'a [Tool], tab: &str, group: &str) -> Vec<&'a Tool> {
         .collect()
 }
 
+fn said(english: &'static str, arabic: &'static str, lang: Language) -> &'static str {
+    match lang {
+        Language::English => english,
+        Language::Arabic => arabic,
+    }
+}
+
 fn button(id: &str, words: bool, tools: &[Tool], lang: Language) -> Option<RibbonTool> {
     if let Some(tool) = id.strip_prefix("tool:") {
         let tool = tools.iter().find(|t| t.id == tool)?;
@@ -462,6 +534,25 @@ fn button(id: &str, words: bool, tools: &[Tool], lang: Language) -> Option<Ribbo
             ..RibbonTool::default()
         });
     }
+    if let Some(tool) = id.strip_prefix("pdf:") {
+        let (icon, label) = match PDF_KINDS.iter().find(|k| k.0 == tool) {
+            Some((_, icon, english, arabic)) => (*icon, said(english, arabic, lang)),
+            None => (
+                hc_ui::tool_words::about(tool)?.icon,
+                hc_ui::tools::TOOLS
+                    .iter()
+                    .find(|t| t.id == tool)?
+                    .name(lang),
+            ),
+        };
+        return Some(RibbonTool {
+            id: id.into(),
+            icon: icon.into(),
+            label: label.into(),
+            words,
+            ..RibbonTool::default()
+        });
+    }
     let (_, icon, english, arabic) = OWN.iter().find(|o| o.0 == id)?;
     let letter = icon.chars().count() == 1;
     let value_w = match id {
@@ -470,17 +561,12 @@ fn button(id: &str, words: bool, tools: &[Tool], lang: Language) -> Option<Ribbo
         "size" => 56.0,
         _ => 0.0,
     };
-    let words = words || id == "slide";
+    let words = words || matches!(id, "slide" | "edit-text" | "add-text" | "save-copy");
     Some(RibbonTool {
         id: id.into(),
         icon: if letter { "" } else { icon }.into(),
         letter: if letter { icon } else { "" }.into(),
-        label: match lang {
-            Language::English => english,
-            Language::Arabic => arabic,
-        }
-        .to_string()
-        .into(),
+        label: said(english, arabic, lang).into(),
         words,
         menu: words && MENUS.contains(&id),
         value_w,
@@ -524,7 +610,7 @@ fn row(tools: &[Tool], everyday: Everyday, tab: &str, lang: Language) -> Vec<Rib
 /// What the strip shows now, to change it only when that changes.
 #[derive(Default, PartialEq)]
 struct Shown {
-    /// 1 Word, 2 presentation, 3 workbook.
+    /// 1 Word, 2 presentation, 3 workbook, 4 PDF.
     kind: u8,
     lang: Option<Language>,
     tabs: Vec<String>,
@@ -544,22 +630,29 @@ pub fn tab() -> String {
 /// After any change to the open file or to what is selected.
 pub fn refresh(ui: &AppWindow) {
     let tools = tools();
-    if tools.is_empty() {
+    let pdf = crate::pdf_edit::is_open();
+    if tools.is_empty() && !pdf {
         return;
     }
     let kind = if word::is_open() {
         1
     } else if deck::is_open() {
         2
+    } else if pdf {
+        4
     } else {
         3
     };
     let now = passing();
-    let there: Vec<String> = tabs(tools)
-        .into_iter()
-        .filter(|t| !PASSING.contains(t) || now.contains(t))
-        .map(str::to_string)
-        .collect();
+    let there: Vec<String> = if pdf {
+        PDF_TABS.iter().map(|t| t.0.to_string()).collect()
+    } else {
+        tabs(tools)
+            .into_iter()
+            .filter(|t| !PASSING.contains(t) || now.contains(t))
+            .map(str::to_string)
+            .collect()
+    };
     let lang = language();
     let tab = SHOWN.with_borrow(|s| {
         if s.kind == kind && there.contains(&s.tab) {
@@ -591,7 +684,14 @@ fn show(ui: &AppWindow, tools: &[Tool], now: Shown) {
     }
     let lang = now.lang.unwrap_or(Language::English);
     if new_tabs {
-        let names: Vec<SharedString> = now.tabs.iter().map(|t| name(t, lang).into()).collect();
+        let names: Vec<SharedString> = (now.tabs.iter())
+            .map(
+                |t| match PDF_TABS.iter().find(|p| now.kind == 4 && p.0 == t) {
+                    Some((english, arabic)) => said(english, arabic, lang).into(),
+                    None => name(t, lang).into(),
+                },
+            )
+            .collect();
         bridge.set_tabs(ModelRc::new(VecModel::from(names)));
     }
     let at = now.tabs.iter().position(|t| *t == now.tab).unwrap_or(0);
@@ -607,7 +707,10 @@ fn show(ui: &AppWindow, tools: &[Tool], now: Shown) {
 /// Forgets the open tab: another file starts at Home.
 pub fn close(ui: &AppWindow) {
     ui.global::<RibbonBridge>().set_group("".into());
-    SHOWN.with_borrow_mut(|s| s.tab.clear());
+    SHOWN.with_borrow_mut(|s| {
+        s.tab.clear();
+        s.kind = 0;
+    });
 }
 
 /// Shows a tab of Word, with or without the menu of a group, as with a file
@@ -664,6 +767,19 @@ pub fn wire(ui: &AppWindow) {
     });
 }
 
+/// Shows a tab of a PDF, as with a file open.
+#[cfg(test)]
+pub fn pdf_example(ui: &AppWindow, tab: &str, lang: Language) {
+    let bridge = ui.global::<RibbonBridge>();
+    let names: Vec<SharedString> = PDF_TABS
+        .iter()
+        .map(|t| said(t.0, t.1, lang).into())
+        .collect();
+    bridge.set_at(PDF_TABS.iter().position(|t| t.0 == tab).unwrap() as i32);
+    bridge.set_tabs(ModelRc::new(VecModel::from(names)));
+    bridge.set_row(ModelRc::new(VecModel::from(row(&[], PDF, tab, lang))));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,6 +807,42 @@ mod tests {
             let own = tools.iter().filter(|t| Book::is_debug_step(t.id)).count();
             assert_eq!(listed + own, tools.len());
             assert_eq!(tabs(tools)[..2], ["Home", "Insert"]);
+        }
+    }
+
+    #[test]
+    fn every_pdf_tool_is_in_the_tabs() {
+        for (tab, _, ids) in PDF {
+            assert!(PDF_TABS.iter().any(|t| t.0 == *tab), "{tab}");
+            for id in *ids {
+                for lang in [Language::English, Language::Arabic] {
+                    let b = button(id, true, &[], lang).unwrap_or_else(|| panic!("{id}"));
+                    let shown = !b.icon.is_empty() || !b.letter.is_empty() || b.value_w > 0.0;
+                    assert!(shown && !b.label.is_empty(), "{id}");
+                }
+                if let Some(tool) = id.strip_prefix("pdf:") {
+                    let kind = crate::marking::of_button(tool).is_some();
+                    assert_eq!(kind, PDF_KINDS.iter().any(|k| k.0 == tool), "{tool}");
+                }
+            }
+        }
+        // Those that begin with other files are on Home; editing and
+        // comments have a button for each thing they do.
+        let elsewhere = [
+            "read",
+            "office",
+            "to-pdf",
+            "images-to-pdf",
+            "edit",
+            "annotate",
+            "form",
+        ];
+        for tool in hc_ui::tools::TOOLS.iter().filter(|t| t.available()) {
+            let there = PDF.iter().any(|e| {
+                e.2.iter()
+                    .any(|id| id.strip_prefix("pdf:") == Some(tool.id))
+            });
+            assert!(there != elsewhere.contains(&tool.id), "{}", tool.id);
         }
     }
 

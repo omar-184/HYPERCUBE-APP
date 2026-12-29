@@ -323,7 +323,7 @@ pub(crate) fn print(ui: &AppWindow, file: Option<PathBuf>) {
     #[cfg(target_os = "android")]
     {
         if let Some(file) = file
-            && !crate::android::print(&file)
+            && !crate::android::print(&crate::pdf_edit::now(&file))
         {
             ui.set_message(
                 match lang {
@@ -356,7 +356,8 @@ fn print_here(ui: &AppWindow, file: Option<PathBuf>, lang: Language) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let result = (|| {
-            let doc = hc_pdf::Document::open(&file).map_err(|e| e.to_string())?;
+            let doc =
+                hc_pdf::Document::open(&crate::pdf_edit::now(&file)).map_err(|e| e.to_string())?;
             let title = file
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())

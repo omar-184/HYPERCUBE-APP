@@ -231,8 +231,8 @@ pub const ABOUT: &[About] = &[
     a(
         "edit",
         "M4 20h4L19 9l-4-4L4 16z M13 7l4 4",
-        "Changes, adds and removes text and pictures on the page.",
-        "يغير النصوص والصور على الصفحة ويضيفها ويحذفها.",
+        "Changes, adds and removes text on the page, and adds pictures.",
+        "يغير نص الصفحة ويضيف إليه ويحذف منه، ويضيف صورًا.",
         "change text|write|add text|delete text|تعديل|كتابة|إضافة نص",
     ),
     a(

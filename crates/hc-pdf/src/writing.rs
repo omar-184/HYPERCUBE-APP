@@ -483,7 +483,7 @@ impl Document {
     /// How far the pen moves after `text` in a built-in font. PDFium only
     /// measures ink, so `text` is measured with a letter after it, less
     /// that letter alone: the right edges differ by the advance.
-    fn advance(&self, text: &str, font: PdfFontToken, size: f32) -> Result<f32> {
+    pub(crate) fn advance(&self, text: &str, font: PdfFontToken, size: f32) -> Result<f32> {
         let right = |t: &str| -> Result<f32> {
             let probe =
                 PdfPageTextObject::new(&self.doc, t, font, PdfPoints::new(size)).map_err(engine)?;

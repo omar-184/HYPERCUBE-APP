@@ -46,6 +46,8 @@ type Sign = Vec<Option<usize>>;
 enum Reach {
     /// Over spaces: "Vitamin D 25".
     Spaces,
+    /// Over spaces, but not between a number and a word: "37.5 (Low)".
+    Alike,
     /// Over any sign but a space: "a-b", "12-16".
     Signs,
     /// Only over the signs inside one number: "3/4/2026", "9.8".
@@ -69,26 +71,81 @@ pub(crate) fn read(letters: &[Drawn], space: f32) -> Option<Reading> {
     };
     let picture: Vec<char> = seen.iter().map(|s| level(char_of(s))).collect();
     for rtl in [mostly, !mostly] {
-        for reach in [Reach::Spaces, Reach::Signs, Reach::Number] {
+        let mut spare = None;
+        for reach in [Reach::Spaces, Reach::Alike, Reach::Signs, Reach::Number] {
             let order = if rtl {
                 backwards(&seen, &char_of, reach)
             } else {
                 forwards(&seen, &char_of, reach)
             };
             let plain: String = order.iter().map(char_of).collect();
+            let plain: String = paired(&plain).into_iter().collect();
             if laid_out(&plain, rtl) != picture {
                 continue;
             }
             let from: Vec<Option<usize>> = order.into_iter().flatten().collect();
-            let text = from.iter().map(|i| i.map_or(' ', |i| letters[i].c));
-            return Some(Reading {
-                text: text.collect(),
+            let text: String = from
+                .iter()
+                .map(|i| i.map_or(' ', |i| letters[i].c))
+                .collect();
+            let reading = Reading {
+                text: paired(&text).into_iter().collect(),
                 from,
                 rtl,
-            });
+            };
+            // Several readings can look the same: "37.5 (Low)" and
+            // "Low( 37.5)". Brackets hold on to what is in them.
+            if brackets_hold(&plain) {
+                return Some(reading);
+            }
+            spare.get_or_insert(reading);
+        }
+        if spare.is_some() {
+            return spare;
         }
     }
     None
+}
+
+/// The engine turns some brackets round where Arabic and Latin words meet.
+/// When the brackets of a line do not pair, every other one opens.
+fn paired(text: &str) -> Vec<char> {
+    let mut out: Vec<char> = text.chars().collect();
+    for (open, close) in [('(', ')'), ('[', ']'), ('{', '}'), ('«', '»')] {
+        let at: Vec<usize> = (0..out.len())
+            .filter(|&i| out[i] == open || out[i] == close)
+            .collect();
+        let mut depth = 0;
+        let pairs = at.iter().all(|&i| {
+            depth += if out[i] == open { 1 } else { -1 };
+            depth >= 0
+        });
+        if at.len().is_multiple_of(2) && !(pairs && depth == 0) {
+            for (n, i) in at.into_iter().enumerate() {
+                out[i] = if n % 2 == 0 { open } else { close };
+            }
+        }
+    }
+    out
+}
+
+/// Whether brackets stand close to what is inside them and apart from what
+/// is before. Which way round they are does not count: the PDF engine turns
+/// some of them.
+fn brackets_hold(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let at: Vec<usize> = (0..chars.len())
+        .filter(|&i| matches!(chars[i], '(' | ')'))
+        .collect();
+    if at.len() % 2 == 1 {
+        return true;
+    }
+    let space = |i: Option<usize>| {
+        i.and_then(|i| chars.get(i))
+            .is_none_or(|c| c.is_whitespace())
+    };
+    at.chunks(2)
+        .all(|pair| !space(Some(pair[0] + 1)) && !space(pair[1].checked_sub(1)))
 }
 
 /// The signs of a line from the left, with spaces put in.
@@ -150,11 +207,16 @@ fn backwards(seen: &[Sign], char_of: &dyn Fn(&Sign) -> char, reach: Reach) -> Ve
         let mut last = i;
         for (j, &c) in chars.iter().enumerate().skip(i + 1) {
             if ltr(c) {
+                let apart =
+                    chars[last + 1..j].contains(&' ') && chars[last].is_numeric() != c.is_numeric();
+                if apart && matches!(reach, Reach::Alike) {
+                    break;
+                }
                 last = j;
                 continue;
             }
             let over = match reach {
-                Reach::Spaces => !turns(c),
+                Reach::Spaces | Reach::Alike => !turns(c),
                 Reach::Signs => !turns(c) && c != ' ',
                 Reach::Number => matches!(c, '.' | ',' | '/' | ':' | '٫' | '٬'),
             };
@@ -248,6 +310,15 @@ mod tests {
     }
 
     #[test]
+    fn brackets_pair_again() {
+        let of = |t: &str| paired(t).into_iter().collect::<String>();
+        assert_eq!(of("قيمة (Low( وحدة"), "قيمة (Low) وحدة");
+        assert_eq!(of("(a) و (b)"), "(a) و (b)");
+        assert_eq!(of("((a) b)"), "((a) b)");
+        assert_eq!(of("أ) واحد"), "أ) واحد");
+    }
+
+    #[test]
     fn mixed_lines_are_read_in_order() {
         for (text, rtl) in [
             ("تقرير المختبر للمريضة", true),
@@ -257,10 +328,10 @@ mod tests {
             ("Name: سارة أحمد (ward 3)", false),
             ("Result 12-16 in the ward", false),
             ("العمر ٤٥ سنة", true),
+            ("قيمة Vitamin D هي 37.5 (Low) وحدة.", true),
         ] {
             let read = read(&drawn(text, rtl), 0.5).unwrap();
-            let plain = |t: &str| t.chars().map(level).collect::<String>();
-            assert_eq!(read.text, plain(text));
+            assert_eq!(read.text, text);
             assert_eq!(read.rtl, rtl, "{text}");
             assert_eq!(read.from.len(), read.text.chars().count());
         }

@@ -51,6 +51,7 @@ mod ocr;
 mod outside;
 mod pages;
 mod password;
+mod pdf_edit;
 mod reach;
 mod reader;
 mod recovery;
@@ -85,7 +86,16 @@ enum Job {
         generation: u64,
         path: PathBuf,
         password: Option<String>,
+        /// The same file again after a change: keep the place.
+        refresh: bool,
     },
+    /// Changing text on a page.
+    Edit {
+        generation: u64,
+        ask: pdf_edit::draw::Ask,
+    },
+    /// Answers when all before it is done.
+    Wait(Sender<()>),
     Render {
         generation: u64,
         page: usize,
@@ -169,6 +179,8 @@ struct State {
     sheet: Option<sheet::SheetState>,
     /// The open presentation, if any.
     deck: Option<deck::DeckState>,
+    /// The open PDF and its changes, if any.
+    pdf: Option<pdf_edit::PdfState>,
     /// Which pages of the open PDF are scans, as far as they were drawn.
     picture: Vec<bool>,
     /// Finding, picking and copying text.
@@ -235,6 +247,7 @@ impl State {
             word: None,
             sheet: None,
             deck: None,
+            pdf: None,
             picture: Vec::new(),
             reading: reader::Reading::default(),
             tabs: tabs::AppTabs::default(),
@@ -439,6 +452,7 @@ fn wire(ui: &AppWindow) {
     reader::wire(ui);
     outside::wire(ui);
     pages::wire(ui);
+    pdf_edit::wire(ui);
     password::wire(ui);
     updates::wire(ui);
     reach::wire(ui);
@@ -673,11 +687,17 @@ fn wire(ui: &AppWindow) {
             files::open_office(&ui);
         } else if id == "to-pdf" {
             files::convert_to_pdf(&ui);
+        } else if id == "edit" {
+            if pdf_edit::is_open() {
+                pdf_edit::start(&ui);
+            } else {
+                edit_a_file(&ui);
+            }
         } else if let Some(tool) = tools::TOOLS
             .iter()
             .find(|t| t.id == id.as_str() && marking::is_marking_tool(t.id))
         {
-            marking::start(&ui, tool.id);
+            marking::start(&ui, tool.id, None);
         } else {
             open_form(&ui, &id);
         }
@@ -832,6 +852,18 @@ pub(crate) fn open_form(ui: &AppWindow, id: &str) {
     show_form(ui, tool, source);
 }
 
+/// Asks for a PDF and opens it to change its text.
+fn edit_a_file(ui: &AppWindow) {
+    let w = ui.as_weak();
+    crate::dialog::FileDialog::new()
+        .add_filter("PDF", &["pdf", "PDF"])
+        .pick_file(move |path| {
+            let Some(ui) = w.upgrade() else { return };
+            with_state(|s| s.after_open = Some("edit"));
+            open(&ui, path);
+        });
+}
+
 /// Shows `tool`'s sheet, for `source` when it has one.
 fn show_form(ui: &AppWindow, tool: &'static tools::Tool, source: Option<PathBuf>) {
     let lang = language();
@@ -890,7 +922,7 @@ fn read_for_form(ui: &AppWindow, tool: &'static str, source: Option<PathBuf>) {
     ui.set_form_busy(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let read = std::fs::read(&source).map_err(|e| e.to_string());
+        let read = std::fs::read(pdf_edit::now(&source)).map_err(|e| e.to_string());
         let found = read.and_then(|b| read_for(tool, &b));
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let same =
@@ -1328,6 +1360,7 @@ pub(crate) fn show_home(ui: &AppWindow) {
     word::close(ui);
     sheet::close(ui);
     deck::close(ui);
+    pdf_edit::close(ui);
     reader::reset(ui, false);
     ui.set_viewing(false);
     ui.set_message(SharedString::new());
@@ -1362,6 +1395,10 @@ pub(crate) fn open_in_view(ui: &AppWindow, path: PathBuf) {
     sheet::close(ui);
     deck::close(ui);
     word::close(ui);
+    let office = word::is_word(&path) || deck::is_slides(&path) || sheet::is_sheet(&path);
+    if office || markdown::is_markdown(&path) {
+        pdf_edit::close(ui);
+    }
     if word::is_word(&path) {
         markdown::close(ui);
         word::open(ui, path);
@@ -1383,14 +1420,16 @@ pub(crate) fn open_in_view(ui: &AppWindow, path: PathBuf) {
     }
     markdown::close(ui);
     let password = password::of_pdf(&path);
+    let shown = pdf_edit::open(ui, &path);
     with_state(|s| {
         // Until it is read, it is at its start.
         s.current = 0;
         s.generation += 1;
         let _ = s.jobs.send(Job::Open {
             generation: s.generation,
-            path: path.clone(),
+            path: shown,
             password,
+            refresh: false,
         });
         s.file = Some(path);
     });
@@ -1421,13 +1460,18 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                 s.asked = vec![0; s.sizes.len()];
                 s.current = s.current.min(s.sizes.len().saturating_sub(1));
             });
-            reader::reset(ui, true);
-            markdown::show_headings(ui, found.headings);
+            reader::refreshed(ui);
+            if pdf_edit::is_open() {
+                reader::read_contents(ui, generation, pdf_edit::now(&path));
+            } else {
+                markdown::show_headings(ui, found.headings);
+            }
             relayout(ui);
         }
         Err(e) => {
             let locked = std::fs::read(&path).is_ok_and(|b| hc_pdf::secure::is_protected(&b));
             with_state(|s| s.file = None);
+            pdf_edit::close(ui);
             tabs::failed(ui);
             ui.set_viewing(false);
             if locked {
@@ -1460,7 +1504,8 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             if markdown::is_markdown(&path) {
                 markdown::show_headings(ui, found.headings);
             } else {
-                reader::read_contents(ui, generation, path.clone());
+                reader::read_contents(ui, generation, pdf_edit::now(&path));
+                pdf_edit::opened(ui);
             }
             ui.set_scroll_y(0.0);
             ui.set_viewing(true);
@@ -1477,9 +1522,10 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
                 go_to(ui, page);
             }
             marking::resume(ui);
-            if let Some(tool) = with_state(|s| s.after_open.take()) {
-                marking::start(ui, tool);
-                marking::pick_kind(ui, hc_ui::marks::MarkKind::AddText);
+            match with_state(|s| s.after_open.take()) {
+                Some("new") => pdf_edit::start_new(ui),
+                Some(_) => pdf_edit::start(ui),
+                None => {}
             }
         }
     }
@@ -1636,6 +1682,7 @@ fn refresh_view(ui: &AppWindow) {
         }
     });
     update_page_label(ui);
+    pdf_edit::moved(ui);
 }
 
 fn update_page_label(ui: &AppWindow) {
@@ -1699,6 +1746,7 @@ fn zoom_at(ui: &AppWindow, x: f32, y: f32, step: impl Fn(f32) -> f32) {
 /// newest request first, dropping requests for files no longer open.
 fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
     let mut doc: Option<hc_pdf::Document> = None;
+    let mut desk = pdf_edit::draw::Desk::default();
     let mut generation = 0;
     let mut queue: Vec<(usize, u32)> = Vec::new();
     // Pages whose letters are wanted, text to copy, and what is being found:
@@ -1722,14 +1770,26 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                 Err(TryRecvError::Disconnected) => return,
             }
         }
+        let mut asks = Vec::new();
         for job in jobs {
             match job {
+                Job::Edit { generation: g, ask } => {
+                    if g == generation {
+                        asks.push(ask);
+                    }
+                }
+                Job::Wait(done) => {
+                    let _ = done.send(());
+                }
                 Job::Open {
                     generation: g,
                     path,
                     password,
+                    refresh,
                 } => {
                     generation = g;
+                    asks.clear();
+                    desk.clear();
                     queue.clear();
                     unread.clear();
                     copies.clear();
@@ -1747,7 +1807,7 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                         doc = Some(d);
                         Ok(Opened {
                             sizes,
-                            refresh: false,
+                            refresh,
                             headings: Vec::new(),
                         })
                     });
@@ -1825,6 +1885,12 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
                 }
             }
         }
+        if !asks.is_empty() {
+            let g = generation;
+            desk.work(asks, doc.as_ref(), |told| {
+                let _ = ui.upgrade_in_event_loop(move |ui| pdf_edit::told(&ui, g, told));
+            });
+        }
         let Some(d) = doc.as_ref() else {
             queue.clear();
             unread.clear();
@@ -1864,7 +1930,8 @@ fn pdf_thread(inbox: Receiver<Job>, ui: slint::Weak<AppWindow>) {
             }
             continue;
         };
-        match d.render(page + 1, width) {
+        let drawn = desk.render(page, width);
+        match drawn.unwrap_or_else(|| d.render(page + 1, width)) {
             Ok(bitmap) => {
                 let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
                     &bitmap.rgba,

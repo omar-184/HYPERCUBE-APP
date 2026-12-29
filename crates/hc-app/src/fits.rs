@@ -777,6 +777,66 @@ fn the_tabs_of_office_files_can_be_used() {
     );
 }
 
+/// A PDF in view with its tabs, and a block of its text open.
+fn pdf_with(ui: &AppWindow, tab: &str) {
+    reader(ui);
+    let lang = if ui.global::<crate::ui::Theme>().get_rtl() {
+        hc_ui::Language::Arabic
+    } else {
+        hc_ui::Language::English
+    };
+    let b = ui.global::<crate::ui::PdfBridge>();
+    b.set_open(true);
+    b.set_on(true);
+    b.set_typing(true);
+    b.set_font("Times New Roman".into());
+    b.set_size("12".into());
+    b.set_page_w(300.0);
+    b.set_page_h(424.0);
+    b.set_frame_x(0.1);
+    b.set_frame_y(0.1);
+    b.set_frame_w(0.8);
+    b.set_frame_h(0.2);
+    crate::ribbon::pdf_example(ui, tab, lang);
+}
+
+#[test]
+fn the_tabs_of_a_pdf_can_be_used() {
+    type Open = fn(&AppWindow);
+    let tabs: [(&str, Open); 3] = [
+        ("Home", |ui| pdf_with(ui, "Home")),
+        ("Comment", |ui| pdf_with(ui, "Comment")),
+        ("Convert", |ui| pdf_with(ui, "Convert")),
+    ];
+    for (tab, open) in tabs {
+        everywhere(&format!("pdf-{tab}"), open, |ui, place| {
+            let (width, height) = {
+                let s = ui.window().size();
+                (s.width as f32, s.height as f32)
+            };
+            let ribbon = ElementHandle::find_by_element_type_name(ui, "Ribbon")
+                .find(|e| e.size().height > 0.0)
+                .unwrap_or_else(|| panic!("{place}: no tabs"));
+            for (kind, least) in [("RibbonTab", 3), ("RibbonButton", 2)] {
+                let seen = ribbon
+                    .query_descendants()
+                    .match_descendants()
+                    .match_inherits(kind)
+                    .find_all()
+                    .into_iter()
+                    .filter(|e| {
+                        let (p, s) = (e.absolute_position(), e.size());
+                        s.width > 0.0 && p.x >= -0.5 && p.x + s.width <= width + 0.5
+                    })
+                    .count();
+                assert!(seen >= least, "{place}: {seen} {kind}");
+            }
+            let end = ribbon.absolute_position().y + ribbon.size().height;
+            assert!(end < height * 0.5, "{place}: the tabs end at {end}");
+        });
+    }
+}
+
 /// The viewer on a touch screen, tablets too.
 fn touch_view(ui: &AppWindow) -> &AppWindow {
     ui.set_touch(true);

@@ -204,6 +204,10 @@ export component Ribbon inherits Rectangle {
     pure callback is-on(string) -> bool;
     pure callback is-enabled(string) -> bool;
     pure callback is-flipped(string) -> bool;
+    // A PDF's tools are in the app's own list, not in the panel beside the
+    // page.
+    in property <bool> own-tools;
+    callback show-tools;
     // An action of the editor, where its button is, and how wide.
     callback clicked(string, length, length);
     // The name of the button under the pointer, and where.
@@ -256,7 +260,7 @@ export component Ribbon inherits Rectangle {
         clicked => {
             RibbonBridge.group = "";
             root.clicked("", 0px, 0px);
-            ToolsBridge.toggle();
+            if (root.own-tools) { root.show-tools(); } else { ToolsBridge.toggle(); }
         }
     }
     strip := Rectangle {

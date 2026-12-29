@@ -12,6 +12,7 @@ use hc_ui::form::{copy_path, suffix};
 use hc_ui::marks::{self, Desk, MarkKind, Session};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
+use crate::tabs::is_fresh;
 use crate::ui::{AppWindow, MarkItem};
 use crate::{file_name, language, open, with_state};
 
@@ -54,7 +55,7 @@ pub fn is_marking_tool(tool: &str) -> bool {
 }
 
 /// Every kind, in the order the interface numbers them.
-const ALL: [MarkKind; 14] = [
+const ALL: [MarkKind; 12] = [
     MarkKind::Blacken,
     MarkKind::Highlight,
     MarkKind::Underline,
@@ -65,8 +66,6 @@ const ALL: [MarkKind; 14] = [
     MarkKind::TextField,
     MarkKind::CheckBox,
     MarkKind::Dropdown,
-    MarkKind::AddText,
-    MarkKind::Retype,
     MarkKind::Picture,
     MarkKind::ReadText,
 ];
@@ -96,12 +95,8 @@ fn title(tool: &str, lang: Language) -> &'static str {
         ("form", Language::Arabic) => {
             "اختر نوع الحقل، ثم اسحب مربعًا حيث تريده. عبّئه لاحقًا بأداة تعبئة نموذج."
         }
-        ("edit", Language::English) => {
-            "Change text: type the new text, then drag over the old. Add text or a picture: drag a box."
-        }
-        ("edit", Language::Arabic) => {
-            "لتغيير نص: اكتب النص الجديد ثم اسحب فوق القديم. لإضافة نص أو صورة: اسحب مربعًا."
-        }
+        ("picture", Language::English) => "Drag a box where the picture goes, then pick it.",
+        ("picture", Language::Arabic) => "اسحب مربعًا حيث تريد الصورة، ثم اخترها.",
         ("ocr-area", Language::English) => {
             "Drag a box over text on the page. Its text is read and copied, ready to paste."
         }
@@ -138,8 +133,8 @@ fn show(ui: &AppWindow) {
 }
 
 /// Starts markup mode for `tool` on the open file (asking for one if none
-/// is open). Sign first asks for the signature.
-pub fn start(ui: &AppWindow, tool: &'static str) {
+/// is open), with one of its kinds picked. Sign first asks for the signature.
+pub fn start(ui: &AppWindow, tool: &'static str, kind: Option<MarkKind>) {
     if with_state(|s| s.file.is_none() || s.sizes.is_empty()) {
         let w = ui.as_weak();
         crate::dialog::FileDialog::new()
@@ -151,14 +146,48 @@ pub fn start(ui: &AppWindow, tool: &'static str) {
             });
         return;
     }
-    begin(ui, tool);
+    let go = move |ui: &AppWindow| {
+        begin(ui, tool);
+        let at = kind.and_then(|kind| marks::kinds(tool).iter().position(|&k| k == kind));
+        if let Some(i) = at {
+            ui.set_mark_kind(i as i32);
+        }
+    };
+    if in_place(tool) && crate::pdf_edit::is_open() {
+        crate::pdf_edit::allowed(ui, go);
+    } else {
+        go(ui);
+    }
 }
 
-/// Picks a kind on the markup bar (a new PDF starts on Add text).
-pub fn pick_kind(ui: &AppWindow, kind: MarkKind) {
-    let tool = here(|s| s.tool).unwrap_or_default();
-    if let Some(i) = marks::kinds(tool).iter().position(|&k| k == kind) {
-        ui.set_mark_kind(i as i32);
+/// Whether what `tool` draws goes into the open PDF, to be saved with it.
+/// Blackening goes into a copy: the opened file keeps what is to be hidden,
+/// and so would its backup.
+fn in_place(tool: &str) -> bool {
+    !matches!(tool, "redact" | "ocr-area")
+}
+
+/// The tool and kind behind a button of the PDF's tabs that starts one kind.
+pub fn of_button(id: &str) -> Option<(&'static str, MarkKind)> {
+    Some(match id {
+        "highlight" => ("annotate", MarkKind::Highlight),
+        "underline" => ("annotate", MarkKind::Underline),
+        "strike-out" => ("annotate", MarkKind::StrikeOut),
+        "box" => ("annotate", MarkKind::Box),
+        "note" => ("annotate", MarkKind::Note),
+        "picture" => ("picture", MarkKind::Picture),
+        "text-field" => ("form", MarkKind::TextField),
+        "check-box" => ("form", MarkKind::CheckBox),
+        "dropdown" => ("form", MarkKind::Dropdown),
+        _ => return None,
+    })
+}
+
+/// Before text is changed: marks that are not on the page yet are asked
+/// about, and the bar goes.
+pub fn leave(ui: &AppWindow) {
+    if ui.get_mark_mode() {
+        ui.invoke_mark_cancel();
     }
 }
 
@@ -217,6 +246,7 @@ pub fn resume(ui: &AppWindow) {
     ui.set_mark_title(title(tool, lang).into());
     // Copying text out of an area changes nothing in the file.
     ui.set_mark_saves(tool != "ocr-area");
+    ui.set_mark_in_place(in_place(tool) || with_state(|s| s.file.as_deref().is_some_and(is_fresh)));
     ui.set_mark_status(SharedString::new());
     ui.set_mark_note_text(text.into());
     ui.set_mark_busy(false);
@@ -426,7 +456,16 @@ fn drop_marks(ui: &AppWindow) {
     resume(ui);
 }
 
-/// Writes the marked copy on a worker thread, then opens it.
+/// What came of the marks.
+enum Done {
+    /// The open PDF with them, and the page of the first.
+    Changed(Vec<u8>, usize),
+    /// A copy.
+    Copy(PathBuf),
+}
+
+/// Puts the marks on the pages on a worker thread: into the open PDF, or into
+/// a copy that is then opened.
 fn apply(ui: &AppWindow) {
     let Some(source) = with_state(|s| s.file.clone()) else {
         return;
@@ -439,9 +478,9 @@ fn apply(ui: &AppWindow) {
         return;
     }
     let lang = language();
-    // A new PDF, not saved anywhere yet, changes in place: Save puts it
-    // where the person picks.
-    let fresh = crate::tabs::is_fresh(&source);
+    // The open PDF changes in place, to be saved with its other changes.
+    let fresh = is_fresh(&source) || in_place(tool);
+    let read = crate::pdf_edit::now(&source);
     let folder = if fresh {
         None
     } else {
@@ -454,13 +493,10 @@ fn apply(ui: &AppWindow) {
     ui.set_mark_status(SharedString::new());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let result = (|| -> Result<PathBuf, String> {
-            let mut doc = Document::open(&source).map_err(|e| e.to_string())?;
+        let result = (|| -> Result<Done, String> {
+            let mut doc = Document::open(&read).map_err(|e| e.to_string())?;
             let mut blacken = Vec::new();
             let mut fields = Vec::new();
-            // Old text is changed before anything new is drawn over it.
-            let mut list = list;
-            list.sort_by_key(|m| m.kind != MarkKind::Retype);
             for m in &list {
                 let area = Area {
                     page: m.page,
@@ -485,8 +521,6 @@ fn apply(ui: &AppWindow) {
                         fields.push((m.clone(), area));
                         Ok(())
                     }
-                    MarkKind::Retype => doc.retype(area, &m.text),
-                    MarkKind::AddText => doc.add_text(area, &m.text, [0, 0, 0]),
                     MarkKind::Picture => doc.place_image_file(std::path::Path::new(&m.text), area),
                     MarkKind::Sign => match &signature {
                         Some(Signature::Drawn(s, ratio)) => doc.place_strokes(s, *ratio, area),
@@ -503,28 +537,8 @@ fn apply(ui: &AppWindow) {
             if !blacken.is_empty() {
                 doc.redact(&blacken, 200).map_err(|e| e.to_string())?;
             }
-            let out = if fresh {
-                // Each change goes in a folder of its own under the same
-                // name: the old one may still be open for viewing.
-                let dir = source.parent().unwrap_or(std::path::Path::new("."));
-                let name = source.file_name().unwrap_or_default();
-                let next = (1..)
-                    .map(|n| dir.join(format!("edit {n}")))
-                    .find(|d| !d.exists())
-                    .expect("some folder name is free");
-                std::fs::create_dir_all(&next).map_err(|e| e.to_string())?;
-                next.join(name)
-            } else {
-                let named = match (&folder, source.file_name()) {
-                    (Some(folder), Some(name)) => folder.join(name),
-                    _ => source.clone(),
-                };
-                copy_path(&named, suffix(tool, lang))
-            };
-            if fields.is_empty() {
-                doc.save(&out).map_err(|e| e.to_string())?;
-            } else {
-                let mut bytes = doc.to_bytes().map_err(|e| e.to_string())?;
+            let mut bytes = doc.to_bytes().map_err(|e| e.to_string())?;
+            if !fields.is_empty() {
                 let mut taken: Vec<String> = hc_pdf::forms::fields(&bytes)
                     .map_err(|e| e.to_string())?
                     .into_iter()
@@ -536,9 +550,18 @@ fn apply(ui: &AppWindow) {
                         .map_err(|e| e.to_string())?;
                     taken.push(name);
                 }
-                hc_core::files::write(&out, bytes).map_err(|e| e.to_string())?;
             }
-            Ok(out)
+            if fresh {
+                let page = list.first().map_or(1, |m| m.page).max(1) - 1;
+                return Ok(Done::Changed(bytes, page));
+            }
+            let named = match (&folder, source.file_name()) {
+                (Some(folder), Some(name)) => folder.join(name),
+                _ => source.clone(),
+            };
+            let out = copy_path(&named, suffix(tool, lang));
+            hc_core::files::write(&out, bytes).map_err(|e| e.to_string())?;
+            Ok(Done::Copy(out))
         })();
         let _ = weak.upgrade_in_event_loop(move |ui| {
             // Another file may have come into view meanwhile.
@@ -547,21 +570,24 @@ fn apply(ui: &AppWindow) {
                 ui.set_mark_busy(false);
             }
             match result {
-                Ok(out) => {
+                Ok(Done::Copy(out)) => {
                     forget(&source);
                     if in_view {
                         resume(&ui);
                     }
-                    if fresh {
-                        // Still the same new file, in the same tab, and
-                        // ready for more text.
-                        crate::tabs::moved(&source, &out);
-                        ui.set_md_unsaved(true);
-                        crate::with_state(|s| s.after_open = Some(tool));
-                    }
                     open(&ui, out);
-                    if fresh {
-                        ui.set_md_unsaved(true);
+                }
+                Ok(Done::Changed(bytes, page)) => {
+                    // Out of view, or changed meanwhile, the marks wait on it.
+                    if !in_view || crate::pdf_edit::now(&source) != read {
+                        return;
+                    }
+                    match crate::pdf_edit::changed(&ui, &bytes, page) {
+                        Ok(()) => {
+                            forget(&source);
+                            resume(&ui);
+                        }
+                        Err(e) => ui.set_mark_status(crate::errors::told(e)),
                     }
                 }
                 Err(e) if in_view => ui.set_mark_status(crate::errors::told(e)),
