@@ -18,6 +18,10 @@ getrandom = "0.3"
 rustybuzz = "0.20"
 unicode-bidi = "0.3"
 unicode-normalization = "0.1"
+# Changed text in the font it had: finding that font on this computer, and
+# putting only the letters used into the file.
+fontdb = { version = "0.24", default-features = false, features = ["fs"] }
+subsetter = "0.2.6"
 
 [lints]
 workspace = true

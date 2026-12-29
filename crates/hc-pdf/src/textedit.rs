@@ -143,16 +143,16 @@ fn read_run(run: &[Piece]) -> Option<Result<(Reading, Vec<Glyph>)>> {
 }
 
 /// The built-in font closest to a piece's own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Style {
-    serif: bool,
-    fixed: bool,
-    bold: bool,
-    italic: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Style {
+    pub(crate) serif: bool,
+    pub(crate) fixed: bool,
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
 }
 
 impl Style {
-    fn of(font: &PdfFont) -> Style {
+    pub(crate) fn of(font: &PdfFont) -> Style {
         let name = font.name().to_lowercase();
         Style {
             serif: font.is_serif()
@@ -164,7 +164,16 @@ impl Style {
         }
     }
 
-    fn token(self, doc: &mut PdfDocument) -> PdfFontToken {
+    /// The name of the font, as people know it.
+    pub(crate) fn name(self) -> &'static str {
+        match (self.fixed, self.serif) {
+            (true, _) => "Courier",
+            (false, true) => "Times",
+            _ => "Helvetica",
+        }
+    }
+
+    pub(crate) fn token(self, doc: &mut PdfDocument) -> PdfFontToken {
         let fonts = doc.fonts_mut();
         match (self.fixed, self.serif, self.bold, self.italic) {
             (true, _, false, false) => fonts.courier(),
