@@ -163,7 +163,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
 }
 
 /// `PAGE:NUMBER,NUMBER`, counted from 1.
-fn which(text: &str) -> Result<(usize, Vec<usize>), String> {
+pub(crate) fn which(text: &str) -> Result<(usize, Vec<usize>), String> {
     (text.split_once(':'))
         .and_then(|(p, list)| {
             let list: Option<Vec<usize>> = (list.split(','))
@@ -171,10 +171,10 @@ fn which(text: &str) -> Result<(usize, Vec<usize>), String> {
                 .collect();
             Some((p.trim().parse().ok()?, list?))
         })
-        .ok_or_else(|| format!("`{text}`: give PAGE:NUMBER, as `hc edit things` lists\n"))
+        .ok_or_else(|| format!("`{text}`: give PAGE:NUMBER, as the list shows\n"))
 }
 
-fn number(v: &str) -> Result<f32, String> {
+pub(crate) fn number(v: &str) -> Result<f32, String> {
     (v.trim_end_matches('%').trim().parse())
         .ok()
         .filter(|n: &f32| n.is_finite())
@@ -319,7 +319,7 @@ fn things(doc: &Document, f: &Flags) -> Result<String, String> {
 }
 
 /// `\n` as typed on a command line.
-fn lines(text: &str) -> String {
+pub(crate) fn lines(text: &str) -> String {
     text.replace("\\n", "\n")
 }
 
@@ -415,7 +415,7 @@ fn restyle(f: &Flags) -> Result<Restyle, String> {
     })
 }
 
-fn color(s: &str) -> Result<[u8; 3], String> {
+pub(crate) fn color(s: &str) -> Result<[u8; 3], String> {
     let hex = s.trim_start_matches('#');
     let part = |i: usize| {
         hex.get(i..i + 2)

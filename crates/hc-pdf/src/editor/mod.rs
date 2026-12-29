@@ -18,12 +18,12 @@
 mod arrange;
 mod blocks;
 mod content;
-mod drawing;
+pub(crate) mod drawing;
 mod fonts;
 mod lay;
 mod page;
 mod spacing;
-mod things;
+pub(crate) mod things;
 mod tokens;
 mod write;
 pub use arrange::{Line, around, line_up, middle, moved, sized, space_out, turned};

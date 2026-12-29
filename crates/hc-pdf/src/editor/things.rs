@@ -123,7 +123,7 @@ fn unreadable() -> PdfError {
     PdfError::Invalid("the drawing of this page cannot be read for certain".into())
 }
 
-fn page_id(doc: &lopdf::Document, page: usize) -> Result<ObjectId> {
+pub(crate) fn page_id(doc: &lopdf::Document, page: usize) -> Result<ObjectId> {
     let pages = doc.get_pages();
     let id = u32::try_from(page).ok().and_then(|p| pages.get(&p));
     id.copied().ok_or(PdfError::NoSuchPage {
@@ -164,26 +164,33 @@ fn resources(doc: &lopdf::Document, id: ObjectId) -> Dictionary {
     out
 }
 
+/// The page as it is seen, in points from its top left, to the page's own
+/// numbers; and its width and height as seen.
+pub(crate) fn seen_page(doc: &lopdf::Document, id: ObjectId) -> Result<(Matrix, (f64, f64))> {
+    let frame = crate::forms::page_frame(doc, id)?;
+    let (w, h) = frame.visible();
+    let point = |x: f32, y: f32| {
+        let (x, y) = frame.to_page(x, h - y);
+        [f64::from(x), f64::from(y)]
+    };
+    let (o, x, y) = (point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0));
+    // Steps of one point along the page's own axes.
+    let step = |a: f64, b: f64| (a - b).round();
+    let to_page = [
+        step(x[0], o[0]),
+        step(x[1], o[1]),
+        step(y[0], o[0]),
+        step(y[1], o[1]),
+        o[0],
+        o[1],
+    ];
+    Ok((to_page, (f64::from(w), f64::from(h))))
+}
+
 impl Sheet {
     fn read(doc: &lopdf::Document, page: usize) -> Result<Sheet> {
         let id = page_id(doc, page)?;
-        let frame = crate::forms::page_frame(doc, id)?;
-        let (w, h) = frame.visible();
-        let point = |x: f32, y: f32| {
-            let (x, y) = frame.to_page(x, h - y);
-            [f64::from(x), f64::from(y)]
-        };
-        let (o, x, y) = (point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0));
-        // Steps of one point along the page's own axes.
-        let step = |a: f64, b: f64| (a - b).round();
-        let to_page = [
-            step(x[0], o[0]),
-            step(x[1], o[1]),
-            step(y[0], o[0]),
-            step(y[1], o[1]),
-            o[0],
-            o[1],
-        ];
+        let (to_page, size) = seen_page(doc, id)?;
         let mut resources = resources(doc, id);
         let mut data = content(doc, id)?;
         // Things that were put away while the engine wrote the page.
@@ -207,7 +214,7 @@ impl Sheet {
                 return Ok(Sheet {
                     id,
                     to_page,
-                    size: (f64::from(w), f64::from(h)),
+                    size,
                     resources,
                     drawing,
                 });
@@ -1057,7 +1064,7 @@ fn onto([top, _, right, low]: &[Point; 4]) -> Matrix {
 }
 
 /// Puts a picture file into the PDF. Gives it, and its size in pixels.
-fn embed(doc: &mut lopdf::Document, file: &[u8]) -> Result<(ObjectId, (f64, f64))> {
+pub(crate) fn embed(doc: &mut lopdf::Document, file: &[u8]) -> Result<(ObjectId, (f64, f64))> {
     let bad = |e: image::ImageError| PdfError::Invalid(format!("not a picture: {e}"));
     let ((w, h), turned) = crate::edit::upright_size(file).map_err(bad)?;
     let size = (f64::from(w.max(1)), f64::from(h.max(1)));

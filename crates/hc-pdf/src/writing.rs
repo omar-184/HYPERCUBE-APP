@@ -58,7 +58,7 @@ impl Carried {
         }
     }
 
-    fn face(self) -> &'static Face<'static> {
+    pub(crate) fn face(self) -> &'static Face<'static> {
         static FACES: [OnceLock<Face<'static>>; 2] = [OnceLock::new(), OnceLock::new()];
         FACES[self as usize].get_or_init(|| {
             Face::from_slice(self.file(), 0).expect("the fonts the app carries are valid")
@@ -134,7 +134,7 @@ pub(crate) fn cannot_write(text: &str) -> PdfError {
 
 /// A run of the line, in the order it is seen.
 #[derive(Debug, PartialEq)]
-enum Run {
+pub(crate) enum Run {
     /// Written with a font the app carries, shaped; `rtl` for right to left.
     Shaped {
         font: Carried,
@@ -172,7 +172,7 @@ fn font_for(c: char, rtl: bool, beside: Option<Option<Carried>>) -> Option<Carri
 /// Splits a line into runs in the order they are seen, and says whether
 /// the line as a whole reads right to left. `base` is the direction of the
 /// paragraph the line is in, when that is known.
-fn visual_runs(text: &str, base: Option<bool>) -> (Vec<Run>, bool) {
+pub(crate) fn visual_runs(text: &str, base: Option<bool>) -> (Vec<Run>, bool) {
     let text: String = text
         .chars()
         .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
