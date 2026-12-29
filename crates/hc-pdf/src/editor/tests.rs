@@ -343,19 +343,76 @@ fn letters_no_font_has_are_refused() {
 /// engine forgets it when it writes a page again, and the lines would move.
 #[test]
 fn lines_with_more_room_between_words_stay() {
+    let data = drawn(
+        "BT /F1 12 Tf 40 160 Td (Change this line) Tj 0 -60 Td 6 Tw 1 Tc \
+         (These words stand far apart) Tj ET",
+    );
+    let (doc, _) = change(&data, 1, "Change", |c| swap(c, "this", "that")).unwrap();
+    let (top, bottom) = differs(&open(&data), &doc, 1).unwrap();
+    assert!(top > 0.1 && bottom < 0.3, "{top} to {bottom}");
+}
+
+/// A page of 300 by 200 points with this drawing. It can name a font (F1), a
+/// picture of four colours (P1), a form that draws a green box and the
+/// picture (X1), half transparent paint (G1) and a shading (S1).
+pub(super) fn drawn(drawing: &str) -> Vec<u8> {
     use lopdf::{Object, Stream, dictionary};
     let mut file = lopdf::Document::with_version("1.5");
-    let drawing = b"BT /F1 12 Tf 40 160 Td (Change this line) Tj 0 -60 Td 6 Tw 1 Tc \
-        (These words stand far apart) Tj ET";
-    let drawing = file.add_object(Stream::new(dictionary! {}, drawing.to_vec()));
+    let drawing = file.add_object(Stream::new(dictionary! {}, drawing.as_bytes().to_vec()));
     let font = dictionary! {
         "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
     };
+    let picture = file.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 2, "Height" => 2,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+        },
+        vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0],
+    ));
+    let form = file.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), 40.into(), 20.into()],
+            "Matrix" => vec![2.into(), 0.into(), 0.into(), 2.into(), 0.into(), 0.into()],
+            "Resources" => dictionary! { "XObject" => dictionary! { "P1" => picture } },
+        },
+        b"0 1 0 rg 0 0 20 20 re f q 20 0 0 20 20 0 cm /P1 Do Q".to_vec(),
+    ));
+    let shading = dictionary! {
+        "ShadingType" => 2, "ColorSpace" => "DeviceRGB",
+        "Coords" => vec![0.into(), 0.into(), 300.into(), 0.into()],
+        "Function" => dictionary! {
+            "FunctionType" => 2, "N" => 1, "Domain" => vec![0.into(), 1.into()],
+            "C0" => vec![1.into(), 0.into(), 0.into()],
+            "C1" => vec![0.into(), 0.into(), 1.into()],
+        },
+    };
+    // Shows what it covers from the left to the right less and less.
+    let mask = file.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), 300.into(), 200.into()],
+            "Group" => dictionary! { "S" => "Transparency", "CS" => "DeviceGray" },
+        },
+        b"1 g 0 0 45 200 re f 0.3 g 45 0 45 200 re f".to_vec(),
+    ));
     let pages = file.new_object_id();
     let page = file.add_object(dictionary! {
         "Type" => "Page", "Parent" => pages, "Contents" => drawing,
         "MediaBox" => vec![0.into(), 0.into(), 300.into(), 200.into()],
-        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        "Resources" => dictionary! {
+            "Font" => dictionary! { "F1" => font },
+            "XObject" => dictionary! { "P1" => picture, "X1" => form },
+            "ExtGState" => dictionary! { "G1" => dictionary! { "ca" => 0.5, "CA" => 0.5 },
+                "G2" => dictionary! { "SMask" => dictionary! {
+                    "S" => "Luminosity", "G" => mask,
+                } },
+            },
+            "Pattern" => dictionary! { "T1" => dictionary! {
+                "PatternType" => 2, "Shading" => shading.clone(),
+            } },
+            "Shading" => dictionary! { "S1" => shading },
+        },
     });
     let list = dictionary! {
         "Type" => "Pages", "Count" => 1, "Kids" => vec![Object::Reference(page)],
@@ -365,10 +422,48 @@ fn lines_with_more_room_between_words_stay() {
     file.trailer.set("Root", root);
     let mut data = Vec::new();
     file.save_to(&mut data).unwrap();
+    data
+}
 
-    let (doc, _) = change(&data, 1, "Change", |c| swap(c, "this", "that")).unwrap();
-    let (top, bottom) = differs(&open(&data), &doc, 1).unwrap();
-    assert!(top > 0.1 && bottom < 0.3, "{top} to {bottom}");
+/// What the engine must not lose when it writes a page's drawing again.
+#[test]
+fn a_change_of_text_leaves_the_drawings_as_they_are() {
+    for (what, drawing) in [
+        ("clip", "q 20 20 50 50 re W n 1 0 0 rg 0 0 300 100 re f Q"),
+        (
+            "cropped picture",
+            "q 20 20 50 50 re W n 90 0 0 90 0 0 cm /P1 Do Q",
+        ),
+        (
+            "two clips",
+            "q 0 0 60 60 re W n 30 30 90 90 re W n 0 0 300 100 re f Q",
+        ),
+        ("form", "q 1 0 0 1 100 20 cm /X1 Do Q"),
+        (
+            "transparent",
+            "q /G1 gs 0 0 90 90 re f 80 0 0 80 100 10 cm /P1 Do Q",
+        ),
+        ("shading", "q 20 20 200 50 re W n /S1 sh Q"),
+        (
+            "dashes",
+            "q [6 3] 0 d 4 w 1 J 1 j 20 20 m 200 40 l 100 90 l S Q",
+        ),
+        ("soft edge", "q /G2 gs 1 0 0 rg 0 0 90 90 re f Q"),
+        ("pattern", "/Pattern cs /T1 scn 0 0 200 90 re f"),
+        ("even odd", "0 0 100 100 re 20 20 50 50 re f*"),
+        ("cmyk", "0.2 0.8 0 0.1 k 0 0 100 100 re f"),
+        (
+            "inline picture",
+            "q 90 0 0 90 9 9 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \x60 EI Q",
+        ),
+    ] {
+        let data = drawn(&format!(
+            "{drawing} BT /F1 12 Tf 40 160 Td (Change this line) Tj ET"
+        ));
+        let (doc, _) = change(&data, 1, "Change", |c| swap(c, "this", "that")).unwrap();
+        let (top, bottom) = differs(&open(&data), &doc, 1).unwrap();
+        assert!(top > 0.1 && bottom < 0.3, "{what}: {top} to {bottom}");
+    }
 }
 
 #[test]

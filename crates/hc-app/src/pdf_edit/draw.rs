@@ -69,7 +69,7 @@ fn open(
 ) -> hc_pdf::Result<Open> {
     let mut doc = Document::open(path)?;
     // As when it is written.
-    doc.hold_spacing(page + 1)?;
+    doc.hold_page(page + 1)?;
     let editing = match what {
         What::Block(i) => doc.edit_block(page + 1, i)?,
         What::New(at) => doc.new_block(page + 1, at, content)?,
