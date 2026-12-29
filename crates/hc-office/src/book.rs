@@ -14,6 +14,7 @@ mod cells;
 mod debug;
 mod draw;
 mod maps;
+mod models;
 mod pages;
 mod pivot_parts;
 mod pivot_slicers;
@@ -261,8 +262,10 @@ impl Book {
         // engine can read it.
         let under = (locked.then_some(password).flatten())
             .and_then(|p| craft_offcrypto::decrypt(bytes, Some(p)).ok());
-        let (ready, kept) = maps::open(under.as_deref().unwrap_or(bytes)).unzip();
-        let of_file = ready.as_deref().unwrap_or(bytes);
+        let bare = crate::models::parts::open(under.as_deref().unwrap_or(bytes));
+        let plain = bare.as_deref().or(under.as_deref());
+        let (ready, kept) = maps::open(plain.unwrap_or(bytes)).unzip();
+        let of_file = ready.as_deref().or(bare.as_deref()).unwrap_or(bytes);
         let (mut wb, _) = io::open_bytes_with_password(name, of_file, password).map_err(|e| {
             let text = e.to_string();
             if text.contains(io::WRONG_PASSWORD) {
@@ -275,7 +278,7 @@ impl Book {
         })?;
         axes::read(&mut wb);
         maps::read(&mut wb, &kept.unwrap_or_default());
-        let open = under.as_deref().unwrap_or(bytes);
+        let open = plain.unwrap_or(bytes);
         slicers::read(&mut wb, open);
         pivot_parts::read(&mut wb, open);
         let mut book = Self::of(name, wb, Trust::FromFile);
@@ -364,6 +367,7 @@ impl Book {
         if let Some(ready) = &ready {
             plain = pivot_parts::write(wb, ready, plain)?;
         }
+        plain = crate::models::parts::save(plain)?;
         match &self.password {
             Some(password) => craft_offcrypto::encrypt(&plain, password).map_err(fail),
             None => Ok(plain),
@@ -1053,6 +1057,7 @@ impl Book {
             all.extend(axes::tools());
             all.extend(maps::tools());
             all.extend(plots::tools());
+            all.extend(crate::models::tools());
             all.extend(queries::tools());
             all.extend(pivot_slicers::tools());
             all.extend(crate::fonts::tools());
@@ -1091,6 +1096,9 @@ impl Book {
                 "Query" => self.query_table_here().is_some(),
                 "Chart Design" => picked == Some("chart"),
                 "Slicer" => picked == Some("slicer"),
+                crate::models::TAB => {
+                    picked == Some("image") && self.model_off("model3d.view").is_none()
+                }
                 "Shape Format" => picked.is_some_and(|k| k != "chart" && k != "slicer"),
                 _ => false,
             })
@@ -1107,6 +1115,9 @@ impl Book {
         }
         if let Some(why) = self.map_off(id) {
             return why;
+        }
+        if crate::models::is_tool(id) {
+            return self.model_off(id);
         }
         if let Some(why) = self.plot_off(id) {
             return why;
@@ -1213,6 +1224,9 @@ impl Book {
         }
         if let Some(done) = self.use_map(id, &params) {
             return done;
+        }
+        if crate::models::is_tool(id) {
+            return self.use_model(tool, given);
         }
         if let Some(done) = self.use_plot(id, &params) {
             return done;

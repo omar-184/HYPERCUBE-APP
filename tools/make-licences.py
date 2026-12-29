@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make the licence texts that every copy of Hypercube carries.
 
-    tools/make-licences.py          (needs `cargo install cargo-about --locked`)
+    tools/make-licences.py          (needs `cargo install cargo-about --locked --features cli`)
 
 Run it after a package was added, removed or updated, or when PDFium, ONNX
 Runtime or the OCR models change; a test in hc-core says when that was

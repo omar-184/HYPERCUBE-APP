@@ -34,6 +34,10 @@ What changed for the people who use Hypercube. The full notes of each release ar
 - Word, Excel and PowerPoint, on Windows: "Screenshot" in the Insert tab adds a picture of an open window,
   of the whole screen, or of a part of it that you drag over. Hypercube steps aside while the screen is
   taken, and the picture goes nowhere but into the file.
+- Word, Excel and PowerPoint: 3D models. "3D Model" in the Insert tab adds a GLB, glTF, OBJ, STL, PLY, FBX
+  or 3MF file, and the "3D Model" tab shows it from a side or turns it. Models of Office files stay
+  models when the file is saved; before, only their picture was left. Everything is drawn on the device,
+  without a graphics card.
 - `hc scan screenshot` takes `--part X,Y,W,H` for a part of the picture.
 - PowerPoint: equations. "Equation" in the Insert tab takes LaTeX, the typed form of Word or a ready
   one, on its own or in a line of text. Equations of a PowerPoint file show as they are written, with

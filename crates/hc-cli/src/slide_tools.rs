@@ -658,6 +658,34 @@ mod tests {
     }
 
     #[test]
+    fn a_model_is_added_and_turned() {
+        let dir = std::env::temp_dir().join(format!("hc-model-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        std::fs::write(p("a.pptx"), Deck::blank(false).unwrap().to_pptx().unwrap()).unwrap();
+        let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 2 3 4\nf 1 4 3\n";
+        std::fs::write(p("tip.obj"), obj).unwrap();
+        let r = |a: &[&str]| run(a).unwrap();
+        let add = format!(
+            "tool:insert.model3d path=\"{}\" view=\"Above Left\"",
+            p("tip.obj")
+        );
+        r(&[
+            "deck",
+            &p("a.pptx"),
+            &p("b.pptx"),
+            &add,
+            "tool:model3d.left",
+        ])
+        .unwrap();
+        // It is still a model in the file: it can be turned there.
+        let turn = "tool:model3d.rotate x=0 y=30 z=0";
+        r(&["deck", &p("b.pptx"), &p("c.pptx"), turn]).unwrap();
+        assert!(r(&["deck", &p("a.pptx"), &p("d.pptx"), turn]).is_err());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn an_equation_is_written_and_changed() {
         let dir = std::env::temp_dir().join(format!("hc-equation-cli-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

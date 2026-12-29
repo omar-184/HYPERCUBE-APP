@@ -22,6 +22,7 @@ use wordcraft_fonts::FontDb;
 mod clips;
 mod equations;
 mod hands;
+mod models;
 mod spelling;
 mod things;
 mod views;
@@ -436,7 +437,18 @@ impl Word {
     pub fn open_with(name: &str, bytes: &[u8], password: Option<&str>) -> Result<Self> {
         fonts();
         crate::package::check_size(bytes)?;
-        let (doc, locked) = io::open_bytes_with(name, bytes, password).map_err(|e| {
+        // The engine opens a file with a password itself: this only looks
+        // for models under it.
+        let under = (password.filter(|_| craft_offcrypto::is_encrypted(bytes)))
+            .and_then(|p| craft_offcrypto::decrypt(bytes, Some(p)).ok());
+        let ready = crate::models::parts::open(under.as_deref().unwrap_or(bytes));
+        let (doc, locked) = match &ready {
+            Some(ready) => {
+                io::open_bytes_with(name, ready, None).map(|(d, _)| (d, under.is_some()))
+            }
+            None => io::open_bytes_with(name, bytes, password),
+        }
+        .map_err(|e| {
             if io::needs_password(&e) {
                 OfficeError(NEEDS_PASSWORD.into())
             } else if io::wrong_password(&e) {
@@ -489,7 +501,18 @@ impl Word {
     pub fn to_docx(&self) -> Result<Vec<u8>> {
         let password = self.s.password.as_ref().map(io::Password::as_str);
         let options = io::ExportOptions::default();
-        io::save_bytes_with("document.docx", &self.s.doc, password, &options).map_err(OfficeError)
+        let save = |password| {
+            io::save_bytes_with("document.docx", &self.s.doc, password, &options)
+                .map_err(OfficeError)
+        };
+        if !(self.s.doc.media.values()).any(|m| crate::models::is_model(m)) {
+            return save(password);
+        }
+        let plain = crate::models::parts::save(save(None)?)?;
+        match password {
+            Some(p) => craft_offcrypto::encrypt(&plain, p).map_err(|e| OfficeError(e.to_string())),
+            None => Ok(plain),
+        }
     }
 
     /// The pages as a PDF file.
@@ -892,6 +915,7 @@ impl Word {
                 t.label = "Split Window";
             }
             all.extend(zotero::tools());
+            all.extend(crate::models::tools());
             all.extend(crate::languages::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
@@ -907,6 +931,7 @@ impl Word {
             .filter(|tab| match *tab {
                 "Table Design" | "Table Layout" => can("table.insertRowAbove"),
                 "Picture Format" => can("picture.style"),
+                crate::models::TAB => can("model3d.view"),
                 "Shape Format" => can("shape.fill"),
                 "Diagram Design" => can("smartArt.layout"),
                 "Chart Design" => can("chart.type"),
@@ -926,6 +951,9 @@ impl Word {
         }
         if crate::fonts::is_tool(id) {
             return crate::fonts::tool_off(id);
+        }
+        if crate::models::is_tool(id) {
+            return self.model_off(id);
         }
         let all = wordcraft_engine::cmd::registry();
         all.get(id)
@@ -1039,6 +1067,9 @@ impl Word {
         let tool = tools::find(Self::tools(), id)?;
         if zotero::is_tool(id) {
             return self.use_zotero(id);
+        }
+        if crate::models::is_tool(id) {
+            return self.use_model(tool, given);
         }
         if crate::languages::is_tool(id) {
             let told = crate::languages::use_tool(id, given)?;

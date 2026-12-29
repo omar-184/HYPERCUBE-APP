@@ -49,7 +49,7 @@ const WORD: Everyday = &[
     ("Home", "Editing", &["find"]),
     ("Insert", "Pages", &["page-break", "tool:insert.coverPage"]),
     ("Insert", "Tables", &["table"]),
-    ("Insert", "Illustrations", &["picture", "screenshot", "tool:insert.shape", "tool:insert.chart"]),
+    ("Insert", "Illustrations", &["picture", "screenshot", "tool:insert.model3d", "tool:insert.shape", "tool:insert.chart"]),
     ("Insert", "Links", &["link-bar"]),
     ("Insert", "Header & Footer", &["tool:insert.header", "tool:insert.footer", "tool:insert.pageNumber"]),
     ("Insert", "Text", &["tool:insert.textBox"]),
@@ -84,6 +84,8 @@ const WORD: Everyday = &[
     ("Shape Format", "Shape Styles", &["tool:shape.fill", "tool:shape.outline"]),
     ("Header & Footer", "Header & Footer", &["tool:insert.closeHeader"]),
     ("Outlining", "Close", &["tool:outline.close"]),
+    ("3D Model", "3D Model Views", &["tool:model3d.view"]),
+    ("3D Model", "Rotate", &["tool:model3d.left", "tool:model3d.right", "tool:model3d.up", "tool:model3d.down", "tool:model3d.rotate"]),
 ];
 
 #[rustfmt::skip]
@@ -97,7 +99,7 @@ const SHEET: Everyday = &[
     ("Home", "Editing", &["sum", "data", "find"]),
     ("Insert", "Tables", &["tool:insert.pivotTable", "table"]),
     ("Insert", "Charts", &["charts"]),
-    ("Insert", "Illustrations", &["picture-file", "screenshot", "tool:insert.shape"]),
+    ("Insert", "Illustrations", &["picture-file", "screenshot", "tool:insert.model3d", "tool:insert.shape"]),
     ("Insert", "Controls", &["tool:insert.checkbox"]),
     ("Insert", "Links", &["tool:insert.link"]),
     ("Insert", "Text", &["tool:insert.textBox"]),
@@ -135,6 +137,8 @@ const SHEET: Everyday = &[
     ("Query", "Query", &["tool:query.refresh", "tool:query.changeSource", "tool:query.removeStep"]),
     ("Query", "Transform", &["tool:query.headers", "tool:query.type", "tool:query.replaceValues", "tool:query.splitColumn", "tool:query.groupBy"]),
     ("Query", "Columns and Rows", &["tool:query.removeColumns", "tool:query.renameColumn", "tool:query.filterRows", "tool:query.sortRows", "tool:query.removeDuplicates"]),
+    ("3D Model", "3D Model Views", &["tool:model3d.view"]),
+    ("3D Model", "Rotate", &["tool:model3d.left", "tool:model3d.right", "tool:model3d.up", "tool:model3d.down", "tool:model3d.rotate"]),
 ];
 
 #[rustfmt::skip]
@@ -147,7 +151,7 @@ const DECK: Everyday = &[
     ("Home", "Editing", &["find"]),
     ("Insert", "Tables", &["table"]),
     ("Insert", "Images", &["picture", "screenshot"]),
-    ("Insert", "Illustrations", &["shape", "tool:insert.chart", "tool:insert.smartArt", "tool:insert.icon"]),
+    ("Insert", "Illustrations", &["shape", "tool:insert.model3d", "tool:insert.chart", "tool:insert.smartArt", "tool:insert.icon"]),
     ("Insert", "Text", &["text-box", "tool:insert.slideNumber"]),
     ("Insert", "Links", &["link-bar", "tool:insert.zoom"]),
     ("Insert", "Symbols", &["tool:insert.equation"]),
@@ -180,6 +184,8 @@ const DECK: Everyday = &[
     ("Chart Design", "Type", &["tool:chart.type"]),
     ("Playback", "Preview", &["tool:media.play", "tool:media.stop"]),
     ("Slide Master", "Close", &["tool:view.closeMaster"]),
+    ("3D Model", "3D Model Views", &["tool:model3d.view"]),
+    ("3D Model", "Rotate", &["tool:model3d.left", "tool:model3d.right", "tool:model3d.up", "tool:model3d.down", "tool:model3d.rotate"]),
 ];
 
 /// The editors' own actions: the icon (or a letter, or nothing for one that
@@ -366,6 +372,13 @@ const ICONS: &[(&[&str], &str)] = &[
     (&["chart.errorBars"], "M4 21h16 M8 5v11 M5.500 5h5 M5.500 16h5 M16 9v8 M13.500 9h5 M13.500 17h5"),
     (&["chart.solidType"], "M4 20V9l3-3h4v11l-3 3z M4 9h4v11 M8 9l3-3 M13 20v-7l3-3h4v7l-3 3z M13 13h4v7 M17 13l3-3"),
     (&["chart.rotation3D"], "M12 3l7 4v8l-7 4-7-4V7z M5 7l7 4 7-4 M12 11v8 M3 19c3 3 15 3 18 0"),
+    (&["insert.model3d"], "M12 3l7 4v9l-7 4-7-4V7z M5 7l7 4 7-4 M12 11v9"),
+    (&["model3d.view"], "M12 6l5 3v6l-5 3-5-3V9z M7 9l5 3 5-3 M12 12v6 M3 7V3h4 M17 3h4v4 M21 17v4h-4 M7 21H3v-4"),
+    (&["model3d.left"], "M12 5l5 3v5l-5 3-5-3V8z M7 8l5 3 5-3 M20 16c-3 5-11 5-15 2 M8 21l-3-3 3.500-1.500"),
+    (&["model3d.right"], "M12 5l5 3v5l-5 3-5-3V8z M7 8l5 3 5-3 M4 16c3 5 11 5 15 2 M16 21l3-3-3.500-1.500"),
+    (&["model3d.up"], "M10 7l5 3v5l-5 3-5-3v-5z M5 10l5 3 5-3 M18 20c4-3 4-12 1-15 M16 8l3-3 2.500 3.500"),
+    (&["model3d.down"], "M10 7l5 3v5l-5 3-5-3v-5z M5 10l5 3 5-3 M18 4c4 3 4 12 1 15 M16 16l3 3 2.500-3.500"),
+    (&["model3d.rotate"], "M12 3v9 M12 12l8 5 M12 12l-8 5 M9.500 5.500L12 3l2.500 2.500 M17 18.500l3-1.500-0.500-3.500 M7 18.500L4 17l0.500-3.500"),
     (&["view.split"], "M4 4h16v16H4z M4 12h16 M7 8h10 M7 16h10"),
     (&["chart.secondPlot"], "M8 5a6.500 6.500 0 1 0 0 14a6.500 6.500 0 0 0 0-14z M8 12l6-3 M8 12l6 3 M18 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z"),
     (&["chart.mapOptions"], "M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z M9 4v14 M15 6v14"),

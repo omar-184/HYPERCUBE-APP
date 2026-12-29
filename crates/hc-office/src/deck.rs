@@ -12,6 +12,7 @@ mod equations;
 mod hands;
 mod ink;
 mod media;
+mod models;
 mod present;
 mod record;
 mod show;
@@ -394,6 +395,8 @@ impl Deck {
         };
         let bytes = if locked { &opened } else { bytes };
         crate::package::check_size(bytes)?;
+        let ready = crate::models::parts::open(bytes);
+        let bytes = ready.as_deref().unwrap_or(bytes);
         let (mut doc, _) = file::open_checked(name, bytes).map_err(|e| {
             let text = e.to_string();
             // Only a .ppt comes here locked.
@@ -501,6 +504,7 @@ impl Deck {
         let doc = self.with_zooms();
         let doc = with_svgs(&doc);
         let plain = file::save_bytes(&doc, "pptx").map_err(fail)?;
+        let plain = crate::models::parts::save(plain)?;
         match &self.password {
             Some(password) => craft_offcrypto::encrypt(&plain, password).map_err(fail),
             None => Ok(plain),
@@ -978,6 +982,7 @@ impl Deck {
             all.extend(record::tools());
             all.push(video::tool());
             all.push(zooms::tool());
+            all.extend(crate::models::tools());
             all.extend(crate::languages::tools());
             all.extend(crate::fonts::tools());
             all.extend(crate::outside::tool());
@@ -1006,6 +1011,9 @@ impl Deck {
             .into_iter()
             .filter(|tab| match *tab {
                 "Table Design" | "Table Layout" => is(|k| matches!(k, ShapeKind::Table(_))),
+                crate::models::TAB => {
+                    !picked.is_empty() && self.model_off("model3d.view").is_none()
+                }
                 "Picture Format" => is(|k| matches!(k, ShapeKind::Picture { .. })),
                 "Shape Format" => is(|k| {
                     use ShapeKind::{Connector, Group, Shape};
@@ -1040,6 +1048,9 @@ impl Deck {
         }
         if zooms::is_tool(id) {
             return self.zoom_off();
+        }
+        if crate::models::is_tool(id) {
+            return self.model_off(id);
         }
         self.s
             .commands()
@@ -1157,6 +1168,9 @@ impl Deck {
         }
         if zooms::is_tool(id) {
             return self.use_zoom(given);
+        }
+        if crate::models::is_tool(id) {
+            return self.use_model(tool, given);
         }
         if id == "insert.picture"
             && let Some((_, path)) = given.iter().find(|(k, _)| k == "path")
