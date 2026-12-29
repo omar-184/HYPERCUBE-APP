@@ -52,7 +52,7 @@ fn one_of_each() -> Vec<New> {
         (Stamp, vec![vec![[40., 450.], [200., 500.]]], "APPROVED"),
         (Stamp, vec![vec![[220., 450.], [380., 500.]]], "معتمد"),
     ] {
-        let mut new = New::new(kind, lines);
+        let mut new = New::of(kind, lines);
         new.text = text.into();
         new.author = "عمر".into();
         out.push(new);
@@ -122,7 +122,7 @@ fn every_kind_is_written_seen_and_read_back() {
 #[test]
 fn comments_are_moved_sized_and_coloured() {
     let mut file = Comments::open(&sheet(90)).unwrap();
-    let mut new = New::new(Kind::Box, vec![vec![[100., 100.], [150., 140.]]]);
+    let mut new = New::of(Kind::Box, vec![vec![[100., 100.], [150., 140.]]]);
     new.style.fill = Some([0, 0, 255]);
     let n = file.add(1, &new).unwrap();
     file.change(1, n, &[Change::Move([200., 50.])]).unwrap();
@@ -145,7 +145,7 @@ fn comments_are_moved_sized_and_coloured() {
     assert_eq!((s.color, s.fill, s.width), ([1, 2, 3], None, 5.0));
     assert!((s.cover - 0.5).abs() < 0.01 && c.text == "why?");
     // What lies on words stays there.
-    let on = New::new(Kind::Highlight, vec![quad(10., 10., 60., 20.)]);
+    let on = New::of(Kind::Highlight, vec![quad(10., 10., 60., 20.)]);
     let n = file.add(1, &on).unwrap();
     assert!(file.change(1, n, &[Change::Move([1., 1.])]).is_err());
 }
@@ -153,7 +153,7 @@ fn comments_are_moved_sized_and_coloured() {
 #[test]
 fn a_text_box_grows_with_its_words() {
     let mut file = Comments::open(&sheet(0)).unwrap();
-    let mut new = New::new(Kind::Text, vec![vec![[50., 50.], [130., 70.]]]);
+    let mut new = New::of(Kind::Text, vec![vec![[50., 50.], [130., 70.]]]);
     new.text = "short".into();
     let n = file.add(2, &new).unwrap();
     let long = "A sentence that needs more than one line, ومعه كلمات عربية".to_string();
@@ -168,7 +168,7 @@ fn a_text_box_grows_with_its_words() {
 #[test]
 fn answers_go_with_what_they_answer() {
     let mut file = Comments::open(&sheet(0)).unwrap();
-    let mut new = New::new(Kind::Note, vec![vec![[50., 50.]]]);
+    let mut new = New::of(Kind::Note, vec![vec![[50., 50.]]]);
     new.text = "A secret question".into();
     let first = file.add(1, &new).unwrap();
     new.text = "Another".into();

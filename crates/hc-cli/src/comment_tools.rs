@@ -151,7 +151,7 @@ fn looks(f: &Flags) -> Result<Vec<Change>, String> {
 
 /// The comments a command asks for: one, or one for each place of the words.
 fn new(input: &str, page: usize, kind: Kind, more: &[&str], f: &Flags) -> Result<Vec<New>, String> {
-    let mut like = New::new(kind, Vec::new());
+    let mut like = New::of(kind, Vec::new());
     like.author = f.get("--author").unwrap_or("").to_string();
     for change in looks(f)? {
         let s = &mut like.style;

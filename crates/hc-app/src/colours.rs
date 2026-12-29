@@ -15,6 +15,8 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("ED7D31", "Orange", "برتقالي"),
     ("FFC000", "Gold", "ذهبي"),
     ("FFFF00", "Yellow", "أصفر"),
+    ("FFDC00", "Bright yellow", "أصفر ساطع"),
+    ("FF8AC4", "Pink", "وردي"),
     ("92D050", "Light green", "أخضر فاتح"),
     ("00B050", "Green", "أخضر"),
     ("70AD47", "Olive green", "أخضر زيتوني"),

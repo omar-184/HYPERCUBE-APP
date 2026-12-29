@@ -1,4 +1,4 @@
-//! Marks drawn on the pages in markup mode (Blacken, Annotate, Sign):
+//! Marks drawn on the pages in markup mode (Blacken, Sign, Add Form Fields):
 //! what each tool offers, the list of boxes drawn so far, and undo.
 //!
 //! Boxes are kept as fractions of the page as the reader sees it, from its
@@ -13,16 +13,6 @@ use crate::Language;
 pub enum MarkKind {
     /// Black out and remove what is under it.
     Blacken,
-    /// See-through yellow.
-    Highlight,
-    /// A line under it.
-    Underline,
-    /// A line through it.
-    StrikeOut,
-    /// A red rectangle around it.
-    Box,
-    /// A note with text.
-    Note,
     /// The signature, fitted inside.
     Sign,
     /// A form text box (the bar's text names it).
@@ -42,11 +32,6 @@ impl MarkKind {
     pub fn label(self, lang: Language) -> &'static str {
         let (en, ar) = match self {
             MarkKind::Blacken => ("Blacken", "تسويد"),
-            MarkKind::Highlight => ("Highlight", "تظليل"),
-            MarkKind::Underline => ("Underline", "تسطير"),
-            MarkKind::StrikeOut => ("Strike out", "شطب"),
-            MarkKind::Box => ("Box", "مربع"),
-            MarkKind::Note => ("Note", "ملاحظة"),
             MarkKind::Sign => ("Signature", "توقيع"),
             MarkKind::TextField => ("Text box", "مربع نص"),
             MarkKind::CheckBox => ("Check box", "مربع اختيار"),
@@ -63,23 +48,19 @@ impl MarkKind {
     /// Whether the mark carries text typed on the bar.
     pub fn takes_text(self) -> bool {
         use MarkKind::*;
-        matches!(self, Note | TextField | CheckBox | Dropdown)
+        matches!(self, TextField | CheckBox | Dropdown)
     }
 
     /// Whether the bar's text must be filled in first.
     pub fn needs_text(self) -> bool {
         use MarkKind::*;
-        matches!(self, Note | Dropdown)
+        matches!(self, Dropdown)
     }
 
     /// What the bar's text box asks for.
     pub fn prompt(self, lang: Language) -> &'static str {
         use MarkKind::*;
         let (en, ar) = match self {
-            Note => (
-                "Note text, then click on the page",
-                "نص الملاحظة، ثم انقر على الصفحة",
-            ),
             TextField | CheckBox => (
                 "Field name (optional), then drag a box",
                 "اسم الحقل (اختياري)، ثم اسحب مربعًا",
@@ -102,7 +83,6 @@ pub fn kinds(tool: &str) -> &'static [MarkKind] {
     use MarkKind::*;
     match tool {
         "redact" => &[Blacken],
-        "annotate" => &[Highlight, Underline, StrikeOut, Box, Note],
         "sign" => &[Sign],
         "form" => &[TextField, CheckBox, Dropdown],
         "picture" => &[Picture],
@@ -126,14 +106,14 @@ pub struct Mark {
     pub h: f32,
     /// What it does.
     pub kind: MarkKind,
-    /// A note's text.
+    /// The text typed for it.
     pub text: String,
 }
 
 /// Why a box was not added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
-    /// A note needs its text typed first.
+    /// A dropdown needs its options typed first.
     NoText,
     /// The box is too small to be meant (a stray click).
     TooSmall,
@@ -154,9 +134,6 @@ impl Refused {
 /// Smallest box side kept, as a fraction of the page.
 const MIN_SIDE: f32 = 0.006;
 
-/// About how tall a line of text is, as a fraction of the page.
-const LINE: f32 = 0.016;
-
 /// The boxes drawn so far, oldest first.
 #[derive(Debug, Clone, Default)]
 pub struct Marks {
@@ -164,8 +141,7 @@ pub struct Marks {
 }
 
 impl Marks {
-    /// Adds a box. A click (no drag) is enough for a note, which gets a
-    /// small box; a signature box is at least 6% of the page wide.
+    /// Adds a box. A signature box is at least 6% of the page wide.
     pub fn add(
         &mut self,
         page: usize,
@@ -177,21 +153,8 @@ impl Marks {
         if kind.needs_text() && text.is_empty() {
             return Err(Refused::NoText);
         }
-        let (mut y, mut w, mut h) = (y, w.abs(), h.abs());
-        // Along a line of text the pointer goes nearly straight: the mark is
-        // then as tall as a line.
-        let over_text = matches!(
-            kind,
-            MarkKind::Highlight | MarkKind::Underline | MarkKind::StrikeOut
-        );
-        if over_text && w >= MIN_SIDE && h < LINE {
-            y -= (LINE - h) / 2.0;
-            h = LINE;
-        }
-        if kind == MarkKind::Note {
-            w = w.max(0.04);
-            h = h.max(0.03);
-        } else if w < MIN_SIDE || h < MIN_SIDE {
+        let (mut w, mut h) = (w.abs(), h.abs());
+        if w < MIN_SIDE || h < MIN_SIDE {
             return Err(Refused::TooSmall);
         }
         if kind == MarkKind::Sign && w < 0.06 {
@@ -292,13 +255,12 @@ mod tests {
     #[test]
     fn tools_offer_their_kinds() {
         assert_eq!(kinds("redact"), &[MarkKind::Blacken]);
-        assert_eq!(kinds("annotate").len(), 5);
         assert_eq!(kinds("sign"), &[MarkKind::Sign]);
         assert!(kinds("merge").is_empty());
         assert_eq!(kinds("form").len(), 3);
         assert_eq!(kinds("picture"), &[MarkKind::Picture]);
         assert_ne!(MarkKind::Dropdown.prompt(Language::Arabic), "");
-        for k in kinds("annotate") {
+        for k in kinds("form") {
             assert_ne!(k.label(Language::Arabic), k.label(Language::English));
         }
     }
@@ -311,25 +273,19 @@ mod tests {
             Err(Refused::TooSmall)
         );
         assert_eq!(
-            m.add(1, (0.5, 0.5, 0.0, 0.0), MarkKind::Note, " "),
+            m.add(1, (0.5, 0.5, 0.2, 0.1), MarkKind::Dropdown, " "),
             Err(Refused::NoText)
         );
-        // Straight along a line of text.
-        m.add(1, (0.2, 0.5, 0.3, 0.0), MarkKind::Highlight, "")
+        m.add(2, (0.5, 0.5, 0.2, 0.1), MarkKind::TextField, " name ")
             .unwrap();
-        let line = m.undo().unwrap();
-        assert!(line.h > 0.01 && line.y < 0.5 && line.y + line.h > 0.5);
-        m.add(2, (0.5, 0.5, 0.0, 0.0), MarkKind::Note, " check ")
-            .unwrap();
-        let note = &m.list()[0];
-        assert_eq!((note.page, note.text.as_str()), (2, "check"));
-        assert!(note.w > 0.0 && note.h > 0.0);
+        let field = &m.list()[0];
+        assert_eq!((field.page, field.text.as_str()), (2, "name"));
         // Dragged past the edge: pulled back inside.
-        m.add(1, (0.9, 0.95, 0.3, 0.2), MarkKind::Highlight, "ignored")
+        m.add(1, (0.9, 0.95, 0.3, 0.2), MarkKind::Blacken, "ignored")
             .unwrap();
-        let hl = &m.list()[1];
-        assert!(hl.x + hl.w <= 1.0 + 1e-6 && hl.y + hl.h <= 1.0 + 1e-6);
-        assert!(hl.text.is_empty());
+        let black = &m.list()[1];
+        assert!(black.x + black.w <= 1.0 + 1e-6 && black.y + black.h <= 1.0 + 1e-6);
+        assert!(black.text.is_empty());
         // A tiny signature box grows to a usable size, keeping its shape.
         m.add(1, (0.1, 0.1, 0.03, 0.01), MarkKind::Sign, "")
             .unwrap();
@@ -357,7 +313,7 @@ mod tests {
         let back = desk.on(lab).unwrap();
         assert_eq!((back.tool, back.marks.list().len()), ("redact", 1));
         // starting again on the same file starts empty
-        assert!(desk.begin(lab, "annotate").marks.is_empty());
+        assert!(desk.begin(lab, "sign").marks.is_empty());
         desk.end(lab);
         assert!(desk.on(lab).is_none());
     }

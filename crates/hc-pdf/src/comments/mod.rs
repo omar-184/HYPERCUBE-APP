@@ -286,7 +286,7 @@ pub struct New {
 
 impl New {
     /// A comment with the usual look of its kind.
-    pub fn new(kind: Kind, lines: Vec<Vec<[f32; 2]>>) -> New {
+    pub fn of(kind: Kind, lines: Vec<Vec<[f32; 2]>>) -> New {
         New {
             kind,
             lines,
@@ -330,6 +330,11 @@ pub fn stamp_ratio(text: &str) -> f32 {
 pub fn text_box(text: &str, style: &Style) -> (f32, f32) {
     let wide = look::text_width(text, style);
     (wide as f32, look::text_height(text, wide, style) as f32)
+}
+
+/// Height a text box needs for a text when it is this wide.
+pub fn text_height(text: &str, wide: f32, style: &Style) -> f32 {
+    look::text_height(text, f64::from(wide), style) as f32
 }
 
 /// A key of our own: the words a stamp was drawn from.

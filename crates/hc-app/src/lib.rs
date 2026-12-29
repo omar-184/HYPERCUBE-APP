@@ -691,7 +691,13 @@ fn wire(ui: &AppWindow) {
             if pdf_edit::is_open() {
                 pdf_edit::start(&ui);
             } else {
-                edit_a_file(&ui);
+                open_for(&ui, "edit");
+            }
+        } else if id == "annotate" {
+            if pdf_edit::is_open() {
+                pdf_edit::notes::start(&ui);
+            } else {
+                open_for(&ui, "annotate");
             }
         } else if let Some(tool) = tools::TOOLS
             .iter()
@@ -852,14 +858,14 @@ pub(crate) fn open_form(ui: &AppWindow, id: &str) {
     show_form(ui, tool, source);
 }
 
-/// Asks for a PDF and opens it to change its text.
-fn edit_a_file(ui: &AppWindow) {
+/// Asks for a PDF and opens it to change its text or to comment on it.
+fn open_for(ui: &AppWindow, what: &'static str) {
     let w = ui.as_weak();
     crate::dialog::FileDialog::new()
         .add_filter("PDF", &["pdf", "PDF"])
         .pick_file(move |path| {
             let Some(ui) = w.upgrade() else { return };
-            with_state(|s| s.after_open = Some("edit"));
+            with_state(|s| s.after_open = Some(what));
             open(&ui, path);
         });
 }
@@ -1524,6 +1530,7 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             marking::resume(ui);
             match with_state(|s| s.after_open.take()) {
                 Some("new") => pdf_edit::start_new(ui),
+                Some("annotate") => pdf_edit::notes::start(ui),
                 Some(_) => pdf_edit::start(ui),
                 None => {}
             }

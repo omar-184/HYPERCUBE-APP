@@ -9,6 +9,8 @@
 
 pub mod draw;
 mod holding;
+mod note_list;
+pub mod notes;
 pub mod pick;
 mod typing;
 
@@ -88,6 +90,7 @@ pub struct PdfState {
     band: Option<pick::Band>,
     /// The pages are shown anew, and what is picked comes back at once.
     changing: bool,
+    notes: notes::Notes,
 }
 
 impl PdfState {
@@ -118,6 +121,7 @@ impl PdfState {
             held: None,
             band: None,
             changing: false,
+            notes: notes::Notes::default(),
         }
     }
 
@@ -156,6 +160,7 @@ impl PdfState {
         self.over = None;
         self.held = None;
         self.band = None;
+        self.notes.forget();
     }
 }
 
@@ -297,6 +302,7 @@ fn keep(path: &Path, bytes: &[u8], page: usize) -> Result<(), String> {
             page,
         });
         p.at += 1;
+        p.notes.fresh = None;
     });
     stands_for(path, Some(file));
     Ok(())
@@ -350,7 +356,7 @@ fn change<R>(
 /// Leaves the block that is open and keeps its text. False when it could
 /// not be written; it then stays open.
 pub fn finish(ui: &AppWindow) -> bool {
-    if !pick::write_nudge(ui) {
+    if !pick::write_nudge(ui) || !notes::finish(ui) {
         return false;
     }
     let Some(Some((page, what, changed, content))) = with(|p| {
@@ -569,6 +575,7 @@ fn set_on(ui: &AppWindow, on: bool) {
         show(ui);
         return;
     }
+    notes::put_away(ui);
     allowed(ui, |ui| {
         ui.global::<crate::ui::ReadBridge>()
             .invoke_action("clear".into());
@@ -580,12 +587,15 @@ fn set_on(ui: &AppWindow, on: bool) {
 /// Edit PDF, from "All tools" or for a file picked just now.
 pub fn start(ui: &AppWindow) {
     crate::marking::leave(ui);
+    ribbon::refresh(ui);
+    ribbon::go(ui, "Home");
     set_on(ui, true);
 }
 
 /// New text on the page, where the next press is.
 fn start_adding(ui: &AppWindow) {
     crate::marking::leave(ui);
+    notes::put_away(ui);
     allowed(ui, |ui| {
         if finish(ui) {
             with(|p| {
@@ -858,6 +868,9 @@ fn in_typing(p: &PdfState, page: usize, x: f32, y: f32) -> bool {
 /// A press on a page (from 1), at a point in parts of it.
 fn press(ui: &AppWindow, page: i32, x: f32, y: f32, shift: bool) {
     let page = page.max(1) as usize - 1;
+    if notes::is_held() {
+        return notes::press_held(ui, page, x, y);
+    }
     let within = with(|p| {
         if p.adding || !in_typing(p, page, x, y) {
             return false;
@@ -932,6 +945,9 @@ fn press(ui: &AppWindow, page: i32, x: f32, y: f32, shift: bool) {
 }
 
 fn drag(ui: &AppWindow, page: i32, x: f32, y: f32) {
+    if notes::is_held() {
+        return notes::drag(ui, page.max(1) as usize - 1, x, y);
+    }
     if pick::drag(ui, page.max(1) as usize - 1, x, y) {
         return;
     }
@@ -951,6 +967,9 @@ fn drag(ui: &AppWindow, page: i32, x: f32, y: f32) {
 /// for what is not text (see [`pick::hover`]).
 fn hover(ui: &AppWindow, page: i32, x: f32, y: f32) -> i32 {
     let page = page.max(1) as usize - 1;
+    if notes::is_held() {
+        return notes::hover(ui, page, x, y);
+    }
     let other = pick::hover(ui, page, x, y);
     let Some((new, over)) = with(|p| {
         if p.adding {
@@ -1023,7 +1042,7 @@ const SIZES: [f32; 16] = [
 
 /// A button, a menu's line or a shortcut.
 fn act(ui: &AppWindow, id: &str) {
-    if pick::act(ui, id) {
+    if notes::act(ui, id) || pick::act(ui, id) {
         return;
     }
     if let Some(font) = id.strip_prefix("font:") {
@@ -1192,6 +1211,9 @@ fn act(ui: &AppWindow, id: &str) {
 }
 
 fn undo(ui: &AppWindow, back: bool) {
+    if back && notes::undo(ui) {
+        return focus(ui);
+    }
     let typed = with(|p| {
         let t = p.typing.as_mut()?;
         Some(if back { t.undo() } else { t.redo() })
@@ -1213,6 +1235,7 @@ fn undo(ui: &AppWindow, back: bool) {
 /// A tool of the tabs that works on the whole file or draws on its pages.
 fn use_tool(ui: &AppWindow, id: &str) {
     settle(ui);
+    notes::put_away(ui);
     set_on(ui, false);
     match crate::marking::of_button(id) {
         Some((tool, kind)) => {
@@ -1334,7 +1357,10 @@ fn menu(kind: &str) -> Vec<WordItem> {
         on,
         color: slint::Brush::default(),
     };
-    let own = pick::menu(kind);
+    let mut own = notes::menu(kind);
+    if own.is_empty() {
+        own = pick::menu(kind);
+    }
     if !own.is_empty() {
         return own;
     }
@@ -1482,7 +1508,7 @@ pub fn page_key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool) -> bool {
     if !is_open() {
         return false;
     }
-    if pick::key(ui, text, ctrl, shift) {
+    if notes::key(ui, text, ctrl, shift) || pick::key(ui, text, ctrl, shift) {
         return true;
     }
     if !ctrl {
@@ -1540,10 +1566,11 @@ fn ask_blocks(ui: &AppWindow) {
 /// After scrolling or zooming: the blocks of the pages in view are wanted,
 /// and what lies over the page follows it.
 pub fn moved(ui: &AppWindow) {
-    if is_open() && (is_on() || ui.global::<PdfBridge>().get_typing()) {
+    if is_open() {
         ask_blocks(ui);
         show_place(ui);
         pick::show_held(ui);
+        notes::show_hots(ui);
     }
 }
 
@@ -1581,7 +1608,8 @@ fn show_place(ui: &AppWindow) {
         let p = s.pdf.as_ref()?;
         let page = (p.typing.as_ref().map(|t| t.page))
             .or(p.band.as_ref().map(|b| b.page))
-            .or(p.held.as_ref().map(|h| h.page))?;
+            .or(p.held.as_ref().map(|h| h.page))
+            .or(p.notes.page())?;
         reader::page_place(s, page, view)
     });
     if let Some([x, y, w, h]) = place {
@@ -1613,6 +1641,7 @@ fn show(ui: &AppWindow) {
     show_pieces(ui);
     show_place(ui);
     pick::show_held(ui);
+    notes::show_all(ui);
     let (on, adding, back, on_again) = with(|p| {
         let t = p.typing.as_ref();
         (
@@ -1689,6 +1718,11 @@ fn show(ui: &AppWindow) {
     show_looks(&b);
 }
 
+/// Another tab of the tools is open.
+pub fn refresh(ui: &AppWindow) {
+    show(ui);
+}
+
 /// How the buttons stand for the text at the caret.
 fn show_looks(b: &PdfBridge) {
     let Some(Some((look, all, align, rtl))) = with(|p| {
@@ -1719,13 +1753,22 @@ fn show_looks(b: &PdfBridge) {
 }
 
 pub fn wire(ui: &AppWindow) {
+    notes::wire(ui);
+    note_list::wire(ui);
     let b = ui.global::<PdfBridge>();
     let w = ui.as_weak();
     b.on_pressed(move |page, x, y, shift| press(&w.unwrap(), page, x, y, shift));
     let w = ui.as_weak();
     b.on_dragged(move |page, x, y| drag(&w.unwrap(), page, x, y));
     let w = ui.as_weak();
-    b.on_released(move || pick::release(&w.unwrap()));
+    b.on_released(move || {
+        let ui = w.unwrap();
+        if notes::is_held() {
+            notes::release(&ui);
+        } else {
+            pick::release(&ui);
+        }
+    });
     let w = ui.as_weak();
     b.on_hovered(move |page, x, y| hover(&w.unwrap(), page, x, y));
     let w = ui.as_weak();

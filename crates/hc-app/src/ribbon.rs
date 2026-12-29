@@ -214,6 +214,25 @@ const OWN: &[Own] = &[
     ("thing-fill", "M10 4l8 8-7 7-7-7z M20 15c1.300 2 1.300 4 0 4s-1.300-2 0-4z", "Fill color", "لون التعبئة"),
     ("thing-line", "M4 20h16 M7 15l9-10 3 2.700-9 9-3.600 0.900z", "Line color", "لون الخط"),
     ("thick", "M4 6h16 M4 11h16v1H4z M4 16h16v3H4z", "Line thickness", "سُمك الخط"),
+    ("note-list", "M4 5h16v11h-9l-4 4v-4H4z M8 9h8 M8 12h5", "All comments", "كل التعليقات"),
+    ("note:highlight", "M4 21h16 M8 17v-4l8-9 4 3.5-8 9.500z M8 13l4 3.500", "Highlight", "تظليل"),
+    ("note:underline", "M7 4v7a5 5 0 0 0 10 0V4 M5 20h14", "Underline", "تسطير"),
+    ("note:strike", "M4 12h16 M16 7a4 4 0 0 0-4-3c-2.500 0-4 1.500-4 3.500 0 1.500 1 2.500 2 3 M8 16a4 4 0 0 0 4 4c2.500 0 4.500-1.500 4.500-4 0-1-0.300-1.500-0.800-2", "Strike out", "شطب"),
+    ("note:note", "M4 4h16v12h-8l-4 4v-4H4z M12 7v6 M9 10h6", "Note", "ملاحظة"),
+    ("note:text", "M4 5h16v14H4z M8 10V9h8v1 M12 9v7 M10.500 16h3", "Text box", "مربع نص"),
+    ("stamp", "M9 14l1-4a3.500 3.500 0 1 1 4 0l1 4 M5 14h14v4H5z M5 21h14", "Stamp", "ختم"),
+    ("note:pen", "M4 20l1-4L16 5l3 3L8 19z M14 7l3 3", "Pen", "قلم"),
+    ("note:marker", "M9 15l-1 4H4l4-4z M8 14l8-10 4 3.500-8 9.500z M13 20h7", "Highlighter", "قلم تظليل"),
+    ("note:line", "M5 19L19 5", "Line", "خط"),
+    ("note:arrow", "M5 19L19 5 M11 5h8v8", "Arrow", "سهم"),
+    ("note:box", "M4 6h16v12H4z", "Box", "مربع"),
+    ("note:ellipse", "M3 12a9 6 0 1 0 18 0a9 6 0 1 0-18 0", "Ellipse", "شكل بيضوي"),
+    ("note-color", "M4 20h16 M7 15l9-10 3 2.700-9 9-3.600 0.900z", "Color", "اللون"),
+    ("note-fill", "M10 4l8 8-7 7-7-7z M20 15c1.300 2 1.300 4 0 4s-1.300-2 0-4z", "Fill color", "لون التعبئة"),
+    ("note-thick", "M4 6h16 M4 11h16v1H4z M4 16h16v3H4z", "Line thickness", "سُمك الخط"),
+    ("note-cover", "M4 4h16v16H4z M4 12h8V4 M12 12h8 M12 12v8 M8 4v8 M4 8h8", "Transparency", "الشفافية"),
+    ("note-size", "M3 18l4.500-12L12 18 M4.500 14h6 M14 18l3-8 3 8 M15 15.500h4", "Text size", "حجم النص"),
+    ("note-delete", "M5 7h14 M10 7V4h4v3 M7 7l1 13h8l1-13 M10 11v5 M14 11v5", "Delete comment", "حذف التعليق"),
     ("cut", "M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M20 4L8.1 15.9 M14.5 14.5L20 20 M8.1 8.1L12 12", "Cut", "قص"),
     ("copy", "M9 9h11v11H9z M5 15H4V4h11v1", "Copy", "نسخ"),
     ("paste", "M9 4H6v17h12V4h-3 M9 2h6v4H9z", "Paste", "لصق"),
@@ -293,8 +312,12 @@ const PDF: Everyday = &[
     ("Insert", "Sign", &["pdf:sign"]),
     ("Insert", "Pages", &["pdf:page-numbers", "pdf:watermark", "pdf:overlay"]),
     ("Insert", "Links", &["pdf:bookmarks"]),
-    ("Comment", "Text", &["pdf:highlight", "pdf:underline", "pdf:strike-out"]),
-    ("Comment", "Draw", &["pdf:box", "pdf:note"]),
+    ("Comment", "List", &["note-list"]),
+    ("Comment", "Text", &["note:highlight", "note:underline", "note:strike"]),
+    ("Comment", "Write", &["note:note", "note:text", "stamp"]),
+    ("Comment", "Draw", &["note:pen", "note:marker", "note:line", "note:arrow", "note:box", "note:ellipse"]),
+    ("Comment", "Look", &["note-color", "note-fill", "note-thick", "note-cover", "note-size"]),
+    ("Comment", "Comment", &["note-delete"]),
     ("Pages", "Order", &["pdf:organize", "pdf:rotate", "pdf:sort"]),
     ("Pages", "Files", &["pdf:merge", "pdf:split", "pdf:extract-pages", "pdf:remove-pages"]),
     ("Pages", "Size", &["pdf:crop", "pdf:page-size", "pdf:n-up"]),
@@ -341,11 +364,6 @@ const PDF_TABS: [(&str, &str); 9] = [
 /// The buttons of the PDF's tabs that start one kind of a tool.
 #[rustfmt::skip]
 const PDF_KINDS: &[Own] = &[
-    ("highlight", "M4 21h16 M8 17v-4l8-9 4 3.5-8 9.500z M8 13l4 3.500", "Highlight", "تظليل"),
-    ("underline", "M7 4v7a5 5 0 0 0 10 0V4 M5 20h14", "Underline", "تسطير"),
-    ("strike-out", "M4 12h16 M16 7a4 4 0 0 0-4-3c-2.500 0-4 1.500-4 3.500 0 1.500 1 2.500 2 3 M8 16a4 4 0 0 0 4 4c2.500 0 4.500-1.500 4.500-4 0-1-0.300-1.500-0.800-2", "Strike out", "شطب"),
-    ("box", "M4 6h16v12H4z", "Box", "مربع"),
-    ("note", "M4 4h16v12h-8l-4 4v-4H4z M8 8h8 M8 12h5", "Note", "ملاحظة"),
     ("text-field", "M3 7h18v10H3z M7 10v4 M6 10h2 M6 14h2", "Text box", "مربع نص"),
     ("check-box", "M4 4h16v16H4z M8 12l3 3 5-6", "Check box", "مربع اختيار"),
     ("dropdown", "M3 7h18v10H3z M14 11l2 2 2-2", "Dropdown", "قائمة منسدلة"),
@@ -353,7 +371,8 @@ const PDF_KINDS: &[Own] = &[
 
 /// The own actions that open a menu, and show it with an arrow where their
 /// name stands beside them.
-const MENUS: [&str; 13] = [
+const MENUS: [&str; 14] = [
+    "stamp",
     "table",
     "charts",
     "sum",
@@ -567,6 +586,11 @@ fn said(english: &'static str, arabic: &'static str, lang: Language) -> &'static
     }
 }
 
+/// The icon of one of the editors' own actions.
+pub fn icon(id: &str) -> &'static str {
+    (OWN.iter().find(|o| o.0 == id)).map_or("", |o| o.1)
+}
+
 fn button(id: &str, words: bool, tools: &[Tool], lang: Language) -> Option<RibbonTool> {
     if let Some(tool) = id.strip_prefix("tool:") {
         let tool = tools.iter().find(|t| t.id == tool)?;
@@ -606,7 +630,11 @@ fn button(id: &str, words: bool, tools: &[Tool], lang: Language) -> Option<Ribbo
         "size" => 56.0,
         _ => 0.0,
     };
-    let words = words || matches!(id, "slide" | "edit-text" | "add-text" | "save-copy");
+    let words = words
+        || matches!(
+            id,
+            "slide" | "edit-text" | "add-text" | "save-copy" | "note-list" | "stamp"
+        );
     Some(RibbonTool {
         id: id.into(),
         icon: if letter { "" } else { icon }.into(),
@@ -622,8 +650,8 @@ fn button(id: &str, words: bool, tools: &[Tool], lang: Language) -> Option<Ribbo
 /// The row of a tab.
 fn row(tools: &[Tool], everyday: Everyday, tab: &str, lang: Language) -> Vec<RibbonTool> {
     let mut row = Vec::new();
-    // Home has the most, and icons that people know.
-    let words = tab != "Home";
+    // These have the most, and icons that people know.
+    let words = tab != "Home" && tab != "Comment";
     for group in groups(tools, everyday, tab) {
         if !row.is_empty() {
             row.push(RibbonTool {
@@ -811,13 +839,22 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     bridge.on_show_tab(move |i| {
         let ui = w.unwrap();
+        let tab = SHOWN.with_borrow(|s| s.tabs.get(i.max(0) as usize).cloned());
+        let tab = tab.unwrap_or_default();
+        let pdf = crate::pdf_edit::is_open();
+        if pdf {
+            crate::pdf_edit::notes::tab_pressed(&ui, &tab);
+        }
         let now = SHOWN.with_borrow(|s| Shown {
             kind: s.kind,
             lang: s.lang,
-            tab: s.tabs.get(i.max(0) as usize).cloned().unwrap_or_default(),
+            tab,
             tabs: s.tabs.clone(),
         });
         show(&ui, tools(), now);
+        if pdf {
+            crate::pdf_edit::refresh(&ui);
+        }
     });
     let w = ui.as_weak();
     bridge.on_open_group(move |group| open_group(&w.unwrap(), &group));

@@ -149,13 +149,13 @@ pub fn ask(ui: &AppWindow, pages: std::ops::Range<usize>) {
 }
 
 /// How many points one pixel on the screen is, on this page.
-fn dot(page: usize, size: (f32, f32)) -> f32 {
+pub(super) fn dot(page: usize, size: (f32, f32)) -> f32 {
     let wide = with_state(|s| s.pages.row_data(page).map(|i| i.w));
     size.0 / wide.unwrap_or(600.0).max(1.0)
 }
 
 /// How near is on it, in pixels.
-fn near(ui: &AppWindow) -> f32 {
+pub(super) fn near(ui: &AppWindow) -> f32 {
     if ui.get_touch() { 16.0 } else { 7.0 }
 }
 
@@ -584,7 +584,7 @@ pub fn pieces(p: &PdfState) -> Vec<PdfPiece> {
 }
 
 /// Lines through the corners, on a drawing 1000 wide.
-fn outline(f: &Frame, size: (f32, f32)) -> String {
+pub(super) fn outline(f: &Frame, size: (f32, f32)) -> String {
     let points: Vec<f32> = (f.iter())
         .flat_map(|p| [p[0] / size.0, p[1] / size.1])
         .collect();
@@ -624,6 +624,7 @@ pub fn show_held(ui: &AppWindow) {
             ribbon::refresh(ui);
             ribbon::go(ui, &before);
         }
+        super::notes::show_held(ui);
         return;
     };
     let dot = dot(page, size);
@@ -647,8 +648,8 @@ pub fn show_held(ui: &AppWindow) {
         return;
     };
     let still = holding::frame_of(&things);
-    let frame = holding::without(&holding::placed(&still, &m), cut);
-    let grips = holding::grips(&frame, crop, dot, size);
+    let now = holding::placed(&still, &m);
+    let frame = holding::without(&now, cut);
     let mut lines = outline(&holding::wider(&frame, 3.0 * dot), size);
     if things.len() > 1 {
         for t in &things {
@@ -658,30 +659,25 @@ pub fn show_held(ui: &AppWindow) {
     if let Some((band, _)) = band {
         lines.push_str(&band);
     }
-    b.set_hold_lines(lines.into());
-    b.set_hold_tall(1000.0 * size.1 / size.0);
-    let knobs: Vec<PdfGrip> = (grips.iter())
-        .map(|(g, at)| PdfGrip {
-            x: at[0] / size.0,
-            y: at[1] / size.1,
-            round: *g == Grip::Turn,
-        })
+    let knobs: Vec<(Point, bool)> = (holding::grips(&frame, crop, dot, size).into_iter())
+        .map(|(g, at)| (at, g == Grip::Turn))
         .collect();
-    b.set_grips(ModelRc::new(VecModel::from(knobs)));
+    // What is turned does not go along.
+    let level = m[1].abs() + m[2].abs() < 1e-6;
     b.set_crop(crop);
-    // Where a press is for the frame: it stays there while it is pulled.
-    if !pulling {
-        let mut all: Vec<Point> = grips.iter().map(|(_, p)| *p).collect();
-        all.extend(frame);
-        let room = near(ui) * dot;
-        let [l, t, r, d] = holding::around(&all);
-        b.set_hold_x((l - room) / size.0);
-        b.set_hold_y((t - room) / size.1);
-        b.set_hold_w((r - l + 2.0 * room) / size.0);
-        b.set_hold_h((d - t + 2.0 * room) / size.1);
-        b.set_hold_page(page as i32 + 1);
-    }
-    show_ghost(&b, page, size, &still, &m, pulling && !crop);
+    show_frame(
+        ui,
+        &Shown {
+            page,
+            size,
+            still,
+            now: frame,
+            ghost: (pulling && !crop && level).then_some(now),
+            lines,
+            knobs,
+            pulling,
+        },
+    );
     b.set_held(things.len() as i32);
     b.set_held_kind(match &things[..] {
         [one] => match one.kind {
@@ -703,29 +699,76 @@ pub fn show_held(ui: &AppWindow) {
     }
 }
 
-/// What is pulled goes along half seen, cut from the page's picture, as long
-/// as it is not turned.
-fn show_ghost(b: &PdfBridge, page: usize, size: (f32, f32), still: &Frame, m: &[f64; 6], on: bool) {
-    let level = m[1].abs() + m[2].abs() < 1e-6;
-    let image: Option<Image> = (on && level)
-        .then(|| with_state(|s| s.pages.row_data(page).map(|i| i.image)))
-        .flatten();
-    let Some(image) = image else {
+/// A frame around something of a page, to be seen and pulled at.
+pub(super) struct Shown {
+    pub page: usize,
+    /// Of the page, in points.
+    pub size: (f32, f32),
+    /// Where it is in the file, and where it is pulled to.
+    pub still: Frame,
+    pub now: Frame,
+    /// Where its picture goes along.
+    pub ghost: Option<Frame>,
+    /// See [`outline`].
+    pub lines: String,
+    /// Where it can be pulled; the round one turns it.
+    pub knobs: Vec<(Point, bool)>,
+    pub pulling: bool,
+}
+
+pub(super) fn show_frame(ui: &AppWindow, f: &Shown) {
+    let b = ui.global::<PdfBridge>();
+    let size = f.size;
+    b.set_hold_lines(f.lines.as_str().into());
+    b.set_hold_tall(1000.0 * size.1 / size.0);
+    let knobs: Vec<PdfGrip> = (f.knobs.iter())
+        .map(|(at, round)| PdfGrip {
+            x: at[0] / size.0,
+            y: at[1] / size.1,
+            round: *round,
+        })
+        .collect();
+    b.set_grips(ModelRc::new(VecModel::from(knobs)));
+    // Where a press is for the frame: it stays there while it is pulled.
+    if !f.pulling {
+        let mut all: Vec<Point> = f.knobs.iter().map(|(p, _)| *p).collect();
+        all.extend(f.now);
+        let room = near(ui) * dot(f.page, size);
+        let [l, t, r, d] = holding::around(&all);
+        b.set_hold_x((l - room) / size.0);
+        b.set_hold_y((t - room) / size.1);
+        b.set_hold_w((r - l + 2.0 * room) / size.0);
+        b.set_hold_h((d - t + 2.0 * room) / size.1);
+        b.set_hold_page(f.page as i32 + 1);
+    }
+    show_ghost(&b, f);
+}
+
+/// What is pulled goes along half seen, cut from the page's picture.
+fn show_ghost(b: &PdfBridge, f: &Shown) {
+    let image = (f.ghost).and_then(|to| {
+        Some((
+            to,
+            with_state(|s| s.pages.row_data(f.page).map(|i| i.image))?,
+        ))
+    });
+    let Some((to, image)): Option<(Frame, Image)> = image else {
         b.set_ghost_on(false);
         return;
     };
     let whole = image.size();
-    let cut = |f: &Frame| {
-        let [l, t, r, d] = holding::around(f);
-        [l / size.0, t / size.1, (r - l) / size.0, (d - t) / size.1]
+    let cut = |frame: &Frame| {
+        let [l, t, r, d] = holding::around(frame);
+        let (w, h) = f.size;
+        [l / w, t / h, (r - l) / w, (d - t) / h]
     };
-    let [x, y, w, h] = cut(still);
+    let [x, y, w, h] = cut(&f.still);
     let (wide, high) = (whole.width as f32, whole.height as f32);
     b.set_ghost_from_x((x * wide) as i32);
     b.set_ghost_from_y((y * high) as i32);
     b.set_ghost_from_w((w * wide).max(1.0) as i32);
     b.set_ghost_from_h((h * high).max(1.0) as i32);
-    let [x, y, w, h] = cut(&holding::placed(still, m));
+    let [x, y, w, h] = cut(&to);
     b.set_ghost_x(x);
     b.set_ghost_y(y);
     b.set_ghost_w(w);
@@ -736,7 +779,7 @@ fn show_ghost(b: &PdfBridge, page: usize, size: (f32, f32), still: &Frame, m: &[
 
 const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "webp", "bmp", "PNG", "JPG", "JPEG"];
 
-fn pick_picture(ui: &AppWindow, then: impl FnOnce(&AppWindow, Vec<u8>) + 'static) {
+pub(super) fn pick_picture(ui: &AppWindow, then: impl FnOnce(&AppWindow, Vec<u8>) + 'static) {
     let weak = ui.as_weak();
     crate::dialog::FileDialog::new()
         .add_filter("Pictures", &PICTURES)
@@ -903,7 +946,7 @@ fn save(ui: &AppWindow, page: usize, n: usize) {
     }
 }
 
-fn color(id: &str) -> Option<[u8; 3]> {
+pub(super) fn color(id: &str) -> Option<[u8; 3]> {
     let n = u32::from_str_radix(id, 16).ok()?;
     let [_, r, g, b] = n.to_be_bytes();
     Some([r, g, b])
@@ -1158,7 +1201,7 @@ pub fn menu(kind: &str) -> Vec<WordItem> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::ui::PageItem;
 
@@ -1190,7 +1233,7 @@ mod tests {
 
     /// The app with three boxes on a page that is as large on the screen as
     /// in the file.
-    fn open(name: &str) -> AppWindow {
+    pub fn open(name: &str) -> AppWindow {
         crate::fits::prepare();
         crate::state_for_tests();
         let ui = AppWindow::new().unwrap();

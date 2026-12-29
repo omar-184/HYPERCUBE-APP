@@ -110,7 +110,7 @@ pub fn page_place(s: &State, page: usize, view: f32) -> Option<[f32; 4]> {
 
 /// The page at a point (from the top left of all pages) and the point on
 /// it, in fractions of the page.
-fn page_at(s: &State, x: f32, y: f32, view: f32) -> Option<(usize, f32, f32)> {
+pub fn page_at(s: &State, x: f32, y: f32, view: f32) -> Option<(usize, f32, f32)> {
     let mut top = 0.0;
     let count = s.pages.row_count();
     for page in 0..count {
@@ -550,7 +550,8 @@ pub fn text_between(doc: &hc_pdf::Document, from: Spot, to: Spot) -> String {
     parts.join("\n")
 }
 
-fn clear(ui: &AppWindow) {
+/// Lets go of the picked text.
+pub fn clear(ui: &AppWindow) {
     with_state(|s| {
         s.reading.picked = None;
         s.reading.down = None;
@@ -632,6 +633,89 @@ fn action(ui: &AppWindow, what: &str) {
     }
 }
 
+/// The pointer goes down on a page (from 1). Without a letter near it,
+/// picking does not begin.
+pub fn press(ui: &AppWindow, (page, x, y): (i32, f32, f32), shift: bool, finger: bool) {
+    let view = ui.get_view_width();
+    with_state(|s| {
+        let at = spot(s, page, x, y, view);
+        let r = &mut s.reading;
+        r.moved = false;
+        match (r.picked, at) {
+            (Some((from, _)), Some(at)) if shift => {
+                r.picked = Some((from, at));
+                r.down = Some(from);
+                r.moved = true;
+            }
+            // A finger may only be moving the pages.
+            _ if finger => {}
+            _ => {
+                r.picked = None;
+                r.down = at;
+            }
+        }
+    });
+    show(ui);
+}
+
+/// It goes on, and picks up to where it is.
+pub fn drag(ui: &AppWindow, page: i32, x: f32, y: f32) {
+    let (view, height) = (ui.get_view_width(), ui.get_view_height());
+    let at = with_state(|s| {
+        let r = &s.reading;
+        let from = r.down?;
+        let at = spot(s, page, x, y, view)?;
+        s.reading.picked = Some((from, at));
+        s.reading.moved = true;
+        let [_, top, _, h] = page_place(s, page as usize - 1, view)?;
+        Some(top + y * h)
+    });
+    // Past the top or bottom of the view the pages follow.
+    if let Some(y) = at {
+        let y = y + ui.get_scroll_y();
+        if y < 0.0 {
+            move_by(ui, 0.0, (y / 3.0).max(-LINE));
+        } else if y > height {
+            move_by(ui, 0.0, ((y - height) / 3.0).min(LINE));
+        }
+    }
+    show(ui);
+}
+
+pub fn pick_word(ui: &AppWindow, page: i32, x: f32, y: f32) {
+    let view = ui.get_view_width();
+    with_state(|s| {
+        let Some((p, at)) = spot(s, page, x, y, view) else {
+            return;
+        };
+        let word = look::word(&s.reading.read[&p].letters, at);
+        s.reading.picked = Some(((p, word.start), (p, word.end.max(1) - 1)));
+        s.reading.moved = true;
+    });
+    show(ui);
+}
+
+/// Whether a page (from 0) has letters to pick.
+pub fn has_letters(page: usize) -> bool {
+    with_state(|s| (s.reading.read.get(&page)).is_some_and(|r| !r.letters.is_empty()))
+}
+
+/// The boxes of the picked letters by page (from 0), in parts of it.
+pub fn picked_areas() -> Vec<(usize, Vec<[f32; 4]>)> {
+    with_state(|s| {
+        let r = &s.reading;
+        let mut out: Vec<(usize, Vec<[f32; 4]>)> = (r.read.iter())
+            .filter_map(|(page, read)| {
+                let part = r.part(*page, read.letters.len())?;
+                Some((*page, look::areas(&read.letters, part)))
+            })
+            .filter(|(_, areas)| !areas.is_empty())
+            .collect();
+        out.sort_by_key(|(page, _)| *page);
+        out
+    })
+}
+
 pub fn wire(ui: &AppWindow) {
     let b = ui.global::<ReadBridge>();
     let w = ui.as_weak();
@@ -654,52 +738,12 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     b.on_pressed(move |page, x, y, shift, finger| {
         let ui = w.unwrap();
+        crate::pdf_edit::notes::let_go(&ui);
         ui.global::<ReadBridge>().set_fingers(finger);
-        let view = ui.get_view_width();
-        with_state(|s| {
-            let at = spot(s, page, x, y, view);
-            let r = &mut s.reading;
-            r.moved = false;
-            match (r.picked, at) {
-                (Some((from, _)), Some(at)) if shift => {
-                    r.picked = Some((from, at));
-                    r.down = Some(from);
-                    r.moved = true;
-                }
-                // A finger may only be moving the pages.
-                _ if finger => {}
-                _ => {
-                    r.picked = None;
-                    r.down = at;
-                }
-            }
-        });
-        show(&ui);
+        press(&ui, (page, x, y), shift, finger);
     });
     let w = ui.as_weak();
-    b.on_dragged(move |page, x, y| {
-        let ui = w.unwrap();
-        let (view, height) = (ui.get_view_width(), ui.get_view_height());
-        let at = with_state(|s| {
-            let r = &s.reading;
-            let from = r.down?;
-            let at = spot(s, page, x, y, view)?;
-            s.reading.picked = Some((from, at));
-            s.reading.moved = true;
-            let [_, top, _, h] = page_place(s, page as usize - 1, view)?;
-            Some(top + y * h)
-        });
-        // Past the top or bottom of the view the pages follow.
-        if let Some(y) = at {
-            let y = y + ui.get_scroll_y();
-            if y < 0.0 {
-                move_by(&ui, 0.0, (y / 3.0).max(-LINE));
-            } else if y > height {
-                move_by(&ui, 0.0, ((y - height) / 3.0).min(LINE));
-            }
-        }
-        show(&ui);
-    });
+    b.on_dragged(move |page, x, y| drag(&w.unwrap(), page, x, y));
     let w = ui.as_weak();
     b.on_released(move |page, x, y| {
         let ui = w.unwrap();
@@ -720,16 +764,7 @@ pub fn wire(ui: &AppWindow) {
     b.on_word(move |page, x, y, finger| {
         let ui = w.unwrap();
         ui.global::<ReadBridge>().set_fingers(finger);
-        let view = ui.get_view_width();
-        with_state(|s| {
-            let Some((p, at)) = spot(s, page, x, y, view) else {
-                return;
-            };
-            let word = look::word(&s.reading.read[&p].letters, at);
-            s.reading.picked = Some(((p, word.start), (p, word.end.max(1) - 1)));
-            s.reading.moved = true;
-        });
-        show(&ui);
+        pick_word(&ui, page, x, y);
     });
     b.on_hovered(|page, x, y| {
         with_state(|s| {

@@ -22,6 +22,13 @@ What changed for the people who use Hypercube. The full notes of each release ar
   the button in Insert, by paste, or by dropping a file on the page while editing. Copy and paste work
   across pages and PDFs, the arrow keys move what is picked, and things drawn as one group can be taken apart.
 - `hc edit things`, `hc edit picture` and `hc edit thing` do the same from the command line.
+- PDF: comments, as in Acrobat. The Comment tab highlights, underlines and strikes out words, and adds notes,
+  text boxes, stamps (Approved, Draft, Confidential and more, your own words or a picture), pen and
+  highlighter strokes, lines, arrows, boxes and ellipses. Click a comment to move it, resize it, change its
+  color, fill, thickness, transparency and text size, or delete it. "All comments" opens a list beside the
+  pages with who wrote what and when: find, filter, answer, change and delete there. Comments made in
+  Acrobat and other apps can be changed too. The name on your comments is the one in Settings.
+- `hc comment` lists, adds, answers, changes and deletes the comments of a PDF.
 - PDF: tabs over an open PDF, as in Word, Excel and PowerPoint: Home, Insert, Comment, Pages, Form, Protect
   and Convert, with every PDF tool in them.
 - PDF: undo and redo, find and replace, and Save into the opened file, which is kept beside it as

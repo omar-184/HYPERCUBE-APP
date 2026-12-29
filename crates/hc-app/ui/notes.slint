@@ -1,0 +1,423 @@
+// Comments on an open PDF: where they can be pressed, what a tool draws, the
+// words typed on the page, and the list of comments beside the pages. The
+// work is in `src/pdf_edit/notes.rs` and `note_list.rs`.
+import { LineEdit, ListView, TextEdit } from "std-widgets.slint";
+import { Theme, Icon, IconButton, TextButton } from "theme.slint";
+import { PdfBridge, PdfNote } from "pdf.slint";
+
+// Over one page: the comments that can be pressed. Between them the text of
+// the page can be picked.
+export component NoteSpots inherits Rectangle {
+    // From 1.
+    in property <int> page;
+    in property <bool> touch;
+    for h in PdfBridge.hots: TouchArea {
+        property <length> at-x: self.x + self.mouse-x;
+        property <length> at-y: self.y + self.mouse-y;
+        visible: h.page == root.page;
+        x: h.x * parent.width;
+        y: h.y * parent.height;
+        width: h.w * parent.width;
+        height: h.h * parent.height;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            // A finger may only be moving the pages.
+            if (root.touch || e.button != PointerEventButton.left) { return; }
+            if (e.kind == PointerEventKind.down) {
+                PdfBridge.note-pressed(h.page, h.at, self.at-x / root.width, self.at-y / root.height);
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                PdfBridge.released();
+            }
+        }
+        moved => {
+            if (!root.touch) { PdfBridge.dragged(h.page, self.at-x / root.width, self.at-y / root.height); }
+        }
+        clicked => {
+            if (root.touch) {
+                PdfBridge.note-pressed(h.page, h.at, self.at-x / root.width, self.at-y / root.height);
+                PdfBridge.released();
+            }
+        }
+        double-clicked => { PdfBridge.note-opened(); }
+    }
+}
+
+// Over all pages while a tool is out. `from-x` and `from-y` say where the
+// pages begin.
+export component NoteDrawing inherits Rectangle {
+    in property <length> from-x;
+    in property <length> from-y;
+    clip: true;
+    Rectangle {
+        x: root.from-x + PdfBridge.page-x;
+        y: root.from-y + PdfBridge.page-y;
+        width: PdfBridge.page-w;
+        height: PdfBridge.page-h;
+        if PdfBridge.draft != "": Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 1000;
+            viewbox-height: PdfBridge.draft-tall;
+            commands: PdfBridge.draft;
+            stroke: PdfBridge.draft-color;
+            stroke-width: max(1px, PdfBridge.draft-wide / 1000 * self.width);
+            stroke-line-cap: round;
+            fill: PdfBridge.draft-fill;
+            opacity: PdfBridge.draft-cover;
+        }
+    }
+    TouchArea {
+        mouse-cursor: PdfBridge.write-on ? default : PdfBridge.note-words ? text : crosshair;
+        pointer-event(e) => {
+            if (e.button != PointerEventButton.left) { return; }
+            if (e.kind == PointerEventKind.down) {
+                PdfBridge.draw-down((self.mouse-x - root.from-x) / 1px, (self.mouse-y - root.from-y) / 1px);
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                PdfBridge.draw-up();
+            }
+        }
+        moved => { PdfBridge.draw-moved((self.mouse-x - root.from-x) / 1px, (self.mouse-y - root.from-y) / 1px); }
+        double-clicked => { PdfBridge.draw-word((self.mouse-x - root.from-x) / 1px, (self.mouse-y - root.from-y) / 1px); }
+        scroll-event(e) => { reject }
+    }
+}
+
+// Words typed on the page, for a text box or a stamp.
+export component NoteWords inherits Rectangle {
+    in property <length> from-x;
+    in property <length> from-y;
+    clip: true;
+    sheet := Rectangle {
+        x: root.from-x + PdfBridge.page-x;
+        y: root.from-y + PdfBridge.page-y;
+        width: PdfBridge.page-w;
+        height: PdfBridge.page-h;
+        box := Rectangle {
+            property <length> room: 4px;
+            property <length> own: PdfBridge.write-w > 0 ? PdfBridge.write-w * sheet.width : max(field.preferred-width, 40px) + 2 * self.room;
+            x: PdfBridge.write-end ? PdfBridge.write-x * sheet.width - self.width : PdfBridge.write-x * sheet.width;
+            y: PdfBridge.write-y * sheet.height;
+            width: self.own;
+            height: field.preferred-height + 2 * self.room;
+            background: #ffffff;
+            border-width: 1.5px;
+            border-color: Theme.accent;
+            border-radius: 2px;
+            TouchArea { mouse-cursor: text; }
+            keys := FocusScope {
+                capture-key-pressed(event) => {
+                    if (event.text == Key.Escape || event.text == Key.Back || (event.text == Key.Return && event.modifiers.control)) {
+                        PdfBridge.action("write-done");
+                        return accept;
+                    }
+                    reject
+                }
+                field := TextInput {
+                    x: box.room;
+                    y: box.room;
+                    width: parent.width - 2 * box.room;
+                    height: parent.height - 2 * box.room;
+                    text <=> PdfBridge.write-text;
+                    color: PdfBridge.write-color;
+                    font-size: max(4px, PdfBridge.write-size * sheet.height);
+                    single-line: false;
+                    wrap: PdfBridge.write-w > 0 ? word-wrap : no-wrap;
+                    horizontal-alignment: PdfBridge.write-end ? right : left;
+                    accessible-label: @tr("Text of the comment");
+                    init => { self.focus(); self.select-all(); }
+                }
+            }
+        }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    width: name.preferred-width + 20px;
+    height: 28px;
+    border-radius: 14px;
+    background: root.on ? Theme.accent : ta.has-hover ? Theme.fill3 : Theme.fill4;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.clicked(); }
+    name := Text {
+        text: root.text;
+        color: root.on ? white : Theme.label;
+        font-size: Theme.footnote;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A small button under a comment of the list.
+component NoteButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> strong;
+    in property <bool> red;
+    callback clicked;
+    width: name.preferred-width + 16px;
+    height: Theme.touch ? 40px : 28px;
+    border-radius: 7px;
+    background: root.strong ? Theme.accent : ta.has-hover ? Theme.fill3 : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    name := Text {
+        text: root.text;
+        color: root.strong ? white : root.red ? Theme.red-text : Theme.link;
+        font-size: Theme.footnote;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// Where the words of a comment or an answer are written.
+component NoteField inherits VerticalLayout {
+    in property <PdfNote> note;
+    spacing: 6px;
+    property <int> ask: PdfBridge.list-focus;
+    changed ask => { field.focus(); }
+    // The row may come after it was asked for.
+    Timer {
+        interval: 30ms;
+        running: true;
+        triggered => { self.running = false; field.focus(); }
+    }
+    FocusScope {
+        height: 92px;
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Back) {
+                PdfBridge.list-act("leave", root.note.page, root.note.at);
+                return accept;
+            }
+            if (event.text == Key.Return && event.modifiers.control) {
+                PdfBridge.list-act("keep", root.note.page, root.note.at);
+                return accept;
+            }
+            reject
+        }
+        field := TextEdit {
+            width: parent.width;
+            height: parent.height;
+            text <=> PdfBridge.list-text;
+            font-size: Theme.footnote;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+            placeholder-text: root.note.kind == 3 ? @tr("Write an answer") : @tr("Write a comment");
+        }
+    }
+    Rectangle {
+        height: keep.height;
+        keep := NoteButton {
+            x: Theme.rtl ? 0px : parent.width - self.width;
+            text: @tr("Done");
+            strong: true;
+            clicked => { PdfBridge.list-act("keep", root.note.page, root.note.at); }
+        }
+        NoteButton {
+            x: Theme.rtl ? keep.width + 6px : keep.x - self.width - 6px;
+            text: @tr("Cancel");
+            clicked => { PdfBridge.list-act("leave", root.note.page, root.note.at); }
+        }
+    }
+}
+
+component NoteRow inherits Rectangle {
+    in property <PdfNote> note;
+    property <length> in: root.note.deep * 14px;
+    property <bool> open: root.note.picked && !root.note.writing;
+    height: body.preferred-height;
+    accessible-role: list-item;
+    accessible-label: root.note.kind == 0 ? @tr("Page {}", root.note.page) : root.note.name + " " + root.note.by + " " + root.note.text;
+    accessible-action-default => { PdfBridge.list-act("go", root.note.page, root.note.at); }
+    background: root.note.kind == 0 ? transparent : root.note.picked ? Theme.accent-tint : ta.has-hover ? Theme.fill4 : transparent;
+    ta := TouchArea {
+        enabled: root.note.kind == 1 || root.note.kind == 2;
+        mouse-cursor: pointer;
+        clicked => { PdfBridge.list-act("go", root.note.page, root.note.at); }
+        double-clicked => { if (!root.note.locked) { PdfBridge.list-act("write", root.note.page, root.note.at); } }
+    }
+    // Answers hang from what they answer.
+    if root.note.deep > 0: Rectangle {
+        x: Theme.rtl ? parent.width - 6px - root.in : 4px + root.in;
+        width: 2px;
+        background: Theme.separator;
+    }
+    body := VerticalLayout {
+        width: parent.width;
+        padding-left: Theme.rtl ? 12px : 12px + root.in;
+        padding-right: Theme.rtl ? 12px + root.in : 12px;
+        padding-top: root.note.kind == 0 ? 12px : 8px;
+        padding-bottom: root.note.kind == 0 ? 4px : 8px;
+        spacing: 3px;
+        if root.note.kind == 0: Text {
+            text: @tr("Page {}", root.note.page);
+            color: Theme.label2;
+            font-size: Theme.footnote;
+            font-weight: 600;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        if root.note.kind == 1: Rectangle {
+            height: 20px;
+            Icon {
+                x: Theme.rtl ? parent.width - self.width : 0px;
+                width: 18px;
+                height: 18px;
+                commands: root.note.icon;
+                tint: root.note.color;
+            }
+            Text {
+                x: Theme.rtl ? 0px : 26px;
+                width: parent.width - 26px;
+                text: root.note.state == "" ? root.note.name : root.note.name + " · " + root.note.state;
+                color: Theme.label;
+                font-size: Theme.footnote;
+                font-weight: 600;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+        }
+        if (root.note.kind == 1 || root.note.kind == 2) && root.note.by != "": Text {
+            text: root.note.by;
+            color: Theme.label2;
+            font-size: Theme.caption;
+            overflow: elide;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        if (root.note.kind == 1 || root.note.kind == 2) && !root.note.writing && root.note.text != "": Text {
+            text: root.note.text;
+            color: Theme.label;
+            font-size: Theme.footnote;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        if root.note.writing: NoteField { note: root.note; }
+        if root.open: Rectangle {
+            height: reply.height;
+            reply := NoteButton {
+                x: Theme.rtl ? parent.width - self.width + 8px : -8px;
+                text: @tr("Answer");
+                clicked => { PdfBridge.list-act("answer", root.note.page, root.note.at); }
+            }
+            change := NoteButton {
+                visible: !root.note.locked;
+                x: Theme.rtl ? reply.x - self.width : reply.x + reply.width;
+                text: root.note.text == "" ? @tr("Add text") : @tr("Edit text");
+                clicked => { PdfBridge.list-act("write", root.note.page, root.note.at); }
+            }
+            NoteButton {
+                visible: !root.note.locked;
+                x: Theme.rtl ? change.x - self.width : change.x + change.width;
+                text: @tr("Delete");
+                red: true;
+                clicked => { PdfBridge.list-act("delete", root.note.page, root.note.at); }
+            }
+        }
+    }
+}
+
+export component NoteList inherits Rectangle {
+    // It lies over the pages.
+    in property <bool> over;
+    // A phone on its side has room for the comments alone.
+    property <bool> low: root.height < 280px;
+    background: Theme.surface;
+    drop-shadow-blur: root.over ? 20px : 0px;
+    drop-shadow-color: #00000040;
+    // Presses beside the rows stay here.
+    TouchArea { }
+    Rectangle {
+        x: Theme.rtl ? parent.width - 1px : 0px;
+        width: 1px;
+        background: Theme.separator;
+    }
+    VerticalLayout {
+        Rectangle {
+            height: 48px;
+            Text {
+                x: Theme.rtl ? parent.width - self.width - 12px : 12px;
+                text: PdfBridge.list-count == "" || PdfBridge.list-none ? @tr("Comments") : @tr("Comments ({})", PdfBridge.list-count);
+                color: Theme.label;
+                font-size: Theme.body;
+                font-weight: 600;
+            }
+            IconButton {
+                x: Theme.rtl ? 4px : parent.width - self.width - 4px;
+                icon: "M6 6l12 12 M18 6L6 18";
+                label: @tr("Close");
+                clicked => { PdfBridge.action("note-list"); }
+            }
+        }
+        if !PdfBridge.list-none && !root.low: HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-bottom: 8px;
+            LineEdit {
+                height: 34px;
+                text <=> PdfBridge.list-query;
+                placeholder-text: @tr("Find in comments");
+                horizontal-alignment: Theme.rtl ? right : left;
+                edited(t) => { PdfBridge.look-for(t); }
+            }
+        }
+        if PdfBridge.chips.length > 0 && !root.low: row := Flickable {
+            height: 36px;
+            content-width: max(self.width, chips.preferred-width);
+            function to-start() { self.content-x = Theme.rtl ? self.width - self.content-width : 0px; }
+            init => { self.to-start(); }
+            changed width => { self.to-start(); }
+            chips := HorizontalLayout {
+                x: Theme.rtl ? row.content-width - self.preferred-width : 0;
+                width: self.preferred-width;
+                height: 28px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 6px;
+                for _[i] in PdfBridge.chips.length: Chip {
+                    property <int> place: Theme.rtl ? PdfBridge.chips.length - 1 - i : i;
+                    text: PdfBridge.chips[self.place].label;
+                    on: PdfBridge.chips[self.place].on;
+                    clicked => { PdfBridge.narrow(PdfBridge.chips[self.place].id); }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.separator; }
+        if PdfBridge.list-none: Rectangle {
+            vertical-stretch: 1;
+            Text {
+                y: 24px;
+                x: 20px;
+                width: parent.width - 40px;
+                text: @tr("No comments yet. Pick a tool in the Comment tab, then use it on the page.");
+                color: Theme.label2;
+                font-size: Theme.subhead;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+        if !PdfBridge.list-none: list := ListView {
+            vertical-stretch: 1;
+            property <int> go: PdfBridge.list-go;
+            // Rows are not equally tall: near is good enough.
+            changed go => {
+                if (PdfBridge.list.length > 0 && self.content-height > self.visible-height) {
+                    self.to(-PdfBridge.list-at / PdfBridge.list.length * self.content-height);
+                }
+            }
+            function to(y: length) {
+                if (y > self.content-y || y < self.content-y - self.visible-height * 0.7) {
+                    self.content-y = clamp(y + self.visible-height * 0.3, self.visible-height - self.content-height, 0px);
+                }
+            }
+            for n in PdfBridge.list: NoteRow { note: n; width: list.visible-width; }
+        }
+    }
+}

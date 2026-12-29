@@ -416,17 +416,10 @@ fn every_kind_of_mark_can_be_pressed() {
     everywhere(
         "marks",
         |ui| {
-            ui.set_mark_kinds(texts(&[
-                "Highlight",
-                "Underline",
-                "Strike out",
-                "Box",
-                "Ink",
-                "Note",
-            ]));
-            ui.set_mark_takes_text(list([false, false, false, false, false, true]));
-            ui.set_mark_prompts(texts(&["", "", "", "", "", "The note"]));
-            ui.set_mark_title("Drag over the page to mark it.".into());
+            ui.set_mark_kinds(texts(&["Text box", "Check box", "Dropdown"]));
+            ui.set_mark_takes_text(list([true, true, true]));
+            ui.set_mark_prompts(texts(&["The name", "The name", "The options"]));
+            ui.set_mark_title("Drag a box where the field goes.".into());
             ui.set_viewing(true);
             ui.set_mark_mode(true);
         },
@@ -1148,4 +1141,77 @@ fn the_more_menu_has_the_rest_of_the_toolbar() {
             },
         );
     }
+}
+
+/// The list of comments of a PDF, beside the pages or over their lower half.
+#[test]
+fn the_list_of_comments_fits() {
+    use crate::ui::{PdfBridge, PdfChip, PdfNote};
+    everywhere(
+        "pdf-comments",
+        |ui| {
+            pdf_with(ui, "Comment");
+            let b = ui.global::<PdfBridge>();
+            b.set_on(false);
+            b.set_typing(false);
+            b.set_list_open(true);
+            b.set_list_count("3".into());
+            let chip = |id: &str, label: &str, on| PdfChip {
+                id: id.into(),
+                label: label.into(),
+                on,
+            };
+            b.set_chips(list([
+                chip("all", "All", true),
+                chip("group:notes", "Notes and text", false),
+                chip("group:drawings", "Drawings", false),
+                chip("by:a", "A reviewer with a long name", false),
+            ]));
+            let note = |kind: i32, text: &str, picked| PdfNote {
+                kind,
+                page: 1,
+                at: kind,
+                deep: kind.max(1) - 1,
+                name: "Highlight".into(),
+                by: "A reviewer with a long name · 29/12/2026 21:11".into(),
+                state: if kind == 1 { "Accepted" } else { "" }.into(),
+                text: text.into(),
+                picked,
+                ..PdfNote::default()
+            };
+            b.set_list(list([
+                note(0, "", false),
+                note(1, "Words that need more than one line in the list", true),
+                note(2, "An answer to it", false),
+            ]));
+        },
+        |ui, place| {
+            let size = ui.window().size();
+            let (w, h) = (size.width as f32, size.height as f32);
+            let list = ElementHandle::find_by_element_type_name(ui, "NoteList").next();
+            let list = list.unwrap_or_else(|| panic!("{place}: no list"));
+            assert!(inside(&list, 0.0, 0.0, w, h), "{place}: the list");
+            let (p, s) = (list.absolute_position(), list.size());
+            let mut buttons: Vec<_> = list
+                .query_descendants()
+                .match_descendants()
+                .match_type_name("NoteButton")
+                .find_all()
+                .into_iter()
+                .filter(|e| e.size().width > 0.0 && e.accessible_label().is_some())
+                .collect();
+            // One can be named more than once.
+            let mut seen = std::collections::HashSet::new();
+            buttons.retain(|b| seen.insert(b.accessible_label()));
+            assert_eq!(buttons.len(), 3, "{place}: {seen:?}");
+            for b in buttons {
+                // Across: the rows can be scrolled.
+                let end = p.y + s.height.max(2000.0);
+                assert!(
+                    inside(&b, p.x, p.y, p.x + s.width, end),
+                    "{place}: a button"
+                );
+            }
+        },
+    );
 }

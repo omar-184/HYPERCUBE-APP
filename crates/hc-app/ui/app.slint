@@ -17,13 +17,14 @@ import { ScreenChoice, ScreenPart, CaptureBridge } from "capture.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
 import { AskName, ChoicesBridge } from "choices.slint";
-import { PdfBridge, PdfPiece, PdfGrip, PdfPage, PdfHolding, PdfTyping } from "pdf.slint";
+import { PdfBridge, PdfPiece, PdfGrip, PdfHot, PdfNote, PdfChip, PdfPage, PdfHolding, PdfTyping } from "pdf.slint";
+import { NoteSpots, NoteDrawing, NoteWords, NoteList } from "notes.slint";
 import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
 import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
 import { ShowBridge, ShowInk, DeckThumb, DeckFilm, FilmLayer, SlideShow, AudienceWindow } from "show.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView, RulerView } from "sheet.slint";
 
-export { PdfBridge, PdfPiece, PdfGrip, Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
+export { PdfBridge, PdfPiece, PdfGrip, PdfHot, PdfNote, PdfChip, Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
 
 export struct PageItem {
     image: image,
@@ -2277,7 +2278,7 @@ component ToolMenu inherits Rectangle {
                     background: c.color;
                 }
                 // "None" is white with a line through it.
-                if c.id == "highlight:none" || c.id == "thing-fill:none" || c.id == "thing-line:none": Icon { width: 14px; height: 14px; commands: "M4 20L20 4"; tint: #ff3b30; }
+                if c.id == "highlight:none" || c.id == "thing-fill:none" || c.id == "thing-line:none" || c.id == "note-fill:none": Icon { width: 14px; height: 14px; commands: "M4 20L20 4"; tint: #ff3b30; }
                 swatch-ta := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(c.id); } }
             }
         }
@@ -4404,6 +4405,7 @@ component Viewer inherits Rectangle {
         if (id == "" || PdfBridge.menu == id) {
             PdfBridge.menu = "";
         } else if (id == "font" || id == "size" || id == "spacing" || id == "color"
+            || id == "stamp" || id == "note-color" || id == "note-fill" || id == "note-thick" || id == "note-cover" || id == "note-size"
             || id == "turn" || id == "cover" || id == "order" || id == "line-up" || id == "thing-fill" || id == "thing-line" || id == "thick") {
             PdfBridge.fill-menu(id);
             root.menu-x = x;
@@ -4416,7 +4418,12 @@ component Viewer inherits Rectangle {
     }
     property <length> menu-x;
     property <length> menu-w;
-    property <length> pages-width: root.side ? (root.width - start-dock - end-dock) / 2 : root.width - start-dock - end-dock;
+    // The list of comments stands beside the pages, or over them where there
+    // is no room for both.
+    property <bool> notes-open: PdfBridge.open && PdfBridge.list-open && !root.mark-mode && !PdfBridge.alone;
+    property <bool> notes-over: root.width - start-dock - end-dock < (root.height < root.width ? 560px : 700px);
+    property <length> notes-dock: root.notes-open && !root.notes-over ? 300px : 0px;
+    property <length> pages-width: root.side ? (root.width - start-dock - end-dock) / 2 : root.width - start-dock - end-dock - root.notes-dock;
     // Phones and tablets: two fingers zoom the pages.
     pinch := ScaleRotateGestureHandler {
         enabled: root.touch;
@@ -4426,9 +4433,9 @@ component Viewer inherits Rectangle {
         ended => { root.pinched(self.last, self.center.x - list.x, self.center.y - list.y); }
         list := ListView {
             y: root.pages-dock;
-            height: parent.height - self.y;
+            height: (parent.height - self.y) * (root.notes-open && root.notes-over ? 0.42 : 1);
             visible: (!root.editing || root.side) && !SheetBridge.open && !WordBridge.open && !DeckBridge.open;
-            x: Theme.rtl ? end-dock : (root.side ? parent.width - end-dock - root.pages-width : start-dock);
+            x: Theme.rtl ? end-dock + root.notes-dock : (root.side ? parent.width - end-dock - root.pages-width : start-dock);
             width: root.pages-width;
             // A zoomed page is wider than the window: the list then moves
             // sideways too. (All pages are shown equally wide.)
@@ -4459,6 +4466,10 @@ component Viewer inherits Rectangle {
                         touch: root.touch;
                         taken => { root.page-pressed(); }
                     }
+                    if PdfBridge.open && !PdfBridge.on && !root.mark-mode: NoteSpots {
+                        page: i + 1;
+                        touch: root.touch;
+                    }
                     if PdfBridge.on && !root.mark-mode: PdfPage {
                         page: i + 1;
                         touch: root.touch;
@@ -4467,21 +4478,22 @@ component Viewer inherits Rectangle {
                     for m in root.marks: Rectangle {
                         visible: m.page == i + 1;
                         x: m.x * parent.width;
-                        y: m.kind == 2 ? (m.y + m.h) * parent.height - 2px : m.kind == 3 ? (m.y + m.h / 2) * parent.height - 1px : m.y * parent.height;
+                        y: m.y * parent.height;
                         width: m.w * parent.width;
-                        height: m.kind == 2 || m.kind == 3 ? 2px : m.h * parent.height;
-                        background: m.kind == 0 ? #000000e0 : m.kind == 1 ? #ffd60a66 : m.kind == 2 ? #0a84ff : m.kind == 3 ? #ff3b30 : m.kind == 5 ? #ffd60a : m.kind == 6 ? #0071e314 : m.kind >= 7 && m.kind <= 9 ? #0071e31f : m.kind == 11 ? #fffffff2 : m.kind == 12 ? #34c75922 : transparent;
-                        border-width: m.kind == 4 || m.kind == 6 ? 2px : m.kind == 5 || m.kind >= 7 ? 1px : 0;
-                        border-color: m.kind == 4 ? #ff3b30 : m.kind == 5 ? #b38f00 : m.kind == 12 ? #248a3d : #0071e3;
-                        border-radius: m.kind == 5 ? 3px : 0;
-                        if m.kind == 6 || m.kind >= 7: Text {
+                        height: m.h * parent.height;
+                        // 0 blackened, 1 the signature, 2 to 4 fields of a
+                        // form, 5 a picture.
+                        background: m.kind == 0 ? #000000e0 : m.kind == 1 ? #0071e314 : m.kind == 5 ? #34c75922 : #0071e31f;
+                        border-width: m.kind == 0 ? 0px : m.kind == 1 ? 2px : 1px;
+                        border-color: m.kind == 5 ? #248a3d : #0071e3;
+                        if m.kind > 0: Text {
                             x: 3px;
                             width: parent.width - 6px;
                             height: parent.height;
-                            text: m.kind == 6 ? @tr("Signature") : m.kind == 12 ? @tr("Picture") : m.label;
-                            color: m.kind == 10 || m.kind == 11 ? #000000 : m.kind == 12 ? #248a3d : #0071e3;
-                            font-size: m.kind == 10 || m.kind == 11 ? max(9px, min(parent.height * 0.75, 40px)) : 11px;
-                            vertical-alignment: m.kind == 10 || m.kind == 11 ? center : top;
+                            text: m.kind == 1 ? @tr("Signature") : m.kind == 5 ? @tr("Picture") : m.label;
+                            color: m.kind == 5 ? #248a3d : #0071e3;
+                            font-size: 11px;
+                            vertical-alignment: top;
                             overflow: elide;
                         }
                     }
@@ -4517,6 +4529,15 @@ component Viewer inherits Rectangle {
                 }
             }
         }
+        // Inside the pinch, so that two fingers still zoom.
+        if PdfBridge.open && (PdfBridge.note-tool != "" || PdfBridge.write-on) && !root.mark-mode: NoteDrawing {
+            x: list.x;
+            y: list.y;
+            width: list.width;
+            height: list.height;
+            from-x: list.content-x;
+            from-y: list.content-y;
+        }
     }
     changed scroll-y => { root.scrolled(-self.scroll-y); }
     if ReadBridge.on && ReadBridge.picked && ReadBridge.fingers && !root.mark-mode: Rectangle {
@@ -4529,7 +4550,7 @@ component Viewer inherits Rectangle {
         ReadHandle { from-x: list.content-x; from-y: list.content-y; }
     }
 
-    if (PdfBridge.held > 0 || PdfBridge.band) && !root.mark-mode: PdfHolding {
+    if (PdfBridge.held > 0 || PdfBridge.band || PdfBridge.noted) && !root.mark-mode: PdfHolding {
         x: list.x;
         y: list.y;
         width: list.width;
@@ -4537,6 +4558,23 @@ component Viewer inherits Rectangle {
         from-x: list.content-x;
         from-y: list.content-y;
         touch: root.touch;
+    }
+    if PdfBridge.write-on && !root.mark-mode: NoteWords {
+        x: list.x;
+        y: list.y;
+        width: list.width;
+        height: list.height;
+        from-x: list.content-x;
+        from-y: list.content-y;
+    }
+    if root.notes-open: NoteList {
+        x: Theme.rtl ? end-dock : parent.width - end-dock - self.width;
+        // On a narrow window it takes the lower half, so that the comment
+        // that is pressed can be seen above it.
+        y: root.notes-over ? root.pages-dock + (parent.height - root.pages-dock) * 0.42 : root.pages-dock;
+        width: root.notes-over ? parent.width - start-dock - end-dock : root.notes-dock;
+        height: parent.height - self.y;
+        over: root.notes-over;
     }
     if PdfBridge.typing && !root.mark-mode: PdfTyping {
         x: list.x;
@@ -4566,6 +4604,12 @@ component Viewer inherits Rectangle {
                 : id == "pic-whole" ? PdfBridge.held-cut
                 : id == "apart" ? PdfBridge.held == 1 && PdfBridge.held-kind == 3
                 : id == "delete-text" ? PdfBridge.typing
+                : id == "note-color" ? PdfBridge.can-color
+                : id == "note-fill" ? PdfBridge.can-fill
+                : id == "note-thick" ? PdfBridge.can-thick
+                : id == "note-cover" ? PdfBridge.can-cover
+                : id == "note-size" ? PdfBridge.can-size
+                : id == "note-delete" ? PdfBridge.can-remove
                 : id == "paste" || id == "font" || id == "size" || id == "bold" || id == "italic" || id == "underline" || id == "strike" || id == "color" || id == "left" || id == "center" || id == "right" || id == "justify" || id == "ltr" || id == "rtl" || id == "spacing" ? PdfBridge.typing && !PdfBridge.locked
                 : true
         }
@@ -4575,6 +4619,8 @@ component Viewer inherits Rectangle {
                 || (id == "edit-text" && PdfBridge.on && !PdfBridge.adding)
                 || (id == "add-text" && PdfBridge.adding)
                 || (id == "pic-crop" && PdfBridge.crop)
+                || (id != "" && id == PdfBridge.note-tool)
+                || (id == "note-list" && PdfBridge.list-open)
                 || (id == "find" && PdfBridge.bar == "find")
                 || (PdfBridge.typing && !PdfBridge.locked && (
                     (id == "bold" && PdfBridge.bold)
@@ -4611,11 +4657,11 @@ component Viewer inherits Rectangle {
         width: pdf-ribbon.width;
         height: parent.height - self.y;
         items: PdfBridge.items;
-        swatches: PdfBridge.menu == "color" || PdfBridge.menu == "thing-fill" || PdfBridge.menu == "thing-line";
+        swatches: PdfBridge.menu == "color" || PdfBridge.menu == "thing-fill" || PdfBridge.menu == "thing-line" || PdfBridge.menu == "note-color" || PdfBridge.menu == "note-fill";
         at-x: root.menu-x;
         at-y: 0px;
         button-w: root.menu-w;
-        list-w: PdfBridge.menu == "font" || PdfBridge.menu == "line-up" || PdfBridge.menu == "order" || PdfBridge.menu == "turn" ? 232px : 120px;
+        list-w: PdfBridge.menu == "font" || PdfBridge.menu == "stamp" || PdfBridge.menu == "line-up" || PdfBridge.menu == "order" || PdfBridge.menu == "turn" ? 232px : 120px;
         chosen(id) => { PdfBridge.menu = ""; PdfBridge.action(id); }
         close => { PdfBridge.menu = ""; }
     }
@@ -5053,7 +5099,7 @@ component Viewer inherits Rectangle {
     }
     // Phones have no room for the page and the zoom in the toolbar: they
     // stand at the bottom while it shows.
-    if root.narrow && ReadBridge.on && !ReadBridge.picked && !root.mark-mode && root.top-visible && !OcrBridge.picture-page: Rectangle {
+    if root.narrow && !(root.notes-open && root.notes-over) && ReadBridge.on && !ReadBridge.picked && !root.mark-mode && root.top-visible && !OcrBridge.picture-page: Rectangle {
         x: (parent.width - self.width) / 2;
         y: parent.height - self.height - 16px;
         width: phone-place.preferred-width;
@@ -5120,12 +5166,13 @@ component Viewer inherits Rectangle {
     }
 
     if ReadBridge.on && ReadBridge.picked && !root.mark-mode: PickedBar {
-        x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - 24px;
+        x: root.notes-dock > 0px ? list.x + (list.width - self.width) / 2 : (parent.width - self.width) / 2;
+        // Above the list of comments, where that has the lower half.
+        y: (root.notes-open && root.notes-over ? list.y + list.height : parent.height) - self.height - 24px;
     }
     if ReadBridge.on && ReadBridge.bar > 0 && !root.mark-mode: ReadBar {
-        width: min(parent.width - 24px, ReadBridge.bar == 1 ? 440px : 280px);
-        x: Theme.rtl ? 12px + (root.can-dock ? root.end-dock : 0px) : parent.width - self.width - 12px - (root.can-dock ? root.end-dock : 0px);
+        width: min(parent.width - 24px - root.notes-dock, ReadBridge.bar == 1 ? 440px : 280px);
+        x: Theme.rtl ? 12px + root.notes-dock + (root.can-dock ? root.end-dock : 0px) : parent.width - self.width - 12px - root.notes-dock - (root.can-dock ? root.end-dock : 0px);
         y: max(root.top-visible ? root.bar-h : 0px, root.pages-dock) + 10px;
         done => { root.page-pressed(); }
     }
@@ -6562,6 +6609,10 @@ export component AppWindow inherits Window {
                     PdfBridge.menu = "";
                 } else if (root.viewing && PdfBridge.held > 0) {
                     PdfBridge.action("unpick");
+                } else if (root.viewing && (PdfBridge.noted || PdfBridge.note-tool != "")) {
+                    PdfBridge.action("note-done");
+                } else if (event.text == Key.Back && root.viewing && PdfBridge.open && PdfBridge.list-open) {
+                    PdfBridge.action("note-list");
                 } else if (event.text == Key.Back && root.viewing && ((root.start-visible && !root.start-pinned) || (root.end-visible && !root.end-pinned))) {
                     root.tapped();
                 } else if (root.viewing && ReadBridge.on && (ReadBridge.bar > 0 || ReadBridge.picked)) {
