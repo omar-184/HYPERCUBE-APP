@@ -1,6 +1,6 @@
 # PDF editor: edit a PDF the way Adobe Acrobat does
 
-Status: **draft, waiting for Omar's approval.** Nothing in section 3 is built yet.
+Status: approved by Omar on 2026-12-29. Version 0.5 comes out after all six steps, as Omar chose.
 
 Asked by Omar on 2026-12-29: "I need the same editing capability for PDF as, for example, Adobe
 Acrobat and similar software do. The last app that we built, the Hypercube Office app, has some of
@@ -33,6 +33,7 @@ was not tested side by side.
 | Add text, then change it again | yes | yes | add once, size from the box | 1 |
 | Undo and redo of edits | yes | yes | undo before saving only | 1 |
 | Find and replace text | yes | no | `hc` command only | 1 |
+| Save the pictures of a file | yes | no | yes, all at once, from All Tools | 2: also one by one |
 | Move, resize, rotate, delete a picture | yes | yes | no: add only | 2 |
 | Flip, crop, replace, transparency, order | yes | yes | no | 2 |
 | Move or delete drawn lines and shapes | yes | no | no | 2 |
@@ -54,12 +55,29 @@ compare, bookmarks, form filling, OCR, conversion to Word, Excel and pictures.
 
 ### How it looks
 
-"Edit" is a button in the top bar of an open PDF, not hidden in All Tools. It opens tabs over the
-page in the same style as the Word, Excel and PowerPoint tabs: **Text**, **Picture**, **Comment**,
-**Page**, **Form**, **Protect**. Steps add tabs as they land; no empty tab is shown. On a phone the
-tabs sit in one row that scrolls, and the selected thing's tools appear above the keyboard.
+Asked by Omar on 2026-12-29, after approving the plan: "Build a PDF interface similar to the Office
+interface, with tabs and tools and full editing capabilities."
 
-### Step 1: text
+An open PDF gets the same row of tabs and tools as Word, Excel and PowerPoint, with undo and redo at
+its start and "All tools" at its end. The tools that exist today move into the tabs, so nothing is
+hidden behind Ctrl+K any more:
+
+| Tab | Holds |
+| --- | --- |
+| Home | select, edit text, find and replace, font, size, colour, alignment |
+| Insert | text, picture, link, shapes, signature, page numbers, header and footer, watermark |
+| Comment | highlight, underline, strike out, note, pen, stamps, comment list |
+| Pages | organize, rotate, crop, remove, extract, merge, split, page size |
+| Form | fill in, fields, field settings |
+| Protect | password, blacken, sign with a certificate, metadata |
+| Convert | read text (OCR), to Word, Excel and pictures, compress, extract pictures |
+| Picture | shows while a picture is picked: replace, crop, rotate, flip, order, save as a file |
+
+The row can be folded away for reading, as in the Office editors. It lands with step 1, holding every
+tool that works by then; each later step adds its own. On a phone the row scrolls, and the selected
+thing's tools appear above the keyboard.
+
+### Step 1: tabs and text
 
 - Pointing at the page outlines its text blocks. A click puts the cursor in the text; typing changes
   it on the page. The paragraph wraps inside its block, and the block can be made wider or moved.
