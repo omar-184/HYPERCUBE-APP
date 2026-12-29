@@ -370,3 +370,22 @@ fn lines_with_more_room_between_words_stay() {
     let (top, bottom) = differs(&open(&data), &doc, 1).unwrap();
     assert!(top > 0.1 && bottom < 0.3, "{top} to {bottom}");
 }
+
+#[test]
+fn words_are_replaced_on_every_page() {
+    let mut doc = open(OFFICE);
+    let pages: Vec<usize> = (1..=doc.page_count()).collect();
+    let before: usize = (pages.iter())
+        .flat_map(|&p| texts(&doc, p))
+        .map(|t| t.to_lowercase().matches("clinic").count())
+        .sum();
+    assert!(before > 1, "{before}");
+    let (n, _) = doc
+        .replace_everywhere(&pages, "clinic", "ward", false, false)
+        .unwrap();
+    assert_eq!(n, before);
+    let doc = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    let all: Vec<String> = pages.iter().flat_map(|&p| texts(&doc, p)).collect();
+    let all = all.join(" ").to_lowercase();
+    assert!(!all.contains("clinic") && all.matches("ward").count() >= n);
+}

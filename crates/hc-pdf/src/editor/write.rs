@@ -1417,6 +1417,44 @@ impl Document {
         self.write_with(page, content, |doc| doc.new_block(page, at, content))
     }
 
+    /// Puts `with` in place of `what` on the given pages (counted from 1),
+    /// and says how many there were and which fonts could not write it. With
+    /// `whole`, words and numbers that only contain `what` are left.
+    pub fn replace_everywhere(
+        &mut self,
+        pages: &[usize],
+        what: &str,
+        with: &str,
+        case: bool,
+        whole: bool,
+    ) -> Result<(usize, Vec<(String, String)>)> {
+        let mut count = 0;
+        let mut replaced: Vec<(String, String)> = Vec::new();
+        for (i, &page) in pages.iter().enumerate() {
+            crate::step(i, pages.len())?;
+            let mut blocks = self.text_blocks(page)?;
+            for at in 0..blocks.len() {
+                let Some(block) = blocks.get(at).filter(|b| b.locked.is_none()) else {
+                    continue;
+                };
+                let mut content = block.content.clone();
+                let found = content.replace_all(what, with, case, whole);
+                if found == 0 {
+                    continue;
+                }
+                let out = self.write_block(page, at, &content)?;
+                count += found;
+                for r in out.replaced {
+                    if !replaced.contains(&r) {
+                        replaced.push(r);
+                    }
+                }
+                blocks = self.text_blocks(page)?;
+            }
+        }
+        Ok((count, replaced))
+    }
+
     fn write_with(
         &mut self,
         page: usize,

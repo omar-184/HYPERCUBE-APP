@@ -87,7 +87,7 @@ pub(crate) struct Flags<'a> {
     switches: Vec<&'a str>,
 }
 
-const SWITCHES: [&str; 14] = [
+const SWITCHES: [&str; 15] = [
     "--no-print",
     "--no-copy",
     "--no-edit",
@@ -102,6 +102,7 @@ const SWITCHES: [&str; 14] = [
     "--markdown",
     "--under",
     "--parts",
+    "--case",
 ];
 
 impl<'a> Flags<'a> {

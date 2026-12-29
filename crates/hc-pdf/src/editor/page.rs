@@ -763,7 +763,9 @@ fn look_of(
         return same;
     }
     let family = font.family();
-    let named = if family.trim().is_empty() || fonts::is_part(&family) {
+    // The engine draws the fonts every reader has with its own ("Chrom ...").
+    let stands_in = family.trim().is_empty() || family.starts_with("Chrom ");
+    let named = if stands_in || fonts::is_part(&family) {
         &drawing.font
     } else {
         &family

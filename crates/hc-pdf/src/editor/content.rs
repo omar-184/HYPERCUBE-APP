@@ -126,6 +126,16 @@ impl Content {
         self.letters.iter().map(|l| l.c).collect()
     }
 
+    /// Whether the text reads right to left: its first letter with a
+    /// direction says so.
+    pub fn reads_rtl(&self) -> bool {
+        use unicode_bidi::BidiClass::{AL, L, R};
+        (self.letters.iter())
+            .map(|l| unicode_bidi::bidi_class(l.c))
+            .find(|b| matches!(b, L | R | AL))
+            .is_some_and(|b| b != L)
+    }
+
     /// How many letters the text has.
     pub fn len(&self) -> usize {
         self.letters.len()
@@ -269,6 +279,46 @@ impl Content {
             .map(|at| (at, at + what.len()))
     }
 
+    /// Every place where `what` is, from the first on. With `whole`, only
+    /// where it is not a part of a longer word or number.
+    pub fn find_all(&self, what: &str, case: bool, whole: bool) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        while let Some((from, to)) = self.find(what, at, case) {
+            if whole && !self.stands_alone(from, to) {
+                at = from + 1;
+                continue;
+            }
+            out.push((from, to));
+            at = to;
+        }
+        out
+    }
+
+    fn stands_alone(&self, from: usize, to: usize) -> bool {
+        let c = |i: usize| self.letters.get(i).map(|l| l.c);
+        let word = |i: Option<usize>| i.and_then(c).is_some_and(char::is_alphanumeric);
+        let digit = |i: Option<usize>| i.and_then(c).is_some_and(char::is_numeric);
+        let point = |i: Option<usize>| i.and_then(c).is_some_and(|c| ".,٫٬".contains(c));
+        let (before, after) = (from.checked_sub(1), Some(to));
+        // "5" is a part of 2.5 and of 5.2 too.
+        let number = |near, far, own| point(near) && digit(far) && digit(own);
+        !(word(before) && word(Some(from))
+            || word(after) && word(to.checked_sub(1))
+            || number(before, from.checked_sub(2), Some(from))
+            || number(after, Some(to + 1), to.checked_sub(1)))
+    }
+
+    /// Puts `with` in place of each of [`Content::find_all`], and says how
+    /// many there were.
+    pub fn replace_all(&mut self, what: &str, with: &str, case: bool, whole: bool) -> usize {
+        let places = self.find_all(what, case, whole);
+        for &(from, to) in places.iter().rev() {
+            self.replace(from, to, with, None);
+        }
+        places.len()
+    }
+
     /// The size of the largest letters.
     pub(crate) fn largest(&self) -> f32 {
         let of = |l: &Letter| self.looks[l.look].size;
@@ -351,5 +401,16 @@ mod tests {
         assert_eq!(c.find("clinic", 0, true), Some((11, 17)));
         assert_eq!(c.find("clinic", 0, false), Some((0, 6)));
         assert_eq!(c.find("clinics", 0, false), None);
+    }
+
+    #[test]
+    fn a_number_inside_a_longer_one_is_left() {
+        let mut c = Content::new(Look::plain(10.0), 200.0);
+        c.replace(0, 0, "5 mg, 25 mg, 2.5 mg, 5.2 mg, 5.", None);
+        assert_eq!(c.clone().replace_all("5", "7", true, false), 5);
+        assert_eq!(c.replace_all("5", "7", true, true), 2);
+        assert_eq!(c.text(), "7 mg, 25 mg, 2.5 mg, 5.2 mg, 7.");
+        assert_eq!(c.replace_all("MG", "g", true, true), 0);
+        assert_eq!(c.replace_all("MG", "g", false, true), 4);
     }
 }
