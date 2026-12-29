@@ -656,7 +656,11 @@ impl Deck {
     /// picture of the show at a moment, without waiting for it.
     pub fn show_skip(&mut self, seconds: f32) {
         if let Some(show) = &mut self.show {
-            show.skipped += f64::from(seconds.max(0.0));
+            let seconds = f64::from(seconds.max(0.0));
+            match &mut show.film {
+                Some(at) => *at += seconds,
+                None => show.skipped += seconds,
+            }
         }
     }
 
