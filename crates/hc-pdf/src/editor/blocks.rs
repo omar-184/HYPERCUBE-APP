@@ -7,6 +7,10 @@
 
 use super::content::Align;
 
+/// The face of a font that stands in for another one: a line written with it
+/// belongs to the lines around it.
+pub(crate) const ANY_FACE: usize = usize::MAX;
+
 /// A letter where it is drawn, measured along its line (`start`, `end`)
 /// and across it (`line`, growing upwards).
 #[derive(Debug, Clone, Copy)]
@@ -17,7 +21,8 @@ pub(crate) struct Spot {
     pub size: f32,
     /// The direction its line runs in, in degrees.
     pub turn: f32,
-    /// A number for its font and weight, to tell a heading from the text.
+    /// A number for its font and weight, to tell a heading from the text; or
+    /// [`ANY_FACE`].
     pub face: usize,
     /// A letter or digit, not a sign or a bullet.
     pub word: bool,
@@ -315,7 +320,7 @@ fn follows(block: &[Row], row: &Row, rules: &[Rule]) -> bool {
         || last.words == 0
         || row.words == 0
         || step < 0.75 * size
-        || last.face != row.face
+        || (last.face != row.face && last.face != ANY_FACE && row.face != ANY_FACE)
     {
         return false;
     }

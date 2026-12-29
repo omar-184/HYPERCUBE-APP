@@ -228,8 +228,9 @@ pub fn run_with_note(
             Language::English => "choose the file to compare with",
             Language::Arabic => "اختر الملف الذي تريد المقارنة به",
         })?;
-        let a = Document::open(source).map_err(err)?;
-        let b = Document::open(other).map_err(|e| format!("{}: {e}", other.display()))?;
+        let a = Document::open(&crate::pdf_edit::now(source)).map_err(err)?;
+        let b = Document::open(&crate::pdf_edit::now(other))
+            .map_err(|e| format!("{}: {e}", other.display()))?;
         let (sheets, found) = compare(&a, &b).map_err(err)?;
         let out = save(&sheets, &o.named(source), tool, lang)?;
         let note = compare_note(&found, lang);
@@ -305,7 +306,10 @@ fn run_files(
         }
         let docs = files
             .iter()
-            .map(|f| Document::open(f).map_err(|e| format!("{}: {e}", f.display())))
+            .map(|f| {
+                Document::open(&crate::pdf_edit::now(f))
+                    .map_err(|e| format!("{}: {e}", f.display()))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let refs: Vec<&Document> = docs.iter().collect();
         let merged = Document::merge(&refs).map_err(err)?;
@@ -314,6 +318,7 @@ fn run_files(
     let source = source.ok_or("open a PDF first")?;
     // Tools that work on the file's bytes (passwords and information).
     let named = o.named(source);
+    let source = &crate::pdf_edit::now(source);
     let bytes_tool = |bytes: Vec<u8>| -> Result<Vec<PathBuf>, String> {
         hc_core::job::step(0, 0).map_err(err)?;
         let out = copy_path(&named, suffix(tool, lang));
@@ -496,7 +501,8 @@ fn run_files(
                 Language::English => "choose the PDF to lay over the pages",
                 Language::Arabic => "اختر ملف PDF الذي سيوضع على الصفحات",
             })?;
-            let stamp = Document::open(other).map_err(|e| format!("{}: {e}", other.display()))?;
+            let stamp = Document::open(&crate::pdf_edit::now(other))
+                .map_err(|e| format!("{}: {e}", other.display()))?;
             doc.overlay(&stamp, 1, &pages, o.under).map_err(err)?;
             doc
         }

@@ -194,7 +194,7 @@ fn work(
     let mut stopped = false;
     let mut base = None;
     if is_pdf(&source) {
-        let doc = Document::open(&source).map_err(|e| e.to_string())?;
+        let doc = Document::open(&crate::pdf_edit::now(&source)).map_err(|e| e.to_string())?;
         let list = if pages_text.trim().is_empty() {
             (1..=doc.page_count()).collect()
         } else {
@@ -522,7 +522,7 @@ pub fn read_area(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32)) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         let result = (|| {
-            let doc = Document::open(&file).map_err(|e| e.to_string())?;
+            let doc = Document::open(&crate::pdf_edit::now(&file)).map_err(|e| e.to_string())?;
             // The page's own letters are exact; only scans need reading.
             if !is_picture_page(&doc, page) {
                 let (x, y, w, h) = rect;

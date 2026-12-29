@@ -17,12 +17,13 @@ import { ScreenChoice, ScreenPart, CaptureBridge } from "capture.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
 import { AskName, ChoicesBridge } from "choices.slint";
+import { PdfBridge, PdfPiece, PdfPage, PdfTyping } from "pdf.slint";
 import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
 import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
 import { ShowBridge, ShowInk, DeckThumb, DeckFilm, FilmLayer, SlideShow, AudienceWindow } from "show.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView, RulerView } from "sheet.slint";
 
-export { Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
+export { PdfBridge, PdfPiece, Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
 
 export struct PageItem {
     image: image,
@@ -4303,7 +4304,7 @@ component Viewer inherits Rectangle {
     // are in its "More" menu: on phones, and on upright tablets for files
     // that can be saved, as their bar also has the zoom.
     property <bool> office: WordBridge.open || SheetBridge.open || DeckBridge.open;
-    property <bool> can-save: root.markdown || root.office || root.fresh;
+    property <bool> can-save: root.markdown || root.office || root.fresh || PdfBridge.open;
     property <bool> phone-bar: root.width < 560px;
     property <bool> tight: root.phone-bar || (!root.narrow && root.can-save && root.width < 960px);
     in-out property <bool> more-open;
@@ -4392,9 +4393,28 @@ component Viewer inherits Rectangle {
     // Touch screens: files with their own tools leave a strip for the
     // handles of the menus, under the toolbar while that shows. At the sides
     // they would cover the text, the cells and the scroll bar.
-    property <bool> strip: root.touch && (root.editing || WordBridge.open || SheetBridge.open || DeckBridge.open);
+    property <bool> strip: root.touch && (root.editing || WordBridge.open || SheetBridge.open || DeckBridge.open || root.pdf-tools);
     property <length> strip-y: root.top-visible ? root.bar-h : 0px;
     property <length> top-dock: (root.top-pinned ? root.bar-h : 0px) + (root.strip ? 32px : 0px);
+    // A PDF's own tabs, and the bar for finding and replacing under them.
+    property <bool> pdf-tools: PdfBridge.open && !PdfBridge.alone && !root.mark-mode;
+    property <length> pdf-find-h: root.pdf-tools && PdfBridge.bar != "" ? (root.width < 720px ? 92px : 48px) : 0px;
+    property <length> pages-dock: root.top-dock + (root.pdf-tools ? pdf-ribbon.height + root.pdf-find-h : 0px);
+    function press-pdf(id: string, x: length, w: length) {
+        if (id == "" || PdfBridge.menu == id) {
+            PdfBridge.menu = "";
+        } else if (id == "font" || id == "size" || id == "spacing" || id == "color") {
+            PdfBridge.fill-menu(id);
+            root.menu-x = x;
+            root.menu-w = w;
+            PdfBridge.menu = id;
+        } else {
+            PdfBridge.menu = "";
+            PdfBridge.action(id);
+        }
+    }
+    property <length> menu-x;
+    property <length> menu-w;
     property <length> pages-width: root.side ? (root.width - start-dock - end-dock) / 2 : root.width - start-dock - end-dock;
     // Phones and tablets: two fingers zoom the pages.
     pinch := ScaleRotateGestureHandler {
@@ -4404,7 +4424,7 @@ component Viewer inherits Rectangle {
         updated => { self.last = self.scale; }
         ended => { root.pinched(self.last, self.center.x - list.x, self.center.y - list.y); }
         list := ListView {
-            y: root.top-dock;
+            y: root.pages-dock;
             height: parent.height - self.y;
             visible: (!root.editing || root.side) && !SheetBridge.open && !WordBridge.open && !DeckBridge.open;
             x: Theme.rtl ? end-dock : (root.side ? parent.width - end-dock - root.pages-width : start-dock);
@@ -4415,6 +4435,10 @@ component Viewer inherits Rectangle {
             for p[i] in root.pages: Rectangle {
                 height: p.h + 16px;
                 width: list.content-width;
+                // A press beside the pages ends writing.
+                if PdfBridge.typing: TouchArea {
+                    clicked => { PdfBridge.action("done"); }
+                }
                 Rectangle {
                     x: max(16px, (parent.width - p.w) / 2);
                     y: 8px;
@@ -4433,6 +4457,11 @@ component Viewer inherits Rectangle {
                         page: i + 1;
                         touch: root.touch;
                         taken => { root.page-pressed(); }
+                    }
+                    if PdfBridge.on && !root.mark-mode: PdfPage {
+                        page: i + 1;
+                        touch: root.touch;
+                        wheel(x, y, nearer) => { ReadBridge.wheel(x, y, nearer); }
                     }
                     for m in root.marks: Rectangle {
                         visible: m.page == i + 1;
@@ -4497,6 +4526,93 @@ component Viewer inherits Rectangle {
         clip: true;
         ReadHandle { start: true; from-x: list.content-x; from-y: list.content-y; }
         ReadHandle { from-x: list.content-x; from-y: list.content-y; }
+    }
+
+    if PdfBridge.typing && !root.mark-mode: PdfTyping {
+        x: list.x;
+        y: list.y;
+        width: list.width;
+        height: list.height;
+        from-x: list.content-x;
+        from-y: list.content-y;
+        touch: root.touch;
+    }
+    pdf-ribbon := Ribbon {
+        visible: root.pdf-tools;
+        x: Theme.rtl ? end-dock : start-dock;
+        y: root.top-dock;
+        width: parent.width - start-dock - end-dock;
+        can-undo: PdfBridge.can-undo;
+        can-redo: PdfBridge.can-redo;
+        own-tools: true;
+        show-tools => { root.show-tools(); }
+        value(id) => { !PdfBridge.typing ? "" : id == "font" ? PdfBridge.font : id == "size" ? PdfBridge.size : "" }
+        is-enabled(id) => {
+            id == "copy" ? PdfBridge.picked || ReadBridge.picked
+                : id == "cut" ? PdfBridge.picked
+                : id == "delete-text" ? PdfBridge.typing
+                : id == "paste" || id == "font" || id == "size" || id == "bold" || id == "italic" || id == "underline" || id == "strike" || id == "color" || id == "left" || id == "center" || id == "right" || id == "justify" || id == "ltr" || id == "rtl" || id == "spacing" ? PdfBridge.typing && !PdfBridge.locked
+                : true
+        }
+        is-flipped(id) => { false }
+        is-on(id) => {
+            PdfBridge.menu == id
+                || (id == "edit-text" && PdfBridge.on && !PdfBridge.adding)
+                || (id == "add-text" && PdfBridge.adding)
+                || (id == "find" && PdfBridge.bar == "find")
+                || (PdfBridge.typing && !PdfBridge.locked && (
+                    (id == "bold" && PdfBridge.bold)
+                    || (id == "italic" && PdfBridge.italic)
+                    || (id == "underline" && PdfBridge.underline)
+                    || (id == "strike" && PdfBridge.strike)
+                    || (id == "left" && PdfBridge.align == 0)
+                    || (id == "center" && PdfBridge.align == 1)
+                    || (id == "right" && PdfBridge.align == 2)
+                    || (id == "justify" && PdfBridge.align == 3)
+                    || (id == "rtl" && PdfBridge.text-rtl)
+                    || (id == "ltr" && !PdfBridge.text-rtl)))
+        }
+        clicked(id, x, w) => { root.press-pdf(id, x, w); }
+    }
+    if root.pdf-find-h > 0px: FindBar {
+        x: pdf-ribbon.x;
+        y: pdf-ribbon.y + pdf-ribbon.height;
+        width: pdf-ribbon.width;
+        height: root.pdf-find-h;
+        finding: true;
+        narrow: root.width < 720px;
+        ask: PdfBridge.focus-bar;
+        find-text <=> PdfBridge.find-text;
+        replace-text <=> PdfBridge.replace-text;
+        status <=> ReadBridge.count;
+        find(back) => { PdfBridge.find(back); }
+        replace(all) => { PdfBridge.replace(all); }
+        close => { PdfBridge.action("close-bar"); }
+    }
+    if root.pdf-tools && PdfBridge.menu != "": ToolMenu {
+        x: pdf-ribbon.x;
+        y: pdf-ribbon.y + pdf-ribbon.height;
+        width: pdf-ribbon.width;
+        height: parent.height - self.y;
+        items: PdfBridge.items;
+        swatches: PdfBridge.menu == "color";
+        at-x: root.menu-x;
+        at-y: 0px;
+        button-w: root.menu-w;
+        list-w: PdfBridge.menu == "font" ? 232px : 120px;
+        chosen(id) => { PdfBridge.menu = ""; PdfBridge.action(id); }
+        close => { PdfBridge.menu = ""; }
+    }
+    if root.pdf-tools && pdf-ribbon.tip != "": ToolTip {
+        text: pdf-ribbon.tip;
+        at-x: pdf-ribbon.x + pdf-ribbon.tip-x;
+        y: pdf-ribbon.y + pdf-ribbon.height + 4px;
+        room: root.width;
+    }
+    if PdfBridge.open && ToolsBridge.answer != "": ToolSaid {
+        room: root.width;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 24px;
     }
 
     if WordBridge.open: WordView {
@@ -4994,7 +5110,7 @@ component Viewer inherits Rectangle {
     if ReadBridge.on && ReadBridge.bar > 0 && !root.mark-mode: ReadBar {
         width: min(parent.width - 24px, ReadBridge.bar == 1 ? 440px : 280px);
         x: Theme.rtl ? 12px + (root.can-dock ? root.end-dock : 0px) : parent.width - self.width - 12px - (root.can-dock ? root.end-dock : 0px);
-        y: (root.top-visible ? root.bar-h : 0px) + 10px;
+        y: max(root.top-visible ? root.bar-h : 0px, root.pages-dock) + 10px;
         done => { root.page-pressed(); }
     }
 
@@ -6266,6 +6382,7 @@ export component AppWindow inherits Window {
     in property <string> mark-status;
     in property <bool> mark-busy;
     in property <bool> mark-saves: true;
+    in property <bool> mark-in-place;
     in property <[MarkItem]> marks;
     callback mark-add(int, float, float, float, float);
     callback mark-undo;
@@ -6379,6 +6496,9 @@ export component AppWindow inherits Window {
         root.sheet-closed();
     }
     changed tab-list-open => { root.sheet-closed(); }
+    // The text that was open took the keys with it.
+    property <bool> pdf-typing: PdfBridge.typing;
+    changed pdf-typing => { if (!self.pdf-typing && PdfBridge.open && PdfBridge.bar == "") { root.page-keys(); } }
     // Leaving markup mode (saved, cancelled) gives the keys back to the window.
     changed mark-mode => { if (!self.mark-mode) { root.page-keys(); } }
 
@@ -6449,7 +6569,7 @@ export component AppWindow inherits Window {
                 DeckBridge.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
                 return accept;
             }
-            if (root.viewing && (root.md-open || WordBridge.open || DeckBridge.open || root.fresh) && event.modifiers.control && (event.text == "s" || event.text == "S")) {
+            if (root.viewing && (root.md-open || WordBridge.open || DeckBridge.open || PdfBridge.open || root.fresh) && event.modifiers.control && (event.text == "s" || event.text == "S")) {
                 root.md-save();
                 return accept;
             }
@@ -6595,7 +6715,7 @@ export component AppWindow inherits Window {
             status: root.mark-status;
             busy: root.mark-busy;
             saves: root.mark-saves;
-            in-place: root.fresh;
+            in-place: root.mark-in-place;
             count: root.marks.length;
             undo => { root.mark-undo(); }
             cancel => { root.mark-cancel(); root.page-keys(); }

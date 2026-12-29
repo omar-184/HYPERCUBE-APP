@@ -1,0 +1,315 @@
+// Changing the text of an open PDF: what lies over the pages while someone
+// writes on them. The work is in `src/pdf_edit`.
+import { Theme } from "theme.slint";
+import { WordItem } from "sheet.slint";
+
+// A block of text that can be changed, in parts of its page.
+export struct PdfPiece {
+    // From 1.
+    page: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    // The pointer is on it.
+    over: bool,
+}
+
+export global PdfBridge {
+    // A PDF is open: its tabs show.
+    in-out property <bool> open;
+    // The page fills the screen, without the tabs.
+    in-out property <bool> alone;
+    // Presses change text; the next one begins new text.
+    in-out property <bool> on;
+    in-out property <bool> adding;
+    in-out property <[PdfPiece]> pieces;
+    // A block is open for typing. It cannot be written ("locked"), only
+    // moved and deleted.
+    in-out property <bool> typing;
+    in-out property <bool> locked;
+    in-out property <bool> picked;
+    // It runs over what stands below it.
+    in-out property <bool> over;
+    // Where its page is among the pages, and how tall it is when it is 1000
+    // wide.
+    in-out property <length> page-x;
+    in-out property <length> page-y;
+    in-out property <length> page-w;
+    in-out property <length> page-h;
+    in-out property <float> tall: 1414;
+    // Drawings on a page 1000 wide.
+    in-out property <string> wash;
+    in-out property <string> caret;
+    // In parts of the page.
+    in-out property <float> caret-x;
+    in-out property <float> caret-y;
+    in-out property <float> caret-h;
+    in-out property <float> frame-x;
+    in-out property <float> frame-y;
+    in-out property <float> frame-w;
+    in-out property <float> frame-h;
+    // Bumped by Rust: the caret moved; the page or the bar takes the keys.
+    in-out property <int> blink;
+    in-out property <int> focus;
+    in-out property <int> focus-bar;
+    // The looks at the caret.
+    in-out property <bool> bold;
+    in-out property <bool> italic;
+    in-out property <bool> underline;
+    in-out property <bool> strike;
+    in-out property <int> align;
+    in-out property <bool> text-rtl;
+    in-out property <string> font;
+    in-out property <string> size;
+    in-out property <bool> can-undo;
+    in-out property <bool> can-redo;
+    // The open menu ("" for none), and what it offers.
+    in-out property <string> menu;
+    in-out property <[WordItem]> items;
+    // The bar under the tools: none or "find".
+    in-out property <string> bar;
+    in-out property <string> find-text;
+    in-out property <string> replace-text;
+
+    // A page (from 1) and a point in parts of it; Shift.
+    callback pressed(int, float, float, bool);
+    callback dragged(int, float, float);
+    // Gives 0 nothing, 1 the text that is open, 2 a block.
+    callback hovered(int, float, float) -> int;
+    callback word(float, float);
+    // The open block is moved or made wider, in parts of the page.
+    callback pulled(float, float);
+    callback widened(float);
+    callback let-go;
+    callback typed(string);
+    callback key(string, bool, bool) -> bool;
+    callback action(string);
+    callback fill-menu(string);
+    callback find(bool);
+    callback replace(bool);
+}
+
+// Over one page: the frames of its blocks, and the pointer.
+export component PdfPage inherits Rectangle {
+    // From 1.
+    in property <int> page;
+    in property <bool> touch;
+    callback wheel(length, length, bool);
+    for p in PdfBridge.pieces: Rectangle {
+        visible: p.page == root.page;
+        x: p.x * parent.width - 3px;
+        y: p.y * parent.height - 2px;
+        width: p.w * parent.width + 6px;
+        height: p.h * parent.height + 4px;
+        border-width: 1px;
+        border-radius: 2px;
+        border-color: p.over ? #0071e3 : #0071e350;
+        background: p.over ? #0071e314 : transparent;
+    }
+    ta := TouchArea {
+        property <int> over;
+        property <length> px;
+        property <length> py;
+        property <bool> moving;
+        mouse-cursor: PdfBridge.adding ? crosshair : self.over > 0 ? text : default;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.move && !self.pressed) {
+                self.over = PdfBridge.hovered(root.page, self.mouse-x / self.width, self.mouse-y / self.height);
+            }
+            if (e.button != PointerEventButton.left) { return; }
+            if (e.kind == PointerEventKind.down) {
+                self.px = self.mouse-x;
+                self.py = self.mouse-y;
+                self.moving = false;
+                // A finger may only be moving the pages.
+                if (!root.touch) {
+                    PdfBridge.pressed(root.page, self.mouse-x / self.width, self.mouse-y / self.height, e.modifiers.shift);
+                }
+            }
+            if (e.kind == PointerEventKind.up && root.touch && !self.moving) {
+                PdfBridge.pressed(root.page, self.mouse-x / self.width, self.mouse-y / self.height, false);
+            }
+        }
+        moved => {
+            if (abs(self.mouse-x - self.px) > 4px || abs(self.mouse-y - self.py) > 4px) { self.moving = true; }
+            if (self.moving && !root.touch) {
+                PdfBridge.dragged(root.page, self.mouse-x / self.width, self.mouse-y / self.height);
+            }
+        }
+        double-clicked => { PdfBridge.word(self.mouse-x / self.width, self.mouse-y / self.height); }
+        scroll-event(e) => {
+            if (e.modifiers.control) {
+                root.wheel(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, e.delta-y > 0px);
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// An edge of the frame: pulled, the block moves.
+component Edge inherits TouchArea {
+    mouse-cursor: move;
+    property <length> px;
+    property <length> py;
+    property <length> ax: self.absolute-position.x + self.mouse-x;
+    property <length> ay: self.absolute-position.y + self.mouse-y;
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down) {
+            self.px = self.ax;
+            self.py = self.ay;
+        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+            PdfBridge.let-go();
+        }
+    }
+    moved => {
+        PdfBridge.pulled((self.ax - self.px) / PdfBridge.page-w, (self.ay - self.py) / PdfBridge.page-h);
+        self.px = self.ax;
+        self.py = self.ay;
+    }
+}
+
+// Over all pages: the block that is open. `from-x` and `from-y` say where
+// the pages begin.
+export component PdfTyping inherits Rectangle {
+    in property <length> from-x;
+    in property <length> from-y;
+    in property <bool> touch;
+    clip: true;
+    property <int> f: PdfBridge.focus;
+    changed f => { field.focus(); }
+    init => { field.focus(); }
+    property <length> grip: root.touch ? 18px : 8px;
+
+    sheet := Rectangle {
+        x: root.from-x + PdfBridge.page-x;
+        y: root.from-y + PdfBridge.page-y;
+        width: PdfBridge.page-w;
+        height: PdfBridge.page-h;
+        Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 1000;
+            viewbox-height: PdfBridge.tall;
+            commands: PdfBridge.wash;
+            fill: #0071e34c;
+            stroke-width: 0px;
+        }
+        caret := Path {
+            property <bool> lit: true;
+            property <int> blinks;
+            property <int> moved: PdfBridge.blink;
+            changed moved => { self.lit = true; self.blinks = 0; blinker.restart(); }
+            visible: field.has-focus && self.lit && !PdfBridge.picked;
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 1000;
+            viewbox-height: PdfBridge.tall;
+            commands: PdfBridge.caret;
+            stroke: #000000;
+            stroke-width: 1.5px;
+        }
+        blinker := Timer {
+            interval: 530ms;
+            running: field.has-focus && caret.blinks < 18;
+            triggered => {
+                caret.blinks += 1;
+                caret.lit = !caret.lit;
+            }
+        }
+        frame := Rectangle {
+            property <length> room: 5px;
+            x: PdfBridge.frame-x * parent.width - self.room;
+            y: PdfBridge.frame-y * parent.height - self.room;
+            width: PdfBridge.frame-w * parent.width + 2 * self.room;
+            height: PdfBridge.frame-h * parent.height + 2 * self.room;
+            border-width: 1.5px;
+            border-color: PdfBridge.over ? #d70015 : Theme.accent;
+            border-radius: 2px;
+            // The pointer holds the frame by its edges; a locked block has
+            // no letters to press, so it is held anywhere.
+            Edge { x: -root.grip; y: -root.grip; width: parent.width + 2 * root.grip; height: root.grip + 2px; }
+            Edge { x: -root.grip; y: parent.height - 2px; width: parent.width + 2 * root.grip; height: root.grip + 2px; }
+            Edge { x: -root.grip; y: 0; width: root.grip + 2px; height: parent.height; }
+            Edge { x: parent.width - 2px; y: 0; width: root.grip + 2px; height: parent.height; }
+            if PdfBridge.locked: Edge { }
+            // How long the lines are, at the side where they end.
+            if !PdfBridge.locked: Rectangle {
+                property <bool> left: PdfBridge.align == 2 || (PdfBridge.align == 3 && PdfBridge.text-rtl);
+                width: 10px;
+                height: 10px;
+                x: (self.left ? 0px : parent.width) - 5px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 5px;
+                border-width: 1.5px;
+                border-color: Theme.accent;
+                background: #ffffff;
+                hold := TouchArea {
+                    x: -root.grip / 2;
+                    y: -root.grip / 2;
+                    width: parent.width + root.grip;
+                    height: parent.height + root.grip;
+                    mouse-cursor: ew-resize;
+                    property <length> px;
+                    property <length> ax: self.absolute-position.x + self.mouse-x;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            self.px = self.ax;
+                        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                            PdfBridge.let-go();
+                        }
+                    }
+                    moved => {
+                        // A centred block grows on both sides.
+                        PdfBridge.widened((self.ax - self.px) / PdfBridge.page-w * (parent.left ? -1 : PdfBridge.align == 1 ? 2 : 1));
+                        self.px = self.ax;
+                    }
+                }
+            }
+        }
+    }
+
+    // Keys come here, as in the Word editor. The field stays inside the
+    // view and shows only what an input method is composing.
+    scope := FocusScope {
+        x: clamp(sheet.x + PdfBridge.caret-x * sheet.width, 0px, max(root.width - 8px, 0px));
+        y: clamp(sheet.y + PdfBridge.caret-y * sheet.height, 0px, max(root.height - self.height, 0px));
+        width: clamp(root.width - self.x, 2px, 400px);
+        height: max(PdfBridge.caret-h * sheet.height, 8px);
+        capture-key-pressed(event) => {
+            if ((event.text == Key.Escape || event.text == Key.Back) && PdfBridge.menu != "") {
+                PdfBridge.menu = "";
+                return accept;
+            }
+            if (event.text == Key.Back) {
+                PdfBridge.action("done");
+                return accept;
+            }
+            // Ctrl and Alt together write letters (AltGr).
+            if (PdfBridge.key(event.text, event.modifiers.control && !event.modifiers.alt, event.modifiers.shift)) {
+                return accept;
+            }
+            reject
+        }
+        field := TextInput {
+            width: parent.width;
+            height: parent.height;
+            text: "\u{200b}";
+            read-only: PdfBridge.locked;
+            color: #000000;
+            font-size: max(self.height * 0.75, 8px);
+            single-line: true;
+            text-cursor-width: 0px;
+            opacity: self.preferred-width > 2px ? 1 : 0;
+            vertical-alignment: center;
+            horizontal-alignment: left;
+            edited => {
+                PdfBridge.typed(self.text);
+                self.text = "\u{200b}";
+                self.set-selection-offsets(3, 3);
+            }
+            accepted => { PdfBridge.key(Key.Return, false, false); }
+        }
+    }
+}

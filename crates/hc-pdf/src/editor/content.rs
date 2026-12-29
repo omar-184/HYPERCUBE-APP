@@ -55,6 +55,11 @@ impl Look {
             from: None,
         }
     }
+
+    /// This look with a change.
+    pub fn with(&self, change: &Restyle) -> Look {
+        changed(self, change)
+    }
 }
 
 /// A change to the look of some letters; what is `None` stays.

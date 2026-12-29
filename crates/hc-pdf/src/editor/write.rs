@@ -61,7 +61,14 @@ pub struct SeenLine {
     /// as two points (x, y, x, y) in parts of the visible page, from its top
     /// left corner. The first point is the lower end.
     pub carets: Vec<[f32; 4]>,
+    /// The other edge of each letter: where a letter ends that begins at the
+    /// caret of the same number. It is the next caret, but not where the text
+    /// changes direction.
+    pub ends: Vec<[f32; 4]>,
 }
+
+/// The fonts the app carries, for letters that no other font has.
+pub(crate) const STAND_INS: [&str; 2] = ["Noto Sans Arabic", "Hypercube Signs"];
 
 /// How a changed block came out.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -473,21 +480,28 @@ impl Editing {
             }
             start = start.min(edge);
             end = end.max(edge);
-            let carets = (ends.iter().enumerate())
+            let post = |x: f32, tall: f32| {
+                self.seen(
+                    was,
+                    (x + moved.0, l.base + moved.1 - 0.22 * tall),
+                    (x + moved.0, l.base + moved.1 + 0.8 * tall),
+                )
+            };
+            let carets: Vec<[f32; 4]> = (ends.iter().enumerate())
                 .map(|(i, &x)| {
                     let near = (l.from + i).saturating_sub(1).max(l.from);
-                    let tall = if l.to > l.from { size(near) } else { big };
-                    self.seen(
-                        was,
-                        (x + moved.0, l.base + moved.1 - 0.22 * tall),
-                        (x + moved.0, l.base + moved.1 + 0.8 * tall),
-                    )
+                    post(x, if l.to > l.from { size(near) } else { big })
                 })
+                .collect();
+            let far = (places.iter().enumerate())
+                .map(|(i, p)| post(p.1, size(l.from + i)))
+                .chain(carets.iter().skip(places.len() + 1).copied())
                 .collect();
             out.lines.push(SeenLine {
                 from: l.from,
                 to: l.from + ends.len() - 1,
                 carets,
+                ends: far,
             });
         }
         if lines.is_empty() {
@@ -501,6 +515,7 @@ impl Editing {
                     (x, was.first + moved.1 - 0.22 * size),
                     (x, was.first + moved.1 + 0.8 * size),
                 )],
+                ends: Vec::new(),
             });
             (start, end) = (x - moved.0, x - moved.0 + size);
         }
@@ -565,7 +580,7 @@ impl Editing {
         moved: (f32, f32),
     ) -> bool {
         let size = now.largest();
-        let bottom = low + moved.1 - 0.2 * size;
+        let bottom = low + moved.1 - 0.25 * size;
         let (start, end) = (start + moved.0, end + moved.0);
         let old_low = was.lines.last().map_or(was.first, |l| l.base);
         let corner = self.seen(was, (start, bottom), (end, bottom));
@@ -759,9 +774,10 @@ impl Editing {
                     Some((s, l)) if l == look => s,
                     _ => {
                         let next = letters[at..to].iter().find(|l| l.0 != ' ');
-                        let near = next.filter(|n| n.1 == look).map_or('a', |n| n.0);
+                        let any = if rtl { ' ' } else { 'a' };
+                        let near = next.filter(|n| n.1 == look).map_or(any, |n| n.0);
                         self.source(doc, &content.looks[look], &[near], rtl)
-                            .or_else(|| self.source(doc, &content.looks[look], &['a'], rtl))
+                            .or_else(|| self.source(doc, &content.looks[look], &[any], rtl))
                             .unwrap_or(Source::Known(PLAIN))
                     }
                 };
@@ -846,6 +862,10 @@ impl Editing {
         if let Some(n) = named
             && self.covers(n, letters)
         {
+            let family = self.files[n].family.clone();
+            if fonts::plain_name(&family) != plain && letters.iter().any(|c| c.is_alphabetic()) {
+                self.note(look, &family);
+            }
             return Some(Source::File(n));
         }
         if known {
@@ -853,8 +873,8 @@ impl Editing {
             return Some(Source::Known(style));
         }
         for (data, family) in [
-            (crate::arabic_font(), "Noto Sans Arabic"),
-            (crate::signs_font(), "Hypercube Signs"),
+            (crate::arabic_font(), STAND_INS[0]),
+            (crate::signs_font(), STAND_INS[1]),
         ] {
             let key = (family.to_string(), false, false);
             let n = match self.named.get(&key).copied().flatten() {
@@ -1453,6 +1473,51 @@ impl Document {
             }
         }
         Ok((count, replaced))
+    }
+
+    /// Puts `with` in place of the one `what` that begins nearest to the
+    /// point `at` (parts of the visible page from its top left corner).
+    /// Nothing when the page's text there does not have it.
+    pub fn replace_near(
+        &mut self,
+        page: usize,
+        at: (f32, f32),
+        what: &str,
+        with: &str,
+        case: bool,
+    ) -> Result<Option<Outcome>> {
+        let mut nearest: Option<(f32, usize, Content)> = None;
+        for (i, block) in self.text_blocks(page)?.iter().enumerate() {
+            let [left, top, right, bottom] = block.bounds;
+            let beside = |v: f32, a: f32, b: f32| (a - v).max(v - b).max(0.0);
+            if beside(at.0, left, right) > 0.02 || beside(at.1, top, bottom) > 0.02 {
+                continue;
+            }
+            let found = block.content.find_all(what, case, false);
+            if block.locked.is_some() || found.is_empty() {
+                continue;
+            }
+            let mut looking = self.edit_block(page, i)?;
+            let seen = looking.show(self, &block.content)?;
+            for (from, to) in found {
+                let Some(c) = (seen.lines.iter())
+                    .find(|l| l.from <= from && from <= l.to)
+                    .map(|l| l.carets[from - l.from])
+                else {
+                    continue;
+                };
+                let far = (c[0] - at.0).abs() + 3.0 * ((c[1] + c[3]) / 2.0 - at.1).abs();
+                if nearest.as_ref().is_none_or(|n| far < n.0) {
+                    let mut content = block.content.clone();
+                    content.replace(from, to, with, None);
+                    nearest = Some((far, i, content));
+                }
+            }
+        }
+        match nearest {
+            Some((_, block, content)) => self.write_block(page, block, &content).map(Some),
+            None => Ok(None),
+        }
     }
 
     fn write_with(

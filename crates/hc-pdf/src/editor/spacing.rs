@@ -364,7 +364,7 @@ fn codes(doc: &lopdf::Document, page: ObjectId) -> Codes {
 
 impl Document {
     /// Readies a page for its drawing to be written anew.
-    pub(crate) fn hold_spacing(&mut self, page: usize) -> Result<()> {
+    pub fn hold_spacing(&mut self, page: usize) -> Result<()> {
         let mut doc = lopdf::Document::load_mem(&self.to_bytes()?).map_err(crate::told::opening)?;
         let Some(&id) = doc.get_pages().get(&(page as u32)) else {
             return Ok(());

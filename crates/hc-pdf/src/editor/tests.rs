@@ -389,3 +389,69 @@ fn words_are_replaced_on_every_page() {
     let all = all.join(" ").to_lowercase();
     assert!(!all.contains("clinic") && all.matches("ward").count() >= n);
 }
+
+#[test]
+fn the_word_that_was_found_is_the_one_replaced() {
+    let mut doc = open(OFFICE);
+    // The second "clinic" of a page: found on it, then changed where it is.
+    let (page, spot) = (1..=doc.page_count())
+        .find_map(|p| Some((p, doc.find(p, "clinic").unwrap().into_iter().nth(1)?)))
+        .unwrap();
+    let area = spot.areas[0];
+    let at = (area[0], (area[1] + area[3]) / 2.0);
+    let done = doc.replace_near(page, at, "clinic", "ward", false).unwrap();
+    assert!(done.is_some());
+    let doc = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+    let new = doc.find(page, "ward").unwrap();
+    assert!(new.iter().any(|f| {
+        (f.areas[0][0] - at.0).abs() < 0.02 && (f.areas[0][1] - area[1]).abs() < 0.01
+    }));
+}
+
+#[test]
+fn each_letter_says_where_it_ends() {
+    let mut doc = open(ARABIC[0]);
+    let (page, block) = (1..=doc.page_count())
+        .find_map(|p| {
+            let all = doc.text_blocks(p).unwrap();
+            let i = all
+                .iter()
+                .position(|b| b.content.reads_rtl() && b.content.len() > 8)?;
+            Some((p, i))
+        })
+        .unwrap();
+    let mut editing = doc.edit_block(page, block).unwrap();
+    let content = editing.content().clone();
+    let seen = editing.show(&mut doc, &content).unwrap();
+    for line in &seen.lines {
+        assert_eq!(line.ends.len() + 1, line.carets.len());
+        // Arabic letters end at the left of where they begin.
+        for (i, end) in line.ends.iter().enumerate() {
+            let c = content.slice(line.from + i, line.from + i + 1);
+            if c.chars().all(|c| ('\u{621}'..='\u{64a}').contains(&c)) {
+                assert!(end[0] <= line.carets[i][0] + 1e-4, "{c}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_space_after_arabic_needs_no_other_font() {
+    let mut doc = open(ARABIC[0]);
+    let mut content = Content::new(Look::plain(12.0), 200.0);
+    content.rtl = true;
+    content.align = Align::Right;
+    content.replace(0, 0, "نص 25 mg", None);
+    let mut editing = doc.new_block(1, (0.2, 0.8), &content).unwrap();
+    let seen = editing.show(&mut doc, &content).unwrap();
+    assert_eq!(seen.replaced.len(), 1, "{:?}", seen.replaced);
+}
+
+#[test]
+fn an_empty_page_is_no_scan() {
+    let size = crate::PageSize {
+        width: 300.0,
+        height: 400.0,
+    };
+    assert!(!Document::blank(&[size]).unwrap().is_scan(1).unwrap());
+}

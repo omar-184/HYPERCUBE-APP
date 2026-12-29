@@ -97,7 +97,7 @@ impl Reading {
 
 /// How the pages lie: left edge, top, width and height of a page, in
 /// logical pixels from the top left of all pages.
-fn page_place(s: &State, page: usize, view: f32) -> Option<[f32; 4]> {
+pub fn page_place(s: &State, page: usize, view: f32) -> Option<[f32; 4]> {
     let item = s.pages.row_data(page)?;
     let top: f32 = (0..page)
         .filter_map(|p| s.pages.row_data(p))
@@ -176,6 +176,21 @@ pub fn reset(ui: &AppWindow, on: bool) {
     b.set_pages(with_state(|s| s.sizes.len()) as i32);
     ui.set_scroll_x(0.0);
     show(ui);
+}
+
+/// The same file changed: what was found and picked is let go, the search
+/// bar stays.
+pub fn refreshed(ui: &AppWindow) {
+    let what = with_state(|s| s.reading.what.clone());
+    let bar = ui.global::<ReadBridge>().get_bar();
+    let (x, y) = (ui.get_scroll_x(), ui.get_scroll_y());
+    reset(ui, true);
+    ui.set_scroll_x(x);
+    ui.set_scroll_y(y);
+    ui.global::<ReadBridge>().set_bar(bar);
+    if !what.is_empty() {
+        search(ui, &what);
+    }
 }
 
 /// The PDF thread read a page.
@@ -388,6 +403,37 @@ pub fn found(ui: &AppWindow, search: u64, more: Vec<Found>, done: bool) {
     }
 }
 
+/// Next (or, with `back`, earlier) place of `what`, which is searched for
+/// first if it is new.
+pub fn find(ui: &AppWindow, what: &str, back: bool) {
+    if with_state(|s| s.reading.what == what && !s.reading.found.is_empty()) {
+        step(ui, if back { -1 } else { 1 });
+    } else {
+        search(ui, what);
+    }
+}
+
+/// Searches again, from the page in view: the file has changed.
+pub fn find_again(ui: &AppWindow, what: &str) {
+    search(ui, what);
+}
+
+/// The place of `what` that is in view: its page from 0, and where it begins
+/// in parts of the page.
+pub fn found_now(what: &str) -> Option<(usize, f32, f32)> {
+    with_state(|s| {
+        let r = &s.reading;
+        let f = r.found.get(r.at.filter(|_| r.what == what)?)?;
+        let a = f.areas.first()?;
+        let x = if s.pdf.as_ref().is_some_and(|p| p.reads_rtl(f.page - 1, a)) {
+            a[2]
+        } else {
+            a[0]
+        };
+        Some((f.page - 1, x, (a[1] + a[3]) / 2.0))
+    })
+}
+
 /// Goes to the next (`1`) or earlier (`-1`) place found.
 fn step(ui: &AppWindow, by: i32) {
     let next = with_state(|s| {
@@ -528,6 +574,9 @@ fn move_by(ui: &AppWindow, across: f32, down: f32) {
 fn key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool) -> bool {
     let b = ui.global::<ReadBridge>();
     if ctrl {
+        if crate::pdf_edit::page_key(ui, text, shift) {
+            return true;
+        }
         match text.to_lowercase().as_str() {
             "f" => open_bar(ui, 1),
             "g" => open_bar(ui, 2),

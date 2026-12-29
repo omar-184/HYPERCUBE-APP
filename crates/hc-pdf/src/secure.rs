@@ -52,6 +52,14 @@ pub fn is_protected(bytes: &[u8]) -> bool {
             .is_err_and(|e| e.to_string().to_lowercase().contains("password"))
 }
 
+/// Whether the file has a certificate signature, which any change breaks.
+/// A signature says which bytes it covers, and that stands in the file as it
+/// is, never packed.
+pub fn is_signed(bytes: &[u8]) -> bool {
+    const RANGE: &[u8] = b"/ByteRange";
+    bytes.windows(RANGE.len()).any(|w| w == RANGE)
+}
+
 /// Protects a file with AES-256. `open` is asked for when the file is
 /// opened (empty: anyone can open it but only do what `allow` says);
 /// `owner` unlocks everything (empty: the same as `open`, or, when
@@ -239,6 +247,14 @@ mod tests {
             height: 300.0,
         };
         Document::blank(&[size, size]).unwrap().to_bytes().unwrap()
+    }
+
+    #[test]
+    fn a_certificate_signature_is_seen() {
+        let mut bytes = sample();
+        assert!(!is_signed(&bytes));
+        bytes.extend(b"9 0 obj\n<</Type/Sig/ByteRange [0 10 20 30]>>\nendobj\n");
+        assert!(is_signed(&bytes));
     }
 
     #[test]

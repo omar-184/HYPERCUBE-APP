@@ -409,12 +409,13 @@ impl Document {
     /// Whether a page is a scan: it has no text of its own, or a picture
     /// covers most of it and there is no more text than a page number, a
     /// stamp or the line some scanners print. A page with an invisible text
-    /// layer was read already.
+    /// layer was read already, and an empty page is none.
     pub fn is_scan(&self, page: usize) -> Result<bool> {
         let letters = self.letters(page)?;
         let count = letters.iter().filter(|l| !l.c.is_whitespace()).count();
         if count == 0 {
-            return Ok(true);
+            // A page with nothing on it has nothing to read.
+            return Ok(!self.page(page)?.objects().is_empty());
         }
         if count > FEW_LETTERS {
             return Ok(false);

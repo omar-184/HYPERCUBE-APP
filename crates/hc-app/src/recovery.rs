@@ -140,6 +140,11 @@ fn open(ui: &AppWindow, l: Left) {
     crate::open_in_view(ui, path);
 }
 
+/// Whether `path` is to be read from a copy an earlier run left.
+pub fn waits(path: &Path) -> bool {
+    RECOVERY.with_borrow(|r| r.from_copy.contains_key(path))
+}
+
 /// The bytes of a file that is being opened, and the name that says what
 /// they are: from the file, or from the copy that was asked for.
 pub fn read(path: &Path) -> std::io::Result<(String, Vec<u8>)> {

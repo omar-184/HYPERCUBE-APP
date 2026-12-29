@@ -280,6 +280,10 @@ impl PageText {
         let mut faces: Vec<(String, bool)> = Vec::new();
         for mark in &mut marks {
             let look = &looks[mark.look];
+            if super::write::STAND_INS.contains(&look.font.as_str()) {
+                mark.spot.face = super::blocks::ANY_FACE;
+                continue;
+            }
             let face = (look.font.clone(), look.bold);
             mark.spot.face = match faces.iter().position(|f| *f == face) {
                 Some(i) => i,

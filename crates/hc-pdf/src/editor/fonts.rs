@@ -137,7 +137,17 @@ pub(crate) fn on_this_computer(family: &str, bold: bool, italic: bool) -> Option
     let mut found = (FOUND.get_or_init(Default::default).lock())
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     (found.entry(key))
-        .or_insert_with(|| look_for(&wanted, bold, italic))
+        .or_insert_with(|| {
+            // The fonts every reader has are not on every computer under
+            // their names, and in a file they have Latin letters only.
+            let twin = match wanted.as_str() {
+                "helvetica" => Some("arial"),
+                "times" => Some("timesnewroman"),
+                "courier" => Some("couriernew"),
+                _ => None,
+            };
+            look_for(&wanted, bold, italic).or_else(|| look_for(twin?, bold, italic))
+        })
         .clone()
 }
 
