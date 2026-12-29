@@ -195,10 +195,25 @@ type Own = (&'static str, &'static str, &'static str, &'static str);
 
 #[rustfmt::skip]
 const OWN: &[Own] = &[
-    ("edit-text", "M4 5h10 M9 5v10 M7 15h4 M13 19l1-3 5-5 2 2-5 5z", "Edit text", "تحرير النص"),
+    ("edit-text", "M4 5h10 M9 5v10 M7 15h4 M13 19l1-3 5-5 2 2-5 5z", "Edit PDF", "تحرير PDF"),
     ("add-text", "M4 6V4h12v2 M10 4v12 M8 16h4 M18 14v6 M15 17h6", "Add text", "إضافة نص"),
     ("delete-text", "M5 7h14 M10 7V4h4v3 M7 7l1 13h8l1-13 M10 11v5 M14 11v5", "Delete this text", "حذف هذا النص"),
     ("save-copy", "M8 8h12v12H8z M4 16V4h12 M14 11v6 M11 14h6", "Save as a copy", "حفظ كنسخة"),
+    ("add-picture", "M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15 9h0.100", "Picture", "صورة"),
+    ("pic-replace", "M4 5h10v8H4z M4 11l3-3 4 4 M17 7h3v13H9v-3 M12 14l-3 3 3 3", "Replace", "استبدال"),
+    ("pic-save", "M4 4h13l3 3v13H4z M8 4v5h7V4 M8 20v-6h8v6", "Save as a file", "حفظ كملف"),
+    ("pic-crop", "M7 3v14h14 M3 7h14v14", "Crop", "اقتصاص"),
+    ("pic-whole", "M8 4H4v4 M16 4h4v4 M20 16v4h-4 M8 20H4v-4 M8 8h8v8H8z", "Uncrop", "إلغاء الاقتصاص"),
+    ("cover", "M4 4h16v16H4z M4 12h8V4 M12 12h8 M12 12v8 M8 4v8 M4 8h8", "Transparency", "الشفافية"),
+    ("turn", "M20 5v5h-5 M19.500 10a8 8 0 1 0 0.500 4", "Turn", "تدوير"),
+    ("order", "M4 4h11v11H4z M15 9h5v11H9v-5", "Order", "الترتيب"),
+    ("line-up", "M4 3v18 M7 6h13v4H7z M7 14h8v4H7z", "Line up", "محاذاة"),
+    ("double", "M4 4h11v11H4z M9 19v1h11V9h-1 M9.500 7v5 M7 9.500h5", "Duplicate", "تكرار"),
+    ("apart", "M4 4h6v6H4z M14 14h6v6h-6z M14 4h6v6h-6z M4 14h6v6H4z", "Take apart", "تفكيك"),
+    ("delete-thing", "M5 7h14 M10 7V4h4v3 M7 7l1 13h8l1-13 M10 11v5 M14 11v5", "Delete", "حذف"),
+    ("thing-fill", "M10 4l8 8-7 7-7-7z M20 15c1.300 2 1.300 4 0 4s-1.300-2 0-4z", "Fill color", "لون التعبئة"),
+    ("thing-line", "M4 20h16 M7 15l9-10 3 2.700-9 9-3.600 0.900z", "Line color", "لون الخط"),
+    ("thick", "M4 6h16 M4 11h16v1H4z M4 16h16v3H4z", "Line thickness", "سُمك الخط"),
     ("cut", "M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M20 4L8.1 15.9 M14.5 14.5L20 20 M8.1 8.1L12 12", "Cut", "قص"),
     ("copy", "M9 9h11v11H9z M5 15H4V4h11v1", "Copy", "نسخ"),
     ("paste", "M9 4H6v17h12V4h-3 M9 2h6v4H9z", "Paste", "لصق"),
@@ -274,7 +289,7 @@ const PDF: Everyday = &[
     ("Home", "Editing", &["find"]),
     ("Home", "File", &["save-copy"]),
     ("Insert", "Text", &["add-text"]),
-    ("Insert", "Illustrations", &["pdf:picture"]),
+    ("Insert", "Illustrations", &["add-picture"]),
     ("Insert", "Sign", &["pdf:sign"]),
     ("Insert", "Pages", &["pdf:page-numbers", "pdf:watermark", "pdf:overlay"]),
     ("Insert", "Links", &["pdf:bookmarks"]),
@@ -293,10 +308,25 @@ const PDF: Everyday = &[
     ("Convert", "To", &["pdf:from-pdf", "pdf:pdf-to-images", "pdf:extract-images"]),
     ("Convert", "File", &["pdf:compress", "pdf:web-optimize", "pdf:repair"]),
     ("Convert", "Look", &["pdf:compare", "pdf:viewer-prefs"]),
+    ("Picture", "File", &["pic-replace", "pic-save"]),
+    ("Picture", "Crop", &["pic-crop", "pic-whole"]),
+    ("Picture", "Turn", &["turn"]),
+    ("Picture", "Look", &["cover"]),
+    ("Picture", "Order", &["order"]),
+    ("Picture", "Place", &["line-up"]),
+    ("Picture", "Thing", &["double", "apart", "delete-thing"]),
+    ("Shape", "Look", &["thing-fill", "thing-line", "thick", "cover"]),
+    ("Shape", "Turn", &["turn"]),
+    ("Shape", "Order", &["order"]),
+    ("Shape", "Place", &["line-up"]),
+    ("Shape", "Thing", &["double", "apart", "delete-thing"]),
 ];
 
+/// The tabs that are there only while something is picked.
+const PDF_PASSING: [&str; 2] = ["Picture", "Shape"];
+
 /// The names of its tabs that the Office editors do not have.
-const PDF_TABS: [(&str, &str); 7] = [
+const PDF_TABS: [(&str, &str); 9] = [
     ("Home", "الرئيسية"),
     ("Insert", "إدراج"),
     ("Comment", "التعليقات"),
@@ -304,12 +334,13 @@ const PDF_TABS: [(&str, &str); 7] = [
     ("Form", "النماذج"),
     ("Protect", "الحماية"),
     ("Convert", "التحويل"),
+    ("Picture", "الصورة"),
+    ("Shape", "الشكل"),
 ];
 
 /// The buttons of the PDF's tabs that start one kind of a tool.
 #[rustfmt::skip]
 const PDF_KINDS: &[Own] = &[
-    ("picture", "M4 5h16v14H4z M4 16l5-5 4 4 3-3 4 4 M15 9h0.100", "Picture", "صورة"),
     ("highlight", "M4 21h16 M8 17v-4l8-9 4 3.5-8 9.500z M8 13l4 3.500", "Highlight", "تظليل"),
     ("underline", "M7 4v7a5 5 0 0 0 10 0V4 M5 20h14", "Underline", "تسطير"),
     ("strike-out", "M4 12h16 M16 7a4 4 0 0 0-4-3c-2.500 0-4 1.500-4 3.500 0 1.500 1 2.500 2 3 M8 16a4 4 0 0 0 4 4c2.500 0 4.500-1.500 4.500-4 0-1-0.300-1.500-0.800-2", "Strike out", "شطب"),
@@ -322,7 +353,21 @@ const PDF_KINDS: &[Own] = &[
 
 /// The own actions that open a menu, and show it with an arrow where their
 /// name stands beside them.
-const MENUS: [&str; 6] = ["table", "charts", "sum", "slide", "theme", "background"];
+const MENUS: [&str; 13] = [
+    "table",
+    "charts",
+    "sum",
+    "slide",
+    "theme",
+    "background",
+    "cover",
+    "turn",
+    "order",
+    "line-up",
+    "thing-fill",
+    "thing-line",
+    "thick",
+];
 
 /// The icons of the engines' tools that have a button.
 #[rustfmt::skip]
@@ -645,7 +690,11 @@ pub fn refresh(ui: &AppWindow) {
     };
     let now = passing();
     let there: Vec<String> = if pdf {
-        PDF_TABS.iter().map(|t| t.0.to_string()).collect()
+        let own = crate::pdf_edit::pick::tab();
+        (PDF_TABS.iter().map(|t| t.0))
+            .filter(|t| !PDF_PASSING.contains(t) || own == Some(*t))
+            .map(str::to_string)
+            .collect()
     } else {
         tabs(tools)
             .into_iter()
@@ -671,6 +720,19 @@ pub fn refresh(ui: &AppWindow) {
             tab,
         },
     );
+}
+
+/// Opens a tab by its English name, if it is there.
+pub fn go(ui: &AppWindow, tab: &str) {
+    let now = SHOWN.with_borrow(|s| Shown {
+        kind: s.kind,
+        lang: s.lang,
+        tab: tab.to_string(),
+        tabs: s.tabs.clone(),
+    });
+    if now.tabs.contains(&now.tab) {
+        show(ui, tools(), now);
+    }
 }
 
 fn show(ui: &AppWindow, tools: &[Tool], now: Shown) {
@@ -836,6 +898,7 @@ mod tests {
             "edit",
             "annotate",
             "form",
+            "picture",
         ];
         for tool in hc_ui::tools::TOOLS.iter().filter(|t| t.available()) {
             let there = PDF.iter().any(|e| {

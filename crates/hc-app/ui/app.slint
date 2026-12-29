@@ -17,13 +17,13 @@ import { ScreenChoice, ScreenPart, CaptureBridge } from "capture.slint";
 import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
 import { AskName, ChoicesBridge } from "choices.slint";
-import { PdfBridge, PdfPiece, PdfPage, PdfTyping } from "pdf.slint";
+import { PdfBridge, PdfPiece, PdfGrip, PdfPage, PdfHolding, PdfTyping } from "pdf.slint";
 import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
 import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
 import { ShowBridge, ShowInk, DeckThumb, DeckFilm, FilmLayer, SlideShow, AudienceWindow } from "show.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView, RulerView } from "sheet.slint";
 
-export { PdfBridge, PdfPiece, Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
+export { PdfBridge, PdfPiece, PdfGrip, Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
 
 export struct PageItem {
     image: image,
@@ -2277,7 +2277,7 @@ component ToolMenu inherits Rectangle {
                     background: c.color;
                 }
                 // "None" is white with a line through it.
-                if c.id == "highlight:none": Icon { width: 14px; height: 14px; commands: "M4 20L20 4"; tint: #ff3b30; }
+                if c.id == "highlight:none" || c.id == "thing-fill:none" || c.id == "thing-line:none": Icon { width: 14px; height: 14px; commands: "M4 20L20 4"; tint: #ff3b30; }
                 swatch-ta := TouchArea { mouse-cursor: pointer; clicked => { root.chosen(c.id); } }
             }
         }
@@ -4403,7 +4403,8 @@ component Viewer inherits Rectangle {
     function press-pdf(id: string, x: length, w: length) {
         if (id == "" || PdfBridge.menu == id) {
             PdfBridge.menu = "";
-        } else if (id == "font" || id == "size" || id == "spacing" || id == "color") {
+        } else if (id == "font" || id == "size" || id == "spacing" || id == "color"
+            || id == "turn" || id == "cover" || id == "order" || id == "line-up" || id == "thing-fill" || id == "thing-line" || id == "thick") {
             PdfBridge.fill-menu(id);
             root.menu-x = x;
             root.menu-w = w;
@@ -4528,6 +4529,15 @@ component Viewer inherits Rectangle {
         ReadHandle { from-x: list.content-x; from-y: list.content-y; }
     }
 
+    if (PdfBridge.held > 0 || PdfBridge.band) && !root.mark-mode: PdfHolding {
+        x: list.x;
+        y: list.y;
+        width: list.width;
+        height: list.height;
+        from-x: list.content-x;
+        from-y: list.content-y;
+        touch: root.touch;
+    }
     if PdfBridge.typing && !root.mark-mode: PdfTyping {
         x: list.x;
         y: list.y;
@@ -4548,8 +4558,13 @@ component Viewer inherits Rectangle {
         show-tools => { root.show-tools(); }
         value(id) => { !PdfBridge.typing ? "" : id == "font" ? PdfBridge.font : id == "size" ? PdfBridge.size : "" }
         is-enabled(id) => {
-            id == "copy" ? PdfBridge.picked || ReadBridge.picked
-                : id == "cut" ? PdfBridge.picked
+            id == "copy" ? PdfBridge.picked || PdfBridge.held > 0 || ReadBridge.picked
+                : id == "cut" ? PdfBridge.picked || PdfBridge.held > 0
+                : id == "paste" && !PdfBridge.typing ? PdfBridge.on
+                : id == "pic-replace" || id == "pic-save" ? PdfBridge.held == 1 && PdfBridge.held-kind == 1
+                : id == "pic-crop" ? PdfBridge.held == 1
+                : id == "pic-whole" ? PdfBridge.held-cut
+                : id == "apart" ? PdfBridge.held == 1 && PdfBridge.held-kind == 3
                 : id == "delete-text" ? PdfBridge.typing
                 : id == "paste" || id == "font" || id == "size" || id == "bold" || id == "italic" || id == "underline" || id == "strike" || id == "color" || id == "left" || id == "center" || id == "right" || id == "justify" || id == "ltr" || id == "rtl" || id == "spacing" ? PdfBridge.typing && !PdfBridge.locked
                 : true
@@ -4559,6 +4574,7 @@ component Viewer inherits Rectangle {
             PdfBridge.menu == id
                 || (id == "edit-text" && PdfBridge.on && !PdfBridge.adding)
                 || (id == "add-text" && PdfBridge.adding)
+                || (id == "pic-crop" && PdfBridge.crop)
                 || (id == "find" && PdfBridge.bar == "find")
                 || (PdfBridge.typing && !PdfBridge.locked && (
                     (id == "bold" && PdfBridge.bold)
@@ -4595,11 +4611,11 @@ component Viewer inherits Rectangle {
         width: pdf-ribbon.width;
         height: parent.height - self.y;
         items: PdfBridge.items;
-        swatches: PdfBridge.menu == "color";
+        swatches: PdfBridge.menu == "color" || PdfBridge.menu == "thing-fill" || PdfBridge.menu == "thing-line";
         at-x: root.menu-x;
         at-y: 0px;
         button-w: root.menu-w;
-        list-w: PdfBridge.menu == "font" ? 232px : 120px;
+        list-w: PdfBridge.menu == "font" || PdfBridge.menu == "line-up" || PdfBridge.menu == "order" || PdfBridge.menu == "turn" ? 232px : 120px;
         chosen(id) => { PdfBridge.menu = ""; PdfBridge.action(id); }
         close => { PdfBridge.menu = ""; }
     }
@@ -6542,6 +6558,10 @@ export component AppWindow inherits Window {
                     root.settings-open = false;
                 } else if (root.mark-mode) {
                     if (!root.mark-busy) { root.mark-cancel(); }
+                } else if (root.viewing && PdfBridge.menu != "") {
+                    PdfBridge.menu = "";
+                } else if (root.viewing && PdfBridge.held > 0) {
+                    PdfBridge.action("unpick");
                 } else if (event.text == Key.Back && root.viewing && ((root.start-visible && !root.start-pinned) || (root.end-visible && !root.end-pinned))) {
                     root.tapped();
                 } else if (root.viewing && ReadBridge.on && (ReadBridge.bar > 0 || ReadBridge.picked)) {

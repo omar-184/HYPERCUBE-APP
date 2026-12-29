@@ -29,7 +29,9 @@ mod write;
 pub use arrange::{Line, around, line_up, middle, moved, sized, space_out, turned};
 pub use content::{Align, Content, Look, Restyle};
 pub use fonts::families;
-pub use things::{Change, Thing, ThingKind, Things, add_picture, change, parse, read};
+pub use things::{
+    Change, Drawn, Lifted, Thing, ThingKind, Things, add_picture, change, parse, read,
+};
 pub use write::{Editing, Outcome, SeenLine, TextBlock};
 #[cfg(test)]
 mod tests;

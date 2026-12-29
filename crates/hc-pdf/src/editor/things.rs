@@ -5,6 +5,8 @@
 //! with some of the things changed; what is not named stays byte for byte
 //! what it was.
 
+mod carry;
+
 use std::collections::HashSet;
 
 use lopdf::{Dictionary, Object, ObjectId, Stream, dictionary};
@@ -16,6 +18,8 @@ use super::drawing::{
 use super::tokens::{Piece, Reader};
 use crate::structure::{fail, load, write};
 use crate::{Document, PdfError, Result};
+
+pub use carry::{Drawn, Lifted};
 
 /// What a thing on a page is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -398,6 +402,33 @@ impl Sheet {
             resources,
             drawing,
         })
+    }
+
+    /// A form that draws an item as the page does, and is opened again when
+    /// the things of a page are read.
+    fn form_of(&self, item: &Item) -> Option<Stream> {
+        let body = self.drawing.alone(item, &Written::default())?;
+        let used = names_in(&body);
+        let mut own = self.resources.clone();
+        for (_, list) in own.iter_mut() {
+            if let Ok(d) = list.as_dict_mut() {
+                let not: Vec<Vec<u8>> = (d.iter())
+                    .map(|(k, _)| k.clone())
+                    .filter(|k| !used.contains(k))
+                    .collect();
+                for k in not {
+                    d.remove(&k);
+                }
+            }
+        }
+        let corners = [[0.0, 0.0], [self.size.0, self.size.1]];
+        let [l, b, r, t] = around(&corners.map(|p| at(&self.to_page, p))).unwrap_or_default();
+        let mut dict = dictionary! {
+            "Type" => "XObject", "Subtype" => "Form", "Resources" => own,
+            "BBox" => [l, b, r, t].map(|v| Object::Real(v as f32)).to_vec(),
+        };
+        dict.set(HELD, true);
+        Some(Stream::new(dict, body))
     }
 
     /// Adds something to name in the drawing, under a free name.
@@ -954,10 +985,8 @@ fn names_in(data: &[u8]) -> HashSet<Vec<u8>> {
             Piece::Name(n) => {
                 out.insert(n);
             }
-            Piece::Operator if &data[at..reader.at] == b"ID" => {
-                if reader.past_picture().is_none() {
-                    break;
-                }
+            Piece::Operator if &data[at..reader.at] == b"ID" && reader.past_picture().is_none() => {
+                break;
             }
             _ => {}
         }
@@ -1072,9 +1101,10 @@ fn jpeg_space(file: &[u8]) -> Option<&'static str> {
     }
     let decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(file)).ok()?;
     // Four colours are told as three here, but the file has them all.
-    let four = file.windows(2).enumerate().find_map(|(i, w)| {
-        matches!(w, [0xff, 0xc0 | 0xc1 | 0xc2]).then(|| file.get(i + 9).copied())?
-    });
+    let four = file
+        .windows(2)
+        .enumerate()
+        .find_map(|(i, w)| matches!(w, [0xff, 0xc0..=0xc2]).then(|| file.get(i + 9).copied())?);
     match (decoder.color_type(), four) {
         (ColorType::L8, Some(1)) => Some("DeviceGray"),
         (ColorType::Rgb8, Some(3)) => Some("DeviceRGB"),
@@ -1092,8 +1122,18 @@ pub fn add_picture(
     place: Option<[f32; 4]>,
 ) -> Result<(Vec<u8>, usize)> {
     let mut doc = load(bytes)?;
-    let mut sheet = Sheet::read(&doc, page)?;
-    let (picture, (w, h)) = embed(&mut doc, file)?;
+    let place = add_picture_in(&mut doc, page, file, place)?;
+    Ok((write(&mut doc)?, place))
+}
+
+fn add_picture_in(
+    doc: &mut lopdf::Document,
+    page: usize,
+    file: &[u8],
+    place: Option<[f32; 4]>,
+) -> Result<usize> {
+    let mut sheet = Sheet::read(doc, page)?;
+    let (picture, (w, h)) = embed(doc, file)?;
     let name = sheet.name("XObject", Object::Reference(picture));
     let place = place.map(|p| p.map(f64::from)).unwrap_or_else(|| {
         // As large as 150 dots to an inch make it, but half the page at most.
@@ -1109,12 +1149,12 @@ pub fn add_picture(
     let on = fitted(&frame, w / h).map(|p| at(&sheet.to_page, p));
     let last = format!("q {}cm /{name} Do Q\n", nums(&onto(&on)));
     let data = sheet.drawing.with(Vec::new(), last.as_bytes());
-    let sheet = sheet.put(&mut doc, data)?;
-    let things = sheet.things(&doc);
+    let sheet = sheet.put(doc, data)?;
+    let things = sheet.things(doc);
     if things.list.is_empty() {
         return Err(PdfError::Invalid("the area is off the page".into()));
     }
-    Ok((write(&mut doc)?, things.list.len() - 1))
+    Ok(things.list.len() - 1)
 }
 
 impl Document {
@@ -1173,30 +1213,10 @@ impl Document {
         let mut parts = Vec::new();
         for n in sheet.drawing.fragile() {
             let item = &sheet.drawing.items[n];
-            let Some(body) = sheet.drawing.alone(item, &Written::default()) else {
+            let Some(form) = sheet.form_of(item) else {
                 continue;
             };
-            let used = names_in(&body);
-            let mut own = sheet.resources.clone();
-            for (_, list) in own.iter_mut() {
-                if let Ok(d) = list.as_dict_mut() {
-                    let not: Vec<Vec<u8>> = (d.iter())
-                        .map(|(k, _)| k.clone())
-                        .filter(|k| !used.contains(k))
-                        .collect();
-                    for k in not {
-                        d.remove(&k);
-                    }
-                }
-            }
-            let corners = [[0.0, 0.0], [sheet.size.0, sheet.size.1]];
-            let [l, b, r, t] = around(&corners.map(|p| at(&sheet.to_page, p))).unwrap_or_default();
-            let mut dict = dictionary! {
-                "Type" => "XObject", "Subtype" => "Form", "Resources" => own,
-                "BBox" => [l, b, r, t].map(|v| Object::Real(v as f32)).to_vec(),
-            };
-            dict.set(HELD, true);
-            let form = doc.add_object(Stream::new(dict, body));
+            let form = doc.add_object(form);
             let name = add_name(
                 &mut sheet.resources,
                 b"XObject",

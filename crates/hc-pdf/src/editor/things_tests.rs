@@ -534,3 +534,35 @@ fn other_tools_leave_the_drawings_as_they_are() {
         assert_eq!(first.fill, Some(Some([184, 46, 229])), "{name}");
     }
 }
+
+#[test]
+fn things_are_carried_to_another_file() {
+    let from = page(
+        "0 0 1 rg 20 20 40 30 re f \
+         q 0 0 300 60 re W n q 60 0 0 80 100 20 cm /P1 Do Q Q \
+         q 1 0 0 1 200 20 cm /X1 Do Q",
+    );
+    let mut from = Drawn::open(&from.to_bytes().unwrap()).unwrap();
+    let was = from.things(1).unwrap().list;
+    let lifted = from.lift(1, &[1, 0, 2]).unwrap();
+
+    // Into an empty file.
+    let mut to = Drawn::open(&page("").to_bytes().unwrap()).unwrap();
+    assert_eq!(to.put(1, &lifted, (0.0, 0.0)).unwrap(), [0, 1, 2]);
+    let other = open(to.to_bytes().unwrap());
+    same(&other, &open(from.to_bytes().unwrap()));
+
+    // And beside themselves, in the same file; there they can be changed.
+    let new = from.put(1, &lifted, (0.0, -100.0)).unwrap();
+    assert_eq!(new, [3, 4, 5]);
+    let list = from.things(1).unwrap().list;
+    for (n, was) in new.iter().zip(&was) {
+        let [l, t, r, b] = was.bounds;
+        close(list[*n].bounds, [l, t - 100.0, r, b - 100.0]);
+        assert_eq!(list[*n].kind, was.kind);
+    }
+    from.change(1, &[(3, Change::Fill(Some(RED)))]).unwrap();
+    let doc = open(from.to_bytes().unwrap());
+    assert_eq!(color(&doc, 40.0, 65.0), RED);
+    assert_eq!(color(&doc, 40.0, 165.0), BLUE);
+}
