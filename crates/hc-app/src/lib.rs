@@ -31,6 +31,7 @@ mod ui {
 mod all_tools;
 #[cfg(target_os = "android")]
 pub mod android;
+mod capture;
 mod choices;
 mod clip;
 mod colours;
@@ -434,6 +435,7 @@ fn wire(ui: &AppWindow) {
     all_tools::wire(ui);
     ribbon::wire(ui);
     ask::wire(ui);
+    capture::wire(ui);
     reader::wire(ui);
     outside::wire(ui);
     pages::wire(ui);

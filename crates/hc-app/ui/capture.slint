@@ -1,0 +1,211 @@
+// A screenshot for the open Office file: what to take (a window, the whole
+// screen or a part of it), and choosing the part with a drag.
+import { Theme, TextButton } from "theme.slint";
+import { Sheet, SheetBody, ButtonRow } from "sheets.slint";
+
+export global CaptureBridge {
+    // "choose", "part", or "" for neither.
+    in-out property <string> step;
+    // The names of the open windows.
+    in-out property <[string]> windows;
+    // What the screen looks like, and its width over its height.
+    in-out property <image> picture;
+    in-out property <float> ratio: 1.6;
+    // The part chosen, as shares of the picture; the end is past the start
+    // once there is one.
+    in-out property <float> left;
+    in-out property <float> top;
+    in-out property <float> right;
+    in-out property <float> bottom;
+    callback window(int);
+    callback screen();
+    callback part();
+    // Puts the part chosen, or the whole picture without one, in the file.
+    callback add();
+    callback close();
+}
+
+component ChoiceLine inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 44px;
+    border-radius: 10px;
+    background: ta.pressed ? Theme.fill3 : ta.has-hover || keys.has-focus ? Theme.fill4 : transparent;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.text;
+        font-size: Theme.body;
+        color: Theme.label;
+        overflow: elide;
+        vertical-alignment: center;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component ScreenChoice inherits Rectangle {
+    // The window's keys may go back to it.
+    callback done;
+    function leave() {
+        CaptureBridge.close();
+        root.done();
+    }
+    TouchArea { }
+    keys := FocusScope {
+        init => { self.focus(); }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Back) {
+                root.leave();
+                return accept;
+            }
+            reject
+        }
+        key-pressed => { accept }
+        Sheet {
+            title: @tr("Screenshot");
+            wide: 460px;
+            dismissed => { root.leave(); }
+            SheetBody {
+                spacing: 2px;
+                ChoiceLine { text: @tr("Part of the screen"); clicked => { CaptureBridge.part(); } }
+                ChoiceLine { text: @tr("Whole screen"); clicked => { CaptureBridge.screen(); } }
+                if CaptureBridge.windows.length > 0: Text {
+                    text: @tr("Open windows");
+                    font-size: Theme.subhead;
+                    color: Theme.label2;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                for name[i] in CaptureBridge.windows: ChoiceLine {
+                    text: name;
+                    clicked => { CaptureBridge.window(i); }
+                }
+            }
+            ButtonRow {
+                TextButton { text: @tr("Cancel"); clicked => { root.leave(); } }
+            }
+        }
+    }
+}
+
+export component ScreenPart inherits Rectangle {
+    callback done;
+    property <bool> chosen: CaptureBridge.right > CaptureBridge.left && CaptureBridge.bottom > CaptureBridge.top;
+    function leave() {
+        CaptureBridge.close();
+        root.done();
+    }
+    function add() {
+        CaptureBridge.add();
+        root.done();
+    }
+    background: Theme.bg;
+    TouchArea { }
+    keys := FocusScope {
+        init => { self.focus(); }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Back) {
+                root.leave();
+                return accept;
+            }
+            reject
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return) { root.add(); }
+            accept
+        }
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            Text {
+                text: @tr("Drag over the part to add. Without one, all of it is added.");
+                font-size: Theme.subhead;
+                color: Theme.label;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+                vertical-stretch: 0;
+            }
+            room := Rectangle {
+                vertical-stretch: 1;
+                min-height: 60px;
+                shot := Rectangle {
+                    width: min(room.width, room.height * CaptureBridge.ratio);
+                    height: self.width / max(0.01, CaptureBridge.ratio);
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    accessible-role: image;
+                    accessible-label: @tr("The screen");
+                    property <length> l: CaptureBridge.left * self.width;
+                    property <length> t: CaptureBridge.top * self.height;
+                    property <length> r: CaptureBridge.right * self.width;
+                    property <length> b: CaptureBridge.bottom * self.height;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: CaptureBridge.picture;
+                        image-fit: fill;
+                    }
+                    // What stays out is dimmed.
+                    if root.chosen: Rectangle {
+                        Rectangle { x: 0; y: 0; width: parent.width; height: shot.t; background: #00000080; }
+                        Rectangle { x: 0; y: shot.b; width: parent.width; height: parent.height - shot.b; background: #00000080; }
+                        Rectangle { x: 0; y: shot.t; width: shot.l; height: shot.b - shot.t; background: #00000080; }
+                        Rectangle { x: shot.r; y: shot.t; width: parent.width - shot.r; height: shot.b - shot.t; background: #00000080; }
+                        Rectangle {
+                            x: shot.l;
+                            y: shot.t;
+                            width: shot.r - shot.l;
+                            height: shot.b - shot.t;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+                        }
+                    }
+                    TouchArea {
+                        property <float> from-x;
+                        property <float> from-y;
+                        property <float> to-x: clamp(self.mouse-x / shot.width, 0, 1);
+                        property <float> to-y: clamp(self.mouse-y / shot.height, 0, 1);
+                        mouse-cursor: crosshair;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                self.from-x = self.to-x;
+                                self.from-y = self.to-y;
+                                // A press alone takes the part away.
+                                CaptureBridge.right = CaptureBridge.left;
+                            }
+                        }
+                        moved => {
+                            CaptureBridge.left = min(self.from-x, self.to-x);
+                            CaptureBridge.right = max(self.from-x, self.to-x);
+                            CaptureBridge.top = min(self.from-y, self.to-y);
+                            CaptureBridge.bottom = max(self.from-y, self.to-y);
+                        }
+                    }
+                }
+            }
+            ButtonRow {
+                TextButton { text: @tr("Cancel"); clicked => { root.leave(); } }
+                TextButton { text: @tr("Add"); filled: true; clicked => { root.add(); } }
+            }
+        }
+    }
+}

@@ -64,6 +64,8 @@ fontique = { version = "0.12", default-features = false, features = ["fontconfig
 # The tests lay the window out at phone sizes without a screen.
 [dev-dependencies]
 i-slint-backend-testing = { version = "1.19", features = ["renderer-software"] }
+# looks into the files the tests save
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [build-dependencies]
 slint-build = "1.19"

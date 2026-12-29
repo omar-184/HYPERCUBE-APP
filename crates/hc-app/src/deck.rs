@@ -82,7 +82,7 @@ pub struct DeckState {
 }
 
 impl DeckState {
-    fn new(mut deck: Deck) -> Self {
+    pub(crate) fn new(mut deck: Deck) -> Self {
         deck.set_sound(Some(crate::sound::speakers()));
         let stage = Stage::new(deck.size(), (0.0, 0.0), None);
         Self {
@@ -971,6 +971,10 @@ fn act(ui: &AppWindow, id: &str) {
             return;
         }
         "picture" => pick_picture(ui),
+        "screenshot" => {
+            crate::capture::start(ui);
+            return;
+        }
         "up" | "down" => change(ui, |d| {
             let at = d.current();
             let to = if id == "up" {
@@ -1019,6 +1023,11 @@ fn act(ui: &AppWindow, id: &str) {
         },
     }
     focus(ui);
+}
+
+/// Puts a screenshot on the slide in view.
+pub fn add_screenshot(ui: &AppWindow, data: &[u8]) {
+    change(ui, |d| d.add_picture(data, "Screenshot").map(|_| ()));
 }
 
 fn pick_picture(ui: &AppWindow) {

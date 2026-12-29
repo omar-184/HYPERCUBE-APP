@@ -1226,3 +1226,21 @@ msgstr "إزالة الخطوة {}"
 
 msgid "Refresh"
 msgstr "تحديث"
+
+msgid "Part of the screen"
+msgstr "جزء من الشاشة"
+
+msgid "Whole screen"
+msgstr "الشاشة كاملة"
+
+msgid "Open windows"
+msgstr "النوافذ المفتوحة"
+
+msgid "The screen"
+msgstr "الشاشة"
+
+msgid "Drag over the part to add. Without one, all of it is added."
+msgstr "اسحب فوق الجزء الذي تريد إضافته. إذا لم تحدد جزءًا، تُضاف الصورة كلها."
+
+msgid "Add"
+msgstr "إضافة"
