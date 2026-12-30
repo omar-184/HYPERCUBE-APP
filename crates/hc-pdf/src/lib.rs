@@ -15,6 +15,7 @@ use hc_core::{ComponentInfo, Readiness};
 use pdfium_render::prelude::*;
 
 mod carry;
+pub mod comments;
 pub mod edit;
 pub mod editor;
 pub mod extract;

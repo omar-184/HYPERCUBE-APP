@@ -1244,3 +1244,33 @@ msgstr "اسحب فوق الجزء الذي تريد إضافته. إذا لم �
 
 msgid "Add"
 msgstr "إضافة"
+
+msgid "Text of the comment"
+msgstr "نص التعليق"
+
+msgid "Write an answer"
+msgstr "اكتب ردًا"
+
+msgid "Write a comment"
+msgstr "اكتب تعليقًا"
+
+msgid "Answer"
+msgstr "رد"
+
+msgid "Add text"
+msgstr "إضافة نص"
+
+msgid "Edit text"
+msgstr "تحرير النص"
+
+msgid "Comments"
+msgstr "التعليقات"
+
+msgid "Comments ({})"
+msgstr "التعليقات ({})"
+
+msgid "Find in comments"
+msgstr "ابحث في التعليقات"
+
+msgid "No comments yet. Pick a tool in the Comment tab, then use it on the page."
+msgstr "لا توجد تعليقات بعد. اختر أداة من تبويب التعليق، ثم استخدمها على الصفحة."

@@ -253,7 +253,7 @@ pub fn without(f: &Frame, [l, t, r, b]: [f32; 4]) -> Frame {
 }
 
 /// How far a point is from a line between two others.
-fn far(p: Point, a: Point, b: Point) -> f32 {
+pub fn far(p: Point, a: Point, b: Point) -> f32 {
     let (d, e) = (less(b, a), less(p, a));
     let all = d[0] * d[0] + d[1] * d[1];
     let t = if all > 0.0 {

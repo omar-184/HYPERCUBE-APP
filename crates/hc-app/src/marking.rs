@@ -1,4 +1,4 @@
-//! Markup mode: drawing boxes on the pages for Blacken, Annotate and Sign,
+//! Markup mode: drawing boxes on the pages for Blacken, Sign and form fields,
 //! the signature sheet, and saving the marked copy.
 
 use std::cell::RefCell;
@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use hc_pdf::Document;
 use hc_pdf::forms::NewKind;
-use hc_pdf::markup::{Area, Comment, Strokes};
+use hc_pdf::markup::{Area, Strokes};
 use hc_ui::Language;
 use hc_ui::form::{copy_path, suffix};
 use hc_ui::marks::{self, Desk, MarkKind, Session};
@@ -55,13 +55,8 @@ pub fn is_marking_tool(tool: &str) -> bool {
 }
 
 /// Every kind, in the order the interface numbers them.
-const ALL: [MarkKind; 12] = [
+const ALL: [MarkKind; 7] = [
     MarkKind::Blacken,
-    MarkKind::Highlight,
-    MarkKind::Underline,
-    MarkKind::StrikeOut,
-    MarkKind::Box,
-    MarkKind::Note,
     MarkKind::Sign,
     MarkKind::TextField,
     MarkKind::CheckBox,
@@ -103,8 +98,8 @@ fn title(tool: &str, lang: Language) -> &'static str {
         ("ocr-area", Language::Arabic) => {
             "اسحب مربعًا فوق نص في الصفحة. يُقرأ نصه ويُنسخ، جاهزًا للصق."
         }
-        (_, Language::English) => "Pick a kind, then drag over the text (click for a note).",
-        (_, Language::Arabic) => "اختر النوع، ثم اسحب فوق النص (انقر لإضافة ملاحظة).",
+        (_, Language::English) => "Drag a box on the page.",
+        (_, Language::Arabic) => "اسحب مربعًا على الصفحة.",
     }
 }
 
@@ -170,11 +165,6 @@ fn in_place(tool: &str) -> bool {
 /// The tool and kind behind a button of the PDF's tabs that starts one kind.
 pub fn of_button(id: &str) -> Option<(&'static str, MarkKind)> {
     Some(match id {
-        "highlight" => ("annotate", MarkKind::Highlight),
-        "underline" => ("annotate", MarkKind::Underline),
-        "strike-out" => ("annotate", MarkKind::StrikeOut),
-        "box" => ("annotate", MarkKind::Box),
-        "note" => ("annotate", MarkKind::Note),
         "picture" => ("picture", MarkKind::Picture),
         "text-field" => ("form", MarkKind::TextField),
         "check-box" => ("form", MarkKind::CheckBox),
@@ -509,13 +499,6 @@ fn apply(ui: &AppWindow) {
                     MarkKind::Blacken => {
                         blacken.push(area);
                         Ok(())
-                    }
-                    MarkKind::Highlight => doc.comment(area, &Comment::Highlight, [255, 214, 10]),
-                    MarkKind::Underline => doc.comment(area, &Comment::Underline, [10, 132, 255]),
-                    MarkKind::StrikeOut => doc.comment(area, &Comment::StrikeOut, [255, 59, 48]),
-                    MarkKind::Box => doc.comment(area, &Comment::Rectangle, [255, 59, 48]),
-                    MarkKind::Note => {
-                        doc.comment(area, &Comment::Note(m.text.clone()), [255, 214, 10])
                     }
                     MarkKind::TextField | MarkKind::CheckBox | MarkKind::Dropdown => {
                         fields.push((m.clone(), area));

@@ -23,6 +23,46 @@ export struct PdfGrip {
     round: bool,
 }
 
+// Where a comment can be pressed on its page, in parts of it.
+export struct PdfHot {
+    // From 1.
+    page: int,
+    // Which comment of the page.
+    at: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+}
+
+// A row in the list of comments.
+export struct PdfNote {
+    // 0 the page the next ones are on, 1 a comment, 2 an answer, 3 a new
+    // answer that is being written.
+    kind: int,
+    page: int,
+    at: int,
+    // How far in it stands.
+    deep: int,
+    icon: string,
+    color: color,
+    name: string,
+    // Who made it, and when.
+    by: string,
+    state: string,
+    text: string,
+    picked: bool,
+    locked: bool,
+    writing: bool,
+}
+
+// A button that narrows the list.
+export struct PdfChip {
+    id: string,
+    label: string,
+    on: bool,
+}
+
 export global PdfBridge {
     // A PDF is open: its tabs show.
     in-out property <bool> open;
@@ -87,6 +127,51 @@ export global PdfBridge {
     in-out property <float> ghost-y;
     in-out property <float> ghost-w;
     in-out property <float> ghost-h;
+    // Comments. One is picked: its frame is the one above.
+    in-out property <bool> noted;
+    in-out property <[PdfHot]> hots;
+    // The button of the tool that is out, "" for none, and whether it marks
+    // words.
+    in-out property <string> note-tool;
+    in-out property <bool> note-words;
+    // What the buttons can change: of the tool, or of what is picked.
+    in-out property <bool> can-color;
+    in-out property <bool> can-fill;
+    in-out property <bool> can-thick;
+    in-out property <bool> can-cover;
+    in-out property <bool> can-size;
+    in-out property <bool> can-remove;
+    // What is being drawn, on a page 1000 wide and so tall.
+    in-out property <string> draft;
+    in-out property <float> draft-tall: 1414;
+    in-out property <float> draft-wide;
+    in-out property <float> draft-cover: 1;
+    in-out property <color> draft-color;
+    in-out property <color> draft-fill;
+    // Words are being typed on the page: where they begin and how wide they
+    // may get (0: as they need), in parts of the page; the size of the
+    // letters, in parts of its height; whether they begin at the right.
+    in-out property <bool> write-on;
+    in-out property <float> write-x;
+    in-out property <float> write-y;
+    in-out property <float> write-w;
+    in-out property <float> write-size;
+    in-out property <color> write-color;
+    in-out property <string> write-text;
+    in-out property <bool> write-end;
+    // The list of comments.
+    in-out property <bool> list-open;
+    in-out property <bool> list-none;
+    in-out property <string> list-count;
+    in-out property <[PdfNote]> list;
+    in-out property <[PdfChip]> chips;
+    in-out property <string> list-query;
+    // What is written in the list.
+    in-out property <string> list-text;
+    // Bumped by Rust: the row to bring into view; the field takes the keys.
+    in-out property <int> list-at;
+    in-out property <int> list-go;
+    in-out property <int> list-focus;
     // Bumped by Rust: the caret moved; the page or the bar takes the keys.
     in-out property <int> blink;
     in-out property <int> focus;
@@ -129,6 +214,19 @@ export global PdfBridge {
     callback fill-menu(string);
     callback find(bool);
     callback replace(bool);
+    // A comment on its page (from 1): which, and a point in parts of the page.
+    callback note-pressed(int, int, float, float);
+    // The words of the picked comment are to be changed.
+    callback note-opened;
+    // A tool on the pages: points from the top left of all of them.
+    callback draw-down(float, float);
+    callback draw-moved(float, float);
+    callback draw-up;
+    callback draw-word(float, float);
+    // The list: go, write, answer, delete, keep or leave, and for which.
+    callback list-act(string, int, int);
+    callback narrow(string);
+    callback look-for(string);
 
     // The pointer over what `hovered` gave.
     pure public function pointer(over: int) -> MouseCursor {
@@ -277,7 +375,7 @@ export component PdfHolding inherits Rectangle {
         }
         // It stays when a press beside the thing begins a box: the pointer is
         // its own until the button is let go.
-        if PdfBridge.held > 0 || PdfBridge.band: TouchArea {
+        if PdfBridge.held > 0 || PdfBridge.band || PdfBridge.noted: TouchArea {
             property <int> over;
             property <length> at-x: self.x + self.mouse-x;
             property <length> at-y: self.y + self.mouse-y;
@@ -300,6 +398,7 @@ export component PdfHolding inherits Rectangle {
             moved => {
                 PdfBridge.dragged(PdfBridge.hold-page, self.at-x / sheet.width, self.at-y / sheet.height);
             }
+            double-clicked => { if (PdfBridge.noted) { PdfBridge.note-opened(); } }
         }
     }
 }
