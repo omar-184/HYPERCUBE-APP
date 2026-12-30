@@ -8,7 +8,7 @@
 
 pub(crate) mod letters;
 mod look;
-mod time;
+pub(crate) mod time;
 
 use std::collections::{BTreeMap, HashSet};
 

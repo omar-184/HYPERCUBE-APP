@@ -187,6 +187,20 @@ pub const ABOUT: &[About] = &[
         "color|paper|picture behind|لون|ورق|صورة خلف",
     ),
     a(
+        "certificate",
+        "M4 4h16v11H4z M7 8h7 M7 11h4 M17 13a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5 M15.500 17.500V22l1.500-1 1.500 1v-4.500",
+        "Signs with a certificate file, so that others can see who signed and whether the file was changed since. Makes a certificate if you have none.",
+        "يوقّع بملف شهادة رقمية، فيرى الآخرون من وقّع وهل تغيّر الملف بعدها. وينشئ لك شهادة إن لم تكن لديك.",
+        "digital signature|pfx|p12|certify|seal|توقيع رقمي|شهادة|ختم",
+    ),
+    a(
+        "signatures",
+        "M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6z M8.500 12l2.500 2.500 4.500-5",
+        "Shows who signed a PDF with a certificate, and whether it was changed since.",
+        "يعرض من وقّع ملف PDF بشهادة رقمية، وهل تغيّر الملف بعد التوقيع.",
+        "verify|validate|digital signature|certificate|تحقق|صلاحية|توقيع رقمي",
+    ),
+    a(
         "links",
         "M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1 M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1",
         "Adds links to a web page or to another page, and changes or removes those that are there.",

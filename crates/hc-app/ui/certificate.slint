@@ -1,0 +1,241 @@
+// Signing a PDF with a certificate, making a certificate, and the list of
+// who signed. The work is in `src/pdf_edit/certificate.rs`.
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { Theme, TextButton, Tick } from "theme.slint";
+import { Sheet, SheetBody, ButtonRow, WrapRow } from "sheets.slint";
+
+// A signature of the open file.
+export struct SignedBy {
+    name: string,
+    // When, where and why.
+    line: string,
+    // 0 as it was signed, 1 to be looked at, 2 changed.
+    state: int,
+    told: string,
+    more: string,
+}
+
+export global CertBridge {
+    // The open sheet: "sign", "make", "list" or "".
+    in-out property <string> sheet;
+    in-out property <bool> busy;
+    in-out property <string> error;
+    // The certificates kept on this device, and the one chosen now.
+    in-out property <[string]> names;
+    in-out property <int> chosen;
+    // The chosen one is not kept yet.
+    in-out property <bool> foreign;
+    in-out property <bool> keep: true;
+    in-out property <string> password;
+    in-out property <string> reason;
+    // A new certificate.
+    in-out property <string> name;
+    in-out property <string> email;
+    in-out property <string> new-password;
+    in-out property <string> again;
+    in-out property <[SignedBy]> signed;
+
+    callback sign;
+    callback pick-file;
+    callback chose;
+    callback begin-make;
+    callback make;
+    callback copy-out;
+    callback forget;
+    callback close;
+}
+
+component Label inherits Text {
+    color: Theme.label2;
+    font-size: Theme.footnote;
+    wrap: word-wrap;
+    horizontal-alignment: Theme.rtl ? right : left;
+}
+
+component Field inherits LineEdit {
+    horizontal-stretch: 1;
+    min-width: 60px;
+    enabled: !CertBridge.busy;
+    horizontal-alignment: Theme.rtl ? right : left;
+}
+
+component Named inherits VerticalLayout {
+    in property <string> name;
+    spacing: 4px;
+    Label { text: root.name; }
+    @children
+}
+
+component SignFields inherits VerticalLayout {
+    spacing: 10px;
+    if CertBridge.names.length == 0: Label {
+        text: @tr("To sign you need a certificate: a file that says who you are. Choose the one you have, or make one here.");
+    }
+    if CertBridge.names.length > 0: Named {
+        name: @tr("Certificate");
+        ComboBox {
+            min-width: 60px;
+            enabled: !CertBridge.busy;
+            model: CertBridge.names;
+            current-index <=> CertBridge.chosen;
+            selected => { CertBridge.chose(); }
+        }
+    }
+    WrapRow {
+        TextButton { text: @tr("Choose file…"); enabled: !CertBridge.busy; clicked => { CertBridge.pick-file(); } }
+        TextButton { text: @tr("Make one…"); enabled: !CertBridge.busy; clicked => { CertBridge.begin-make(); } }
+        if CertBridge.names.length > 0 && !CertBridge.foreign: TextButton { text: @tr("Save a copy…"); enabled: !CertBridge.busy; clicked => { CertBridge.copy-out(); } }
+        if CertBridge.names.length > 0 && !CertBridge.foreign: TextButton { text: @tr("Delete…"); enabled: !CertBridge.busy; clicked => { CertBridge.forget(); } }
+    }
+    if CertBridge.foreign: Tick {
+        text: @tr("Keep this certificate for next time, on this device only");
+        checked <=> CertBridge.keep;
+        enabled: !CertBridge.busy;
+    }
+    if CertBridge.names.length > 0: Named {
+        name: @tr("Password of the certificate (it is not kept)");
+        secret := Field {
+            text <=> CertBridge.password;
+            input-type: InputType.password;
+            accepted => { CertBridge.sign(); }
+            init => { ready.running = true; }
+            ready := Timer {
+                interval: 30ms;
+                running: false;
+                triggered => { self.running = false; secret.focus(); }
+            }
+        }
+    }
+    if CertBridge.names.length > 0: Named {
+        name: @tr("Reason (may be empty)");
+        Field { text <=> CertBridge.reason; accepted => { CertBridge.sign(); } }
+    }
+}
+
+component MakeFields inherits VerticalLayout {
+    spacing: 10px;
+    Label { text: @tr("It is made on this device and stays here. Other programs show it as not trusted until the reader accepts it; only a certificate bought from an authority is trusted at once."); }
+    Named {
+        name: @tr("Your name, as others will see it");
+        name := Field {
+            text <=> CertBridge.name;
+            accepted => { CertBridge.make(); }
+            init => { ready.running = true; }
+            ready := Timer {
+                interval: 30ms;
+                running: false;
+                triggered => { self.running = false; name.focus(); }
+            }
+        }
+    }
+    Named {
+        name: @tr("Email address (may be empty)");
+        Field { text <=> CertBridge.email; horizontal-alignment: left; accepted => { CertBridge.make(); } }
+    }
+    Named {
+        name: @tr("New password. Nobody can find it again if you forget it.");
+        Field { text <=> CertBridge.new-password; input-type: InputType.password; accepted => { CertBridge.make(); } }
+    }
+    Named {
+        name: @tr("The same password again");
+        Field { text <=> CertBridge.again; input-type: InputType.password; accepted => { CertBridge.make(); } }
+    }
+}
+
+component SignedCard inherits Rectangle {
+    in property <SignedBy> by;
+    background: Theme.fill4;
+    border-radius: 12px;
+    accessible-role: text;
+    accessible-label: by.name + ". " + by.line + ". " + by.told + " " + by.more;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 4px;
+        Text {
+            text: root.by.name;
+            color: Theme.label;
+            font-size: Theme.body;
+            font-weight: 600;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        if root.by.line != "": Label { text: root.by.line; }
+        Text {
+            text: (root.by.state == 0 ? "✓ " : "! ") + root.by.told;
+            color: root.by.state == 2 ? Theme.red-text : Theme.label;
+            font-size: Theme.subhead;
+            wrap: word-wrap;
+            horizontal-alignment: Theme.rtl ? right : left;
+        }
+        if root.by.more != "": Label { text: root.by.more; }
+    }
+}
+
+export component CertSheet inherits Rectangle {
+    // The window's keys may go back to it.
+    callback done;
+    function leave() {
+        if (!CertBridge.busy) {
+            CertBridge.close();
+            root.done();
+        }
+    }
+    TouchArea { }
+    keys := FocusScope {
+        init => { self.focus(); }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Back) {
+                root.leave();
+                return accept;
+            }
+            reject
+        }
+        key-pressed => { accept }
+        Sheet {
+            title: CertBridge.sheet == "sign" ? @tr("Sign with a certificate")
+                : CertBridge.sheet == "make" ? @tr("Make a certificate")
+                : @tr("Signatures");
+            wide: 520px;
+            SheetBody {
+                if CertBridge.sheet == "sign": SignFields { }
+                if CertBridge.sheet == "make": MakeFields { }
+                if CertBridge.sheet == "list" && CertBridge.signed.length == 0: Label {
+                    text: @tr("Nobody signed this file with a certificate. A signature that is only drawn cannot be checked.");
+                }
+                if CertBridge.sheet == "list": VerticalLayout {
+                    spacing: 10px;
+                    for by in CertBridge.signed: SignedCard { by: by; }
+                }
+                if CertBridge.sheet == "list" && CertBridge.signed.length > 0: Label {
+                    text: @tr("Hypercube works offline: it does not ask an authority whether a certificate is real or was withdrawn.");
+                }
+            }
+            if CertBridge.error != "": Text {
+                text: CertBridge.error;
+                color: Theme.red-text;
+                font-size: Theme.subhead;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            ButtonRow {
+                TextButton {
+                    text: CertBridge.sheet == "list" ? @tr("Close") : @tr("Cancel");
+                    enabled: !CertBridge.busy;
+                    clicked => { root.leave(); }
+                }
+                if CertBridge.sheet == "make": TextButton {
+                    text: CertBridge.busy ? @tr("Working…") : @tr("Make");
+                    filled: true;
+                    enabled: !CertBridge.busy;
+                    clicked => { CertBridge.make(); }
+                }
+                if CertBridge.sheet == "sign" && CertBridge.names.length > 0: TextButton {
+                    text: CertBridge.busy ? @tr("Working…") : @tr("Sign");
+                    filled: true;
+                    enabled: !CertBridge.busy;
+                    clicked => { CertBridge.sign(); }
+                }
+            }
+        }
+    }
+}

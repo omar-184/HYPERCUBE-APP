@@ -41,6 +41,7 @@ mod errors;
 mod files;
 #[cfg(test)]
 mod fits;
+mod kept_signs;
 mod keys;
 mod languages;
 mod licences;
@@ -709,7 +710,7 @@ fn wire(ui: &AppWindow) {
             .iter()
             .find(|t| t.id == id.as_str() && marking::is_marking_tool(t.id))
         {
-            marking::start(&ui, tool.id, None);
+            marking::start(&ui, tool.id);
         } else {
             open_form(&ui, &id);
         }

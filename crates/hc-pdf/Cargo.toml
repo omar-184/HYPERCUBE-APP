@@ -22,6 +22,14 @@ unicode-normalization = "0.1"
 # putting only the letters used into the file.
 fontdb = { version = "0.24", default-features = false, features = ["fs"] }
 subsetter = "0.2.6"
+# Signing with a certificate, and checking such signatures. All in Rust, no
+# network: whether an authority vouches for a certificate is not asked.
+p12-keystore = "0.4"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+sha1 = { version = "0.11", features = ["oid"] }
+sha2 = { version = "0.11", features = ["oid"] }
 
 [lints]
 workspace = true

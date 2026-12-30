@@ -19,13 +19,14 @@ import { AskPassword, PasswordBridge } from "password.slint";
 import { AskName, ChoicesBridge } from "choices.slint";
 import { PdfBridge, PdfPiece, PdfGrip, PdfHot, PdfNote, PdfChip, PdfPage, PdfHolding, PdfTyping } from "pdf.slint";
 import { PlacedBridge, PlacedSheet } from "placed.slint";
+import { CertBridge, CertSheet, SignedBy } from "certificate.slint";
 import { NoteSpots, NoteDrawing, NoteWords, NoteList } from "notes.slint";
 import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
 import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
 import { ShowBridge, ShowInk, DeckThumb, DeckFilm, FilmLayer, SlideShow, AudienceWindow } from "show.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView, RulerView } from "sheet.slint";
 
-export { PdfBridge, PlacedBridge, PdfPiece, PdfGrip, PdfHot, PdfNote, PdfChip, Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
+export { PdfBridge, PlacedBridge, CertBridge, SignedBy, PdfPiece, PdfGrip, PdfHot, PdfNote, PdfChip, Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
 
 export struct PageItem {
     image: image,
@@ -34,10 +35,7 @@ export struct PageItem {
     loaded: bool,
 }
 
-// A box drawn in markup mode; kind follows hc_ui::marks::MarkKind order:
-// 0 blacken, 1 highlight, 2 underline, 3 strike out, 4 box, 5 note, 6 sign,
-// 7 text box, 8 check box, 9 dropdown, 10 add text, 11 change text,
-// 12 picture. `label` is what the box shows (a field name, new text).
+// A box drawn in markup mode: 0 blackened, 1 the signature, 2 a picture.
 export struct MarkItem {
     page: int,
     x: float,
@@ -45,7 +43,6 @@ export struct MarkItem {
     w: float,
     h: float,
     kind: int,
-    label: string,
 }
 
 // One field of the Fill in a form sheet: kind 0 text, 1 check box,
@@ -1408,15 +1405,20 @@ component ToolForm inherits Sheet {
     }
 }
 
+// Finds something to blacken: lower than other buttons, for a phone's screen.
+component FindButton inherits TextButton {
+    compact: true;
+    height: 34px;
+}
+
 // The document viewer: pages fill the window; bars appear at the edges.
 // Bottom bar while drawing boxes on the pages (Blacken, Annotate, Sign).
 component MarkBar inherits Rectangle {
     in property <string> title;
-    in property <[string]> kinds;
-    in-out property <int> kind;
-    in property <bool> note;
-    in property <string> prompt;
-    in-out property <string> note-text;
+    // Words, addresses and numbers can be found and marked.
+    in property <bool> finds;
+    in-out property <string> words;
+    callback find(string);
     in property <string> status;
     in property <bool> busy;
     in property <int> count;
@@ -1443,27 +1445,19 @@ component MarkBar inherits Rectangle {
             wrap: word-wrap;
             horizontal-alignment: Theme.rtl ? right : left;
         }
-        WrapRow {
-            spacing: 6px;
-            for k[i] in root.kinds: Rectangle {
-                height: 36px;
-                min-width: kt.preferred-width + 24px;
-                border-radius: 10px;
-                background: i == root.kind ? Theme.accent : kta.has-hover ? Theme.fill4 : Theme.fill3;
-                kt := Text {
-                    text: k;
-                    color: i == root.kind ? white : Theme.label;
-                    font-size: Theme.subhead;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                kta := TouchArea { clicked => { root.kind = i; } mouse-cursor: pointer; }
-            }
-        }
-        if root.note: LineEdit {
-            text <=> root.note-text;
-            placeholder-text: root.prompt;
+        if root.finds: LineEdit {
+            text <=> root.words;
+            enabled: !root.busy;
+            placeholder-text: @tr("Words to find and mark");
             horizontal-alignment: Theme.rtl ? right : left;
+            accepted => { root.find("words"); }
+        }
+        if root.finds: WrapRow {
+            spacing: 6px;
+            FindButton { text: @tr("Mark the words"); enabled: !root.busy && root.words != ""; clicked => { root.find("words"); } }
+            FindButton { text: @tr("Email addresses"); enabled: !root.busy; clicked => { root.find("emails"); } }
+            FindButton { text: @tr("Phone numbers"); enabled: !root.busy; clicked => { root.find("phones"); } }
+            FindButton { text: @tr("Card numbers"); enabled: !root.busy; clicked => { root.find("cards"); } }
         }
         ButtonRow {
             if root.saves: TextButton { text: @tr("Undo"); enabled: !root.busy && root.count > 0; clicked => { root.undo(); } }
@@ -1479,7 +1473,20 @@ component MarkBar inherits Rectangle {
 }
 
 // Making a signature: draw it, type it, or pick a picture.
+// A signature kept for next time: drawn, typed or a picture.
+export struct KeptSign {
+    path: string,
+    // How wide the drawing is for its height.
+    ratio: float,
+    text: string,
+    picture: image,
+}
+
 component SignSheet inherits Sheet {
+    in property <[KeptSign]> kept;
+    in-out property <int> kept-at;
+    in-out property <bool> keep;
+    callback forget(int);
     in-out property <int> tab;
     in property <string> pad-path;
     in-out property <string> typed;
@@ -1503,7 +1510,7 @@ component SignSheet inherits Sheet {
     init => { sign-keys.focus(); }
     WrapRow {
         spacing: 6px;
-        for t[i] in [@tr("Draw"), @tr("Type"), @tr("Picture")]: Rectangle {
+        for t[i] in root.kept.length > 0 ? [@tr("Draw"), @tr("Type"), @tr("Picture"), @tr("Kept")] : [@tr("Draw"), @tr("Type"), @tr("Picture")]: Rectangle {
             height: 36px;
             min-width: tt.preferred-width + 28px;
             border-radius: 10px;
@@ -1570,6 +1577,72 @@ component SignSheet inherits Sheet {
                 font-size: Theme.subhead;
                 wrap: word-wrap;
             }
+        }
+        if root.tab == 3: VerticalLayout {
+            spacing: 8px;
+            for k[i] in root.kept: Rectangle {
+                height: 72px;
+                card := Rectangle {
+                x: Theme.rtl ? 48px : 0px;
+                width: parent.width - 48px;
+                border-radius: 12px;
+                background: #ffffff;
+                border-width: i == root.kept-at ? 2px : 1px;
+                border-color: i == root.kept-at ? Theme.accent : Theme.separator;
+                accessible-role: button;
+                accessible-label: k.text == "" ? @tr("Signature {}", i + 1) : k.text;
+                accessible-checkable: true;
+                accessible-checked: i == root.kept-at;
+                accessible-action-default => { root.kept-at = i; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.kept-at = i; } }
+                if k.path != "": Path {
+                    height: parent.height - 12px;
+                    width: min(parent.width - 24px, self.height * k.ratio);
+                    x: Theme.rtl ? parent.width - self.width - 12px : 12px;
+                    viewbox-width: 1000;
+                    viewbox-height: 1000 / max(k.ratio, 0.05);
+                    commands: k.path;
+                    stroke: #0a143c;
+                    stroke-width: 1.5px;
+                    fill: transparent;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                if k.path == "" && k.text != "": Text {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    text: k.text;
+                    color: #0a143c;
+                    font-size: 22px;
+                    font-italic: true;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                if k.path == "" && k.text == "": Image {
+                    x: 12px;
+                    y: 6px;
+                    width: parent.width - 24px;
+                    height: parent.height - 12px;
+                    source: k.picture;
+                    image-fit: contain;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                }
+                IconButton {
+                    x: Theme.rtl ? 0px : parent.width - self.width;
+                    y: (parent.height - self.height) / 2;
+                    icon: "M5 7h14 M10 4h4 M7 7l1 13h8l1-13";
+                    label: @tr("Delete this signature");
+                    clicked => { root.forget(i); }
+                }
+            }
+            FieldLabel { text: @tr("Kept on this device only. Anyone who uses this device under your account can place them."); }
+        }
+        if root.tab != 3: Tick {
+            text: @tr("Keep it for next time, on this device only");
+            checked <=> root.keep;
         }
         if root.status != "": Text {
             text: root.status;
@@ -4482,17 +4555,16 @@ component Viewer inherits Rectangle {
                         y: m.y * parent.height;
                         width: m.w * parent.width;
                         height: m.h * parent.height;
-                        // 0 blackened, 1 the signature, 2 to 4 fields of a
-                        // form, 5 a picture.
-                        background: m.kind == 0 ? #000000e0 : m.kind == 1 ? #0071e314 : m.kind == 5 ? #34c75922 : #0071e31f;
-                        border-width: m.kind == 0 ? 0px : m.kind == 1 ? 2px : 1px;
-                        border-color: m.kind == 5 ? #248a3d : #0071e3;
+                        // What is to be blackened shows through, to be checked.
+                        background: m.kind == 0 ? #00000066 : m.kind == 1 ? #0071e314 : #34c75922;
+                        border-width: m.kind == 1 ? 2px : 1px;
+                        border-color: m.kind == 0 ? #d70015 : m.kind == 1 ? #0071e3 : #248a3d;
                         if m.kind > 0: Text {
                             x: 3px;
                             width: parent.width - 6px;
                             height: parent.height;
-                            text: m.kind == 1 ? @tr("Signature") : m.kind == 5 ? @tr("Picture") : m.label;
-                            color: m.kind == 5 ? #248a3d : #0071e3;
+                            text: m.kind == 1 ? @tr("Signature") : @tr("Picture");
+                            color: m.kind == 1 ? #0071e3 : #248a3d;
                             font-size: 11px;
                             vertical-alignment: top;
                             overflow: elide;
@@ -6437,12 +6509,9 @@ export component AppWindow inherits Window {
     // Markup mode: boxes drawn on the pages.
     in-out property <bool> mark-mode;
     in property <string> mark-title;
-    in property <[string]> mark-kinds;
-    in-out property <int> mark-kind;
-    // Per kind, in bar order: whether it takes text, and what to type.
-    in property <[bool]> mark-takes-text;
-    in property <[string]> mark-prompts;
-    in-out property <string> mark-note-text;
+    in property <bool> mark-finds;
+    in-out property <string> mark-words;
+    callback mark-find(string);
     in property <string> mark-status;
     in property <bool> mark-busy;
     in property <bool> mark-saves: true;
@@ -6454,6 +6523,10 @@ export component AppWindow inherits Window {
     callback mark-apply;
     // The signature sheet.
     in-out property <bool> sign-open;
+    in property <[KeptSign]> sign-kept;
+    in-out property <int> sign-kept-at;
+    in-out property <bool> sign-keep;
+    callback sign-forget(int);
     in-out property <int> sign-tab;
     in property <string> sign-pad-path;
     in-out property <string> sign-typed;
@@ -6546,7 +6619,7 @@ export component AppWindow inherits Window {
     // A sheet that closed, however it did, gives the keys back, unless
     // another one opened in its place.
     function sheet-closed() {
-        if (!root.tools-open && !root.form-open && !root.settings-open && !root.sign-open && !root.tab-list-open && !ScanBridge.open && !OcrBridge.check-open && AskBridge.text == "" && PlacedBridge.sheet == "" && root.ask-close < 0) {
+        if (!root.tools-open && !root.form-open && !root.settings-open && !root.sign-open && !root.tab-list-open && !ScanBridge.open && !OcrBridge.check-open && AskBridge.text == "" && PlacedBridge.sheet == "" && CertBridge.sheet == "" && root.ask-close < 0) {
             root.page-keys();
         }
     }
@@ -6562,6 +6635,8 @@ export component AppWindow inherits Window {
     changed tab-list-open => { root.sheet-closed(); }
     property <string> placed-sheet: PlacedBridge.sheet;
     changed placed-sheet => { root.sheet-closed(); }
+    property <string> cert-sheet: CertBridge.sheet;
+    changed cert-sheet => { root.sheet-closed(); }
     // The text that was open took the keys with it.
     property <bool> pdf-typing: PdfBridge.typing;
     changed pdf-typing => { if (!self.pdf-typing && PdfBridge.open && PdfBridge.bar == "") { root.page-keys(); } }
@@ -6781,11 +6856,9 @@ export component AppWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height - 16px;
             title: root.mark-title;
-            kinds: root.mark-kinds;
-            kind <=> root.mark-kind;
-            note: root.mark-takes-text[root.mark-kind];
-            prompt: root.mark-prompts[root.mark-kind];
-            note-text <=> root.mark-note-text;
+            finds: root.mark-finds;
+            words <=> root.mark-words;
+            find(what) => { root.mark-find(what); }
             status: root.mark-status;
             busy: root.mark-busy;
             saves: root.mark-saves;
@@ -6801,6 +6874,10 @@ export component AppWindow inherits Window {
         }
         if root.sign-open: SignSheet {
             tab <=> root.sign-tab;
+            kept: root.sign-kept;
+            kept-at <=> root.sign-kept-at;
+            keep <=> root.sign-keep;
+            forget(i) => { root.sign-forget(i); }
             pad-path: root.sign-pad-path;
             typed <=> root.sign-typed;
             picture-name: root.sign-picture-name;
@@ -6974,6 +7051,9 @@ export component AppWindow inherits Window {
             done => { root.sheet-closed(); }
         }
         if PlacedBridge.sheet != "": PlacedSheet {
+            done => { root.page-keys(); }
+        }
+        if CertBridge.sheet != "": CertSheet {
             done => { root.page-keys(); }
         }
         if PasswordBridge.name != "": AskPassword {

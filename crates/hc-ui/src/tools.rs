@@ -86,6 +86,8 @@ pub const READY: &[&str] = &[
     "header",
     "bates",
     "background",
+    "certificate",
+    "signatures",
     "form",
     "fill-form",
     "edit",
@@ -197,6 +199,20 @@ pub const TOOLS: &[Tool] = &[
     t("unlock", "Unlock PDF", "فتح قفل PDF", Group::Edit, 4),
     t("redact", "Blacken (Redact)", "تسويد (حجب)", Group::Edit, 4),
     t("sign", "Sign PDF", "توقيع PDF", Group::Edit, 4),
+    t(
+        "certificate",
+        "Sign with a Certificate",
+        "توقيع بشهادة رقمية",
+        Group::Edit,
+        4,
+    ),
+    t(
+        "signatures",
+        "Check Signatures",
+        "التحقق من التوقيعات",
+        Group::Edit,
+        4,
+    ),
     t(
         "annotate",
         "Annotate PDF",
@@ -362,7 +378,7 @@ mod tests {
         // Fill In a Form (PDF24 fills forms inside its viewer), and Copy Text
         // from an Area. Links, headers, Bates numbers and backgrounds come
         // from Acrobat.
-        assert_eq!(TOOLS.len(), 43);
+        assert_eq!(TOOLS.len(), 45);
     }
 
     #[test]

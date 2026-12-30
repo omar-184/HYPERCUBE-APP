@@ -4,8 +4,10 @@ use std::path::Path;
 
 use hc_pdf::Document;
 use hc_pdf::markup::{Area, Comment, compare};
+use hc_pdf::private::What;
 
 use crate::edit_tools::{Flags, err, guard, open, pages};
+use crate::form_tools::options;
 
 /// Help text, appended to `hc --help`.
 pub const HELP: &str = "\
@@ -17,6 +19,10 @@ from its top-left corner, e.g. 1:60%,85%,30%,8%; nothing overwrites IN):
   hc pdf redact IN OUT AREA [AREA ...] [--dpi N]
                                       Blacken areas; what is under them is removed
                                       (those pages become pictures of themselves)
+  hc pdf redact IN --find WHAT[,WHAT] Show the places of emails, phones, cards
+                                      or any other words, each as an AREA
+  hc pdf redact IN OUT --find WHAT[,WHAT]
+                                      Blacken all of them (look at them first)
   hc pdf annotate IN                  List comments
   hc pdf annotate IN OUT AREA highlight|underline|strike|box|note TEXT|text TEXT
   hc pdf compare A.pdf B.pdf OUT.pdf  Side-by-side sheets, changes outlined in red
@@ -97,6 +103,42 @@ fn run_tool(tool: &str, args: &[&str]) -> Result<String, String> {
                 _ => return Err("give one of --image, --text or --strokes\n".into()),
             }
             save(&doc, out, &[input])
+        }
+        ("redact", [input, more @ ..]) if f.get("--find").is_some() && more.len() < 2 => {
+            let mut doc = open(input)?;
+            let what: Vec<What> = (options(f.get("--find").unwrap_or_default()).into_iter())
+                .map(|w| match w.as_str() {
+                    "emails" => What::Emails,
+                    "phones" => What::Phones,
+                    "cards" => What::Cards,
+                    _ => What::Words(w),
+                })
+                .collect();
+            let hits = doc.private(&what).map_err(err)?;
+            let mut told = match more {
+                [out] if !hits.areas.is_empty() => {
+                    guard(out, &[input])?;
+                    let n = doc
+                        .redact(&hits.areas, f.num("--dpi", 200u32)?)
+                        .map_err(err)?;
+                    save(&doc, out, &[input])?
+                        + &format!(
+                            "{} on {} blackened\n",
+                            crate::many(hits.count, "place"),
+                            crate::many(n, "page")
+                        )
+                }
+                [_] => return Err("nothing found, no file written\n".into()),
+                _ if hits.areas.is_empty() => "nothing found\n".into(),
+                _ => (hits.areas.iter())
+                    .map(|a| format!("{}:{:.4},{:.4},{:.4},{:.4}\n", a.page, a.x, a.y, a.w, a.h))
+                    .collect(),
+            };
+            if !hits.pictures.is_empty() {
+                let pages = hits.pictures_written();
+                told += &format!("scanned pages could not be searched, look at them: {pages}\n");
+            }
+            Ok(told)
         }
         ("redact", [input, out, places @ ..]) if !places.is_empty() => {
             guard(out, &[input])?;
@@ -229,6 +271,15 @@ mod tests {
         assert!(run_ok(&["annotate", &p("a.pdf")]).contains("check this"));
         let report = run_ok(&["compare", &p("in.pdf"), &p("r.pdf"), &p("c.pdf")]);
         assert!(report.contains("look different: 2"), "{report}");
+        // The typed signature is the only text.
+        assert_eq!(
+            run_ok(&["redact", &p("s.pdf"), "--find", "phones"]),
+            "nothing found\n"
+        );
+        let places = run_ok(&["redact", &p("s.pdf"), "--find", "emails, omar"]);
+        assert!(places.starts_with("1:0."), "{places}");
+        let done = run_ok(&["redact", &p("s.pdf"), &p("f.pdf"), "--find", "omar"]);
+        assert!(done.contains("1 place on 1 page blackened"), "{done}");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

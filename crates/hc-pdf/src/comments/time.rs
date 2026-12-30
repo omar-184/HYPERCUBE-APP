@@ -1,7 +1,7 @@
 //! Dates as a PDF writes them: `D:20261229185800+03'00'`.
 
 /// Seconds since 1970, now.
-pub(super) fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
@@ -17,7 +17,7 @@ fn days(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// The date of a time, in Greenwich.
-pub(super) fn write(when: i64) -> String {
+pub(crate) fn write(when: i64) -> String {
     let (day, second) = (when.div_euclid(86_400), when.rem_euclid(86_400));
     let z = day + 719_468;
     let era = z.div_euclid(146_097);
@@ -34,7 +34,7 @@ pub(super) fn write(when: i64) -> String {
 
 /// Reads a date; what is left out counts as the first day, midnight and
 /// Greenwich.
-pub(super) fn read(text: &str) -> Option<i64> {
+pub(crate) fn read(text: &str) -> Option<i64> {
     let text = text.trim();
     let text = text.strip_prefix("D:").unwrap_or(text);
     let digits: String = text.chars().take_while(char::is_ascii_digit).collect();

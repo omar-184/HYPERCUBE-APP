@@ -1,10 +1,12 @@
-//! Form fields: listing a file's fields, filling them in, and adding new
-//! text boxes, check boxes and dropdown lists.
+//! Form fields: listing a file's fields, filling them in, and adding new ones.
 //!
 //! This works on the file's bytes with lopdf: PDFium can read fields but
 //! cannot create them. Filled-in text is drawn by the reader (the file asks
 //! for new appearances), so it shows in any language the reader's fonts
-//! cover; check boxes carry their own drawing.
+//! cover; check boxes carry their own drawing. [`boxes`] changes the fields
+//! a form has already, those of other programs too.
+
+pub mod boxes;
 
 use std::collections::HashMap;
 
@@ -66,6 +68,9 @@ pub struct Field {
 
 const READ_ONLY: i64 = 1;
 const MULTILINE: i64 = 1 << 12;
+const REQUIRED: i64 = 1 << 1;
+/// One of the round buttons stays on.
+const ALWAYS_ONE: i64 = 1 << 14;
 const RADIO: i64 = 1 << 15;
 const PUSH_BUTTON: i64 = 1 << 16;
 const COMBO: i64 = 1 << 17;
@@ -73,12 +78,19 @@ const EDITABLE: i64 = 1 << 18;
 const PASSWORD: i64 = 1 << 13;
 
 /// A field as found while walking the tree.
-struct Raw {
-    id: ObjectId,
-    name: String,
-    ft: Vec<u8>,
+pub(crate) struct Raw {
+    pub id: ObjectId,
+    pub name: String,
+    pub ft: Vec<u8>,
     ff: i64,
-    widgets: Vec<ObjectId>,
+    pub widgets: Vec<ObjectId>,
+}
+
+impl Raw {
+    /// Whether its boxes are parts of their own.
+    fn grouped(&self, doc: &lopdf::Document) -> bool {
+        dict_of(doc, self.id).is_some_and(|d| matches!(d.get(b"Kids"), Ok(Object::Array(_))))
+    }
 }
 
 fn dict_of(doc: &lopdf::Document, id: ObjectId) -> Option<&Dictionary> {
@@ -161,7 +173,7 @@ fn longest(doc: &lopdf::Document, raw: &Raw) -> Option<usize> {
     usize::try_from(most.as_i64().ok()?).ok().filter(|n| *n > 0)
 }
 
-fn raw_fields(doc: &lopdf::Document) -> Vec<Raw> {
+pub(crate) fn raw_fields(doc: &lopdf::Document) -> Vec<Raw> {
     let mut out = Vec::new();
     let Some(form) = acro_form(doc) else {
         return out;
@@ -184,7 +196,7 @@ fn acro_form(doc: &lopdf::Document) -> Option<&Dictionary> {
 }
 
 /// Which page each annotation sits on.
-fn annotation_pages(doc: &lopdf::Document) -> HashMap<ObjectId, usize> {
+pub(crate) fn annotation_pages(doc: &lopdf::Document) -> HashMap<ObjectId, usize> {
     let mut map = HashMap::new();
     for (number, page_id) in doc.get_pages() {
         let Some(page) = dict_of(doc, page_id) else {
@@ -710,6 +722,11 @@ pub enum NewKind {
     Check,
     /// A dropdown list with these options.
     Choice(Vec<String>),
+    /// A round button that stands for this option. Buttons with one name are
+    /// a group, of which one can be on.
+    Radio(String),
+    /// A place for a signature.
+    Signature,
 }
 
 pub(crate) fn inherited<'a>(
@@ -755,7 +772,7 @@ pub(crate) fn page_frame(doc: &lopdf::Document, page: ObjectId) -> Result<Frame>
 
 /// The form dictionary's object, made if the file has none (a dictionary
 /// written straight into the catalog is moved into its own object).
-fn acro_form_id(doc: &mut lopdf::Document) -> Result<ObjectId> {
+pub(crate) fn acro_form_id(doc: &mut lopdf::Document) -> Result<ObjectId> {
     let current = doc.catalog().map_err(fail)?.get(b"AcroForm").ok().cloned();
     let id = match current {
         Some(Object::Reference(id)) => id,
@@ -827,18 +844,78 @@ fn form_fonts(doc: &mut lopdf::Document, form: ObjectId) -> Result<(ObjectId, Ob
     Ok((helv, zadb))
 }
 
-fn numbers(v: &[f32]) -> Object {
+pub(crate) fn numbers(v: &[f32]) -> Object {
     Object::Array(v.iter().map(|&n| Object::Real(n)).collect())
 }
 
+/// Marks a drawing of a box that was made here, so that it can be made anew
+/// when the box gets another size.
+const OUR_LOOK: &str = "HypercubeLook";
+
+/// The drawings of a check box or a round button, by the name of its state.
+fn looks(
+    doc: &mut lopdf::Document,
+    (w, h): (f32, f32),
+    turn: i32,
+    round: bool,
+    on: &[u8],
+    zadb: ObjectId,
+) -> Object {
+    let yes = doc.add_object(check_look(w, h, turn, true, round, zadb));
+    let off = doc.add_object(check_look(w, h, turn, false, round, zadb));
+    let mut states = Dictionary::new();
+    states.set(on, Object::Reference(yes));
+    states.set("Off", Object::Reference(off));
+    Object::Dictionary(Dictionary::from_iter([("N", Object::Dictionary(states))]))
+}
+
 /// A check box drawing, upright for the reader on a turned page.
-fn check_look(w: f32, h: f32, turn: i32, checked: bool, zadb: ObjectId) -> Stream {
-    let mut ops = format!(
-        "q 1 g 0 0 {w:.2} {h:.2} re f 0.55 G 1 w 0.5 0.5 {:.2} {:.2} re S Q\n",
-        w - 1.0,
-        h - 1.0
-    );
-    if checked {
+fn check_look(w: f32, h: f32, turn: i32, checked: bool, round: bool, zadb: ObjectId) -> Stream {
+    // Four curves that make a circle around the middle of the box.
+    let circle = |radius: f32| {
+        let (x, y, k) = (w / 2.0, h / 2.0, radius * 0.5523);
+        let r = radius;
+        format!(
+            "{:.2} {y:.2} m {:.2} {:.2} {:.2} {:.2} {x:.2} {:.2} c \
+             {:.2} {:.2} {:.2} {:.2} {:.2} {y:.2} c \
+             {:.2} {:.2} {:.2} {:.2} {x:.2} {:.2} c \
+             {:.2} {:.2} {:.2} {:.2} {:.2} {y:.2} c h",
+            x + r,
+            x + r,
+            y + k,
+            x + k,
+            y + r,
+            y + r,
+            x - k,
+            y + r,
+            x - r,
+            y + k,
+            x - r,
+            x - r,
+            y - k,
+            x - k,
+            y - r,
+            y - r,
+            x + k,
+            y - r,
+            x + r,
+            y - k,
+            x + r,
+        )
+    };
+    let small = w.min(h) / 2.0;
+    let mut ops = if round {
+        format!("q 1 g 0.55 G 1 w {} B Q\n", circle((small - 0.5).max(0.5)))
+    } else {
+        format!(
+            "q 1 g 0 0 {w:.2} {h:.2} re f 0.55 G 1 w 0.5 0.5 {:.2} {:.2} re S Q\n",
+            w - 1.0,
+            h - 1.0
+        )
+    };
+    if checked && round {
+        ops.push_str(&format!("q 0 g {} f Q\n", circle(small * 0.5)));
+    } else if checked {
         let size = 0.8 * w.min(h);
         let x = (w - 0.846 * size) / 2.0;
         let y = (h - 0.7 * size) / 2.0;
@@ -855,6 +932,7 @@ fn check_look(w: f32, h: f32, turn: i32, checked: bool, zadb: ObjectId) -> Strea
     let dict = Dictionary::from_iter([
         ("Type", Object::Name(b"XObject".to_vec())),
         ("Subtype", Object::Name(b"Form".to_vec())),
+        (OUR_LOOK, Object::Boolean(true)),
         ("BBox", numbers(&[0.0, 0.0, w, h])),
         ("Matrix", numbers(&[cos, sin, -sin, cos, 0.0, 0.0])),
         (
@@ -868,6 +946,55 @@ fn check_look(w: f32, h: f32, turn: i32, checked: bool, zadb: ObjectId) -> Strea
     Stream::new(dict, ops.into_bytes())
 }
 
+/// Attaches a box to a page.
+pub(crate) fn onto_page(doc: &mut lopdf::Document, page_id: ObjectId, id: ObjectId) -> Result<()> {
+    let page = doc
+        .get_object_mut(page_id)
+        .and_then(Object::as_dict_mut)
+        .map_err(fail)?;
+    match page.get_mut(b"Annots") {
+        Ok(Object::Array(a)) => a.push(Object::Reference(id)),
+        Ok(Object::Reference(list)) => {
+            let list = *list;
+            doc.get_object_mut(list)
+                .and_then(Object::as_array_mut)
+                .map_err(fail)?
+                .push(Object::Reference(id));
+        }
+        _ => page.set("Annots", Object::Array(vec![Object::Reference(id)])),
+    }
+    Ok(())
+}
+
+/// The name of a state in the file for an option of a round button.
+fn state_name(option: &str) -> Result<Vec<u8>> {
+    match option.trim() {
+        "" => Err(refuse("give the round button an option to stand for")),
+        o if o.eq_ignore_ascii_case("off") => Err(refuse("a round button cannot be called `Off`")),
+        o => Ok(o.as_bytes().to_vec()),
+    }
+}
+
+/// Puts a field into the form's list.
+pub(crate) fn into_form(doc: &mut lopdf::Document, form: ObjectId, id: ObjectId) -> Result<()> {
+    let form_dict = doc
+        .get_object_mut(form)
+        .and_then(Object::as_dict_mut)
+        .map_err(fail)?;
+    match form_dict.get_mut(b"Fields") {
+        Ok(Object::Array(a)) => a.push(Object::Reference(id)),
+        Ok(Object::Reference(list)) => {
+            let list = *list;
+            doc.get_object_mut(list)
+                .and_then(Object::as_array_mut)
+                .map_err(fail)?
+                .push(Object::Reference(id));
+        }
+        _ => form_dict.set("Fields", Object::Array(vec![Object::Reference(id)])),
+    }
+    Ok(())
+}
+
 /// Adds a field named `name` filling `area`. Names must be new and must
 /// not contain a dot (dots join a parent's name to a child's).
 pub fn add_field(bytes: &[u8], name: &str, kind: &NewKind, area: Area) -> Result<Vec<u8>> {
@@ -876,11 +1003,25 @@ pub fn add_field(bytes: &[u8], name: &str, kind: &NewKind, area: Area) -> Result
         return Err(refuse("give the field a name without dots"));
     }
     let mut doc = load(bytes)?;
-    if list(&doc).iter().any(|f| f.name == name) {
-        return Err(refuse(format!(
-            "the form already has a field named `{name}`"
-        )));
-    }
+    let same = raw_fields(&doc).into_iter().find(|f| f.name == name);
+    let group = match (&same, kind) {
+        (None, _) => None,
+        // One more button of a group.
+        (Some(f), NewKind::Radio(option)) if kind_of(f) == FieldKind::Radio && f.grouped(&doc) => {
+            let wanted = state_name(option)?;
+            if (f.widgets.iter()).any(|w| on_state(&doc, *w).as_ref() == Some(&wanted)) {
+                return Err(refuse(format!(
+                    "`{name}` already has the option `{option}`"
+                )));
+            }
+            Some(f.id)
+        }
+        (Some(_), _) => {
+            return Err(refuse(format!(
+                "the form already has a field named `{name}`"
+            )));
+        }
+    };
     let pages = doc.get_pages();
     let page_id = *pages.get(&(area.page as u32)).ok_or(PdfError::NoSuchPage {
         page: area.page,
@@ -931,18 +1072,18 @@ pub fn add_field(bytes: &[u8], name: &str, kind: &NewKind, area: Area) -> Result
             field.set("V", Object::Name(b"Off".to_vec()));
             field.set("AS", Object::Name(b"Off".to_vec()));
             mk.set("CA", Object::string_literal("4"));
-            let yes = doc.add_object(check_look(vw, vh, turn, true, zadb));
-            let off = doc.add_object(check_look(vw, vh, turn, false, zadb));
-            field.set(
-                "AP",
-                Object::Dictionary(Dictionary::from_iter([(
-                    "N",
-                    Object::Dictionary(Dictionary::from_iter([
-                        ("Yes", Object::Reference(yes)),
-                        ("Off", Object::Reference(off)),
-                    ])),
-                )])),
-            );
+            field.set("AP", looks(&mut doc, (vw, vh), turn, false, b"Yes", zadb));
+        }
+        NewKind::Radio(option) => {
+            let option = state_name(option)?;
+            field.set("DA", Object::string_literal("/ZaDb 0 Tf 0 g"));
+            field.set("AS", Object::Name(b"Off".to_vec()));
+            mk.set("CA", Object::string_literal("l"));
+            field.set("AP", looks(&mut doc, (vw, vh), turn, true, &option, zadb));
+        }
+        NewKind::Signature => {
+            field.set("FT", Object::Name(b"Sig".to_vec()));
+            mk = Dictionary::new();
         }
         NewKind::Choice(options) => {
             let options: Vec<&str> = options
@@ -964,40 +1105,43 @@ pub fn add_field(bytes: &[u8], name: &str, kind: &NewKind, area: Area) -> Result
         }
     }
     field.set("MK", Object::Dictionary(mk));
+    let radio = matches!(kind, NewKind::Radio(_));
+    if radio {
+        field.remove(b"T");
+    }
     let id = doc.add_object(field);
+    onto_page(&mut doc, page_id, id)?;
+    // The group a round button belongs to, with the button in it.
+    let id = match group {
+        Some(group) => {
+            let link = doc.get_dictionary_mut(id).map_err(fail)?;
+            link.set("Parent", Object::Reference(group));
+            let list = doc.get_dictionary_mut(group).map_err(fail)?;
+            if let Ok(Object::Array(kids)) = list.get_mut(b"Kids") {
+                kids.push(Object::Reference(id));
+            }
+            needs_appearances(&mut doc)?;
+            return write(&mut doc);
+        }
+        None if radio => {
+            let group = doc.add_object(Dictionary::from_iter([
+                ("FT", Object::Name(b"Btn".to_vec())),
+                ("Ff", Object::Integer(RADIO | ALWAYS_ONE)),
+                ("T", pdf_text(name)),
+                ("V", Object::Name(b"Off".to_vec())),
+                ("Kids", Object::Array(vec![Object::Reference(id)])),
+            ]));
+            let link = doc.get_dictionary_mut(id).map_err(fail)?;
+            link.set("Parent", Object::Reference(group));
+            group
+        }
+        None => id,
+    };
 
-    // Into the form's list and onto the page.
-    let form_dict = doc
-        .get_object_mut(form)
-        .and_then(Object::as_dict_mut)
-        .map_err(fail)?;
-    match form_dict.get_mut(b"Fields") {
-        Ok(Object::Array(a)) => a.push(Object::Reference(id)),
-        Ok(Object::Reference(list)) => {
-            let list = *list;
-            doc.get_object_mut(list)
-                .and_then(Object::as_array_mut)
-                .map_err(fail)?
-                .push(Object::Reference(id));
-        }
-        _ => form_dict.set("Fields", Object::Array(vec![Object::Reference(id)])),
+    into_form(&mut doc, form, id)?;
+    if *kind != NewKind::Signature {
+        needs_appearances(&mut doc)?;
     }
-    let page = doc
-        .get_object_mut(page_id)
-        .and_then(Object::as_dict_mut)
-        .map_err(fail)?;
-    match page.get_mut(b"Annots") {
-        Ok(Object::Array(a)) => a.push(Object::Reference(id)),
-        Ok(Object::Reference(list)) => {
-            let list = *list;
-            doc.get_object_mut(list)
-                .and_then(Object::as_array_mut)
-                .map_err(fail)?
-                .push(Object::Reference(id));
-        }
-        _ => page.set("Annots", Object::Array(vec![Object::Reference(id)])),
-    }
-    needs_appearances(&mut doc)?;
     write(&mut doc)
 }
 

@@ -35,6 +35,20 @@ What changed for the people who use Hypercube. The full notes of each release ar
   numbers, which go on in the next file; and a color or a picture behind the pages. Each can be changed or
   removed later, also after the file was saved and opened again.
 - `hc link`, `hc header`, `hc bates` and `hc background` do the same from the command line.
+- PDF: forms. The Form tab adds round buttons and signature fields beside text boxes, check boxes and lists.
+  Click a field to change its name, choices, default value, whether it must be filled in or takes several
+  lines; drag it to move or resize it; set the order of the Tab key; or delete it. This works in forms
+  made elsewhere too.
+- PDF: Blacken finds words, email addresses, phone numbers and card numbers in the whole file and marks
+  them. Look the marks over and press one to take it off before anything is removed.
+- PDF: signing with a certificate. "Sign with a Certificate" in the Protect tab uses a .pfx or .p12 file, or
+  makes a certificate for you, in a box you draw or in a signature field. The password is never kept. Other
+  programs show a certificate made here as not trusted until the reader accepts it. "Check Signatures" says
+  who signed a PDF and whether it was changed since; the app works offline, so it does not ask an authority
+  whether a certificate is real or was withdrawn.
+- PDF: a drawn, typed or photographed signature can be kept for next time, on this device only.
+- `hc pdf form` adds and changes fields, `hc pdf sign` with `--pfx` signs with a certificate, `hc pdf cert`
+  makes and shows one, and `hc pdf signatures` checks the signatures of a file.
 - PDF: damaged files that other apps show without a word can now be changed as well. Before, some were
   refused, and in a few a change could leave out what a page showed.
 - PDF: tabs over an open PDF, as in Word, Excel and PowerPoint: Home, Insert, Comment, Pages, Form, Protect

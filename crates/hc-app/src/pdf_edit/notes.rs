@@ -1629,8 +1629,7 @@ pub(super) fn show_all(ui: &AppWindow) {
     b.set_note_tool(match tool {
         Some(Kind::Stamp) => "stamp".into(),
         Some(k) => format!("note:{}", k.name()).into(),
-        None if super::placed::is_out() => "pdf:links".into(),
-        None => SharedString::new(),
+        None => super::placed::button().unwrap_or_default().into(),
     });
     b.set_note_words(tool.is_some_and(Kind::on_words));
     let looks = held.is_none_or(|h| h.0);

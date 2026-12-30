@@ -239,7 +239,14 @@ mod tests {
         for id in READY {
             // These open a file picker instead of a form, or change the open
             // file.
-            let own = ["links", "header", "bates", "background"];
+            let own = [
+                "links",
+                "header",
+                "bates",
+                "background",
+                "certificate",
+                "signatures",
+            ];
             if !["read", "office", "to-pdf"].contains(id) && !own.contains(id) {
                 assert_ne!(suffix(id, Language::English), "edited", "{id}");
             }

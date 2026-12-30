@@ -48,7 +48,7 @@ pub struct Link {
 /// The letters a search compares for `c`: small letters, the same for all
 /// kinds of digits and for the ways alef, yeh and joined shapes are
 /// written; nothing for vowel marks and the stretching line.
-fn plain(c: char) -> impl Iterator<Item = char> {
+pub(crate) fn plain(c: char) -> impl Iterator<Item = char> {
     std::iter::once(c)
         .nfkc()
         .flat_map(char::to_lowercase)

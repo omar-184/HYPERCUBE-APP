@@ -1,24 +1,24 @@
-//! Markup mode: drawing boxes on the pages for Blacken, Sign and form fields,
-//! the signature sheet, and saving the marked copy.
+//! Markup mode: drawing boxes on the pages for Blacken, Sign and pictures, finding
+//! what to blacken, the signature sheet, and saving the marked copy.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 
 use hc_pdf::Document;
-use hc_pdf::forms::NewKind;
 use hc_pdf::markup::{Area, Strokes};
+use hc_pdf::private::{Hits, What};
 use hc_ui::Language;
 use hc_ui::form::{copy_path, suffix};
 use hc_ui::marks::{self, Desk, MarkKind, Session};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::tabs::is_fresh;
-use crate::ui::{AppWindow, MarkItem};
+use crate::ui::{AppWindow, KeptSign, MarkItem};
 use crate::{file_name, language, open, with_state};
 
 /// How the signature is made.
 #[derive(Debug, Clone)]
-enum Signature {
+pub enum Signature {
     /// Strokes and the pad's width / height.
     Drawn(Strokes, f32),
     Typed(String),
@@ -33,6 +33,8 @@ struct Marking {
     pad_ratio: f32,
     picture: Option<PathBuf>,
     signature: Option<Signature>,
+    /// Those from earlier, as the sheet lists them.
+    kept: Vec<(PathBuf, Signature)>,
 }
 
 thread_local! {
@@ -51,16 +53,13 @@ fn here<R>(f: impl FnOnce(&mut Session) -> R) -> Option<R> {
 
 /// Whether `tool` is drawn on the pages rather than run from a sheet.
 pub fn is_marking_tool(tool: &str) -> bool {
-    !marks::kinds(tool).is_empty()
+    marks::kind(tool).is_some()
 }
 
 /// Every kind, in the order the interface numbers them.
-const ALL: [MarkKind; 7] = [
+const ALL: [MarkKind; 4] = [
     MarkKind::Blacken,
     MarkKind::Sign,
-    MarkKind::TextField,
-    MarkKind::CheckBox,
-    MarkKind::Dropdown,
     MarkKind::Picture,
     MarkKind::ReadText,
 ];
@@ -69,27 +68,20 @@ fn kind_index(k: MarkKind) -> i32 {
     ALL.iter().position(|&x| x == k).unwrap_or(0) as i32
 }
 
-fn current_kind(ui: &AppWindow) -> Option<MarkKind> {
-    let tool = here(|s| s.tool)?;
-    marks::kinds(tool)
-        .get(ui.get_mark_kind().max(0) as usize)
-        .copied()
+fn current_kind() -> Option<MarkKind> {
+    marks::kind(here(|s| s.tool)?)
 }
 
 fn title(tool: &str, lang: Language) -> &'static str {
     match (tool, lang) {
         ("redact", Language::English) => {
-            "Drag over what to blacken. It is removed from the copy, not just covered."
+            "Drag over what to blacken, or have it found. Press a mark to take it off. It is removed from the copy, not just covered."
         }
-        ("redact", Language::Arabic) => "اسحب فوق ما تريد تسويده. يُزال من النسخة، لا يُغطى فقط.",
+        ("redact", Language::Arabic) => {
+            "اسحب فوق ما تريد تسويده، أو ابحث عنه. اضغط علامة لإزالتها. يُزال من النسخة، لا يُغطى فقط."
+        }
         ("sign", Language::English) => "Drag a box where the signature goes.",
         ("sign", Language::Arabic) => "اسحب مربعًا حيث تريد التوقيع.",
-        ("form", Language::English) => {
-            "Pick a kind of field, then drag a box where it goes. Fill it in later with Fill In a Form."
-        }
-        ("form", Language::Arabic) => {
-            "اختر نوع الحقل، ثم اسحب مربعًا حيث تريده. عبّئه لاحقًا بأداة تعبئة نموذج."
-        }
         ("picture", Language::English) => "Drag a box where the picture goes, then pick it.",
         ("picture", Language::Arabic) => "اسحب مربعًا حيث تريد الصورة، ثم اخترها.",
         ("ocr-area", Language::English) => {
@@ -115,11 +107,6 @@ fn show(ui: &AppWindow) {
                 w: k.w,
                 h: k.h,
                 kind: kind_index(k.kind),
-                label: match k.kind {
-                    MarkKind::CheckBox => format!("☐ {}", k.text).into(),
-                    MarkKind::Picture => SharedString::new(),
-                    _ => k.text.as_str().into(),
-                },
             })
             .collect()
     })
@@ -128,8 +115,8 @@ fn show(ui: &AppWindow) {
 }
 
 /// Starts markup mode for `tool` on the open file (asking for one if none
-/// is open), with one of its kinds picked. Sign first asks for the signature.
-pub fn start(ui: &AppWindow, tool: &'static str, kind: Option<MarkKind>) {
+/// is open). Sign first asks for the signature.
+pub fn start(ui: &AppWindow, tool: &'static str) {
     if with_state(|s| s.file.is_none() || s.sizes.is_empty()) {
         let w = ui.as_weak();
         crate::dialog::FileDialog::new()
@@ -141,13 +128,7 @@ pub fn start(ui: &AppWindow, tool: &'static str, kind: Option<MarkKind>) {
             });
         return;
     }
-    let go = move |ui: &AppWindow| {
-        begin(ui, tool);
-        let at = kind.and_then(|kind| marks::kinds(tool).iter().position(|&k| k == kind));
-        if let Some(i) = at {
-            ui.set_mark_kind(i as i32);
-        }
-    };
+    let go = move |ui: &AppWindow| begin(ui, tool);
     if in_place(tool) && crate::pdf_edit::is_open() {
         crate::pdf_edit::allowed(ui, go);
     } else {
@@ -160,17 +141,6 @@ pub fn start(ui: &AppWindow, tool: &'static str, kind: Option<MarkKind>) {
 /// and so would its backup.
 fn in_place(tool: &str) -> bool {
     !matches!(tool, "redact" | "ocr-area")
-}
-
-/// The tool and kind behind a button of the PDF's tabs that starts one kind.
-pub fn of_button(id: &str) -> Option<(&'static str, MarkKind)> {
-    Some(match id {
-        "picture" => ("picture", MarkKind::Picture),
-        "text-field" => ("form", MarkKind::TextField),
-        "check-box" => ("form", MarkKind::CheckBox),
-        "dropdown" => ("form", MarkKind::Dropdown),
-        _ => return None,
-    })
 }
 
 /// Before text is changed: marks that are not on the page yet are asked
@@ -189,6 +159,14 @@ fn begin(ui: &AppWindow, tool: &'static str) {
     with(|m| m.desk.begin(&file, tool).drawing = tool != "sign");
     if tool == "sign" {
         ui.set_sign_status(SharedString::new());
+        list_kept(ui);
+        // Ready to be placed, when there is one.
+        match with(|m| m.kept.len()) {
+            0 if ui.get_sign_tab() == KEPT => ui.set_sign_tab(0),
+            0 => {}
+            _ => ui.set_sign_tab(KEPT),
+        }
+        ui.set_sign_keep(false);
         ui.set_sign_open(true);
     }
     resume(ui);
@@ -196,11 +174,8 @@ fn begin(ui: &AppWindow, tool: &'static str) {
 
 /// Another file comes into view: this one's marks wait for it.
 pub fn park(ui: &AppWindow) {
-    let (kind, text) = (ui.get_mark_kind(), ui.get_mark_note_text());
-    here(|s| {
-        s.kind = kind.max(0) as usize;
-        s.text = text.to_string();
-    });
+    let text = ui.get_mark_words();
+    here(|s| s.text = text.to_string());
     ui.set_mark_mode(false);
     ui.set_sign_open(false);
     ui.set_marks(ModelRc::default());
@@ -214,69 +189,86 @@ pub fn forget(file: &std::path::Path) {
 /// Shows the bar and the marks of the file in view, if it has any.
 pub fn resume(ui: &AppWindow) {
     let lang = language();
-    let Some((tool, kind, text, drawing)) = here(|s| (s.tool, s.kind, s.text.clone(), s.drawing))
-    else {
+    let Some((tool, text, drawing)) = here(|s| (s.tool, s.text.clone(), s.drawing)) else {
         ui.set_mark_mode(false);
         show(ui);
         return;
     };
-    let labels: Vec<SharedString> = marks::kinds(tool)
-        .iter()
-        .map(|k| k.label(lang).into())
-        .collect();
-    ui.set_mark_kinds(ModelRc::new(VecModel::from(labels)));
-    let takes: Vec<bool> = marks::kinds(tool).iter().map(|k| k.takes_text()).collect();
-    let prompts: Vec<SharedString> = marks::kinds(tool)
-        .iter()
-        .map(|k| k.prompt(lang).into())
-        .collect();
-    ui.set_mark_takes_text(ModelRc::new(VecModel::from(takes)));
-    ui.set_mark_prompts(ModelRc::new(VecModel::from(prompts)));
-    ui.set_mark_kind(kind as i32);
+    ui.set_mark_finds(tool == "redact");
     ui.set_mark_title(title(tool, lang).into());
     // Copying text out of an area changes nothing in the file.
     ui.set_mark_saves(tool != "ocr-area");
     let file = with_state(|s| s.file.clone());
     ui.set_mark_in_place(in_place(tool) || file.as_deref().is_some_and(is_fresh));
     ui.set_mark_status(SharedString::new());
-    ui.set_mark_note_text(text.into());
+    ui.set_mark_words(text.into());
     ui.set_mark_busy(false);
     show(ui);
     ui.set_mark_mode(drawing);
 }
 
-/// The pad's strokes as path commands in a box 1000 units wide (and
-/// 1000 / ratio tall, matching the pad's viewbox).
+/// The tab of the sheet with the signatures from earlier.
+const KEPT: i32 = 3;
+
+/// Shows the signatures that are kept on this device.
+fn list_kept(ui: &AppWindow) {
+    let kept = crate::kept_signs::all();
+    let items: Vec<KeptSign> = (kept.iter())
+        .map(|(_, s)| {
+            let mut item = KeptSign::default();
+            match s {
+                Signature::Drawn(strokes, ratio) => {
+                    item.path = path_of(strokes, *ratio).into();
+                    item.ratio = *ratio;
+                }
+                Signature::Typed(name) => item.text = name.as_str().into(),
+                Signature::Picture(file) => {
+                    item.picture = slint::Image::load_from_path(file).unwrap_or_default();
+                }
+            }
+            item
+        })
+        .collect();
+    ui.set_sign_kept_at(items.len() as i32 - 1);
+    ui.set_sign_kept(ModelRc::new(VecModel::from(items)));
+    with(|m| m.kept = kept);
+}
+
+/// The pad's strokes as path commands.
 fn pad_path() -> String {
-    with(|m| {
-        let tall = 1000.0 / m.pad_ratio.max(0.05);
-        let mut out = String::new();
-        for stroke in &m.pad {
-            for (i, (x, y)) in stroke.iter().enumerate() {
-                let cmd = if i == 0 { 'M' } else { 'L' };
-                out.push_str(&format!("{cmd}{:.0} {:.0} ", x * 1000.0, y * tall));
-            }
-            if stroke.len() == 1 {
-                let (x, y) = stroke[0];
-                out.push_str(&format!("L{:.0} {:.0} ", x * 1000.0 + 2.0, y * tall));
-            }
+    with(|m| path_of(&m.pad, m.pad_ratio))
+}
+
+/// Strokes as path commands in a box 1000 units wide (and 1000 / ratio
+/// tall, matching the viewbox).
+fn path_of(strokes: &Strokes, ratio: f32) -> String {
+    let tall = 1000.0 / ratio.max(0.05);
+    let mut out = String::new();
+    for stroke in strokes {
+        for (i, (x, y)) in stroke.iter().enumerate() {
+            let cmd = if i == 0 { 'M' } else { 'L' };
+            out.push_str(&format!("{cmd}{:.0} {:.0} ", x * 1000.0, y * tall));
         }
-        out
-    })
+        if stroke.len() == 1 {
+            let (x, y) = stroke[0];
+            out.push_str(&format!("L{:.0} {:.0} ", x * 1000.0 + 2.0, y * tall));
+        }
+    }
+    out
 }
 
 /// Adds a mark of `kind` at `rect` on `page`, with its text (or picture).
 fn add_mark(ui: &AppWindow, page: usize, rect: (f32, f32, f32, f32), kind: MarkKind, text: &str) {
-    let Some(added) = here(|s| s.marks.add(page, rect, kind, text)) else {
+    let added = here(|s| match s.marks.add(page, rect, kind, text) {
+        // A press on a mark takes it off.
+        Err(_) if s.marks.take_off(page, rect.0, rect.1) => Ok(()),
+        done => done,
+    });
+    let Some(added) = added else {
         return;
     };
     match added {
-        Ok(()) => {
-            ui.set_mark_status(SharedString::new());
-            if kind.takes_text() {
-                ui.set_mark_note_text(SharedString::new());
-            }
-        }
+        Ok(()) => ui.set_mark_status(SharedString::new()),
         Err(why) => ui.set_mark_status(why.message(language()).into()),
     }
     show(ui);
@@ -287,7 +279,7 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_mark_add(move |page, x, y, width, height| {
         let ui = w.unwrap();
-        let Some(kind) = current_kind(&ui) else {
+        let Some(kind) = current_kind() else {
             return;
         };
         if kind == MarkKind::ReadText {
@@ -310,8 +302,21 @@ pub fn wire(ui: &AppWindow) {
                 });
             return;
         }
-        let text = ui.get_mark_note_text().to_string();
-        add_mark(&ui, page, rect, kind, &text);
+        add_mark(&ui, page, rect, kind, "");
+    });
+
+    let w = ui.as_weak();
+    ui.on_mark_find(move |what| {
+        let ui = w.unwrap();
+        find(
+            &ui,
+            match what.as_str() {
+                "emails" => What::Emails,
+                "phones" => What::Phones,
+                "cards" => What::Cards,
+                _ => What::Words(ui.get_mark_words().trim().to_string()),
+            },
+        );
     });
 
     let w = ui.as_weak();
@@ -394,6 +399,38 @@ pub fn wire(ui: &AppWindow) {
             });
     });
     let w = ui.as_weak();
+    ui.on_sign_forget(move |at| {
+        let ui = w.unwrap();
+        let file = with(|m| {
+            let at = usize::try_from(at).ok()?;
+            m.kept.get(at).map(|(file, _)| file.clone())
+        });
+        let Some(file) = file else { return };
+        let (title, text, answers) = match language() {
+            Language::English => (
+                "Delete this signature?",
+                "It is deleted from this device. Files that have it keep it.",
+                ["Cancel", "Delete"],
+            ),
+            Language::Arabic => (
+                "حذف هذا التوقيع؟",
+                "يُحذف من هذا الجهاز، ويبقى في الملفات التي وُضع فيها.",
+                ["إلغاء", "حذف"],
+            ),
+        };
+        crate::ask::ask(&ui, title, text, &answers, move |ui, answer| {
+            if answer == 1 {
+                if let Err(e) = std::fs::remove_file(&file) {
+                    ui.set_sign_status(crate::errors::told(e.to_string()));
+                }
+                list_kept(ui);
+                if with(|m| m.kept.is_empty()) {
+                    ui.set_sign_tab(0);
+                }
+            }
+        });
+    });
+    let w = ui.as_weak();
     ui.on_sign_place(move || {
         let ui = w.unwrap();
         let lang = language();
@@ -404,6 +441,10 @@ pub fn wire(ui: &AppWindow) {
             }
             1 if !typed.is_empty() => Some(Signature::Typed(typed.clone())),
             2 => m.picture.clone().map(Signature::Picture),
+            KEPT => {
+                let at = usize::try_from(ui.get_sign_kept_at()).ok();
+                at.and_then(|at| m.kept.get(at)).map(|(_, s)| s.clone())
+            }
             _ => None,
         });
         if let Some(Signature::Typed(name)) = &signature
@@ -432,11 +473,85 @@ pub fn wire(ui: &AppWindow) {
             );
             return;
         };
+        if ui.get_sign_keep()
+            && ui.get_sign_tab() != KEPT
+            && let Err(e) = crate::kept_signs::keep(&signature)
+        {
+            return ui.set_sign_status(crate::errors::told(e));
+        }
         with(|m| m.signature = Some(signature));
         ui.set_sign_open(false);
         here(|s| s.drawing = true);
         ui.set_mark_mode(true);
     });
+}
+
+/// Marks every place of `what` in the open file, to be looked at before
+/// anything is removed.
+fn find(ui: &AppWindow, what: What) {
+    let Some(source) = with_state(|s| s.file.clone()) else {
+        return;
+    };
+    if ui.get_mark_busy() || matches!(&what, What::Words(w) if w.is_empty()) {
+        return;
+    }
+    let read = crate::pdf_edit::now(&source);
+    ui.set_mark_busy(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let found = Document::open(&read)
+            .and_then(|doc| doc.private(&[what]))
+            .map_err(|e| e.to_string());
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            // Another file may have come into view meanwhile.
+            if with_state(|s| s.file.as_deref() != Some(source.as_path())) {
+                return;
+            }
+            ui.set_mark_busy(false);
+            match found {
+                Ok(hits) => mark_found(&ui, &hits),
+                Err(e) => ui.set_mark_status(crate::errors::told(e)),
+            }
+        });
+    });
+}
+
+/// Puts what was found among the marks and shows the first of it.
+pub fn mark_found(ui: &AppWindow, hits: &Hits) {
+    let places: Vec<(usize, [f32; 4])> = (hits.areas.iter())
+        .map(|a| (a.page, [a.x, a.y, a.w, a.h]))
+        .collect();
+    let Some(added) = here(|s| s.marks.add_found(&places)) else {
+        return;
+    };
+    show(ui);
+    if let Some((page, _)) = places.first() {
+        crate::go_to(ui, page - 1);
+    }
+    let count = hits.count;
+    let arabic = language() == Language::Arabic;
+    let mut told = match (arabic, count, added) {
+        (false, 0, _) => "Not found.".to_string(),
+        (true, 0, _) => "لم يُعثر على شيء.".to_string(),
+        (false, _, 0) => "Everything found is marked already.".to_string(),
+        (true, _, 0) => "كل ما عُثر عليه معلَّم من قبل.".to_string(),
+        (false, ..) => {
+            format!("Found: {count}. Look at each mark before you save; press one to take it off.")
+        }
+        (true, ..) => {
+            format!("عُثر على: {count}. راجع كل علامة قبل الحفظ، واضغط علامة لإزالتها.")
+        }
+    };
+    if !hits.pictures.is_empty() {
+        let pages = hits.pictures_written();
+        told += &match arabic {
+            false => {
+                format!(" Scanned pages could not be searched, look at them yourself: {pages}.")
+            }
+            true => format!(" تعذّر البحث في الصفحات الممسوحة ضوئيًا، راجعها بنفسك: {pages}."),
+        };
+    }
+    ui.set_mark_status(told.into());
 }
 
 /// Leaves marking and forgets the marks.
@@ -487,7 +602,6 @@ fn apply(ui: &AppWindow) {
         let result = (|| -> Result<Done, String> {
             let mut doc = Document::open(&read).map_err(|e| e.to_string())?;
             let mut blacken = Vec::new();
-            let mut fields = Vec::new();
             for m in &list {
                 let area = Area {
                     page: m.page,
@@ -499,10 +613,6 @@ fn apply(ui: &AppWindow) {
                 let done = match m.kind {
                     MarkKind::Blacken => {
                         blacken.push(area);
-                        Ok(())
-                    }
-                    MarkKind::TextField | MarkKind::CheckBox | MarkKind::Dropdown => {
-                        fields.push((m.clone(), area));
                         Ok(())
                     }
                     MarkKind::Picture => doc.place_image_file(std::path::Path::new(&m.text), area),
@@ -521,20 +631,7 @@ fn apply(ui: &AppWindow) {
             if !blacken.is_empty() {
                 doc.redact(&blacken, 200).map_err(|e| e.to_string())?;
             }
-            let mut bytes = doc.to_bytes().map_err(|e| e.to_string())?;
-            if !fields.is_empty() {
-                let mut taken: Vec<String> = hc_pdf::forms::fields(&bytes)
-                    .map_err(|e| e.to_string())?
-                    .into_iter()
-                    .map(|f| f.name)
-                    .collect();
-                for (m, area) in fields {
-                    let (name, kind) = field_spec(&m, &taken, lang);
-                    bytes = hc_pdf::forms::add_field(&bytes, &name, &kind, area)
-                        .map_err(|e| e.to_string())?;
-                    taken.push(name);
-                }
-            }
+            let bytes = doc.to_bytes().map_err(|e| e.to_string())?;
             if fresh {
                 let page = list.first().map_or(1, |m| m.page).max(1) - 1;
                 return Ok(Done::Changed(bytes, page));
@@ -581,49 +678,4 @@ fn apply(ui: &AppWindow) {
             }
         });
     });
-}
-
-/// A new field's name and kind from its box. Text and check boxes are
-/// named by the bar's text; a dropdown's text is its options, with an
-/// optional "Name:" first. Missing or taken names get a number.
-fn field_spec(m: &marks::Mark, taken: &[String], lang: Language) -> (String, NewKind) {
-    let (wanted, kind) = match m.kind {
-        MarkKind::Dropdown => {
-            let (name, options) = match m.text.split_once([':', '：']) {
-                Some((n, o)) => (n.trim().to_string(), o),
-                None => (String::new(), m.text.as_str()),
-            };
-            let options = options
-                .split([',', '،'])
-                .map(|o| o.trim().to_string())
-                .filter(|o| !o.is_empty())
-                .collect();
-            (name, NewKind::Choice(options))
-        }
-        MarkKind::CheckBox => (m.text.trim().to_string(), NewKind::Check),
-        _ => (m.text.trim().to_string(), NewKind::Text(m.h > 0.06)),
-    };
-    let named = wanted.replace('.', " ");
-    let base = if named.is_empty() {
-        let (en, ar) = match m.kind {
-            MarkKind::CheckBox => ("Check box", "مربع اختيار"),
-            MarkKind::Dropdown => ("Choice", "اختيار"),
-            _ => ("Text", "نص"),
-        };
-        match lang {
-            Language::English => en.to_string(),
-            Language::Arabic => ar.to_string(),
-        }
-    } else {
-        named.clone()
-    };
-    let name = if !named.is_empty() && !taken.contains(&base) {
-        base
-    } else {
-        (1..)
-            .map(|n| format!("{base} {n}"))
-            .find(|n| !taken.contains(n))
-            .expect("some number is free")
-    };
-    (name, kind)
 }
