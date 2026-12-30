@@ -133,7 +133,7 @@ pub(crate) fn page_id(doc: &lopdf::Document, page: usize) -> Result<ObjectId> {
 }
 
 /// The page's drawing as one piece.
-fn content(doc: &lopdf::Document, id: ObjectId) -> Result<Vec<u8>> {
+pub(crate) fn content(doc: &lopdf::Document, id: ObjectId) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     for part in doc.get_page_contents(id) {
         let Some(Ok(stream)) = doc.objects.get(&part).map(Object::as_stream) else {
@@ -151,7 +151,7 @@ fn content(doc: &lopdf::Document, id: ObjectId) -> Result<Vec<u8>> {
 }
 
 /// The names a page can use, its own copy.
-fn resources(doc: &lopdf::Document, id: ObjectId) -> Dictionary {
+pub(crate) fn resources(doc: &lopdf::Document, id: ObjectId) -> Dictionary {
     let found = crate::forms::inherited(doc, id, b"Resources");
     let mut out = (found.and_then(|o| o.as_dict().ok())).map_or_else(Dictionary::new, Clone::clone);
     for (_, list) in out.iter_mut() {
@@ -330,6 +330,13 @@ impl Sheet {
                 Kind::Path | Kind::Shading => ThingKind::Shape,
             };
             if self.paper(item) {
+                continue;
+            }
+            // Headers and backgrounds have their own tool.
+            if let Kind::Form(name) = &item.kind
+                && let Some(form) = names.get(b"XObject", name)
+                && (form.as_stream()).is_ok_and(|f| f.dict.has(crate::furniture::MARK))
+            {
                 continue;
             }
             let Some((frame, cut)) = self.seen(item) else {

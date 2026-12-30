@@ -51,14 +51,14 @@ pub(crate) fn prepare() {
 }
 
 /// Runs `check` on a fresh window at every size, in English and Arabic.
-fn everywhere(name: &str, open: fn(&AppWindow), check: impl Fn(&AppWindow, &str)) {
+fn everywhere(name: &str, open: impl Fn(&AppWindow), check: impl Fn(&AppWindow, &str)) {
     at_sizes(&SIZES, name, open, check);
 }
 
 fn at_sizes(
     sizes: &[(u32, u32)],
     name: &str,
-    open: fn(&AppWindow),
+    open: impl Fn(&AppWindow),
     check: impl Fn(&AppWindow, &str),
 ) {
     prepare();
@@ -308,6 +308,30 @@ fn the_question_for_a_name_fits() {
             all_in_view(ui, place, "Sheet", "NameField", 1);
         },
     );
+}
+
+#[test]
+fn the_sheets_for_links_and_headers_fit() {
+    for id in ["links", "header", "bates", "background"] {
+        everywhere(
+            &format!("placed {id}"),
+            |ui| crate::pdf_edit::placed::sheet_example(ui, id),
+            |ui, place| {
+                let sheet = ElementHandle::find_by_element_type_name(ui, "PlacedSheet").next();
+                let all = (sheet.unwrap().query_descendants().match_descendants())
+                    .match_inherits("TextButton")
+                    .find_all();
+                // The last ones are under the content, which may scroll.
+                assert!(all.len() >= 3, "{place}: {}", all.len());
+                let size = ui.window().size();
+                let (w, h) = (size.width as f32, size.height as f32);
+                for e in &all[all.len() - 3..] {
+                    assert!(inside(e, 0.0, 0.0, w, h), "{place}: a button is cut");
+                }
+                body_in_view(ui, place);
+            },
+        );
+    }
 }
 
 #[test]

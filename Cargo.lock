@@ -3699,6 +3699,7 @@ dependencies = [
 name = "hc-cli"
 version = "0.4.1"
 dependencies = [
+ "chrono",
  "dirs",
  "hc-core",
  "hc-imaging",

@@ -780,13 +780,21 @@ fn show_ghost(b: &PdfBridge, f: &Shown) {
 const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "webp", "bmp", "PNG", "JPG", "JPEG"];
 
 pub(super) fn pick_picture(ui: &AppWindow, then: impl FnOnce(&AppWindow, Vec<u8>) + 'static) {
+    pick_picture_named(ui, |ui, _, data| then(ui, data));
+}
+
+/// The same, with the file it came from.
+pub(super) fn pick_picture_named(
+    ui: &AppWindow,
+    then: impl FnOnce(&AppWindow, std::path::PathBuf, Vec<u8>) + 'static,
+) {
     let weak = ui.as_weak();
     crate::dialog::FileDialog::new()
         .add_filter("Pictures", &PICTURES)
         .pick_file(move |file| {
             let Some(ui) = weak.upgrade() else { return };
             match std::fs::read(&file) {
-                Ok(data) => then(&ui, data),
+                Ok(data) => then(&ui, file, data),
                 Err(e) => say(&ui, &e.to_string()),
             }
         });

@@ -386,7 +386,7 @@ pub fn put_away(ui: &AppWindow) {
     let had = with(|p| {
         let had = p.notes.tool.take().is_some() || p.notes.held.take().is_some();
         p.notes.draft = None;
-        had
+        p.placed.lay_down() || had
     });
     if had == Some(true) {
         show(ui);
@@ -478,13 +478,13 @@ fn mark_picked(ui: &AppWindow, kind: Kind) -> bool {
     true
 }
 
-fn corners([l, t, r, b]: [f32; 4]) -> Frame {
+pub(super) fn corners([l, t, r, b]: [f32; 4]) -> Frame {
     [[l, t], [r, t], [r, b], [l, b]]
 }
 
 /// A point of the page the drawing began on, for one from the top left of
 /// all pages.
-fn on_page(ui: &AppWindow, page: usize, x: f32, y: f32) -> Option<Point> {
+pub(super) fn on_page(ui: &AppWindow, page: usize, x: f32, y: f32) -> Option<Point> {
     let view = ui.get_view_width();
     let [left, top, w, h] = with_state(|s| reader::page_place(s, page, view))?;
     let size = size_of(page);
@@ -1629,6 +1629,7 @@ pub(super) fn show_all(ui: &AppWindow) {
     b.set_note_tool(match tool {
         Some(Kind::Stamp) => "stamp".into(),
         Some(k) => format!("note:{}", k.name()).into(),
+        None if super::placed::is_out() => "pdf:links".into(),
         None => SharedString::new(),
     });
     b.set_note_words(tool.is_some_and(Kind::on_words));
@@ -1678,11 +1679,26 @@ pub fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
     b.on_note_opened(move || write_held(&w.unwrap()));
     let w = ui.as_weak();
-    b.on_draw_down(move |x, y| down(&w.unwrap(), x, y));
+    b.on_draw_down(move |x, y| {
+        let ui = w.unwrap();
+        if !super::placed::down(&ui, x, y) {
+            down(&ui, x, y);
+        }
+    });
     let w = ui.as_weak();
-    b.on_draw_moved(move |x, y| moved(&w.unwrap(), x, y));
+    b.on_draw_moved(move |x, y| {
+        let ui = w.unwrap();
+        if !super::placed::moved(&ui, x, y) {
+            moved(&ui, x, y);
+        }
+    });
     let w = ui.as_weak();
-    b.on_draw_up(move || up(&w.unwrap()));
+    b.on_draw_up(move || {
+        let ui = w.unwrap();
+        if !super::placed::up(&ui) {
+            up(&ui);
+        }
+    });
     let w = ui.as_weak();
     b.on_draw_word(move |x, y| {
         let ui = w.unwrap();

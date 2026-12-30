@@ -115,7 +115,7 @@ fn date(when: i64, month_first: bool) -> String {
     t.format(form).to_string()
 }
 
-fn month_first() -> bool {
+pub(super) fn month_first() -> bool {
     with_state(|s| s.settings.month_first).unwrap_or_else(hc_platform::region::month_first)
 }
 

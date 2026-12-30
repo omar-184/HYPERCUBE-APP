@@ -1274,3 +1274,105 @@ msgstr "ابحث في التعليقات"
 
 msgid "No comments yet. Pick a tool in the Comment tab, then use it on the page."
 msgstr "لا توجد تعليقات بعد. اختر أداة من تبويب التعليق، ثم استخدمها على الصفحة."
+
+msgid "Distance from the edge"
+msgstr "المسافة من الحافة"
+
+msgid "Pages (empty = all)"
+msgstr "الصفحات (فارغ = الكل)"
+
+msgid "The link opens"
+msgstr "الرابط يفتح"
+
+msgid "A web page or a mail address"
+msgstr "صفحة ويب أو عنوان بريد"
+
+msgid "A page of this file"
+msgstr "صفحة من هذا الملف"
+
+msgid "Top of the page"
+msgstr "أعلى الصفحة"
+
+msgid "Left"
+msgstr "يسار"
+
+msgid "Middle"
+msgstr "وسط"
+
+msgid "Right"
+msgstr "يمين"
+
+msgid "Bottom of the page"
+msgstr "أسفل الصفحة"
+
+msgid "Put into the field you are in:"
+msgstr "إضافة إلى الخانة التي تكتب فيها:"
+
+msgid "Number of pages"
+msgstr "عدد الصفحات"
+
+msgid "Date"
+msgstr "التاريخ"
+
+msgid "First page number"
+msgstr "رقم أول صفحة"
+
+msgid "A number that counts on over the pages of many files."
+msgstr "رقم متسلسل يستمر عبر صفحات عدة ملفات."
+
+msgid "Before the number"
+msgstr "قبل الرقم"
+
+msgid "After the number"
+msgstr "بعد الرقم"
+
+msgid "First number"
+msgstr "أول رقم"
+
+msgid "Digits"
+msgstr "عدد الخانات"
+
+msgid "Top left"
+msgstr "أعلى اليسار"
+
+msgid "Top middle"
+msgstr "أعلى الوسط"
+
+msgid "Top right"
+msgstr "أعلى اليمين"
+
+msgid "Bottom left"
+msgstr "أسفل اليسار"
+
+msgid "Bottom middle"
+msgstr "أسفل الوسط"
+
+msgid "Bottom right"
+msgstr "أسفل اليمين"
+
+msgid "Color of the page"
+msgstr "لون الصفحة"
+
+msgid "Picture behind the page"
+msgstr "صورة خلف الصفحة"
+
+msgid "Without the picture"
+msgstr "بدون الصورة"
+
+msgid "No picture"
+msgstr "لا توجد صورة"
+
+msgid "Strength"
+msgstr "الشدة"
+
+msgid "It lies under the page. A scan, or a page that paints its own white paper, covers it."
+msgstr "تظهر الخلفية تحت محتوى الصفحة. الصفحة الممسوحة ضوئيًا، أو التي ترسم ورقتها البيضاء بنفسها، تغطيها."
+
+msgid "Header and footer"
+msgstr "رأس وتذييل الصفحة"
+
+msgid "Bates numbers"
+msgstr "ترقيم بيتس"
+
+msgid "Change"
+msgstr "تغيير"

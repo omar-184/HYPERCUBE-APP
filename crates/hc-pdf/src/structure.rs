@@ -13,7 +13,7 @@ pub(crate) fn fail(e: impl Into<Box<dyn std::error::Error>>) -> PdfError {
 }
 
 pub(crate) fn load(bytes: &[u8]) -> Result<lopdf::Document> {
-    let doc = lopdf::Document::load_mem(bytes).map_err(crate::told::opening)?;
+    let doc = crate::mend::open(bytes)?;
     if doc.is_encrypted() {
         return Err(PdfError::Open(
             "the file has a password; unlock it first".into(),

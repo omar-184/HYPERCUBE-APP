@@ -352,7 +352,7 @@ fn place_text(
 /// which would push stamps, numbers and signatures out of place.
 fn isolate_contents(bytes: &[u8]) -> Result<Vec<u8>> {
     use lopdf::{Object, Stream, dictionary};
-    let mut doc = lopdf::Document::load_mem(bytes).map_err(crate::told::opening)?;
+    let mut doc = crate::mend::open(bytes)?;
     let open = doc.add_object(Stream::new(dictionary! {}, b"q\n".to_vec()));
     let close = doc.add_object(Stream::new(dictionary! {}, b"\nQ\n".to_vec()));
     for (_, page_id) in doc.get_pages() {

@@ -12,6 +12,7 @@ mod holding;
 mod note_list;
 pub mod notes;
 pub mod pick;
+pub mod placed;
 mod typing;
 
 use std::collections::{HashMap, HashSet};
@@ -91,6 +92,7 @@ pub struct PdfState {
     /// The pages are shown anew, and what is picked comes back at once.
     changing: bool,
     notes: notes::Notes,
+    placed: placed::Placed,
 }
 
 impl PdfState {
@@ -122,6 +124,7 @@ impl PdfState {
             band: None,
             changing: false,
             notes: notes::Notes::default(),
+            placed: placed::Placed::default(),
         }
     }
 
@@ -1079,6 +1082,9 @@ fn act(ui: &AppWindow, id: &str) {
         edit(ui, |t| t.set_spacing(lines));
         return focus(ui);
     }
+    if let Some(tool) = id.strip_prefix("pdf:").and_then(placed::tool) {
+        return placed::start(ui, tool);
+    }
     if let Some(tool) = id.strip_prefix("pdf:") {
         return use_tool(ui, tool);
     }
@@ -1609,6 +1615,7 @@ fn show_place(ui: &AppWindow) {
         let page = (p.typing.as_ref().map(|t| t.page))
             .or(p.band.as_ref().map(|b| b.page))
             .or(p.held.as_ref().map(|h| h.page))
+            .or(p.placed.page())
             .or(p.notes.page())?;
         reader::page_place(s, page, view)
     });
@@ -1642,6 +1649,7 @@ fn show(ui: &AppWindow) {
     show_place(ui);
     pick::show_held(ui);
     notes::show_all(ui);
+    placed::show(ui);
     let (on, adding, back, on_again) = with(|p| {
         let t = p.typing.as_ref();
         (
@@ -1755,6 +1763,7 @@ fn show_looks(b: &PdfBridge) {
 pub fn wire(ui: &AppWindow) {
     notes::wire(ui);
     note_list::wire(ui);
+    placed::wire(ui);
     let b = ui.global::<PdfBridge>();
     let w = ui.as_weak();
     b.on_pressed(move |page, x, y, shift| press(&w.unwrap(), page, x, y, shift));
