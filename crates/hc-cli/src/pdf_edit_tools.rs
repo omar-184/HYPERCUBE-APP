@@ -1,9 +1,13 @@
-//! `hc edit`: changes the text a PDF already has, as the app's editor does.
+//! `hc edit`: changes the text, pictures and shapes a PDF already has, as the
+//! app's editor does.
 
 use std::path::Path;
 
 use hc_pdf::Document;
-use hc_pdf::editor::{Align, Content, Look, Outcome, Restyle, families};
+use hc_pdf::editor::{
+    Align, Change, Content, Line, Look, Outcome, Restyle, Thing, ThingKind, add_picture, around,
+    families, line_up, middle, moved, sized, space_out, turned,
+};
 
 use crate::edit_tools::{Flags, err, guard, open, pages};
 
@@ -27,6 +31,26 @@ starts a new line; nothing overwrites IN):
                                       Write new text; X,Y are parts of the page (0 to 1)
                                       from its top left corner
   hc edit fonts                       List the fonts that can be used
+Edit the pictures and drawn shapes of a PDF (THINGS is PAGE:NUMBER or
+PAGE:NUMBER,NUMBER from `hc edit things`; points count from the top left corner):
+  hc edit things IN [--pages PAGES]   List pictures, shapes and groups
+  hc edit picture add IN OUT PAGE FILE [--place X,Y,WIDTH,HEIGHT]
+  hc edit picture replace IN OUT THING FILE
+  hc edit picture save IN THING FILE  Save a picture as the file has it
+  hc edit thing move IN OUT THINGS RIGHT DOWN
+  hc edit thing copy IN OUT THINGS RIGHT DOWN
+  hc edit thing size IN OUT THINGS WIDTH% [HEIGHT%]
+  hc edit thing turn IN OUT THINGS DEGREES      (clockwise)
+  hc edit thing flip IN OUT THINGS across|down
+  hc edit thing crop IN OUT THINGS LEFT,TOP,RIGHT,BOTTOM
+                                      Hide parts, in percent (`uncrop` shows them again;
+                                      what is hidden stays in the file)
+  hc edit thing cover IN OUT THINGS PERCENT     (0 is not seen, 100 is solid)
+  hc edit thing fill|line IN OUT THINGS RRGGBB|none
+  hc edit thing width IN OUT THINGS PT          Thickness of the line
+  hc edit thing align IN OUT THINGS left|center|right|top|middle|bottom
+  hc edit thing space IN OUT THINGS across|down Make the room between them the same
+  hc edit thing front|back|forward|backward|uncrop|apart|delete IN OUT THINGS
 ";
 
 /// Runs `hc edit ...`.
@@ -102,8 +126,196 @@ pub fn run(args: &[String]) -> Result<String, String> {
             let outcome = doc.write_new(page, at, &content).map_err(err)?;
             save(&doc, out).map(|s| s + &notes(&outcome))
         }
+        ["things", input] => things(&open(input)?, &f),
+        ["picture", "add", input, out, page, file] => {
+            guard(out, &[input, file])?;
+            let page = (page.parse()).map_err(|_| format!("`{page}` is not a page number\n"))?;
+            let place = f.get("--place").map(four).transpose()?;
+            let picture = std::fs::read(file).map_err(|e| format!("{file}: {e}\n"))?;
+            let bytes = open(input)?.to_bytes().map_err(err)?;
+            let (bytes, _) = add_picture(&bytes, page, &picture, place).map_err(err)?;
+            save(&Document::from_bytes(bytes).map_err(err)?, out)
+        }
+        ["picture", "replace", input, out, thing, file] => {
+            let picture = std::fs::read(file).map_err(|e| format!("{file}: {e}\n"))?;
+            alter(input, out, thing, |_, list| {
+                Ok(vec![Change::Replace(picture.clone()); list.len()])
+            })
+        }
+        ["picture", "save", input, thing, file] => {
+            guard(file, &[input])?;
+            let (page, list) = which(thing)?;
+            let [thing] = list[..] else {
+                return Err("give one picture to save\n".into());
+            };
+            let (data, ending) = open(input)?.picture_file(page, thing).map_err(err)?;
+            // The name says one kind, the picture may be the other.
+            let path = Path::new(file).with_extension(ending);
+            guard(&path.to_string_lossy(), &[input])?;
+            hc_core::files::write(&path, data).map_err(|e| format!("{e}\n"))?;
+            Ok(format!("wrote {}\n", path.display()))
+        }
+        ["thing", what, input, out, thing, more @ ..] => alter(input, out, thing, |size, list| {
+            changes(what, more, size, list)
+        }),
         _ => Err(format!("wrong arguments for `hc edit`\n\n{HELP}")),
     }
+}
+
+/// `PAGE:NUMBER,NUMBER`, counted from 1.
+fn which(text: &str) -> Result<(usize, Vec<usize>), String> {
+    (text.split_once(':'))
+        .and_then(|(p, list)| {
+            let list: Option<Vec<usize>> = (list.split(','))
+                .map(|n| n.trim().parse::<usize>().ok()?.checked_sub(1))
+                .collect();
+            Some((p.trim().parse().ok()?, list?))
+        })
+        .ok_or_else(|| format!("`{text}`: give PAGE:NUMBER, as `hc edit things` lists\n"))
+}
+
+fn number(v: &str) -> Result<f32, String> {
+    (v.trim_end_matches('%').trim().parse())
+        .ok()
+        .filter(|n: &f32| n.is_finite())
+        .ok_or_else(|| format!("`{v}` is not a number\n"))
+}
+
+fn four(text: &str) -> Result<[f32; 4], String> {
+    let list: Vec<f32> = text.split(',').map(number).collect::<Result<_, _>>()?;
+    <[f32; 4]>::try_from(list).map_err(|_| format!("`{text}`: give four numbers, as 10,20,30,40\n"))
+}
+
+/// What a command does to each of the things.
+fn changes(
+    what: &str,
+    more: &[&str],
+    page: (f32, f32),
+    list: &[Thing],
+) -> Result<Vec<Change>, String> {
+    let boxes: Vec<[f32; 4]> = list.iter().map(|t| t.bounds).collect();
+    let around = around(&boxes);
+    let all = |c: Change| Ok(vec![c; list.len()]);
+    let by = |v: Vec<(f32, f32)>| {
+        Ok((v.into_iter())
+            .map(|(x, y)| Change::Place(moved(x, y)))
+            .collect())
+    };
+    let ink = |v: &str| match v {
+        "none" => Ok(None),
+        v => color(v).map(Some),
+    };
+    match (what, more) {
+        ("move", [x, y]) => all(Change::Place(moved(number(x)?, number(y)?))),
+        ("copy", [x, y]) => all(Change::Copy(moved(number(x)?, number(y)?))),
+        ("size", [w, rest @ ..]) => {
+            let h = rest.first().unwrap_or(w);
+            let part = |v: &str| Ok::<f64, String>(f64::from(number(v)?) / 100.0);
+            let (w, h) = (part(w)?, part(h)?);
+            if !(w > 0.0 && h > 0.0) {
+                return Err("give percents above 0\n".into());
+            }
+            all(Change::Place(sized((around[0], around[1]), w, h)))
+        }
+        ("turn", [d]) => all(Change::Place(turned(middle(around), number(d)?.into()))),
+        ("flip", ["across"]) => all(Change::Place(sized(middle(around), -1.0, 1.0))),
+        ("flip", ["down"]) => all(Change::Place(sized(middle(around), 1.0, -1.0))),
+        ("crop", [v]) => all(Change::Crop(four(v)?.map(|v| v / 100.0))),
+        ("cover", [v]) => all(Change::Cover(number(v)? / 100.0)),
+        ("fill", [v]) => all(Change::Fill(ink(v)?)),
+        ("line", [v]) => all(Change::Stroke(ink(v)?)),
+        ("width", [v]) => all(Change::Width(number(v)?)),
+        ("align", [side]) => {
+            let line = match *side {
+                "left" => Line::Left,
+                "center" | "centre" => Line::Center,
+                "right" => Line::Right,
+                "top" => Line::Top,
+                "middle" => Line::Middle,
+                "bottom" => Line::Bottom,
+                _ => {
+                    return Err(format!(
+                        "align {side}: left, center, right, top, middle or bottom\n"
+                    ));
+                }
+            };
+            by(line_up(&boxes, line, page))
+        }
+        ("space", [way @ ("across" | "down")]) => by(space_out(&boxes, *way == "down")),
+        ("front", []) => all(Change::Front),
+        ("back", []) => all(Change::Back),
+        ("forward", []) => all(Change::Forward),
+        ("backward", []) => all(Change::Backward),
+        ("uncrop", []) => all(Change::Whole),
+        ("apart", []) => all(Change::Apart),
+        ("delete", []) => all(Change::Delete),
+        _ => Err(format!("wrong arguments for `hc edit thing`\n\n{HELP}")),
+    }
+}
+
+/// Changes things of a page and saves the result.
+fn alter(
+    input: &str,
+    out: &str,
+    thing: &str,
+    make: impl Fn((f32, f32), &[Thing]) -> Result<Vec<Change>, String>,
+) -> Result<String, String> {
+    guard(out, &[input])?;
+    let (page, numbers) = which(thing)?;
+    let mut doc = open(input)?;
+    let things = doc.things(page).map_err(err)?;
+    let chosen: Vec<Thing> = (numbers.iter())
+        .map(|n| {
+            things.list.get(*n).cloned().ok_or_else(|| {
+                let has = crate::many(things.list.len(), "picture or shape");
+                format!("page {page} has {has}; see `hc edit things`\n")
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let changes = make(things.size, &chosen)?;
+    let list: Vec<(usize, Change)> = numbers.into_iter().zip(changes).collect();
+    doc.change_things(page, &list).map_err(err)?;
+    save(&doc, out)
+}
+
+fn things(doc: &Document, f: &Flags) -> Result<String, String> {
+    let mut out = String::new();
+    let round = |v: f32| (v * 10.0).round() / 10.0;
+    let ink = |c: Option<[u8; 3]>| match c {
+        Some([r, g, b]) => format!("{r:02x}{g:02x}{b:02x}"),
+        None => "a pattern".into(),
+    };
+    for page in pages(doc, f)? {
+        let things = doc.things(page).map_err(err)?;
+        for (i, t) in things.list.iter().enumerate() {
+            let [l, top, r, b] = t.bounds.map(round);
+            let mut what = match t.kind {
+                ThingKind::Picture => "picture".to_string(),
+                ThingKind::Shape => "shape".to_string(),
+                ThingKind::Group => "group".to_string(),
+            };
+            if let Some((w, h)) = t.pixels {
+                what.push_str(&format!(", {w} x {h} pixels"));
+            }
+            if let Some(c) = t.fill {
+                what.push_str(&format!(", filled with {}", ink(c)));
+            }
+            if let Some(c) = t.stroke {
+                what.push_str(&format!(", line {} of {} pt", ink(c), round(t.width)));
+            }
+            if t.cut {
+                what.push_str(", cropped");
+            }
+            if t.locked.is_some() {
+                what.push_str(", locked");
+            }
+            out.push_str(&format!("{page}:{}  {l},{top} to {r},{b}  {what}\n", i + 1));
+        }
+    }
+    if out.is_empty() {
+        return Ok("no pictures or drawn shapes\n".into());
+    }
+    Ok(out)
 }
 
 /// `\n` as typed on a command line.
@@ -241,6 +453,81 @@ mod tests {
 
     fn go(args: &[&str]) -> Result<String, String> {
         run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn pictures_are_added_moved_and_saved() {
+        assert!(hc_pdf::available(), "PDFium not found; set HC_PDFIUM_DIR");
+        let dir = std::env::temp_dir().join(format!("hc-things-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let size = hc_pdf::PageSize {
+            width: 595.0,
+            height: 842.0,
+        };
+        let input = p("in.pdf");
+        Document::blank(&[size])
+            .unwrap()
+            .save(Path::new(&input))
+            .unwrap();
+        assert!(go(&["things", &input]).unwrap().contains("no pictures"));
+        let pic = p("pic.png");
+        let bitmap = hc_pdf::Bitmap {
+            width: 20,
+            height: 10,
+            rgba: [200, 30, 30, 255].repeat(200),
+        };
+        bitmap.save_png(Path::new(&pic)).unwrap();
+
+        let place = ["--place", "50,60,100,50"];
+        let one = p("1.pdf");
+        let mut args = vec!["picture", "add", &input, &one, "1", &pic];
+        args.extend(place);
+        go(&args).unwrap();
+        let list = go(&["things", &one]).unwrap();
+        assert_eq!(list, "1:1  50,60 to 150,110  picture, 20 x 10 pixels\n");
+        let two = p("2.pdf");
+        go(&["thing", "copy", &one, &two, "1:1", "200", "30"]).unwrap();
+        // Each step is made from the file with both; the first is looked at.
+        for (n, args, then) in [
+            ("3", &["move", "1:1", "10", "-20"][..], "60,40 to 160,90"),
+            ("4", &["size", "1:1", "50%"], "50,60 to 100,85"),
+            ("5", &["turn", "1:1", "90"], "75,35 to 125,135"),
+            ("6", &["flip", "1:1,2", "across"], "250,60 to 350,110"),
+            ("7", &["crop", "1:1", "10,0,40,0"], "60,60 to 110,110"),
+            ("8", &["align", "1:1,2", "bottom"], "50,90 to 150,140"),
+            ("9", &["front", "1:1"], "250,90 to 350,140"),
+            ("10", &["delete", "1:1"], "250,90 to 350,140"),
+        ] {
+            let out = p(&format!("{n}.pdf"));
+            let mut all = vec!["thing", args[0], &two, &out];
+            all.extend(&args[1..]);
+            go(&all).unwrap();
+            let list = go(&["things", &out]).unwrap();
+            assert!(
+                list.starts_with(&format!("1:1  {then}  picture")),
+                "{n}: {list}"
+            );
+        }
+        let said = go(&["picture", "save", &two, "1:2", &p("out.jpg")]).unwrap();
+        assert!(said.contains("out.png") && dir.join("out.png").exists());
+        go(&["picture", "replace", &two, &p("11.pdf"), "1:1", &pic]).unwrap();
+
+        let none = p("x.pdf");
+        for wrong in [
+            &["thing", "move", &two, &none, "1:9", "1", "1"][..],
+            &["thing", "move", &two, &none, "1:0", "1", "1"],
+            &["thing", "move", &two, &none, "1:1", "1"],
+            &["thing", "size", &two, &none, "1:1", "0"],
+            &["thing", "fill", &two, &none, "1:1", "ff0000"],
+            &["thing", "forward", &two, &none, "1:1"],
+            &["thing", "dance", &two, &none, "1:1"],
+            &["picture", "add", &two, &none, "1", &two],
+        ] {
+            assert!(go(wrong).is_err(), "{wrong:?}");
+        }
+        assert!(!dir.join("x.pdf").exists());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

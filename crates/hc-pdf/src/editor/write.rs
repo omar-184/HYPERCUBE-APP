@@ -1526,7 +1526,7 @@ impl Document {
         content: &Content,
         open: impl Fn(&Document) -> Result<Editing>,
     ) -> Result<Outcome> {
-        self.hold_spacing(page)?;
+        self.hold_page(page)?;
         let mut editing = open(self)?;
         let out = editing.show(self, content)?;
         if editing.keep(self)? {

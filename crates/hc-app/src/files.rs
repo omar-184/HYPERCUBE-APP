@@ -70,7 +70,9 @@ fn unknown_kind(path: &Path, lang: Language) -> String {
 #[cfg_attr(target_os = "android", allow(dead_code))]
 fn take_drop(ui: &AppWindow) {
     let files = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
-    open_files(ui, &files);
+    if !crate::pdf_edit::pick::dropped(ui, &files) {
+        open_files(ui, &files);
+    }
 }
 
 /// Where the results made from `source` go: `Ok(None)` is beside it. When

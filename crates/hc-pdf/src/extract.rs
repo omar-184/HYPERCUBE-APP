@@ -889,7 +889,7 @@ fn markdown_table(rows: &[Vec<String>]) -> String {
     out
 }
 
-fn collect_images(
+pub(crate) fn collect_images(
     object: &PdfPageObject,
     found: &mut dyn FnMut(&PdfPageImageObject) -> Result<()>,
 ) -> Result<()> {
@@ -905,7 +905,7 @@ fn collect_images(
 
 /// A picture as a file, and the ending of its name. JPEG pictures stay as
 /// they are; None for one that cannot be decoded (JBIG2 and the like).
-fn image_file(img: &PdfPageImageObject) -> Result<Option<(Vec<u8>, &'static str)>> {
+pub(crate) fn image_file(img: &PdfPageImageObject) -> Result<Option<(Vec<u8>, &'static str)>> {
     let filters: Vec<String> = img.filters().iter().map(|f| f.name().to_string()).collect();
     let cmyk = matches!(img.color_space(), Ok(PdfColorSpace::DeviceCMYK));
     if filters.len() == 1 && filters[0] == "DCTDecode" && !cmyk {

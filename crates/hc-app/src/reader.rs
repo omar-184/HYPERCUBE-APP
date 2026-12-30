@@ -573,10 +573,10 @@ fn move_by(ui: &AppWindow, across: f32, down: f32) {
 /// A key pressed over the pages; true when it did something.
 fn key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool) -> bool {
     let b = ui.global::<ReadBridge>();
+    if crate::pdf_edit::page_key(ui, text, ctrl, shift) {
+        return true;
+    }
     if ctrl {
-        if crate::pdf_edit::page_key(ui, text, shift) {
-            return true;
-        }
         match text.to_lowercase().as_str() {
             "f" => open_bar(ui, 1),
             "g" => open_bar(ui, 2),

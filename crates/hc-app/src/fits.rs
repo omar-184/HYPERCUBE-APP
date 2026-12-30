@@ -800,10 +800,28 @@ fn pdf_with(ui: &AppWindow, tab: &str) {
     crate::ribbon::pdf_example(ui, tab, lang);
 }
 
+/// A picture of the PDF is picked.
+fn pdf_holding(ui: &AppWindow, tab: &str) {
+    pdf_with(ui, tab);
+    let b = ui.global::<crate::ui::PdfBridge>();
+    b.set_typing(false);
+    b.set_held(1);
+    b.set_held_kind(1);
+    let grip = |x: f32, y: f32, round: bool| crate::ui::PdfGrip { x, y, round };
+    b.set_grips(list([
+        grip(0.1, 0.1, false),
+        grip(0.9, 0.3, false),
+        grip(0.5, 0.05, true),
+    ]));
+    b.set_hold_lines("M100 141 L900 141 L900 424 L100 424 Z".into());
+}
+
 #[test]
 fn the_tabs_of_a_pdf_can_be_used() {
     type Open = fn(&AppWindow);
-    let tabs: [(&str, Open); 3] = [
+    let tabs: [(&str, Open); 5] = [
+        ("Picture", |ui| pdf_holding(ui, "Picture")),
+        ("Shape", |ui| pdf_holding(ui, "Shape")),
         ("Home", |ui| pdf_with(ui, "Home")),
         ("Comment", |ui| pdf_with(ui, "Comment")),
         ("Convert", |ui| pdf_with(ui, "Convert")),

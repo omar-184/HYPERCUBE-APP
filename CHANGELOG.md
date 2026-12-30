@@ -8,12 +8,20 @@ What changed for the people who use Hypercube. The full notes of each release ar
 
 ### New
 
-- PDF: the text of a page can be changed on the page itself. "Edit text" shows what can be changed: click a
+- PDF: the text of a page can be changed on the page itself. "Edit PDF" shows what can be changed: click a
   paragraph, a heading or a cell of a table and type. Lines wrap again as you type, and the block can be
   made wider or narrower, moved, and deleted. Font, size, color, bold, italic, underline, strike-out,
   alignment, direction and line spacing work on what is selected. "Add text" writes anywhere on a page. The
   PDF's own font is kept when it has the letters; when it does not, the app says which font it uses instead.
   Arabic is written and joined from right to left.
+- PDF: the pictures and drawn shapes of a page can be changed too. Click one to move it, pull its corners
+  to resize it, or turn it by the knob. The Picture tab, which shows while a picture is picked, replaces it,
+  crops it, turns and flips it, makes it see-through, puts it over or under other things, and saves it as a
+  file of its own. The Shape tab changes the fill color, line color and thickness of a drawn shape. Shift
+  or a box drawn with the mouse picks several, to line them up or space them evenly. Pictures are added by
+  the button in Insert, by paste, or by dropping a file on the page while editing. Copy and paste work
+  across pages and PDFs, the arrow keys move what is picked, and things drawn as one group can be taken apart.
+- `hc edit things`, `hc edit picture` and `hc edit thing` do the same from the command line.
 - PDF: tabs over an open PDF, as in Word, Excel and PowerPoint: Home, Insert, Comment, Pages, Form, Protect
   and Convert, with every PDF tool in them.
 - PDF: undo and redo, find and replace, and Save into the opened file, which is kept beside it as

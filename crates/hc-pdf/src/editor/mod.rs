@@ -8,18 +8,32 @@
 //! them, [`Document::write_block`](crate::Document::write_block) writes the
 //! last text into the document and reads it back.
 //!
+//! [`Document::things`](crate::Document::things) finds the pictures and drawn
+//! shapes, and [`change`] moves, sizes, turns, cuts, recolours, replaces and
+//! orders them.
+//!
 //! Lines nobody touched keep their letters exactly where they were. Changed
 //! lines are written with the font the page has, as far as the file holds the
 //! letters needed; [`Outcome::replaced`] says when another font was used.
+mod arrange;
 mod blocks;
 mod content;
+mod drawing;
 mod fonts;
 mod lay;
 mod page;
 mod spacing;
+mod things;
+mod tokens;
 mod write;
+pub use arrange::{Line, around, line_up, middle, moved, sized, space_out, turned};
 pub use content::{Align, Content, Look, Restyle};
 pub use fonts::families;
+pub use things::{
+    Change, Drawn, Lifted, Thing, ThingKind, Things, add_picture, change, parse, read,
+};
 pub use write::{Editing, Outcome, SeenLine, TextBlock};
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod things_tests;

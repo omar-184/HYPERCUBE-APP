@@ -712,7 +712,11 @@ pub enum NewKind {
     Choice(Vec<String>),
 }
 
-fn inherited<'a>(doc: &'a lopdf::Document, page: ObjectId, key: &[u8]) -> Option<&'a Object> {
+pub(crate) fn inherited<'a>(
+    doc: &'a lopdf::Document,
+    page: ObjectId,
+    key: &[u8],
+) -> Option<&'a Object> {
     let mut id = page;
     for _ in 0..32 {
         let dict = dict_of(doc, id)?;
@@ -724,7 +728,7 @@ fn inherited<'a>(doc: &'a lopdf::Document, page: ObjectId, key: &[u8]) -> Option
     None
 }
 
-fn page_frame(doc: &lopdf::Document, page: ObjectId) -> Result<Frame> {
+pub(crate) fn page_frame(doc: &lopdf::Document, page: ObjectId) -> Result<Frame> {
     let rect = |key: &[u8]| -> Option<[f32; 4]> {
         let a = inherited(doc, page, key)?.as_array().ok()?;
         let v: Vec<f32> = a

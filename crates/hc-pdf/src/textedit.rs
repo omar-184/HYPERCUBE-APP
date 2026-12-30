@@ -577,6 +577,7 @@ impl Document {
         if old.trim().is_empty() {
             return Err(PdfError::Invalid("type the text to find".into()));
         }
+        self.hold_pages(pages)?;
         let mut changed = 0;
         for &page in pages {
             let all = pieces(&self.page(page)?)?;
@@ -618,6 +619,7 @@ impl Document {
         let area = area
             .clipped()
             .ok_or_else(|| PdfError::Invalid("the area is off the page".into()))?;
+        self.hold_page(area.page)?;
         let page = self.page(area.page)?;
         let [l, b, r, t] = Frame::of(&page)?.corners(&area);
         let inside = |(x, y): (f32, f32)| (l..=r).contains(&x) && (b..=t).contains(&y);

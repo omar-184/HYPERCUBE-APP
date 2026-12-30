@@ -8,15 +8,17 @@
 //! the opened file, which is kept as a backup.
 
 pub mod draw;
+mod holding;
+pub mod pick;
 mod typing;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use hc_pdf::Document;
-use hc_pdf::editor::{Align, Content, Look, Restyle, TextBlock};
+use hc_pdf::editor::{Align, Content, Drawn, Look, Restyle, TextBlock, Things};
 use hc_ui::Language;
 use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
@@ -75,6 +77,17 @@ pub struct PdfState {
     warned: bool,
     /// The look of the last text that was added.
     look: Option<Look>,
+    /// The file read for its pictures and shapes, and which file that was.
+    drawn_file: Option<(PathBuf, Arc<Drawn>)>,
+    /// The file that is being read for them.
+    reading: Option<PathBuf>,
+    things: HashMap<usize, Rc<Things>>,
+    /// The thing under the pointer.
+    over: Option<(usize, usize)>,
+    held: Option<pick::Held>,
+    band: Option<pick::Band>,
+    /// The pages are shown anew, and what is picked comes back at once.
+    changing: bool,
 }
 
 impl PdfState {
@@ -98,6 +111,13 @@ impl PdfState {
             told: Vec::new(),
             warned: false,
             look: None,
+            drawn_file: None,
+            reading: None,
+            things: HashMap::new(),
+            over: None,
+            held: None,
+            band: None,
+            changing: false,
         }
     }
 
@@ -130,6 +150,12 @@ impl PdfState {
         self.blocks.clear();
         self.asked.clear();
         self.hover = None;
+        self.drawn_file = None;
+        self.reading = None;
+        self.things.clear();
+        self.over = None;
+        self.held = None;
+        self.band = None;
     }
 }
 
@@ -236,11 +262,15 @@ pub fn close(ui: &AppWindow) {
 /// name their results by it.
 fn place(path: &Path) -> Result<PathBuf, String> {
     let dir = crate::scratch::dir("pdf")?;
-    let own = (1..)
-        .map(|n| dir.join(n.to_string()))
-        .find(|d| !d.exists())
-        .ok_or("no free name")?;
-    std::fs::create_dir_all(&own).map_err(|e| e.to_string())?;
+    let mut n = 1;
+    let own = loop {
+        let own = dir.join(n.to_string());
+        match std::fs::create_dir(&own) {
+            Ok(()) => break own,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e.to_string()),
+        }
+    };
     Ok(own.join(path.file_name().unwrap_or_default()))
 }
 
@@ -320,6 +350,9 @@ fn change<R>(
 /// Leaves the block that is open and keeps its text. False when it could
 /// not be written; it then stays open.
 pub fn finish(ui: &AppWindow) -> bool {
+    if !pick::write_nudge(ui) {
+        return false;
+    }
     let Some(Some((page, what, changed, content))) = with(|p| {
         let t = p.typing.as_ref()?;
         Some((t.page, t.what, t.changed(), t.result()))
@@ -528,6 +561,10 @@ fn set_on(ui: &AppWindow, on: bool) {
             p.on = false;
             p.adding = false;
             p.hover = None;
+            p.over = None;
+            p.held = None;
+            p.band = None;
+            p.drawn_file = None;
         });
         show(ui);
         return;
@@ -554,6 +591,7 @@ fn start_adding(ui: &AppWindow) {
             with(|p| {
                 p.on = true;
                 p.adding = true;
+                p.held = None;
             });
             show(ui);
         }
@@ -640,6 +678,7 @@ fn turn_new(ui: &AppWindow) {
 fn open_typing(ui: &AppWindow, t: Typing) {
     with(|p| {
         p.adding = false;
+        p.held = None;
         p.told.clear();
         p.warned = false;
         p.drawn = p.turn;
@@ -839,24 +878,21 @@ fn press(ui: &AppWindow, page: i32, x: f32, y: f32, shift: bool) {
         begin_new(ui, page, x, y);
         return;
     }
+    if pick::press_held(ui, page, x, y, shift) {
+        return;
+    }
     // Where blocks stand, and their order, is the same after the one that
     // was open is written, but not always: the block is found again then.
     let had = with(|p| p.typing.is_some()) == Some(true);
-    let hit = with(|p| block_at(p, page, x, y)).flatten();
     if had {
         let changed = with(|p| p.typing.as_ref().is_some_and(Typing::changed)) == Some(true);
         if !finish(ui) {
             return;
         }
         if changed {
-            if hit.is_some() {
-                let from = with(|p| p.file().to_path_buf()).unwrap_or_default();
-                let blocks = Document::open(&from).and_then(|d| d.text_blocks(page + 1));
-                with(|p| p.blocks.insert(page, Rc::new(blocks.unwrap_or_default())));
-            } else {
-                focus(ui);
-                return;
-            }
+            let from = with(|p| p.file().to_path_buf()).unwrap_or_default();
+            let blocks = Document::open(&from).and_then(|d| d.text_blocks(page + 1));
+            with(|p| p.blocks.insert(page, Rc::new(blocks.unwrap_or_default())));
         }
     }
     let found = with(|p| {
@@ -866,7 +902,7 @@ fn press(ui: &AppWindow, page: i32, x: f32, y: f32, shift: bool) {
         Some((i, b))
     });
     let Some(Some((i, block))) = found else {
-        show(ui);
+        pick::press(ui, page, x, y);
         focus(ui);
         return;
     };
@@ -896,6 +932,9 @@ fn press(ui: &AppWindow, page: i32, x: f32, y: f32, shift: bool) {
 }
 
 fn drag(ui: &AppWindow, page: i32, x: f32, y: f32) {
+    if pick::drag(ui, page.max(1) as usize - 1, x, y) {
+        return;
+    }
     with(|p| {
         if let Some(t) = p.typing.as_mut()
             && t.page + 1 == page.max(1) as usize
@@ -908,9 +947,11 @@ fn drag(ui: &AppWindow, page: i32, x: f32, y: f32) {
     show(ui);
 }
 
-/// What the pointer is over: 0 nothing, 1 text that is open, 2 a block.
+/// What the pointer is over: 0 nothing, 1 text that is open, 2 a block, more
+/// for what is not text (see [`pick::hover`]).
 fn hover(ui: &AppWindow, page: i32, x: f32, y: f32) -> i32 {
     let page = page.max(1) as usize - 1;
+    let other = pick::hover(ui, page, x, y);
     let Some((new, over)) = with(|p| {
         if p.adding {
             return (false, 1);
@@ -919,16 +960,20 @@ fn hover(ui: &AppWindow, page: i32, x: f32, y: f32) -> i32 {
         let at = block_at(p, page, x, y)
             .filter(|_| !inside)
             .map(|i| (page, i));
-        let new = p.hover != at;
+        // The frame of what is picked goes before the text in it.
+        let framed = p.held.as_ref().is_some_and(|h| h.page == page) && other.0 >= 3;
+        let thing = other.1.filter(|_| !inside && at.is_none() && !framed);
+        let thing = thing.map(|n| (page, n));
+        let new = p.hover != at || p.over != thing;
         p.hover = at;
-        (
-            new,
-            if inside {
-                1
-            } else {
-                i32::from(at.is_some()) * 2
-            },
-        )
+        p.over = thing;
+        let over = match () {
+            () if inside => 1,
+            () if framed => other.0,
+            () if at.is_some() => 2,
+            () => other.0,
+        };
+        (new, over)
     }) else {
         return 0;
     };
@@ -978,6 +1023,9 @@ const SIZES: [f32; 16] = [
 
 /// A button, a menu's line or a shortcut.
 fn act(ui: &AppWindow, id: &str) {
+    if pick::act(ui, id) {
+        return;
+    }
     if let Some(font) = id.strip_prefix("font:") {
         let font = Some(font.to_string());
         return restyle(
@@ -1096,6 +1144,7 @@ fn act(ui: &AppWindow, id: &str) {
                 None => {}
             }
         }
+        "paste" if with(|p| p.typing.is_none()) == Some(true) => pick::paste(ui),
         "paste" => {
             let text = crate::clip::text()
                 .unwrap_or_default()
@@ -1155,6 +1204,7 @@ fn undo(ui: &AppWindow, back: bool) {
             step(ui, -1);
         }
         Some(false) => {}
+        None if back && pick::drop_nudge(ui) => {}
         None => step(ui, if back { -1 } else { 1 }),
     }
     focus(ui);
@@ -1284,6 +1334,10 @@ fn menu(kind: &str) -> Vec<WordItem> {
         on,
         color: slint::Brush::default(),
     };
+    let own = pick::menu(kind);
+    if !own.is_empty() {
+        return own;
+    }
     let look = with(|p| p.typing.as_ref().map(Typing::look)).flatten();
     match kind {
         "font" => {
@@ -1423,12 +1477,19 @@ fn key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool) -> bool {
     true
 }
 
-/// A key while no text is open: undo, redo and replace.
-pub fn page_key(ui: &AppWindow, text: &str, shift: bool) -> bool {
+/// A key while no text is open: for what is picked, undo, redo and replace.
+pub fn page_key(ui: &AppWindow, text: &str, ctrl: bool, shift: bool) -> bool {
     if !is_open() {
         return false;
     }
+    if pick::key(ui, text, ctrl, shift) {
+        return true;
+    }
+    if !ctrl {
+        return false;
+    }
     match shortcut(text, shift) {
+        Some("paste") if is_on() => act(ui, "paste"),
         Some(id @ ("undo" | "redo" | "find")) => act(ui, id),
         _ => return false,
     }
@@ -1456,7 +1517,7 @@ fn focus(ui: &AppWindow) {
 }
 
 /// Asks for the blocks of the pages in view.
-fn ask_blocks() {
+fn ask_blocks(ui: &AppWindow) {
     let wanted = with_state(|s| {
         let current = s.current;
         let count = s.sizes.len();
@@ -1465,19 +1526,24 @@ fn ask_blocks() {
         let new: Vec<usize> = (from..(current + 3).min(count))
             .filter(|page| p.asked.insert(*page))
             .collect();
-        Some(new)
+        Some((new, from..(current + 3).min(count)))
     });
-    for page in wanted.unwrap_or_default() {
+    let Some((blocks, pages)) = wanted else {
+        return;
+    };
+    for page in blocks {
         send(Ask::Blocks { page });
     }
+    pick::ask(ui, pages);
 }
 
 /// After scrolling or zooming: the blocks of the pages in view are wanted,
 /// and what lies over the page follows it.
 pub fn moved(ui: &AppWindow) {
     if is_open() && (is_on() || ui.global::<PdfBridge>().get_typing()) {
-        ask_blocks();
+        ask_blocks(ui);
         show_place(ui);
+        pick::show_held(ui);
     }
 }
 
@@ -1499,6 +1565,7 @@ fn show_pieces(ui: &AppWindow) {
                 h: b.bounds[3] - b.bounds[1],
                 over: p.hover == Some((page, i)),
             })
+            .chain(pick::pieces(p))
             .collect()
     })
     .unwrap_or_default();
@@ -1506,11 +1573,15 @@ fn show_pieces(ui: &AppWindow) {
         .set_pieces(ModelRc::new(VecModel::from(pieces)));
 }
 
-/// Where the page of the open text is among the pages.
+/// Where the page of the open text, or of what is picked, is among the
+/// pages.
 fn show_place(ui: &AppWindow) {
     let view = ui.get_view_width();
     let place = with_state(|s| {
-        let page = s.pdf.as_ref()?.typing.as_ref()?.page;
+        let p = s.pdf.as_ref()?;
+        let page = (p.typing.as_ref().map(|t| t.page))
+            .or(p.band.as_ref().map(|b| b.page))
+            .or(p.held.as_ref().map(|h| h.page))?;
         reader::page_place(s, page, view)
     });
     if let Some([x, y, w, h]) = place {
@@ -1538,9 +1609,10 @@ fn path(points: &[f32], tall: f32, closed: bool) -> String {
 /// Hands everything about the open text to the window.
 fn show(ui: &AppWindow) {
     let b = ui.global::<PdfBridge>();
-    ask_blocks();
+    ask_blocks(ui);
     show_pieces(ui);
     show_place(ui);
+    pick::show_held(ui);
     let (on, adding, back, on_again) = with(|p| {
         let t = p.typing.as_ref();
         (
@@ -1652,6 +1724,8 @@ pub fn wire(ui: &AppWindow) {
     b.on_pressed(move |page, x, y, shift| press(&w.unwrap(), page, x, y, shift));
     let w = ui.as_weak();
     b.on_dragged(move |page, x, y| drag(&w.unwrap(), page, x, y));
+    let w = ui.as_weak();
+    b.on_released(move || pick::release(&w.unwrap()));
     let w = ui.as_weak();
     b.on_hovered(move |page, x, y| hover(&w.unwrap(), page, x, y));
     let w = ui.as_weak();

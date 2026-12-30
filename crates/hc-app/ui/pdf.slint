@@ -15,6 +15,14 @@ export struct PdfPiece {
     over: bool,
 }
 
+// Where the frame of what is picked can be pulled, in parts of the page.
+export struct PdfGrip {
+    x: float,
+    y: float,
+    // The knob that turns it.
+    round: bool,
+}
+
 export global PdfBridge {
     // A PDF is open: its tabs show.
     in-out property <bool> open;
@@ -49,6 +57,36 @@ export global PdfBridge {
     in-out property <float> frame-y;
     in-out property <float> frame-w;
     in-out property <float> frame-h;
+    // Pictures and shapes: how many are picked, what a single one is (1 a
+    // picture, 2 a shape, 3 a group), whether some of it is cut away, and
+    // whether pulling at it cuts.
+    in-out property <int> held;
+    in-out property <int> held-kind;
+    in-out property <bool> held-cut;
+    in-out property <bool> crop;
+    // A box is drawn around things to pick them.
+    in-out property <bool> band;
+    // The frames, on a page 1000 wide and so tall.
+    in-out property <string> hold-lines;
+    in-out property <float> hold-tall: 1414;
+    in-out property <[PdfGrip]> grips;
+    // Where a press is for the frame: its page and, in parts of it, a box.
+    in-out property <int> hold-page;
+    in-out property <float> hold-x;
+    in-out property <float> hold-y;
+    in-out property <float> hold-w;
+    in-out property <float> hold-h;
+    // What is pulled goes along: a piece of the page's picture.
+    in-out property <bool> ghost-on;
+    in-out property <image> ghost;
+    in-out property <int> ghost-from-x;
+    in-out property <int> ghost-from-y;
+    in-out property <int> ghost-from-w;
+    in-out property <int> ghost-from-h;
+    in-out property <float> ghost-x;
+    in-out property <float> ghost-y;
+    in-out property <float> ghost-w;
+    in-out property <float> ghost-h;
     // Bumped by Rust: the caret moved; the page or the bar takes the keys.
     in-out property <int> blink;
     in-out property <int> focus;
@@ -72,10 +110,13 @@ export global PdfBridge {
     in-out property <string> find-text;
     in-out property <string> replace-text;
 
-    // A page (from 1) and a point in parts of it; Shift.
+    // A page (from 1) and a point in parts of it; Shift or Ctrl.
     callback pressed(int, float, float, bool);
     callback dragged(int, float, float);
-    // Gives 0 nothing, 1 the text that is open, 2 a block.
+    callback released;
+    // Gives 0 nothing, 1 the text that is open, 2 a block, 3 a picture or a
+    // shape, 4 to 7 a side to pull at (across, falling, down, rising), 8 the
+    // knob that turns.
     callback hovered(int, float, float) -> int;
     callback word(float, float);
     // The open block is moved or made wider, in parts of the page.
@@ -88,6 +129,19 @@ export global PdfBridge {
     callback fill-menu(string);
     callback find(bool);
     callback replace(bool);
+
+    // The pointer over what `hovered` gave.
+    pure public function pointer(over: int) -> MouseCursor {
+        self.adding ? crosshair
+            : over == 1 || over == 2 ? text
+            : over == 3 ? move
+            : over == 4 ? ew-resize
+            : over == 5 ? nwse-resize
+            : over == 6 ? ns-resize
+            : over == 7 ? nesw-resize
+            : over == 8 ? grab
+            : default
+    }
 }
 
 // Over one page: the frames of its blocks, and the pointer.
@@ -112,7 +166,7 @@ export component PdfPage inherits Rectangle {
         property <length> px;
         property <length> py;
         property <bool> moving;
-        mouse-cursor: PdfBridge.adding ? crosshair : self.over > 0 ? text : default;
+        mouse-cursor: PdfBridge.pointer(self.over);
         pointer-event(e) => {
             if (e.kind == PointerEventKind.move && !self.pressed) {
                 self.over = PdfBridge.hovered(root.page, self.mouse-x / self.width, self.mouse-y / self.height);
@@ -124,11 +178,15 @@ export component PdfPage inherits Rectangle {
                 self.moving = false;
                 // A finger may only be moving the pages.
                 if (!root.touch) {
-                    PdfBridge.pressed(root.page, self.mouse-x / self.width, self.mouse-y / self.height, e.modifiers.shift);
+                    PdfBridge.pressed(root.page, self.mouse-x / self.width, self.mouse-y / self.height, e.modifiers.shift || e.modifiers.control);
                 }
             }
             if (e.kind == PointerEventKind.up && root.touch && !self.moving) {
                 PdfBridge.pressed(root.page, self.mouse-x / self.width, self.mouse-y / self.height, false);
+                PdfBridge.released();
+            }
+            if ((e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && !root.touch) {
+                PdfBridge.released();
             }
         }
         moved => {
@@ -167,6 +225,82 @@ component Edge inherits TouchArea {
         PdfBridge.pulled((self.ax - self.px) / PdfBridge.page-w, (self.ay - self.py) / PdfBridge.page-h);
         self.px = self.ax;
         self.py = self.ay;
+    }
+}
+
+// Over all pages: the frame of the pictures and shapes that are picked.
+// Everything is worked out in Rust; this draws it, and takes the presses on
+// the frame, which can lie beside the page.
+export component PdfHolding inherits Rectangle {
+    in property <length> from-x;
+    in property <length> from-y;
+    in property <bool> touch;
+    clip: true;
+    sheet := Rectangle {
+        x: root.from-x + PdfBridge.page-x;
+        y: root.from-y + PdfBridge.page-y;
+        width: PdfBridge.page-w;
+        height: PdfBridge.page-h;
+        if PdfBridge.ghost-on: Image {
+            x: PdfBridge.ghost-x * parent.width;
+            y: PdfBridge.ghost-y * parent.height;
+            width: PdfBridge.ghost-w * parent.width;
+            height: PdfBridge.ghost-h * parent.height;
+            source: PdfBridge.ghost;
+            source-clip-x: PdfBridge.ghost-from-x;
+            source-clip-y: PdfBridge.ghost-from-y;
+            source-clip-width: PdfBridge.ghost-from-w;
+            source-clip-height: PdfBridge.ghost-from-h;
+            image-fit: fill;
+            opacity: 0.6;
+        }
+        Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: 1000;
+            viewbox-height: PdfBridge.hold-tall;
+            commands: PdfBridge.hold-lines;
+            stroke: PdfBridge.crop ? #1d1d1f : #0071e3;
+            stroke-width: 1.5px;
+            fill: PdfBridge.band ? #0071e31f : transparent;
+        }
+        for g in PdfBridge.grips: Rectangle {
+            property <length> side: root.touch ? 14px : 9px;
+            x: g.x * parent.width - self.width / 2;
+            y: g.y * parent.height - self.height / 2;
+            width: self.side;
+            height: self.side;
+            border-radius: g.round ? self.side / 2 : 2px;
+            border-width: 1.5px;
+            border-color: PdfBridge.crop ? #ffffff : g.round ? #ffffff : #0071e3;
+            background: PdfBridge.crop ? #1d1d1f : g.round ? #0071e3 : #ffffff;
+        }
+        // It stays when a press beside the thing begins a box: the pointer is
+        // its own until the button is let go.
+        if PdfBridge.held > 0 || PdfBridge.band: TouchArea {
+            property <int> over;
+            property <length> at-x: self.x + self.mouse-x;
+            property <length> at-y: self.y + self.mouse-y;
+            x: PdfBridge.hold-x * parent.width;
+            y: PdfBridge.hold-y * parent.height;
+            width: PdfBridge.hold-w * parent.width;
+            height: PdfBridge.hold-h * parent.height;
+            mouse-cursor: PdfBridge.pointer(self.over);
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.move && !self.pressed) {
+                    self.over = PdfBridge.hovered(PdfBridge.hold-page, self.at-x / sheet.width, self.at-y / sheet.height);
+                }
+                if (e.button != PointerEventButton.left) { return; }
+                if (e.kind == PointerEventKind.down) {
+                    PdfBridge.pressed(PdfBridge.hold-page, self.at-x / sheet.width, self.at-y / sheet.height, e.modifiers.shift || e.modifiers.control);
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    PdfBridge.released();
+                }
+            }
+            moved => {
+                PdfBridge.dragged(PdfBridge.hold-page, self.at-x / sheet.width, self.at-y / sheet.height);
+            }
+        }
     }
 }
 

@@ -82,6 +82,29 @@ pub fn picture() -> Option<Vec<u8>> {
     Some(png.into_inner())
 }
 
+/// Puts a picture, from the bytes of its file, on the clipboard.
+#[cfg(not(target_os = "android"))]
+pub fn copy_picture(file: &[u8]) -> bool {
+    let Ok(img) = image::load_from_memory(file) else {
+        return false;
+    };
+    let img = img.to_rgba8();
+    let (width, height) = (img.width() as usize, img.height() as usize);
+    let bytes = img.into_raw().into();
+    let data = arboard::ImageData {
+        width,
+        height,
+        bytes,
+    };
+    with(|c| c.set_image(data).ok()).is_some()
+}
+
+/// Android: pictures stay in the app.
+#[cfg(target_os = "android")]
+pub fn copy_picture(_file: &[u8]) -> bool {
+    false
+}
+
 /// The first picture on the clipboard, as a PNG file.
 #[cfg(target_os = "android")]
 pub fn picture() -> Option<Vec<u8>> {

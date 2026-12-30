@@ -141,7 +141,7 @@ impl Frame {
     }
 
     /// A visible point (from the bottom left) in page space.
-    fn to_page(&self, u: f32, v: f32) -> (f32, f32) {
+    pub(crate) fn to_page(&self, u: f32, v: f32) -> (f32, f32) {
         let (dx, dy) = match self.turn {
             90 => (self.width - v, u),
             180 => (self.width - u, self.height - v),
