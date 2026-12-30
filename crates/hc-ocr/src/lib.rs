@@ -21,6 +21,7 @@ pub mod handwriting;
 pub mod layout;
 pub mod numbers;
 pub mod ocria;
+pub mod retype;
 pub mod source;
 
 pub use engine::{Line, Models, OcrError, Ocria, RUNTIME_FILE, Recognizer, Word};

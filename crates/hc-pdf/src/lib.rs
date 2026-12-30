@@ -33,6 +33,7 @@ pub mod pages;
 pub mod private;
 pub mod ranges;
 mod reading;
+pub mod retype;
 pub mod scan;
 mod scrub;
 pub mod secure;
@@ -190,6 +191,8 @@ pub struct Document {
     missing: Vec<char>,
     /// The headings of a laid-out document.
     headings: Vec<typeset::PlacedHeading>,
+    /// The page that is ready for a change to its text.
+    ready: Option<Box<editor::exact::Ready>>,
 }
 
 impl From<PdfDocument<'static>> for Document {
@@ -199,6 +202,7 @@ impl From<PdfDocument<'static>> for Document {
             carried: Default::default(),
             missing: Vec::new(),
             headings: Vec::new(),
+            ready: None,
         }
     }
 }

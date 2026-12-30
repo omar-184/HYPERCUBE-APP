@@ -88,6 +88,7 @@ pub const READY: &[&str] = &[
     "background",
     "certificate",
     "signatures",
+    "edit-scan",
     "form",
     "fill-form",
     "edit",
@@ -174,6 +175,13 @@ pub const TOOLS: &[Tool] = &[
         2,
     ),
     t("ocr", "Read Text (OCR)", "قراءة النص (OCR)", Group::Text, 3),
+    t(
+        "edit-scan",
+        "Edit This Scan",
+        "تحرير الصفحة الممسوحة",
+        Group::Text,
+        3,
+    ),
     t(
         "ocr-area",
         "Copy Text from an Area",
@@ -378,7 +386,7 @@ mod tests {
         // Fill In a Form (PDF24 fills forms inside its viewer), and Copy Text
         // from an Area. Links, headers, Bates numbers and backgrounds come
         // from Acrobat.
-        assert_eq!(TOOLS.len(), 45);
+        assert_eq!(TOOLS.len(), 46);
     }
 
     #[test]

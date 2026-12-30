@@ -246,6 +246,7 @@ mod tests {
                 "background",
                 "certificate",
                 "signatures",
+                "edit-scan",
             ];
             if !["read", "office", "to-pdf"].contains(id) && !own.contains(id) {
                 assert_ne!(suffix(id, Language::English), "edited", "{id}");

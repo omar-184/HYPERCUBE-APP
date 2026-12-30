@@ -16,7 +16,7 @@ use crate::{Document, Result};
 
 /// How many bytes a letter's code has in each font of the page, for the fonts
 /// where that is known.
-type Codes = HashMap<Vec<u8>, usize>;
+pub(super) type Codes = HashMap<Vec<u8>, usize>;
 
 /// What a graphics state says about space in text.
 #[derive(Clone, Default)]
@@ -130,7 +130,7 @@ fn steps(out: &mut Vec<u8>, text: &[u8], code: usize, state: &State) {
 }
 
 /// The fonts a page can name, from the page or from what it inherits.
-fn codes(doc: &lopdf::Document, page: ObjectId) -> Codes {
+pub(super) fn codes(doc: &lopdf::Document, page: ObjectId) -> Codes {
     let mut out = Codes::new();
     let Ok(fonts) = doc.get_page_fonts(page) else {
         return out;
@@ -180,6 +180,11 @@ impl Document {
 
     /// Readies a page for its text to be changed (see [`Document::edit_block`]).
     pub fn hold_page(&mut self, page: usize) -> Result<()> {
+        if let Some((doc, ready)) = super::exact::Ready::open(&self.to_bytes()?, page)? {
+            *self = doc;
+            self.ready = Some(Box::new(ready));
+            return Ok(());
+        }
         self.hold_pages(&[page])
     }
 }

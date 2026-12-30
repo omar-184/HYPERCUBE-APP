@@ -18,7 +18,10 @@ mod holding;
 mod note_list;
 pub mod notes;
 pub mod pick;
+#[cfg(test)]
+pub use pick::tests::open as open_for_tests;
 pub mod placed;
+pub mod scan;
 mod typing;
 
 use std::collections::{HashMap, HashSet};
@@ -246,7 +249,14 @@ pub fn open(ui: &AppWindow, path: &Path) -> PathBuf {
     if crate::recovery::waits(path)
         && let Ok((_, bytes)) = crate::recovery::read(path)
     {
-        if let Err(e) = keep(path, &bytes, 0) {
+        // A file without a place of its own begins with the copy: there is
+        // nothing before it to go back to.
+        let kept = if tabs::is_fresh(path) {
+            std::fs::write(path, &bytes).map_err(|e| e.to_string())
+        } else {
+            keep(path, &bytes, 0)
+        };
+        if let Err(e) = kept {
             say(ui, &e);
         }
         crate::recovery::opened(ui, path);

@@ -6,6 +6,7 @@ use pdfium_render::prelude::*;
 use unicode_bidi::{BidiInfo, Level};
 
 use super::content::{Align, Content, Look};
+use super::exact::Fates;
 use super::fonts::{self, Codes, File, Glyph};
 use super::lay::{Laid, lay, place};
 use super::page::{Block, Drawing, PageText, local, on_page};
@@ -117,6 +118,9 @@ pub struct Editing {
     codes: Vec<Codes>,
     named: HashMap<(String, bool, bool), Option<usize>>,
     measured: HashMap<(Source, char), f32>,
+    /// The codes of letters in the fonts of the page, by look, as far as the
+    /// text there tells them.
+    spelled: HashMap<usize, HashMap<char, u32>>,
     /// Letters other pages have, by font; read when one is missing.
     elsewhere: Option<HashMap<String, HashMap<char, f32>>>,
     replaced: Vec<(String, String)>,
@@ -156,7 +160,9 @@ impl Editing {
                 .map_err(engine)?;
             fonts.push((token, keeper));
         }
+        let spelled = spelled(doc, number, &text);
         Ok(Editing {
+            spelled,
             text,
             page,
             number,
@@ -822,7 +828,12 @@ impl Editing {
         if simple {
             let mut own: Vec<usize> = look.from.into_iter().collect();
             own.extend(0..self.text.drawings.len());
+            // The engine does not write letters that are drawings themselves,
+            // which have no name.
             own.retain(|&d| {
+                if self.text.drawings[d].font.is_empty() {
+                    return false;
+                }
                 let of = &self.text.looks[d];
                 of.font == look.font && of.bold == look.bold && of.italic == look.italic
             });
@@ -1050,6 +1061,16 @@ impl Editing {
             }
             let mut t = PdfPageTextObject::new(&doc.doc, &text, token, PdfPoints::new(unscaled))
                 .map_err(engine)?;
+            // The engine does not find every letter in every font; the page
+            // tells how it wrote those it has.
+            if let Source::Own(d) = s.source
+                && let Some(known) = self.spelled.get(&d)
+                && let Some(codes) = (text.chars())
+                    .map(|c| known.get(&c).copied())
+                    .collect::<Option<Vec<u32>>>()
+            {
+                t.set_charcodes(&codes).map_err(engine)?;
+            }
             let lead = offsets[0];
             if offsets.len() > 1 {
                 let rest: Vec<f32> = offsets[1..].iter().map(|o| o - lead).collect();
@@ -1207,6 +1228,14 @@ impl Editing {
         Ok(out)
     }
 
+    /// Where the block and its underlines are on the page as it was: left,
+    /// top, right and bottom in parts of it.
+    fn edges_seen(&self) -> [f32; 4] {
+        let was = &self.text.blocks[self.block];
+        let last = was.lines.last().map_or(was.first, |l| l.base);
+        self.bounds(was, was.start, was.end, was.first, last, (0.0, 0.0))
+    }
+
     /// Draws the page as it now stands, at a width in pixels.
     pub fn render(&self, width: u32) -> Result<crate::Bitmap> {
         crate::draw(&self.page, width)
@@ -1214,11 +1243,23 @@ impl Editing {
 
     /// Keeps the text shown last: writes it into the document and reads it
     /// back. False when the page does not read as it should.
-    fn keep(mut self, doc: &Document) -> Result<bool> {
+    fn keep(mut self, doc: &mut Document) -> Result<bool> {
         self.page.regenerate_content().map_err(engine)?;
+        let fates = Fates {
+            gone: self.away.iter().copied().collect(),
+            moved: std::mem::take(&mut self.shifted),
+            new: !self.added.is_empty(),
+        };
         let written = std::mem::take(&mut self.written);
         let number = self.number;
         drop(self);
+        if let Some(ready) = doc.ready.take().filter(|r| r.page == number) {
+            // Otherwise the engine has written the page.
+            match ready.write(doc, &fates)? {
+                Some(bytes) => *doc = Document::from_bytes(bytes)?,
+                None => return Err(PdfError::Invalid(ELSEWHERE.into())),
+            }
+        }
         if written.is_empty() {
             return Ok(true);
         }
@@ -1240,6 +1281,131 @@ impl Editing {
                 })
         }))
     }
+}
+
+const ELSEWHERE: &str = "something else on the page would change with this text, so nothing was \
+                         changed";
+
+/// How wide a page is drawn, in dots, to see that the rest of it is the same.
+const LOOK: u32 = 1000;
+
+/// Whether two pictures of a page are the same but for some areas (left, top,
+/// right and bottom in parts of the page).
+fn same_around(a: &crate::Bitmap, b: &crate::Bitmap, areas: &[[f32; 4]]) -> bool {
+    if (a.width, a.height) != (b.width, b.height) {
+        return false;
+    }
+    let (w, h) = (a.width as usize, a.height as usize);
+    // Letters reach a little out of their lines.
+    let near = 0.006 * w as f32;
+    let areas: Vec<[f32; 4]> = (areas.iter())
+        .map(|[l, t, r, b]| {
+            let (w, h) = (w as f32, h as f32);
+            [l * w - near, t * h - near, r * w + near, b * h + near]
+        })
+        .collect();
+    let mut other = 0;
+    for (p, (a, b)) in a.rgba.chunks(4).zip(b.rgba.chunks(4)).enumerate() {
+        if a == b {
+            continue;
+        }
+        let far: i32 = (0..3)
+            .map(|c| (i32::from(a[c]) - i32::from(b[c])).abs())
+            .sum();
+        let (x, y) = ((p % w) as f32, (p / w) as f32);
+        let inside = |r: &[f32; 4]| x >= r[0] && y >= r[1] && x <= r[2] && y <= r[3];
+        if far > 240 && !areas.iter().any(inside) {
+            other += 1;
+        }
+    }
+    other <= 12
+}
+
+/// How each look's font writes the letters the page has in it.
+fn spelled(doc: &Document, page: usize, text: &PageText) -> HashMap<usize, HashMap<char, u32>> {
+    let Some(ready) = doc.ready.as_ref().filter(|r| r.page == page) else {
+        return HashMap::new();
+    };
+    let codes = ready.codes();
+    let mut letters: HashMap<usize, Vec<(f32, char)>> = HashMap::new();
+    let mut font_of: HashMap<usize, &[u8]> = HashMap::new();
+    for m in &text.marks {
+        // The codes stand as they are drawn, from the left. The order of
+        // reading is another one beside Arabic: "HC-0042" may come as "0042-HC".
+        let left = m.spot.start.min(m.spot.end);
+        letters.entry(m.object).or_default().push((left, m.c));
+        if let Some((font, _)) = codes.get(&m.object) {
+            font_of.insert(m.look, font);
+        }
+    }
+    (letters.values_mut()).for_each(|l| l.sort_by(|a, b| a.0.total_cmp(&b.0)));
+    // The spaces are not among the letters. The code of a font's space is the
+    // one that is there as often as letters are missing, most of the time.
+    let mut votes: HashMap<&[u8], HashMap<u32, usize>> = HashMap::new();
+    for (object, letters) in &letters {
+        let Some((font, codes)) = codes.get(object) else {
+            continue;
+        };
+        let Some(spaces) = codes.len().checked_sub(letters.len()).filter(|n| *n > 0) else {
+            continue;
+        };
+        let once: std::collections::BTreeSet<u32> = codes.iter().copied().collect();
+        for code in once {
+            if codes.iter().filter(|c| **c == code).count() == spaces {
+                *votes.entry(font).or_default().entry(code).or_default() += 1;
+            }
+        }
+    }
+    let blank = |font: &[u8]| {
+        let votes = votes.get(font)?;
+        let most = votes.values().max()?;
+        let mut first: Vec<u32> = (votes.iter())
+            .filter(|(_, n)| *n == most)
+            .map(|(c, _)| *c)
+            .collect();
+        first.sort_unstable();
+        match first[..] {
+            [one] => Some(one),
+            _ => [32, 3].into_iter().find(|c| first.contains(c)),
+        }
+    };
+    // A letter with two codes is left to the engine; so is one that changes
+    // its shape beside others.
+    let mut by_font: HashMap<&[u8], HashMap<char, Option<u32>>> = HashMap::new();
+    for (object, letters) in &letters {
+        let Some((font, codes)) = codes.get(object) else {
+            continue;
+        };
+        let blank = blank(font);
+        let written: Vec<u32> = (codes.iter().copied())
+            .filter(|c| Some(*c) != blank)
+            .collect();
+        if written.len() != letters.len() {
+            continue;
+        }
+        let known = by_font.entry(font).or_default();
+        if let Some(b) = blank {
+            known.insert(' ', Some(b));
+        }
+        for (code, (_, c)) in written.into_iter().zip(letters) {
+            let had = known.entry(*c).or_insert(Some(code));
+            if *had != Some(code) || joins(*c) {
+                *had = None;
+            }
+        }
+    }
+    (font_of.into_iter())
+        .filter_map(|(look, font)| {
+            let known = by_font.get(font)?;
+            Some((
+                look,
+                known
+                    .iter()
+                    .filter_map(|(c, n)| Some((*c, (*n)?)))
+                    .collect(),
+            ))
+        })
+        .collect()
 }
 
 /// Letters for comparing: joined shapes and signs with two codes are one, and
@@ -1526,10 +1692,16 @@ impl Document {
         content: &Content,
         open: impl Fn(&Document) -> Result<Editing>,
     ) -> Result<Outcome> {
+        let before = self.render(page, LOOK)?;
         self.hold_page(page)?;
         let mut editing = open(self)?;
+        let was = editing.edges_seen();
         let out = editing.show(self, content)?;
         if editing.keep(self)? {
+            let after = self.render(page, LOOK)?;
+            if !same_around(&before, &after, &[was, out.bounds]) {
+                return Err(PdfError::Invalid(ELSEWHERE.into()));
+            }
             return Ok(out);
         }
         Err(PdfError::Invalid(

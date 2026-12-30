@@ -23,7 +23,7 @@
 )]
 
 mod det;
-mod img;
+pub(crate) mod img;
 mod page;
 pub(crate) mod pool;
 mod rec;

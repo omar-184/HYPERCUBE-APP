@@ -6,6 +6,7 @@
 //! to the program. Nothing is downloaded.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,7 @@ use hc_ui::checks::{self, Checks, Item, Status};
 use hc_ui::form::{copy_path_as, suffix};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, SharedString};
 
+use crate::pdf_edit::scan::Scan;
 use crate::ui::{AppWindow, OcrBridge};
 use crate::{file_name, language, with_state};
 
@@ -148,6 +150,9 @@ pub struct Run {
     numbers: Vec<Vec<Number>>,
     crops: Vec<Vec<Crop>>,
     checks: Checks,
+    /// The page of the open PDF whose ink is to become text, instead of a
+    /// file to write.
+    scan: Option<Scan>,
 }
 
 thread_local! {
@@ -252,6 +257,19 @@ fn work(
         Output::Searchable => copy_path_as(&named, suffix("ocr", lang), Some("pdf")),
         Output::File(f) => copy_path_as(&named, suffix("ocr-text", lang), Some(f.ext())),
     };
+    let run = run_of(read, source, output, kind, base);
+    write(&run, &run.pages, false)?;
+    Ok((run, stopped))
+}
+
+/// What was read, ready for its numbers to be checked.
+fn run_of(
+    read: Vec<(usize, Page, Picture)>,
+    source: PathBuf,
+    output: PathBuf,
+    kind: Output,
+    base: Option<PathBuf>,
+) -> Run {
     let mut pages = Vec::new();
     let mut numbers = Vec::new();
     let mut crops = Vec::new();
@@ -275,7 +293,7 @@ fn work(
         numbers.push(nums);
         pages.push((n, page));
     }
-    let run = Run {
+    Run {
         source,
         output,
         kind,
@@ -284,9 +302,107 @@ fn work(
         numbers,
         crops,
         checks: Checks::new(items),
+        scan: None,
+    }
+}
+
+/// Shows the numbers of a page that is to become text, the doubtful ones
+/// first. Gives everything back when there is no number.
+pub(crate) fn check_scan(ui: &AppWindow, scan: Scan, page: Page) -> Option<(Scan, Page)> {
+    let number = scan.page();
+    let none = PathBuf::new();
+    let picture = Picture {
+        rgb: scan.picture.rgb.clone(),
+        ..scan.picture
     };
-    write(&run, &run.pages, false)?;
-    Ok((run, stopped))
+    let read = vec![(number, page, picture)];
+    let mut run = run_of(read, none.clone(), none, Output::Searchable, None);
+    let (_, all, flagged) = run.checks.counts();
+    if all == 0 {
+        return Some((scan, run.pages.pop()?.1));
+    }
+    run.checks.set_flagged_only(flagged > 0);
+    run.scan = Some(scan);
+    RUN.with(|r| *r.borrow_mut() = Some(run));
+    let b = ui.global::<OcrBridge>();
+    b.set_can_check(false);
+    b.set_scan(true);
+    b.set_status(
+        match language() {
+            Language::English => {
+                "A line with a flagged number stays as the picture until you confirm or fix the number."
+            }
+            Language::Arabic => "السطر الذي فيه رقم مُعلَّم يبقى صورة حتى تؤكد الرقم أو تصححه.",
+        }
+        .into(),
+    );
+    b.set_check_open(true);
+    show_check(ui);
+    None
+}
+
+/// Ends the check of a scan: its text goes on the page. Lines with a doubtful
+/// number that nobody looked at stay ink.
+fn put_scan(ui: &AppWindow) {
+    ui.global::<OcrBridge>().set_check_open(false);
+    let Some(mut run) = RUN.with(|r| r.borrow_mut().take()) else {
+        return;
+    };
+    let (Some(scan), Some(page)) = (run.scan.take(), run.fixed().pop()) else {
+        return;
+    };
+    let stay = run.unsure_lines(&page.1);
+    crate::pdf_edit::scan::put(ui, scan, page.1, stay, run.checks.done());
+}
+
+/// The lines of the scan being checked that would stay ink now, and its page.
+#[cfg(test)]
+pub(crate) fn scan_lines() -> Option<(BTreeSet<usize>, Page)> {
+    RUN.with(|r| {
+        let r = r.borrow();
+        let run = r.as_ref()?;
+        let page = run.fixed().pop()?.1;
+        Some((run.unsure_lines(&page), page))
+    })
+}
+
+impl Run {
+    /// The pages with the numbers as they were put right.
+    fn fixed(&self) -> Vec<(usize, Page)> {
+        let fixes = self.checks.fixes();
+        (self.pages.iter().enumerate())
+            .map(|(pi, (n, page))| {
+                let mine: Vec<(&Number, &str)> = fixes
+                    .iter()
+                    .filter(|(p, _, _)| *p == pi)
+                    .map(|(_, ni, t)| (&self.numbers[pi][*ni], t.as_str()))
+                    .collect();
+                let fixed = if mine.is_empty() {
+                    page.clone()
+                } else {
+                    hc_ocr::numbers::apply_fixes(page, &mine)
+                };
+                (*n, fixed)
+            })
+            .collect()
+    }
+
+    /// The lines of the first page, as it is in `fixed`, with a flagged
+    /// number that nobody looked at.
+    fn unsure_lines(&self, fixed: &Page) -> BTreeSet<usize> {
+        let unsure: Vec<[f32; 4]> = (self.checks.items().iter())
+            .filter(|i| i.page == 0 && !i.flags.is_empty() && i.status == Status::Open)
+            .map(|i| self.pages[0].1.lines[self.numbers[0][i.number].line].bbox)
+            .collect();
+        (fixed.lines.iter().enumerate())
+            .filter(|(_, l)| {
+                let [x0, y0, x1, y1] = l.bbox;
+                let (x, y) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                (unsure.iter()).any(|b| x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3])
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
 }
 
 /// Stops reading after the page being read.
@@ -457,28 +573,9 @@ fn save_checked(ui: &AppWindow) {
     let result = RUN.with(|r| {
         let r = r.borrow();
         let run = r.as_ref().ok_or("nothing to save")?;
-        let fixes = run.checks.fixes();
-        let pages: Vec<(usize, Page)> = run
-            .pages
-            .iter()
-            .enumerate()
-            .map(|(pi, (n, page))| {
-                let mine: Vec<(&Number, &str)> = fixes
-                    .iter()
-                    .filter(|(p, _, _)| *p == pi)
-                    .map(|(_, ni, t)| (&run.numbers[pi][*ni], t.as_str()))
-                    .collect();
-                let fixed = if mine.is_empty() {
-                    page.clone()
-                } else {
-                    hc_ocr::numbers::apply_fixes(page, &mine)
-                };
-                (*n, fixed)
-            })
-            .collect();
         let done = run.checks.done();
-        write(run, &pages, done)?;
-        Ok::<_, String>((file_name(&run.output), done, fixes.len()))
+        write(run, &run.fixed(), done)?;
+        Ok::<_, String>((file_name(&run.output), done, run.checks.fixes().len()))
     });
     let b = ui.global::<OcrBridge>();
     match result {
@@ -576,11 +673,22 @@ pub fn wire(ui: &AppWindow) {
         match what.as_str() {
             "stop" => stop(),
             "check" => {
+                ui.global::<OcrBridge>().set_scan(false);
                 ui.global::<OcrBridge>().set_status(SharedString::new());
                 ui.global::<OcrBridge>().set_check_open(true);
                 show_check(&ui);
             }
-            "close" => ui.global::<OcrBridge>().set_check_open(false),
+            "close" => {
+                ui.global::<OcrBridge>().set_check_open(false);
+                RUN.with(|r| {
+                    let mut r = r.borrow_mut();
+                    if r.as_ref().is_some_and(|r| r.scan.is_some()) {
+                        *r = None;
+                    }
+                });
+            }
+            "edit-scan" => crate::pdf_edit::placed::start(&ui, "edit-scan"),
+            "put" => put_scan(&ui),
             "next" => {
                 RUN.with(|r| r.borrow_mut().as_mut().map(|r| r.checks.next()));
                 show_check(&ui);

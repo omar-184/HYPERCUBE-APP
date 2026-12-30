@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use fontdb::{Database, Source, Weight};
-use rustybuzz::ttf_parser::{Permissions, Tag};
+use rustybuzz::ttf_parser::{self, Permissions, Tag};
 use rustybuzz::{Direction, Face, Feature, UnicodeBuffer};
 
 use crate::{PdfError, Result};
@@ -287,7 +287,8 @@ impl Codes {
         let font = subsetter::subset((*file.data).as_ref(), file.index, &kept).map_err(|e| {
             PdfError::Invalid(format!("the font {} cannot be used: {e}", file.family))
         })?;
-        Ok((font, self.to_unicode(), shapes))
+        let letters = self.to_unicode();
+        Ok((marked(font, letters.as_bytes()), letters, shapes))
     }
 
     fn to_unicode(&self) -> String {
@@ -316,6 +317,104 @@ impl Codes {
         out.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
         out
     }
+}
+
+/// The font under a name of its own, such as "ABCDEF+Carlito", as the PDF
+/// standard asks for a font with only some letters. PDFium takes two fonts
+/// of one name on a page for one font, and draws one with the other's codes.
+fn marked(font: Vec<u8>, letters: &[u8]) -> Vec<u8> {
+    renamed(&font, letters).unwrap_or(font)
+}
+
+fn renamed(font: &[u8], letters: &[u8]) -> Option<Vec<u8>> {
+    let raw = ttf_parser::RawFace::parse(font, 0).ok()?;
+    let face = ttf_parser::Face::parse(font, 0).ok()?;
+    let named = |id: u16| {
+        (face.names().into_iter())
+            .filter(|n| n.name_id == id)
+            .find_map(|n| n.to_string())
+    };
+    let family = named(1).unwrap_or_else(|| "Font".into());
+    let style = named(2).unwrap_or_else(|| "Regular".into());
+    let own = named(6).unwrap_or_else(|| format!("{}-{style}", family.replace(' ', "")));
+    // The same letters of the same font always get the same mark.
+    let mut sum = 0xcbf2_9ce4_8422_2325_u64;
+    for b in font.iter().chain(letters) {
+        sum = (sum ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let mark: String = (0..6)
+        .map(|_| {
+            let c = b'A' + (sum % 26) as u8;
+            sum /= 26;
+            char::from(c)
+        })
+        .collect();
+
+    let texts = [(1_u16, family), (2, style), (6, format!("{mark}+{own}"))];
+    let (mut records, mut held) = (Vec::new(), Vec::new());
+    for (id, text) in &texts {
+        let text: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        // For Windows, in Unicode, in English.
+        let at = held.len() as u16;
+        for v in [3, 1, 0x409, *id, text.len() as u16, at] {
+            records.extend(v.to_be_bytes());
+        }
+        held.extend(text);
+    }
+    let count = texts.len() as u16;
+    let mut names: Vec<u8> = [0, count, 6 + 12 * count]
+        .iter()
+        .flat_map(|v: &u16| v.to_be_bytes())
+        .collect();
+    names.extend(records);
+    names.extend(held);
+
+    let name = Tag::from_bytes(b"name");
+    let mut tables: Vec<(Tag, &[u8])> = (raw.table_records.into_iter())
+        .filter(|r| r.tag != name)
+        .map(|r| raw.table(r.tag).map(|t| (r.tag, t)))
+        .collect::<Option<_>>()?;
+    tables.push((name, &names));
+    tables.sort_by_key(|t| t.0);
+    let n = tables.len() as u16;
+    let steps = n.ilog2() as u16;
+    let near = 16 << steps;
+    let mut out = font.get(..4)?.to_vec();
+    for v in [n, near, steps, n * 16 - near] {
+        out.extend(v.to_be_bytes());
+    }
+    let mut at = 12 + 16 * tables.len();
+    for (tag, data) in &tables {
+        out.extend(tag.to_bytes());
+        for v in [total(data), at as u32, data.len() as u32] {
+            out.extend(v.to_be_bytes());
+        }
+        at += data.len().next_multiple_of(4);
+    }
+    let mut head = None;
+    for (tag, data) in &tables {
+        if &tag.to_bytes() == b"head" {
+            head = Some(out.len() + 8);
+        }
+        out.extend(*data);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    // The sum over the whole file, which stands in its head.
+    if let Some(at) = head {
+        out.get_mut(at..at + 4)?.fill(0);
+        let sum = 0xb1b0_afba_u32.wrapping_sub(total(&out));
+        out[at..at + 4].copy_from_slice(&sum.to_be_bytes());
+    }
+    Some(out)
+}
+
+/// The sum of a font table, as its standard counts it.
+fn total(data: &[u8]) -> u32 {
+    data.chunks(4).fold(0, |sum: u32, c| {
+        let mut four = [0; 4];
+        four[..c.len()].copy_from_slice(c);
+        sum.wrapping_add(u32::from_be_bytes(four))
+    })
 }
 
 #[cfg(test)]
@@ -355,5 +454,16 @@ mod tests {
         assert!(font.len() * 4 < crate::arabic_font().len());
         assert!(names.contains("<0001> <0645>"));
         assert_eq!(map, [0, 0, 0, 1, 0, 2, 0, 3]);
+        // Its name is its own, and the file is still sound.
+        assert_eq!(total(&font), 0xb1b0_afba);
+        let face = ttf_parser::Face::parse(&font, 0).unwrap();
+        let own = (face.names().into_iter())
+            .find(|n| n.name_id == 6)
+            .and_then(|n| n.to_string())
+            .unwrap();
+        assert!(
+            is_part(&own) && plain_name(&own) == "notosansarabic",
+            "{own}"
+        );
     }
 }

@@ -183,6 +183,8 @@ pub fn flag_label(code: &str, lang: Language) -> &'static str {
         ("sign", Language::Arabic) => "علامة بجانبه تعذّرت قراءتها",
         ("empty-cell", Language::English) => "A result in this row is missing",
         ("empty-cell", Language::Arabic) => "نتيجة ناقصة في هذا الصف",
+        ("date", Language::English) => "There is no such date",
+        ("date", Language::Arabic) => "لا يوجد تاريخ كهذا",
         ("low-score", Language::English) => "The reader was unsure",
         ("low-score", Language::Arabic) => "القارئ لم يكن متأكدًا",
         (_, Language::English) => "Check this number",

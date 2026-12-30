@@ -497,8 +497,14 @@ msgstr "إيقاف"
 msgid "Check numbers"
 msgstr "مراجعة الأرقام"
 
-msgid "This page is a picture. Read its text?"
-msgstr "هذه الصفحة صورة. هل تريد قراءة نصها؟"
+msgid "This page is a picture. Read its text, or make it text that you can change?"
+msgstr "هذه الصفحة صورة. هل تريد قراءة نصها، أم تحويلها إلى نص يمكنك تغييره؟"
+
+msgid "Edit this scan"
+msgstr "تحرير الصفحة الممسوحة"
+
+msgid "Put text on the page"
+msgstr "وضع النص في الصفحة"
 
 msgid "Read text"
 msgstr "قراءة النص"

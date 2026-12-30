@@ -208,6 +208,13 @@ pub const ABOUT: &[About] = &[
         "url|web address|hyperlink|mail|عنوان|موقع|رابط",
     ),
     a(
+        "edit-scan",
+        "M3 8V4h4 M17 4h4v4 M7 20H3v-4 M7 9h8 M7 13h4 M12 20l1-3.500 6-6 2.500 2.500-6 6z",
+        "Turns the page of a scan into text that you can change. Shows the numbers beside the original to be checked first.",
+        "يحوّل صفحة ممسوحة ضوئيًا إلى نص يمكنك تغييره. ويعرض الأرقام بجانب الأصل لمراجعتها أولًا.",
+        "scanned|change scan|picture to text|edit picture|convert scan|ممسوح|تعديل الصورة|صفحة مصورة",
+    ),
+    a(
         "ocr",
         "M3 8V4h4 M17 4h4v4 M21 16v4h-4 M7 20H3v-4 M7 9h10 M7 12h10 M7 15h6",
         "Reads the text in scans and photos, on this device.",

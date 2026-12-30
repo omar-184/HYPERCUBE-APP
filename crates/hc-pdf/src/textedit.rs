@@ -619,7 +619,7 @@ impl Document {
         let area = area
             .clipped()
             .ok_or_else(|| PdfError::Invalid("the area is off the page".into()))?;
-        self.hold_page(area.page)?;
+        self.hold_pages(&[area.page])?;
         let page = self.page(area.page)?;
         let [l, b, r, t] = Frame::of(&page)?.corners(&area);
         let inside = |(x, y): (f32, f32)| (l..=r).contains(&x) && (b..=t).contains(&y);

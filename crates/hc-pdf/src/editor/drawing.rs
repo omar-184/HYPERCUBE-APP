@@ -274,6 +274,8 @@ pub(crate) struct Drawing {
     extra: Vec<Range>,
     /// `q` without a `Q` at the end.
     missing: usize,
+    /// It ends in the state it began in.
+    closed: bool,
 }
 
 /// Finds things a drawing names.
@@ -455,6 +457,7 @@ impl Drawing {
             items: Vec::new(),
             extra: Vec::new(),
             missing: 0,
+            closed: false,
         };
         let mut levels = vec![Rc::new(State::new())];
         let mut path = Path::default();
@@ -736,6 +739,14 @@ impl Drawing {
             given.clear();
         }
         out.missing = levels.len() - 1;
+        let low = &levels[0];
+        out.closed = out.missing == 0
+            && out.extra.is_empty()
+            && low.matrix == SAME
+            && low.clips.is_empty()
+            && low.set.is_empty()
+            && low.room == [0.0; 3]
+            && !low.by_text;
         if text.from.is_some() || deep != 0 {
             return None;
         }
@@ -891,7 +902,9 @@ impl Drawing {
         parts.extend(self.extra.iter().map(|r| (*r, Vec::new())));
         parts.sort_by_key(|(r, _)| *r);
         let mut out = Vec::with_capacity(self.data.len() + 256);
-        out.extend_from_slice(b"q\n");
+        if !self.closed {
+            out.extend_from_slice(b"q\n");
+        }
         let mut copied = 0;
         for ((from, to), new) in parts {
             out.extend_from_slice(&self.data[copied..from]);
@@ -904,7 +917,7 @@ impl Drawing {
         for _ in 0..self.missing {
             out.extend_from_slice(b"\nQ");
         }
-        out.extend_from_slice(b"\nQ\n");
+        out.extend_from_slice(if self.closed { b"\n" } else { b"\nQ\n" });
         out.extend_from_slice(last);
         out
     }

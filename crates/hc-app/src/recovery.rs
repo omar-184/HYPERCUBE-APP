@@ -306,3 +306,31 @@ pub fn read_with<T>(
         ))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A copy whose file is open already gets a new place, which is empty at
+    /// first: Undo must not go back to that.
+    #[test]
+    fn a_kept_pdf_with_a_new_place_begins_with_its_copy() {
+        let ui = crate::pdf_edit::open_for_tests("kept.pdf");
+        let dir = crate::scratch::dir("test").unwrap();
+        let bytes = std::fs::read(dir.join("kept.pdf")).unwrap();
+        let (copy, path) = (dir.join("0.pdf"), dir.join("kept 2.pdf"));
+        std::fs::write(&copy, &bytes).unwrap();
+        std::fs::write(&path, []).unwrap();
+        let left = Left {
+            from: dir.join("kept.pdf"),
+            fresh: true,
+            when: None,
+            copy,
+        };
+        RECOVERY.with_borrow_mut(|r| r.from_copy.insert(path.clone(), left));
+        with_state(|s| s.tabs.add(path.clone(), file_name(&path), true));
+        assert_eq!(crate::pdf_edit::open(&ui, &path), path);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(!waits(&path));
+    }
+}

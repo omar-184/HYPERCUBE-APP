@@ -30,6 +30,9 @@ pub enum Flag {
     SignLost,
     /// Another cell of its table row, in a column of results, is empty.
     EmptyCell,
+    /// It is written like a date, and there is no such day (`12026-12-16`,
+    /// `2026-13-05`).
+    NoSuchDate,
     /// The engine itself was unsure.
     LowScore,
 }
@@ -44,6 +47,7 @@ impl Flag {
             Flag::UnitGarbled => "unit",
             Flag::SignLost => "sign",
             Flag::EmptyCell => "empty-cell",
+            Flag::NoSuchDate => "date",
             Flag::LowScore => "low-score",
         }
     }
@@ -143,6 +147,29 @@ fn is_date(t: &str) -> bool {
             .iter()
             .all(|p| !p.is_empty() && p.chars().all(|c| digit(c).is_some()))
         && (parts[0].chars().count() == 4 || parts[2].chars().count() == 4)
+}
+
+/// Written like a date with a whole year, but no day has it.
+fn no_such_date(t: &str) -> bool {
+    let read = |p: &str| -> Option<(usize, u32)> {
+        let digits: Option<Vec<u32>> = p.chars().map(digit).collect();
+        let digits = digits.filter(|d| (1..=6).contains(&d.len()))?;
+        Some((digits.len(), digits.iter().fold(0, |v, d| v * 10 + d)))
+    };
+    let parts: Option<Vec<(usize, u32)>> = t
+        .trim_end_matches('.')
+        .split(['-', '/'])
+        .map(read)
+        .collect();
+    let (year, others) = match parts.as_deref() {
+        Some([y @ (4.., _), a @ (..=2, _), b @ (..=2, _)]) => (y, [a.1, b.1]),
+        Some([a @ (..=2, _), b @ (..=2, _), y @ (4.., _)]) => (y, [a.1, b.1]),
+        _ => return false,
+    };
+    let [low, high] = [others[0].min(others[1]), others[0].max(others[1])];
+    // Islamic years count, too.
+    let possible = year.0 == 4 && (1300..2200).contains(&year.1);
+    !(possible && (1..=12).contains(&low) && high <= 31)
 }
 
 /// Break one line into tokens, splitting `a-b` ranges and `-b` after a
@@ -319,6 +346,9 @@ fn line_flags(toks: &mut [Token], whole_cell: bool) {
         let last = dots.clone().next_back().map_or(0, |p| p.chars().count());
         if dots.count() == 3 && last != 4 && t.chars().all(|c| digit(c).is_some() || c == '.') {
             toks[i].flags.push(Flag::DecimalShift);
+        }
+        if no_such_date(&t) {
+            toks[i].flags.push(Flag::NoSuchDate);
         }
         // `10/L`, `1/109`: 10⁹ lost its power
         if matches!(

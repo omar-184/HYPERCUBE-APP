@@ -19,6 +19,7 @@ mod arrange;
 mod blocks;
 mod content;
 pub(crate) mod drawing;
+pub(crate) mod exact;
 mod fonts;
 mod lay;
 mod page;
@@ -34,6 +35,6 @@ pub use things::{
 };
 pub use write::{Editing, Outcome, SeenLine, TextBlock};
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod things_tests;

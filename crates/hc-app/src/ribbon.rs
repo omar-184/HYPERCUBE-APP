@@ -300,7 +300,7 @@ const OWN: &[Own] = &[
 /// `pdf:ID` is a tool of the app; the others are the PDF editor's own.
 #[rustfmt::skip]
 const PDF: Everyday = &[
-    ("Home", "Edit", &["edit-text", "add-text"]),
+    ("Home", "Edit", &["edit-text", "add-text", "pdf:edit-scan"]),
     ("Home", "Clipboard", &["paste", "cut", "copy"]),
     ("Home", "Font", &["font", "size", "bold", "italic", "underline", "strike", "color"]),
     ("Home", "Paragraph", &["left", "center", "right", "justify", "ltr", "rtl", "spacing"]),
