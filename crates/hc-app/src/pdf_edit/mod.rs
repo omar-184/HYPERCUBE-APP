@@ -7,7 +7,13 @@
 //! is showing the file from before. Save puts the last one in the place of
 //! the opened file, which is kept as a backup.
 
+mod certificate;
+#[cfg(test)]
+pub use certificate::sheet_example as certificate_example;
+pub use certificate::{folder, keep_private};
+
 pub mod draw;
+mod fields;
 mod holding;
 mod note_list;
 pub mod notes;
@@ -60,6 +66,10 @@ pub struct PdfState {
     /// The step that is saved.
     saved: Option<usize>,
     may: May,
+    /// It was signed here since it was opened.
+    signs: bool,
+    /// Its signatures were told about, if it has any.
+    greeted: bool,
     /// Text is changed, not only read.
     on: bool,
     /// The next press begins new text.
@@ -103,6 +113,8 @@ impl PdfState {
             at: 0,
             saved: Some(0),
             may: May::Unknown,
+            signs: false,
+            greeted: false,
             on: false,
             adding: false,
             blocks: HashMap::new(),
@@ -251,6 +263,7 @@ pub fn opened(ui: &AppWindow) {
     ui.global::<PdfBridge>().set_open(true);
     ribbon::refresh(ui);
     show(ui);
+    certificate::greet(ui);
 }
 
 /// Another kind of file comes into view, or Home.
@@ -423,6 +436,10 @@ fn step(ui: &AppWindow, by: isize) {
         let to = p.at.checked_add_signed(by)?;
         let page = p.steps.get(to.max(p.at))?.page;
         p.at = to;
+        if p.signs {
+            // This version may be signed, or no longer.
+            p.may = May::Unknown;
+        }
         stands_for(&p.path, Some(p.file().to_path_buf()));
         Some(page)
     });
@@ -500,15 +517,25 @@ fn save_copy(ui: &AppWindow) {
 /// Does `then` if the file may be changed. A file with a password or limits
 /// has to be unlocked first; changing one with a certificate signature is
 /// asked about once.
-pub fn allowed(ui: &AppWindow, then: impl FnOnce(&AppWindow) + Send + 'static) {
+pub fn allowed<F: FnOnce(&AppWindow) + Send + 'static>(ui: &AppWindow, then: F) {
+    guarded(ui, false, then);
+}
+
+/// Does `then` when the file has no password. Signing asks this: another
+/// signature does not break those that are there.
+fn unlocked(ui: &AppWindow, then: Box<dyn FnOnce(&AppWindow) + Send>) {
+    guarded(ui, true, then);
+}
+
+fn guarded(ui: &AppWindow, signs: bool, then: impl FnOnce(&AppWindow) + Send + 'static) {
     match with(|p| p.may) {
         Some(May::Yes) => return then(ui),
         Some(May::Unknown) => {}
         _ => return,
     }
-    let Some(file) = with(|p| {
+    let Some((path, file)) = with(|p| {
         p.may = May::Asked;
-        p.path.clone()
+        (p.path.clone(), p.file().to_path_buf())
     }) else {
         return;
     };
@@ -519,7 +546,7 @@ pub fn allowed(ui: &AppWindow, then: impl FnOnce(&AppWindow) + Send + 'static) {
             || hc_pdf::secure::limits(&bytes) != hc_pdf::secure::Limits::default();
         let signed = hc_pdf::secure::is_signed(&bytes);
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            if with(|p| p.path == file) != Some(true) {
+            if with(|p| p.path == path) != Some(true) {
                 return;
             }
             with(|p| p.may = May::Unknown);
@@ -531,6 +558,8 @@ pub fn allowed(ui: &AppWindow, then: impl FnOnce(&AppWindow) + Send + 'static) {
                         "هذا الملف محمي. أزل الحماية أولًا: تبويب «حماية» ثم «فتح قفل PDF»، وسيطلب كلمة المرور.",
                     ),
                 );
+            } else if signs {
+                then(&ui);
             } else if signed {
                 ask_signed(&ui, then);
             } else {
@@ -1243,12 +1272,7 @@ fn use_tool(ui: &AppWindow, id: &str) {
     settle(ui);
     notes::put_away(ui);
     set_on(ui, false);
-    match crate::marking::of_button(id) {
-        Some((tool, kind)) => {
-            crate::marking::start(ui, tool, Some(kind));
-        }
-        None => ui.invoke_pick_tool(id.into()),
-    }
+    ui.invoke_pick_tool(id.into());
 }
 
 /// Finds the next place of the text in the bar.
@@ -1764,6 +1788,7 @@ pub fn wire(ui: &AppWindow) {
     notes::wire(ui);
     note_list::wire(ui);
     placed::wire(ui);
+    certificate::wire(ui);
     let b = ui.global::<PdfBridge>();
     let w = ui.as_weak();
     b.on_pressed(move |page, x, y, shift| press(&w.unwrap(), page, x, y, shift));

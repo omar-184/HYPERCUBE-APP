@@ -22,6 +22,16 @@ export component NoteSpots inherits Rectangle {
         border-radius: 2px;
         border-color: #0071e3;
         background: #0071e322;
+        if l.label != "": Text {
+            x: 3px;
+            width: parent.width - 6px;
+            height: parent.height;
+            text: l.label;
+            color: #0050a0;
+            font-size: min(11px, parent.height * 0.8);
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
     for h in PdfBridge.hots: TouchArea {
         property <length> at-x: self.x + self.mouse-x;

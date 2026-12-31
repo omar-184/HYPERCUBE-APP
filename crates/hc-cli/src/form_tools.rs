@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use hc_pdf::Document;
+use hc_pdf::forms::boxes::{self, FieldBox};
 use hc_pdf::forms::{NewKind, add_field, fields, fill};
 use hc_pdf::markup::Area;
 
@@ -13,9 +14,20 @@ pub const HELP: &str = "\
 Forms and text (AREA as for the markup tools):
   hc pdf form IN                      List form fields and their values
   hc pdf form IN OUT NAME=VALUE ...   Fill fields (check boxes take yes/no)
-  hc pdf form IN OUT add text|lines|check NAME AREA
+  hc pdf form IN OUT add text|lines|check|signature NAME AREA
   hc pdf form IN OUT add choice NAME AREA \"Option 1, Option 2\"
-                                      Add a field (lines = text on several lines)
+  hc pdf form IN OUT add radio NAME AREA OPTION
+                                      Add a field (lines = text on several lines;
+                                      radio buttons with one NAME are a group)
+  hc pdf form IN boxes                List the boxes of the fields: PAGE:NUMBER,
+                                      place in points, and settings
+  hc pdf form IN OUT set PAGE:NUMBER SETTING=VALUE ...
+                                      name, tip, required, locked, lines, limit,
+                                      choices (\"A, B\"), default (yes/no or text)
+  hc pdf form IN OUT move PAGE:NUMBER AREA
+  hc pdf form IN OUT delete PAGE:NUMBER
+  hc pdf form IN OUT order PAGE NUMBER,NUMBER,...
+                                      The order of the Tab key
   hc pdf edit IN OUT replace OLD NEW [--pages PAGES] [--parts]
                                       Replace words in the page text
                                       (--parts: also inside longer words and numbers)
@@ -59,6 +71,49 @@ fn area(s: &str) -> Result<Area, String> {
     Area::parse(s).map_err(|e| format!("{e}\n"))
 }
 
+/// PAGE:NUMBER of a box.
+fn box_at(text: &str) -> Result<(usize, usize), String> {
+    text.split_once(':')
+        .and_then(|(p, n)| Some((p.parse().ok()?, n.parse().ok()?)))
+        .ok_or_else(|| format!("`{text}`: write PAGE:NUMBER, as `hc pdf form IN boxes` shows\n"))
+}
+
+/// A box and its settings on one line.
+fn line(b: &FieldBox) -> String {
+    let [l, t, r, bottom] = b.bounds;
+    let s = &b.settings;
+    let mut out = format!(
+        "{}:{}  {}  {}  at {l:.0},{t:.0} to {r:.0},{bottom:.0}",
+        b.page,
+        b.at,
+        b.kind.name(),
+        s.name
+    );
+    let limit = s.limit.map(|n| n.to_string()).unwrap_or_default();
+    let choices = s.choices.join(" | ");
+    for (name, value) in [
+        ("default", &s.default),
+        ("choices", &choices),
+        ("limit", &limit),
+        ("tip", &s.tip),
+    ] {
+        if !value.is_empty() {
+            out += &format!("  {name}={value}");
+        }
+    }
+    for (name, on) in [
+        ("required", s.required),
+        ("locked", s.read_only),
+        ("lines", s.lines),
+        ("signed", b.signed),
+    ] {
+        if on {
+            out += &format!("  {name}");
+        }
+    }
+    out + "\n"
+}
+
 fn form(args: &[&str]) -> Result<String, String> {
     let usage = || Err(format!("wrong arguments for `hc pdf form`\n\n{HELP}"));
     match args {
@@ -87,11 +142,83 @@ fn form(args: &[&str]) -> Result<String, String> {
                 })
                 .collect())
         }
+        [input, "boxes"] => {
+            let list = boxes::boxes(&read(input)?).map_err(err)?;
+            if list.is_empty() {
+                return Ok(format!("{input} has no form fields\n"));
+            }
+            Ok(list.iter().map(line).collect())
+        }
+        [input, out, "set", which, values @ ..] if !values.is_empty() => {
+            let bytes = read(input)?;
+            let (page, at) = box_at(which)?;
+            let all = boxes::boxes(&bytes).map_err(err)?;
+            let found = all.into_iter().find(|b| (b.page, b.at) == (page, at));
+            let mut s = found.ok_or(format!("no field {which}\n"))?.settings;
+            for v in values {
+                let (key, value) = v
+                    .split_once('=')
+                    .ok_or_else(|| format!("`{v}`: write SETTING=VALUE\n"))?;
+                let yes = value == "yes";
+                match key {
+                    "name" => s.name = value.into(),
+                    "tip" => s.tip = value.into(),
+                    "required" => s.required = yes,
+                    "locked" => s.read_only = yes,
+                    "lines" => s.lines = yes,
+                    "limit" if value.is_empty() => s.limit = None,
+                    "limit" => {
+                        s.limit = Some(
+                            value
+                                .parse()
+                                .map_err(|_| format!("`{v}`: not a number\n"))?,
+                        );
+                    }
+                    "choices" => s.choices = options(value),
+                    "default" => s.default = value.into(),
+                    _ => return Err(format!("no setting `{key}`\n\n{HELP}")),
+                }
+            }
+            let bytes = boxes::change(&bytes, page, at, &s).map_err(err)?;
+            write_bytes(&bytes, out, &[input])
+        }
+        [input, out, "move", which, place] => {
+            let bytes = read(input)?;
+            let (page, at) = box_at(which)?;
+            let to = area(place)?;
+            if to.page != page {
+                return Err("a field stays on its page\n".into());
+            }
+            let (w, h) = hc_pdf::comments::Comments::open(&bytes)
+                .and_then(|c| c.page_size(page))
+                .map_err(err)?;
+            let bounds = [to.x * w, to.y * h, (to.x + to.w) * w, (to.y + to.h) * h];
+            let bytes = boxes::place(&bytes, page, at, bounds).map_err(err)?;
+            write_bytes(&bytes, out, &[input])
+        }
+        [input, out, "delete", which] => {
+            let (page, at) = box_at(which)?;
+            let bytes = boxes::remove(&read(input)?, page, at).map_err(err)?;
+            write_bytes(&bytes, out, &[input])
+        }
+        [input, out, "order", page, order] => {
+            let page = page
+                .parse()
+                .map_err(|_| format!("`{page}` is not a page\n"))?;
+            let order = options(order)
+                .iter()
+                .map(|n| n.parse().map_err(|_| format!("`{n}` is not a number\n")))
+                .collect::<Result<Vec<usize>, String>>()?;
+            let bytes = boxes::set_order(&read(input)?, page, &order).map_err(err)?;
+            write_bytes(&bytes, out, &[input])
+        }
         [input, out, "add", kind, name, place, more @ ..] => {
             let kind = match (*kind, more) {
                 ("text", []) => NewKind::Text(false),
                 ("lines", []) => NewKind::Text(true),
                 ("check", []) => NewKind::Check,
+                ("signature", []) => NewKind::Signature,
+                ("radio", [option]) => NewKind::Radio((*option).to_string()),
                 ("choice", list) if !list.is_empty() => NewKind::Choice(options(&list.join(","))),
                 _ => return usage(),
             };
@@ -205,6 +332,64 @@ mod tests {
         let list = run_ok(&["form", &p("f3.pdf")]);
         assert!(list.contains("text  name = Omar"), "{list}");
         assert!(list.contains("city = Giza  [Cairo | Giza]"), "{list}");
+
+        // The boxes of the form, by hand.
+        let form = |from: &str, to: &str, more: &[&str]| {
+            let (from, to) = (p(from), p(to));
+            let args: Vec<&str> = [&["form", &from, &to], more].concat();
+            run_ok(&args)
+        };
+        form(
+            "f3.pdf",
+            "f4.pdf",
+            &["add", "radio", "size", "1:0.1,0.3,0.03,0.02", "Large"],
+        );
+        form(
+            "f4.pdf",
+            "f5.pdf",
+            &["add", "signature", "sign", "1:0.1,0.4,0.4,0.05"],
+        );
+        let boxes = run_ok(&["form", &p("f5.pdf"), "boxes"]);
+        assert!(
+            boxes.contains("radio  size") && boxes.contains("signature  sign"),
+            "{boxes}"
+        );
+        let at = |name: &str| {
+            let line = boxes.lines().find(|l| l.contains(name)).unwrap();
+            line.split_whitespace().next().unwrap().to_string()
+        };
+        let city = at("choice  city");
+        form(
+            "f5.pdf",
+            "f6.pdf",
+            &[
+                "set",
+                &city,
+                "required=yes",
+                "tip=Where",
+                "choices=Luxor, Giza",
+            ],
+        );
+        form("f6.pdf", "f7.pdf", &["move", &city, "1:0.4,0.5,0.4,0.05"]);
+        form("f7.pdf", "f8.pdf", &["delete", &at("signature  sign")]);
+        let boxes = run_ok(&["form", &p("f8.pdf"), "boxes"]);
+        let line = boxes.lines().find(|l| l.contains("city")).unwrap();
+        for part in [
+            "choices=Luxor | Giza",
+            "tip=Where",
+            "required",
+            "at 238,421 to 476,463",
+        ] {
+            assert!(line.contains(part), "{line}");
+        }
+        assert!(!boxes.contains("signature"), "{boxes}");
+        let mut order: Vec<&str> = (boxes.lines())
+            .map(|l| l[2..].split(' ').next().unwrap())
+            .collect();
+        order.reverse();
+        form("f8.pdf", "f9.pdf", &["order", "1", &order.join(",")]);
+        let boxes = run_ok(&["form", &p("f9.pdf"), "boxes"]);
+        assert!(boxes.lines().next().unwrap().contains("size"), "{boxes}");
 
         run_ok(&[
             "edit",

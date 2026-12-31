@@ -312,7 +312,15 @@ fn the_question_for_a_name_fits() {
 
 #[test]
 fn the_sheets_for_links_and_headers_fit() {
-    for id in ["links", "header", "bates", "background"] {
+    for id in [
+        "links",
+        "header",
+        "bates",
+        "background",
+        "field-text",
+        "field-choice",
+        "field-radio",
+    ] {
         everywhere(
             &format!("placed {id}"),
             |ui| crate::pdf_edit::placed::sheet_example(ui, id),
@@ -361,6 +369,47 @@ fn the_signature_sheet_fits() {
             body_in_view(ui, place);
         },
     );
+}
+
+#[test]
+fn the_kept_signatures_fit() {
+    everywhere(
+        "sign kept",
+        |ui| {
+            let kept = |path: &str, text: &str| crate::ui::KeptSign {
+                path: path.into(),
+                ratio: 3.0,
+                text: text.into(),
+                picture: picture(60, 30),
+            };
+            let all = vec![
+                kept("M100 200 L300 50 L500 280 L900 100", ""),
+                kept("", "Mona Ali with a rather long name to be signed with"),
+                kept("", ""),
+            ];
+            ui.set_sign_kept(slint::ModelRc::new(slint::VecModel::from(all)));
+            ui.set_sign_tab(3);
+            ui.set_sign_open(true);
+        },
+        |ui, place| {
+            all_in_view(ui, place, "Sheet", "TextButton", 2);
+            body_in_view(ui, place);
+        },
+    );
+}
+
+#[test]
+fn the_certificate_sheets_fit() {
+    for (id, buttons) in [("sign", 2), ("sign new", 2), ("make", 2), ("list", 1)] {
+        everywhere(
+            &format!("certificate {id}"),
+            |ui| crate::pdf_edit::certificate_example(ui, id),
+            |ui, place| {
+                all_in_view(ui, place, "Sheet", "TextButton", buttons);
+                body_in_view(ui, place);
+            },
+        );
+    }
 }
 
 #[test]
@@ -436,37 +485,18 @@ fn questions_fit() {
 }
 
 #[test]
-fn every_kind_of_mark_can_be_pressed() {
+fn everything_that_finds_marks_can_be_pressed() {
     everywhere(
         "marks",
         |ui| {
-            ui.set_mark_kinds(texts(&["Text box", "Check box", "Dropdown"]));
-            ui.set_mark_takes_text(list([true, true, true]));
-            ui.set_mark_prompts(texts(&["The name", "The name", "The options"]));
+            ui.set_mark_finds(true);
+            ui.set_mark_words("Mona".into());
             ui.set_mark_title("Drag a box where the field goes.".into());
             ui.set_viewing(true);
             ui.set_mark_mode(true);
         },
         |ui, place| {
-            let bar = ElementHandle::find_by_element_type_name(ui, "MarkBar").next();
-            let bar = bar.unwrap_or_else(|| panic!("{place}: no bar"));
-            let (p, s) = (bar.absolute_position(), bar.size());
-            let row = ElementHandle::find_by_element_type_name(ui, "WrapRow").next();
-            let row = row.unwrap_or_else(|| panic!("{place}: no kinds"));
-            let mut kinds = 0;
-            row.visit_descendants(|e| {
-                if e.size().height == 36.0 {
-                    kinds += 1;
-                    assert!(
-                        inside(&e, p.x, p.y, p.x + s.width, p.y + s.height),
-                        "{place}: a kind is cut: {:?} {:?}",
-                        e.absolute_position(),
-                        e.size()
-                    );
-                }
-                std::ops::ControlFlow::<()>::Continue(())
-            });
-            assert!(kinds >= 6, "{place}: {kinds} kinds");
+            all_in_view(ui, place, "MarkBar", "TextButton", 7);
         },
     );
 }

@@ -323,9 +323,10 @@ const PDF: Everyday = &[
     ("Pages", "Files", &["pdf:merge", "pdf:split", "pdf:extract-pages", "pdf:remove-pages"]),
     ("Pages", "Size", &["pdf:crop", "pdf:page-size", "pdf:n-up"]),
     ("Form", "Fill", &["pdf:fill-form"]),
-    ("Form", "Fields", &["pdf:text-field", "pdf:check-box", "pdf:dropdown"]),
+    ("Form", "Fields", &["pdf:form", "pdf:text-field", "pdf:check-box", "pdf:round-button", "pdf:dropdown", "pdf:sign-field"]),
     ("Form", "Finish", &["pdf:flatten"]),
     ("Protect", "Hide", &["pdf:redact"]),
+    ("Protect", "Certificate", &["pdf:certificate", "pdf:signatures"]),
     ("Protect", "Lock", &["pdf:protect", "pdf:unlock"]),
     ("Protect", "Data", &["pdf:metadata", "pdf:remove-metadata"]),
     ("Convert", "Read", &["pdf:ocr", "pdf:ocr-area"]),
@@ -362,12 +363,15 @@ const PDF_TABS: [(&str, &str); 9] = [
     ("Shape", "الشكل"),
 ];
 
-/// The buttons of the PDF's tabs that start one kind of a tool.
+/// The buttons of the PDF's tabs that draw one kind of field, or change them.
 #[rustfmt::skip]
 const PDF_KINDS: &[Own] = &[
+    ("form", "M3 6h10v6H3z M12 11l8 4-3.500 1-1.500 3.500z", "Edit fields", "تعديل الحقول"),
     ("text-field", "M3 7h18v10H3z M7 10v4 M6 10h2 M6 14h2", "Text box", "مربع نص"),
     ("check-box", "M4 4h16v16H4z M8 12l3 3 5-6", "Check box", "مربع اختيار"),
     ("dropdown", "M3 7h18v10H3z M14 11l2 2 2-2", "Dropdown", "قائمة منسدلة"),
+    ("round-button", "M12 4a8 8 0 1 0 0 16 8 8 0 1 0 0-16 M12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 1 0 0-5", "Round button", "زر اختيار"),
+    ("sign-field", "M3 6h18v12H3z M6 15h12 M7 12c1-3 2.500-3 2 0 1.500-2 2.500-2 2.500 0h2", "Signature field", "حقل توقيع"),
 ];
 
 /// The own actions that open a menu, and show it with an arrow where their
@@ -921,7 +925,7 @@ mod tests {
                     assert!(shown && !b.label.is_empty(), "{id}");
                 }
                 if let Some(tool) = id.strip_prefix("pdf:") {
-                    let kind = crate::marking::of_button(tool).is_some();
+                    let kind = tool == "form" || crate::pdf_edit::placed::makes_field(tool);
                     assert_eq!(kind, PDF_KINDS.iter().any(|k| k.0 == tool), "{tool}");
                 }
             }
@@ -935,7 +939,6 @@ mod tests {
             "images-to-pdf",
             "edit",
             "annotate",
-            "form",
             "picture",
         ];
         for tool in hc_ui::tools::TOOLS.iter().filter(|t| t.available()) {

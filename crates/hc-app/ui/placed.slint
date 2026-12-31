@@ -1,21 +1,31 @@
 // What is put on the pages of an open PDF and can be changed later: links,
 // headers and footers, Bates numbers, backgrounds. The work is in
 // `src/pdf_edit/placed.rs`.
-import { ComboBox, LineEdit } from "std-widgets.slint";
-import { Theme, TextButton } from "theme.slint";
+import { ComboBox, LineEdit, TextEdit } from "std-widgets.slint";
+import { Theme, TextButton, Tick } from "theme.slint";
 import { Sheet, SheetBody, ButtonRow, WrapRow } from "sheets.slint";
 import { WordItem } from "sheet.slint";
-import { PdfHot } from "pdf.slint";
+
+// A link or a field on a page, while the tool for them is out.
+export struct PlacedFrame {
+    // From 1.
+    page: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    label: string,
+}
 
 export global PlacedBridge {
-    // The open sheet: "links", "header", "bates", "background" or "".
+    // The open sheet: "links", "header", "bates", "background",
+    // "field" or "".
     in-out property <string> sheet;
     // It is there already: it is changed, and can be removed.
     in-out property <bool> old;
     in-out property <bool> busy;
     in-out property <string> error;
-    // The links of the pages, seen while the tool for them is out.
-    in-out property <[PdfHot]> frames;
+    in-out property <[PlacedFrame]> frames;
     // A link: 0 an address, 1 a page.
     in-out property <int> link-kind;
     in-out property <string> link-address;
@@ -45,6 +55,23 @@ export global PlacedBridge {
     // A background: the first color is none.
     in-out property <string> picture;
     in-out property <int> cover;
+
+    // A field of a form: "text", "check", "radio", "choice", "signature" or
+    // "button".
+    in-out property <string> field-kind;
+    in-out property <string> field-name;
+    in-out property <string> field-tip;
+    in-out property <bool> field-required;
+    in-out property <bool> field-locked;
+    in-out property <bool> field-lines;
+    in-out property <string> field-limit;
+    // One on each line; for a round button the option it stands for.
+    in-out property <string> field-choices;
+    in-out property <string> field-default;
+    in-out property <bool> field-on;
+    // Its place in the order of the Tab key, of so many.
+    in-out property <string> field-order;
+    in-out property <int> field-count;
 
     callback apply;
     callback remove;
@@ -361,6 +388,81 @@ component BackFields inherits VerticalLayout {
     Label { text: @tr("It lies under the page. A scan, or a page that paints its own white paper, covers it."); }
 }
 
+component FieldTick inherits Tick {
+    enabled: !PlacedBridge.busy;
+}
+
+component FieldFields inherits VerticalLayout {
+    property <string> kind: PlacedBridge.field-kind;
+    spacing: 10px;
+    VerticalLayout {
+        spacing: 4px;
+        Label { text: root.kind == "radio" ? @tr("Name (buttons with one name are a group)") : @tr("Name"); }
+        Field { text <=> PlacedBridge.field-name; }
+    }
+    if root.kind == "radio": VerticalLayout {
+        spacing: 4px;
+        Label { text: @tr("Option this button stands for"); }
+        Field { text <=> PlacedBridge.field-choices; }
+    }
+    if root.kind == "choice": VerticalLayout {
+        spacing: 4px;
+        Label { text: @tr("Choices, one on each line"); }
+        TextEdit {
+            height: 100px;
+            text <=> PlacedBridge.field-choices;
+            enabled: !PlacedBridge.busy;
+            horizontal-alignment: Theme.rtl ? right : left;
+            accessible-label: @tr("Choices, one on each line");
+        }
+    }
+    if root.kind == "text" || root.kind == "choice": VerticalLayout {
+        spacing: 4px;
+        Label { text: @tr("Filled in from the start with"); }
+        Field { text <=> PlacedBridge.field-default; }
+    }
+    if root.kind == "check" || root.kind == "radio": FieldTick {
+        text: @tr("On from the start");
+        checked <=> PlacedBridge.field-on;
+    }
+    if root.kind == "text": FieldTick {
+        text: @tr("Several lines");
+        checked <=> PlacedBridge.field-lines;
+    }
+    if root.kind != "button": FieldTick {
+        text: @tr("Must be filled in");
+        checked <=> PlacedBridge.field-required;
+    }
+    FieldTick {
+        text: @tr("Cannot be changed when filling in");
+        checked <=> PlacedBridge.field-locked;
+    }
+    GridLayout {
+        spacing: 12px;
+        VerticalLayout {
+            row: 0;
+            col: Theme.rtl && root.kind == "text" ? 1 : 0;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("Place in the order of the Tab key (1-{})", PlacedBridge.field-count); }
+            Field { text <=> PlacedBridge.field-order; input-type: number; }
+        }
+        if root.kind == "text": VerticalLayout {
+            row: 0;
+            col: Theme.rtl ? 0 : 1;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("Most letters (empty = no limit)"); }
+            Field { text <=> PlacedBridge.field-limit; input-type: number; }
+        }
+    }
+    VerticalLayout {
+        spacing: 4px;
+        Label { text: @tr("Help shown over the field"); }
+        Field { text <=> PlacedBridge.field-tip; }
+    }
+}
+
 export component PlacedSheet inherits Rectangle {
     // The window's keys may go back to it.
     callback done;
@@ -385,6 +487,12 @@ export component PlacedSheet inherits Rectangle {
             title: PlacedBridge.sheet == "links" ? @tr("Link")
                 : PlacedBridge.sheet == "header" ? @tr("Header and footer")
                 : PlacedBridge.sheet == "bates" ? @tr("Bates numbers")
+                : PlacedBridge.sheet == "field" ? (PlacedBridge.field-kind == "text" ? @tr("Text box")
+                    : PlacedBridge.field-kind == "check" ? @tr("Check box")
+                    : PlacedBridge.field-kind == "radio" ? @tr("Round button")
+                    : PlacedBridge.field-kind == "choice" ? @tr("Dropdown")
+                    : PlacedBridge.field-kind == "signature" ? @tr("Signature field")
+                    : @tr("Button"))
                 : @tr("Background");
             wide: PlacedBridge.sheet == "links" ? 460px : 560px;
             SheetBody {
@@ -392,6 +500,7 @@ export component PlacedSheet inherits Rectangle {
                 if PlacedBridge.sheet == "header": HeaderFields { }
                 if PlacedBridge.sheet == "bates": BatesFields { }
                 if PlacedBridge.sheet == "background": BackFields { }
+                if PlacedBridge.sheet == "field": FieldFields { }
             }
             if PlacedBridge.error != "": Text {
                 text: PlacedBridge.error;

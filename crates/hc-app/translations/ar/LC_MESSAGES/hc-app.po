@@ -1376,3 +1376,141 @@ msgstr "ترقيم بيتس"
 
 msgid "Change"
 msgstr "تغيير"
+
+msgid "Button"
+msgstr "زر"
+
+msgid "Cannot be changed when filling in"
+msgstr "لا يمكن تغييره عند التعبئة"
+
+msgid "Card numbers"
+msgstr "أرقام البطاقات"
+
+msgid "Check box"
+msgstr "مربع اختيار"
+
+msgid "Choices, one on each line"
+msgstr "الخيارات، كل خيار في سطر"
+
+msgid "Dropdown"
+msgstr "قائمة منسدلة"
+
+msgid "Email addresses"
+msgstr "عناوين البريد الإلكتروني"
+
+msgid "Filled in from the start with"
+msgstr "معبأ من البداية بـ"
+
+msgid "Help shown over the field"
+msgstr "مساعدة تظهر فوق الحقل"
+
+msgid "Mark the words"
+msgstr "علّم الكلمات"
+
+msgid "Most letters (empty = no limit)"
+msgstr "أقصى عدد حروف (فارغ = بلا حد)"
+
+msgid "Must be filled in"
+msgstr "يجب تعبئته"
+
+msgid "Name"
+msgstr "الاسم"
+
+msgid "Name (buttons with one name are a group)"
+msgstr "الاسم (الأزرار ذات الاسم الواحد مجموعة)"
+
+msgid "On from the start"
+msgstr "مفعّل من البداية"
+
+msgid "Option this button stands for"
+msgstr "الخيار الذي يمثله هذا الزر"
+
+msgid "Phone numbers"
+msgstr "أرقام الهواتف"
+
+msgid "Place in the order of the Tab key (1-{})"
+msgstr "الترتيب عند الضغط على Tab ‏(1-{})"
+
+msgid "Round button"
+msgstr "زر اختيار"
+
+msgid "Several lines"
+msgstr "عدة أسطر"
+
+msgid "Signature field"
+msgstr "حقل توقيع"
+
+msgid "Words to find and mark"
+msgstr "كلمات للبحث عنها وتعليمها"
+
+msgid "Kept"
+msgstr "محفوظة"
+
+msgid "Signature {}"
+msgstr "توقيع {}"
+
+msgid "Delete this signature"
+msgstr "حذف هذا التوقيع"
+
+msgid "Kept on this device only. Anyone who uses this device under your account can place them."
+msgstr "محفوظة على هذا الجهاز فقط. يستطيع كل من يستخدم الجهاز بحسابك أن يضعها."
+
+msgid "Keep it for next time, on this device only"
+msgstr "احفظه للمرة القادمة، على هذا الجهاز فقط"
+
+msgid "To sign you need a certificate: a file that says who you are. Choose the one you have, or make one here."
+msgstr "تحتاج إلى شهادة لتوقّع: ملف يقول من أنت. اختر شهادة لديك، أو أنشئ واحدة هنا."
+
+msgid "Certificate"
+msgstr "الشهادة"
+
+msgid "Make one…"
+msgstr "إنشاء شهادة…"
+
+msgid "Save a copy…"
+msgstr "حفظ نسخة…"
+
+msgid "Delete…"
+msgstr "حذف…"
+
+msgid "Keep this certificate for next time, on this device only"
+msgstr "احفظ هذه الشهادة للمرة القادمة، على هذا الجهاز فقط"
+
+msgid "Password of the certificate (it is not kept)"
+msgstr "كلمة مرور الشهادة (لا تُحفظ)"
+
+msgid "Reason (may be empty)"
+msgstr "السبب (يمكن تركه فارغًا)"
+
+msgid "It is made on this device and stays here. Other programs show it as not trusted until the reader accepts it; only a certificate bought from an authority is trusted at once."
+msgstr "تُنشأ على هذا الجهاز وتبقى فيه. تعرضها البرامج الأخرى كشهادة غير موثوقة حتى يقبلها القارئ؛ فقط الشهادة المشتراة من جهة معتمدة تكون موثوقة فورًا."
+
+msgid "Your name, as others will see it"
+msgstr "اسمك كما سيراه الآخرون"
+
+msgid "Email address (may be empty)"
+msgstr "البريد الإلكتروني (يمكن تركه فارغًا)"
+
+msgid "New password. Nobody can find it again if you forget it."
+msgstr "كلمة مرور جديدة. لا يمكن لأحد استعادتها إذا نسيتها."
+
+msgid "Sign with a certificate"
+msgstr "التوقيع بشهادة"
+
+msgid "Make a certificate"
+msgstr "إنشاء شهادة"
+
+msgid "Signatures"
+msgstr "التوقيعات"
+
+msgid "Nobody signed this file with a certificate. A signature that is only drawn cannot be checked."
+msgstr "لم يوقّع أحد هذا الملف بشهادة. التوقيع المرسوم فقط لا يمكن التحقق منه."
+
+msgid "Hypercube works offline: it does not ask an authority whether a certificate is real or was withdrawn."
+msgstr "يعمل Hypercube دون إنترنت: لا يسأل أي جهة هل الشهادة حقيقية أو هل أُلغيت."
+
+msgid "Make"
+msgstr "إنشاء"
+
+msgid "Sign"
+msgstr "توقيع"

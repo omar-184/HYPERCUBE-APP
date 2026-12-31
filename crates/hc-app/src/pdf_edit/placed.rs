@@ -1,16 +1,21 @@
 //! What is put on the pages and can be changed later: links, headers and
-//! footers, Bates numbers and backgrounds. Each has a sheet, `ui/placed.slint`.
+//! footers, Bates numbers and backgrounds, and the fields of forms, whose
+//! sheet is filled in `fields.rs`. Each has a sheet, `ui/placed.slint`.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 
+use hc_pdf::forms::boxes::{BoxKind, FieldBox};
 use hc_pdf::furniture::{Back, Band, Furniture, Kind, What};
-use hc_pdf::links::{Link, Links, Target};
+use hc_pdf::links::{Links, Target};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::notes::{corners, on_page};
-use super::{COLORS, changed, focus, pick, say, set_on, show_place, size_of, with, words};
-use crate::ui::{AppWindow, PdfBridge, PdfHot, PlacedBridge, WordItem};
+use super::{
+    COLORS, certificate, changed, fields, focus, pick, say, set_on, show_place, size_of, with,
+    words,
+};
+use crate::ui::{AppWindow, PdfBridge, PlacedBridge, PlacedFrame, WordItem};
 use crate::word::swatch;
 use crate::{colours, errors, file_name, language, reader, with_state};
 
@@ -27,39 +32,86 @@ const PAPER: [&str; 10] = [
     "FFFFFF",
 ];
 
-/// A link that is drawn, moved or pulled.
+/// The tool that is out on the pages.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Out {
+    /// Links are drawn and changed.
+    Links,
+    /// Fields are changed, and new ones of this kind drawn.
+    Fields(Option<fields::Make>),
+    /// A place for a signature with a certificate is drawn or picked.
+    Sign,
+}
+
+/// What is read from the file for a tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    Links,
+    Fields,
+    /// The signature fields that nobody signed.
+    Places,
+}
+
+impl Out {
+    fn of(self) -> Of {
+        match self {
+            Out::Links => Of::Links,
+            Out::Fields(_) => Of::Fields,
+            Out::Sign => Of::Places,
+        }
+    }
+}
+
+/// A link or a field on a page, as a box that can be held.
+#[derive(Debug, Clone)]
+struct Spot {
+    page: usize,
+    at: usize,
+    bounds: [f32; 4],
+    label: String,
+}
+
+/// A link or a field that is drawn, moved or pulled.
 struct Draft {
     page: usize,
     from: Point,
     now: Point,
-    /// The link under the pointer, and which sides go along.
-    on: Option<(Link, [bool; 4])>,
+    /// The one under the pointer, and which sides go along.
+    on: Option<(Spot, [bool; 4])>,
     far: bool,
 }
 
 /// What the open sheet is about.
 #[derive(Clone)]
-enum Open {
+pub(super) enum Open {
     /// New links in these boxes of pages, from 0.
     New(Vec<(usize, [f32; 4])>),
     /// The link of a page.
     Link(usize, usize),
     Kind(Kind),
+    /// A field, or a new one.
+    Field(fields::About),
 }
 
-/// The links of a version of the file.
+/// The links or the fields of a version of the file.
 struct Read {
     file: PathBuf,
-    doc: Links,
-    list: Vec<Link>,
+    of: Of,
+    found: Found,
+    spots: Vec<Spot>,
+}
+
+enum Found {
+    Links(Box<Links>, Vec<hc_pdf::links::Link>),
+    Fields(Vec<FieldBox>),
 }
 
 #[derive(Default)]
 pub struct Placed {
-    /// The tool for links is out.
-    out: bool,
+    out: Option<Out>,
     read: Option<Read>,
-    reading: Option<PathBuf>,
+    /// The file that is being read, and for what.
+    reading: Option<(PathBuf, Of)>,
     draft: Option<Draft>,
     open: Option<Open>,
     /// The picture of a background; an empty one is the one in the file.
@@ -77,7 +129,7 @@ impl Placed {
     /// The tool is laid down. False when it was not out.
     pub fn lay_down(&mut self) -> bool {
         self.draft = None;
-        std::mem::take(&mut self.out)
+        self.out.take().is_some()
     }
 }
 
@@ -89,19 +141,62 @@ thread_local! {
 
 /// The tool of this name, if it is one of these.
 pub fn tool(id: &str) -> Option<&'static str> {
-    ["links", "header", "bates", "background"]
-        .into_iter()
-        .find(|t| *t == id)
+    [
+        "links",
+        "header",
+        "bates",
+        "background",
+        "form",
+        "certificate",
+        "signatures",
+    ]
+    .into_iter()
+    .chain(fields::Make::ALL.iter().map(|m| m.id()))
+    .find(|t| *t == id)
+}
+
+/// Whether a button draws a kind of field.
+#[cfg(test)]
+pub fn makes_field(id: &str) -> bool {
+    fields::Make::from_id(id).is_some()
 }
 
 pub fn is_out() -> bool {
-    with(|p| p.placed.out) == Some(true)
+    out().is_some()
+}
+
+fn out() -> Option<Out> {
+    with(|p| p.placed.out).flatten()
+}
+
+/// The button of the tool that is out.
+pub fn button() -> Option<String> {
+    Some(match out()? {
+        Out::Links => "pdf:links".into(),
+        Out::Sign => "pdf:certificate".into(),
+        Out::Fields(None) => "pdf:form".into(),
+        Out::Fields(Some(make)) => format!("pdf:{}", make.id()),
+    })
+}
+
+type Then = Box<dyn FnOnce(&AppWindow) + Send>;
+
+/// Puts the tool away once its work is done.
+pub(super) fn lay_down(ui: &AppWindow) {
+    with(|p| p.placed.lay_down());
+    super::show(ui);
 }
 
 /// A button of the Insert tab, or a tool from "All tools".
 pub fn start(ui: &AppWindow, id: &str) {
     let Some(id) = tool(id) else { return };
-    let again = id == "links" && is_out();
+    let wanted = match id {
+        "links" => Some(Out::Links),
+        "form" => Some(Out::Fields(None)),
+        "certificate" => Some(Out::Sign),
+        _ => fields::Make::from_id(id).map(|m| Out::Fields(Some(m))),
+    };
+    let again = wanted.is_some() && out() == wanted;
     // Before the text is let go of below.
     let picked = reader::picked_areas();
     super::settle(ui);
@@ -109,55 +204,64 @@ pub fn start(ui: &AppWindow, id: &str) {
     if again {
         return focus(ui);
     }
+    if id == "signatures" {
+        return certificate::open_list(ui);
+    }
     crate::marking::leave(ui);
-    super::allowed(ui, move |ui| {
+    // A signature does not break those that are there.
+    let ready: fn(&AppWindow, Then) = match wanted {
+        Some(Out::Sign) => super::unlocked,
+        _ => super::allowed::<Then>,
+    };
+    let then = move |ui: &AppWindow| {
         if super::is_on() {
             set_on(ui, false);
         }
-        match Kind::from_name(id) {
-            Some(kind) => open_kind(ui, kind),
-            None => {
-                with(|p| p.placed.out = true);
-                super::show(ui);
-                if picked.is_empty() {
-                    say(
-                        ui,
-                        &words(
-                            "Drag a box where the link goes, or click a link to change it. Esc stops.",
-                            "اسحب مربعًا في مكان الرابط، أو انقر رابطًا لتغييره. زر Esc للتوقف.",
-                        ),
-                    );
-                    return focus(ui);
-                }
-                let boxes = (picked.into_iter())
-                    .flat_map(|(page, areas)| {
-                        let (w, h) = size_of(page);
-                        (areas.into_iter())
-                            .map(move |[l, t, r, b]| (page, [l * w, t * h, r * w, b * h]))
-                    })
-                    .collect();
-                reader::clear(ui);
-                open_link(ui, Open::New(boxes));
-            }
+        if let Some(kind) = Kind::from_name(id) {
+            return open_kind(ui, kind);
         }
-    });
+        with(|p| p.placed.out = wanted);
+        super::show(ui);
+        let hint = match wanted {
+            Some(Out::Fields(make)) => fields::hint(make),
+            Some(Out::Sign) => certificate::hint(),
+            _ => words(
+                "Drag a box where the link goes, or click a link to change it. Esc stops.",
+                "اسحب مربعًا في مكان الرابط، أو انقر رابطًا لتغييره. زر Esc للتوقف.",
+            ),
+        };
+        if picked.is_empty() || wanted != Some(Out::Links) {
+            say(ui, &hint);
+            return focus(ui);
+        }
+        let boxes = (picked.into_iter())
+            .flat_map(|(page, areas)| {
+                let (w, h) = size_of(page);
+                (areas.into_iter()).map(move |[l, t, r, b]| (page, [l * w, t * h, r * w, b * h]))
+            })
+            .collect();
+        reader::clear(ui);
+        open_link(ui, Open::New(boxes));
+    };
+    ready(ui, Box::new(then));
 }
 
-/// Has the links of the file read while their tool is out.
+/// Has the links or fields of the file read while their tool is out.
 fn ask(ui: &AppWindow) {
     let wanted = with(|p| {
         let file = p.file().to_path_buf();
-        let there = p.placed.read.as_ref().is_some_and(|r| r.file == file);
-        let new = p.placed.out && !there && p.placed.reading.as_ref() != Some(&file);
+        let of = p.placed.out?.of();
+        let there = (p.placed.read.as_ref()).is_some_and(|r| r.file == file && r.of == of);
+        let new = !there && p.placed.reading.as_ref() != Some(&(file.clone(), of));
         new.then(|| {
-            p.placed.reading = Some(file.clone());
-            file
+            p.placed.reading = Some((file.clone(), of));
+            (file, of)
         })
     });
     let Some(Some(file)) = wanted else { return };
     aside(
         ui,
-        move || (read(&file).ok(), file),
+        move || (read(&file.0, file.1).ok(), file),
         |ui, (read, file)| {
             with(|p| {
                 if p.placed.reading.as_ref() == Some(&file) {
@@ -171,7 +275,7 @@ fn ask(ui: &AppWindow) {
 }
 
 /// Does `work` beside the window, and `then` with what it gives.
-fn aside<T: Send + 'static>(
+pub(super) fn aside<T: Send + 'static>(
     ui: &AppWindow,
     work: impl FnOnce() -> T + Send + 'static,
     then: impl FnOnce(&AppWindow, T) + Send + 'static,
@@ -186,12 +290,61 @@ fn aside<T: Send + 'static>(
     });
 }
 
-fn read(file: &PathBuf) -> Result<Read, String> {
+fn read(file: &PathBuf, of: Of) -> Result<Read, String> {
     let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
-    let doc = Links::open(&bytes).map_err(|e| e.to_string())?;
-    let list = doc.all().map_err(|e| e.to_string())?;
-    let file = file.clone();
-    Ok(Read { file, doc, list })
+    let found = if of != Of::Links {
+        let mut all = hc_pdf::forms::boxes::boxes(&bytes).map_err(|e| e.to_string())?;
+        if of == Of::Places {
+            all.retain(|f| f.kind == BoxKind::Signature && !f.signed);
+        }
+        Found::Fields(all)
+    } else {
+        let doc = Links::open(&bytes).map_err(|e| e.to_string())?;
+        let list = doc.all().map_err(|e| e.to_string())?;
+        Found::Links(Box::new(doc), list)
+    };
+    Ok(Read::new(file.clone(), of, found))
+}
+
+impl Read {
+    fn new(file: PathBuf, of: Of, found: Found) -> Read {
+        let spots = match &found {
+            Found::Links(_, list) => (list.iter())
+                .map(|l| Spot {
+                    page: l.page,
+                    at: l.at,
+                    bounds: l.bounds,
+                    label: String::new(),
+                })
+                .collect(),
+            Found::Fields(list) => fields::numbered(list)
+                .map(|(n, f)| Spot {
+                    page: f.page,
+                    at: f.at,
+                    bounds: f.bounds,
+                    label: format!("{n}. \u{2068}{}\u{2069}", fields::label(f)),
+                })
+                .collect(),
+        };
+        Read {
+            file,
+            of,
+            found,
+            spots,
+        }
+    }
+}
+
+/// The fields of the file as it is now, when they were read.
+pub(super) fn fields_now() -> Vec<FieldBox> {
+    let found = with(|p| {
+        let read = p.placed.read.as_ref().filter(|r| r.file == p.file())?;
+        match &read.found {
+            Found::Fields(list) => Some(list.clone()),
+            Found::Links(..) => None,
+        }
+    });
+    found.flatten().unwrap_or_default()
 }
 
 /// Changes the links and shows the page (from 0).
@@ -204,12 +357,19 @@ fn edit(
         let file = p.file().to_path_buf();
         let had = p.placed.read.as_ref().filter(|r| r.file == file);
         // A copy: a change that fails half way leaves the links as they are.
-        (file, had.map(|r| r.doc.clone()))
+        let had = had.and_then(|r| match &r.found {
+            Found::Links(doc, _) => Some((**doc).clone()),
+            Found::Fields(_) => None,
+        });
+        (file, had)
     })
     .ok_or("no PDF is open")?;
     let mut doc = match had {
         Some(doc) => doc,
-        None => read(&file)?.doc,
+        None => {
+            let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+            Links::open(&bytes).map_err(|e| e.to_string())?
+        }
     };
     let told = |e: hc_pdf::PdfError| e.to_string();
     make(&mut doc).map_err(told)?;
@@ -218,14 +378,18 @@ fn edit(
     changed(ui, &bytes, page)?;
     with(|p| {
         let file = p.file().to_path_buf();
-        p.placed.read = Some(Read { file, doc, list });
+        p.placed.read = Some(Read::new(
+            file,
+            Of::Links,
+            Found::Links(Box::new(doc), list),
+        ));
     });
     show(ui);
     Ok(())
 }
 
-/// The link at a point, and which of its sides are pulled there.
-fn link_at(list: &[Link], page: usize, p: Point, near: f32) -> Option<(Link, [bool; 4])> {
+/// The spot at a point, and which of its sides are pulled there.
+fn spot_at(list: &[Spot], page: usize, p: Point, near: f32) -> Option<(Spot, [bool; 4])> {
     let on = (list.iter().rev()).find(|l| {
         let [x0, y0, x1, y1] = l.bounds;
         let edge = near / 2.0;
@@ -298,8 +462,8 @@ pub fn down(ui: &AppWindow, x: f32, y: f32) -> bool {
     let at = [fx * size.0, fy * size.1];
     let near = pick::near(ui) * pick::dot(page, size);
     with(|p| {
-        let list = p.placed.read.as_ref().map(|r| &r.list[..]);
-        let on = link_at(list.unwrap_or_default(), page, at, near);
+        let list = p.placed.read.as_ref().map(|r| &r.spots[..]);
+        let on = spot_at(list.unwrap_or_default(), page, at, near);
         p.placed.draft = Some(Draft {
             page,
             from: at,
@@ -340,19 +504,53 @@ pub fn up(ui: &AppWindow) -> bool {
         return true;
     };
     show_draft(ui);
+    let Some(out) = out() else { return true };
+    if out == Out::Sign {
+        let field = (d.on.as_ref()).and_then(|(spot, _)| {
+            fields_now()
+                .into_iter()
+                .find(|f| (f.page, f.at) == (spot.page, spot.at))
+        });
+        let spot = match field {
+            Some(field) => certificate::Spot::Field(d.page, field.field),
+            None if d.far => certificate::Spot::Box(d.page, d.bounds()),
+            None => certificate::Spot::Box(d.page, certificate::usual(d.from)),
+        };
+        certificate::open(ui, spot);
+        return true;
+    }
+    let links = out == Out::Links;
     match &d.on {
-        Some((link, _)) if !d.far => open_link(ui, Open::Link(d.page, link.at)),
-        Some((link, _)) => {
+        Some((link, _)) if !d.far && links => open_link(ui, Open::Link(d.page, link.at)),
+        Some((field, _)) if !d.far => fields::open_at(ui, d.page + 1, field.at),
+        Some((spot, _)) => {
             let to = d.bounds();
-            if let Err(e) = edit(ui, d.page, |l| l.place(d.page + 1, link.at, to)) {
+            let done = match links {
+                true => edit(ui, d.page, |l| l.place(d.page + 1, spot.at, to)),
+                false => fields::place(ui, d.page, spot.at, to),
+            };
+            if let Err(e) = done {
                 say(ui, &e);
             }
         }
-        None if d.far => {
+        None if d.far && links => {
             let [l, t, r, b] = d.bounds();
             // A line along a word is meant as a box around it.
             let b = b.max(t + 6.0);
             open_link(ui, Open::New(vec![(d.page, [l, t, r.max(l + 6.0), b])]));
+        }
+        None if !links => {
+            let make = match out {
+                Out::Fields(make) => make,
+                _ => None,
+            };
+            match make {
+                Some(make) => {
+                    let at = d.far.then(|| d.bounds());
+                    fields::open_new(ui, make, d.page, at.unwrap_or_else(|| make.usual(d.from)));
+                }
+                None => say(ui, &fields::hint(None)),
+            }
         }
         None => say(
             ui,
@@ -399,17 +597,17 @@ fn show_draft(ui: &AppWindow) {
 pub(super) fn show(ui: &AppWindow) {
     ask(ui);
     let list = with(|p| {
-        let out = p.placed.out;
-        let read = p.placed.read.as_ref().filter(|r| out && r.file == p.file());
-        read.map(|r| r.list.clone())
+        let of = p.placed.out?.of();
+        let read = (p.placed.read.as_ref()).filter(|r| r.file == p.file() && r.of == of);
+        read.map(|r| r.spots.clone())
     });
-    let frames: Vec<PdfHot> = (list.flatten().unwrap_or_default().iter())
+    let frames: Vec<PlacedFrame> = (list.flatten().unwrap_or_default().iter())
         .map(|l| {
             let size = size_of(l.page - 1);
             let [x0, y0, x1, y1] = l.bounds;
-            PdfHot {
+            PlacedFrame {
                 page: l.page as i32,
-                at: l.at as i32,
+                label: l.label.as_str().into(),
                 x: x0 / size.0,
                 y: y0 / size.1,
                 w: (x1 - x0) / size.0,
@@ -429,7 +627,9 @@ fn open_link(ui: &AppWindow, what: Open) {
     let b = ui.global::<PlacedBridge>();
     let target = with(|p| match &what {
         Open::Link(page, at) => {
-            let list = &p.placed.read.as_ref()?.list;
+            let Found::Links(_, list) = &p.placed.read.as_ref()?.found else {
+                return None;
+            };
             let link = list.iter().find(|l| (l.page, l.at) == (page + 1, *at))?;
             Some(link.target.clone())
         }
@@ -449,7 +649,7 @@ fn open_link(ui: &AppWindow, what: Open) {
     open(ui, what, "links");
 }
 
-fn open(ui: &AppWindow, what: Open, sheet: &str) {
+pub(super) fn open(ui: &AppWindow, what: Open, sheet: &str) {
     with(|p| p.placed.open = Some(what));
     let b = ui.global::<PlacedBridge>();
     b.set_error("".into());
@@ -489,7 +689,7 @@ fn open_kind(ui: &AppWindow, kind: Kind) {
     );
 }
 
-fn strings(all: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
+pub(super) fn strings(all: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
     let all: Vec<SharedString> = all.into_iter().map(SharedString::from).collect();
     ModelRc::new(VecModel::from(all))
 }
@@ -572,13 +772,16 @@ fn list_of(pages: &[usize]) -> String {
 pub fn sheet_example(ui: &AppWindow, id: &str) {
     crate::state_for_tests();
     let b = ui.global::<PlacedBridge>();
+    if id.starts_with("field") {
+        fields::sheet_example(ui, id);
+    }
     if let Some(kind) = Kind::from_name(id) {
         fill(ui, kind, None, &[]);
     }
     b.set_old(true);
     b.set_picture("logo.png".into());
     b.set_error("This is not a number: x".into());
-    b.set_sheet(id.into());
+    b.set_sheet(id.split('-').next().unwrap_or_default().into());
 }
 
 /// Fills the sheet with what the file has, or with what is usual.
@@ -668,7 +871,7 @@ fn usual(kind: Kind) -> Band {
 }
 
 /// A number that was typed, in the digits of either language.
-fn number(text: &str, what: &str) -> Result<usize, String> {
+pub(super) fn number(text: &str, what: &str) -> Result<usize, String> {
     let text = hc_core::digits::western(text.trim());
     text.parse()
         .map_err(|_| format!("{what}: \u{2068}{text}\u{2069}"))
@@ -750,6 +953,7 @@ fn apply(ui: &AppWindow) {
     };
     let done = match open {
         Open::Kind(kind) => apply_kind(ui, kind),
+        Open::Field(about) => fields::apply(ui, &about).map(|()| close(ui)),
         Open::New(boxes) => target(&b).and_then(|to| {
             let first = boxes.first().map_or(0, |b| b.0);
             edit(ui, first, |l| {
@@ -901,6 +1105,10 @@ fn remove(ui: &AppWindow) {
             Ok(()) => close(ui),
             Err(e) => failed(ui, &e),
         },
+        Some(Open::Field(about)) => match fields::remove(ui, &about) {
+            Ok(()) => close(ui),
+            Err(e) => failed(ui, &e),
+        },
         Some(Open::Kind(kind)) => {
             let page = with_state(|s| s.current);
             run(ui, page, move |f| f.remove(kind).map(|_| ()), |_| {});
@@ -946,20 +1154,20 @@ pub fn wire(ui: &AppWindow) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use slint::Model;
 
     /// The app with a page of 200 by 100 points that is as large on the
     /// screen.
-    fn app(name: &str) -> AppWindow {
+    pub fn app(name: &str) -> AppWindow {
         let ui = pick::tests::open(name);
         wire(&ui);
         with(|p| p.on = false);
         ui
     }
 
-    fn draw(ui: &AppWindow, from: Point, to: Point) {
+    pub fn draw(ui: &AppWindow, from: Point, to: Point) {
         let view = ui.get_view_width();
         let [left, top, w, _] = with_state(|s| reader::page_place(s, 0, view)).unwrap();
         let times = w / 200.0;
@@ -968,9 +1176,12 @@ mod tests {
         up(ui);
     }
 
-    fn links() -> Vec<Link> {
+    fn links() -> Vec<hc_pdf::links::Link> {
         let file = with(|p| p.file().to_path_buf()).unwrap();
-        read(&file).unwrap().list
+        Links::open(&std::fs::read(file).unwrap())
+            .unwrap()
+            .all()
+            .unwrap()
     }
 
     fn found() -> Vec<hc_pdf::furniture::Found> {

@@ -37,6 +37,7 @@ mod recover_tools;
 mod scan_tools;
 mod settings_tools;
 mod sheet_tools;
+mod sign_tools;
 mod slide_tools;
 mod structure_tools;
 mod word_tools;
@@ -325,16 +326,21 @@ fn pdf(args: &[String]) -> Result<String, String> {
         _ => page_tools::run(args)
             .or_else(|| edit_tools::run(args))
             .or_else(|| structure_tools::run(args))
+            // Before the drawn signature, which has the same name.
+            .or_else(|| sign_tools::run(args))
             .or_else(|| markup_tools::run(args))
             .or_else(|| form_tools::run(args))
+
             .unwrap_or_else(|| {
                 Err(format!(
-                    "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}\n{}\n{}\n{}\n{}",
+                    "usage: hc pdf info FILE | hc pdf render FILE PAGE OUT.png [--width N]\n\n{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
                     page_tools::HELP,
                     edit_tools::HELP,
                     structure_tools::HELP,
                     markup_tools::HELP,
-                    form_tools::HELP
+                    form_tools::HELP,
+            sign_tools::HELP,
+                    sign_tools::HELP
                 ))
             }),
     }
@@ -343,7 +349,7 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             new_tools::HELP,
             page_tools::HELP,
             edit_tools::HELP,
@@ -353,6 +359,7 @@ fn run(args: &[String]) -> Result<String, String> {
             structure_tools::HELP,
             markup_tools::HELP,
             form_tools::HELP,
+            sign_tools::HELP,
             md_tools::HELP,
             office_tools::HELP,
             word_tools::HELP,

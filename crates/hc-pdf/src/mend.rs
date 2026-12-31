@@ -67,7 +67,7 @@ fn before(text: &[u8]) -> Option<ObjectId> {
 }
 
 /// Opens a file and puts back the streams the engine left out.
-fn with_streams(bytes: &[u8]) -> Result<lopdf::Document> {
+pub(crate) fn with_streams(bytes: &[u8]) -> Result<lopdf::Document> {
     let mut doc = lopdf::Document::load_mem(bytes).map_err(crate::told::opening)?;
     if doc.is_encrypted() {
         return Ok(doc);
