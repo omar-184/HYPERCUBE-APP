@@ -4,9 +4,9 @@ One light, offline Rust app for PDF, OCR, scanning, screenshots and office files
 tablets and laptops. It replaces [Hypercube Office](https://github.com/omar-184/Hypercube-Office)
 and [HYPER-OCR](https://github.com/omar-184/HYPER-OCR).
 
-> **Status:** version 0.4 is for Windows and Android, with a Mac preview: PDF tools, OCR (English
-> and Arabic), scanning (photos, webcam, scanners, handwriting remover), full editors for Word,
-> Excel and PowerPoint, and Markdown. What changed in each version is in
+> **Status:** version 0.5 is for Windows and Android, with a Mac preview: a PDF editor and PDF
+> tools, OCR (English and Arabic), scanning (photos, webcam, scanners, handwriting remover), full
+> editors for Word, Excel and PowerPoint, and Markdown. What changed in each version is in
 > [CHANGELOG.md](CHANGELOG.md).
 
 <p>

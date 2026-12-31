@@ -13,7 +13,7 @@ Where Hypercube stands and which decisions hold. What each version brought is in
 | 3. OCR and scanning: English and Arabic, camera, scanners, tables | done |
 | 4. Image tools and screenshots | done (screenshots on Windows only) |
 | 5. PDF editing: annotate, sign, forms, change text, redact | done |
-| 6. Office files: Word, Excel and PowerPoint editors | built for 0.4, not released yet |
+| 6. Office files: Word, Excel and PowerPoint editors | released in 0.4 |
 | 7. Apple | a Mac preview since 0.3; iPhone and iPad not started |
 
 Open: a first try on real scanners, webcams and a Mac; a signed Windows installer; a download for

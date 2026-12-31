@@ -4,7 +4,10 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
-## Not released yet
+## 0.5.0
+
+A PDF editor, and many more Office tools. It installs over 0.4.0 and 0.4.1.
+[Notes](docs/releases/v0.5.0.md)
 
 ### New
 
