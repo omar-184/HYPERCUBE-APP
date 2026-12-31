@@ -348,3 +348,7 @@ the file is damaged; save a copy of it and sign that = الملف تالف؛ ا�
 the signature itself cannot be read = تعذرت قراءة التوقيع نفسه
 the certificate of the signer is not in the file = شهادة الموقِّع ليست في الملف
 there is no folder to keep it in = لا يوجد مجلد لحفظه فيه
+something else on the page would change with this text, so nothing was changed = كان شيء آخر في الصفحة سيتغير مع هذا النص، لذلك لم يتغير شيء
+the hidden text of this page cannot be taken off = لا يمكن إزالة النص المخفي من هذه الصفحة
+this page has text of its own: press Edit PDF to change it = في هذه الصفحة نص خاص بها: اضغط «تحرير PDF» لتغييره
+No text was found on this page. = لم يُعثر على نص في هذه الصفحة.

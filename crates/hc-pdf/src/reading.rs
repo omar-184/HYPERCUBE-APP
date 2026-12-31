@@ -50,7 +50,8 @@ enum Reach {
     Alike,
     /// Over any sign but a space: "a-b", "12-16".
     Signs,
-    /// Only over the signs inside one number: "3/4/2026", "9.8".
+    /// Only over the signs inside one number: "3/4/2026", "9.8"; and inside a
+    /// word that begins with a letter: "HC-0042".
     Number,
 }
 
@@ -205,6 +206,12 @@ fn backwards(seen: &[Sign], char_of: &dyn Fn(&Sign) -> char, reach: Reach) -> Ve
             continue;
         }
         let mut last = i;
+        // Drawn alike, "0042-HC" would be read as nobody writes it.
+        let named = (chars[i..].iter())
+            .take_while(|c| **c != ' ' && !turns(**c))
+            .filter(|c| ltr(**c))
+            .last()
+            .is_some_and(|c| c.is_alphabetic());
         for (j, &c) in chars.iter().enumerate().skip(i + 1) {
             if ltr(c) {
                 let apart =
@@ -218,6 +225,7 @@ fn backwards(seen: &[Sign], char_of: &dyn Fn(&Sign) -> char, reach: Reach) -> Ve
             let over = match reach {
                 Reach::Spaces | Reach::Alike => !turns(c),
                 Reach::Signs => !turns(c) && c != ' ',
+                Reach::Number if named => !turns(c) && c != ' ',
                 Reach::Number => matches!(c, '.' | ',' | '/' | ':' | '٫' | '٬'),
             };
             if !over {
@@ -328,6 +336,8 @@ mod tests {
             ("Name: سارة أحمد (ward 3)", false),
             ("Result 12-16 in the ward", false),
             ("العمر ٤٥ سنة", true),
+            ("التاريخ 2026-12-01 المرجع HC-0042", true),
+            ("بين 12-16 و HC-0042 هنا", true),
             ("قيمة Vitamin D هي 37.5 (Low) وحدة.", true),
         ] {
             let read = read(&drawn(text, rtl), 0.5).unwrap();

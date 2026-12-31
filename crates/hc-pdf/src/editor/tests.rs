@@ -355,7 +355,7 @@ fn lines_with_more_room_between_words_stay() {
 /// A page of 300 by 200 points with this drawing. It can name a font (F1), a
 /// picture of four colours (P1), a form that draws a green box and the
 /// picture (X1), half transparent paint (G1) and a shading (S1).
-pub(super) fn drawn(drawing: &str) -> Vec<u8> {
+pub(crate) fn drawn(drawing: &str) -> Vec<u8> {
     use lopdf::{Object, Stream, dictionary};
     let mut file = lopdf::Document::with_version("1.5");
     let drawing = file.add_object(Stream::new(dictionary! {}, drawing.as_bytes().to_vec()));
@@ -549,4 +549,60 @@ fn an_empty_page_is_no_scan() {
         height: 400.0,
     };
     assert!(!Document::blank(&[size]).unwrap().is_scan(1).unwrap());
+}
+
+/// Whether two pictures are the same right of a part of the width.
+fn same_right_of(a: &Document, b: &Document, part: f32) -> bool {
+    let (a, b) = (a.render(1, 900).unwrap(), b.render(1, 900).unwrap());
+    let (wide, from) = (a.width as usize, (a.width as f32 * part) as usize);
+    (a.rgba.chunks(4).zip(b.rgba.chunks(4)).enumerate())
+        .filter(|(i, _)| i % wide >= from)
+        .all(|(_, (p, q))| p.iter().zip(q).all(|(p, q)| p.abs_diff(*q) <= 24))
+}
+
+/// The text beside and below goes on where it did, however it was drawn.
+#[test]
+fn a_change_of_text_leaves_the_other_text_where_it_is() {
+    for (what, drawing) in [
+        (
+            "step",
+            "BT /F1 12 Tf 40 160 Td (Change this) Tj [-9000] TJ (Beside it) Tj ET",
+        ),
+        (
+            "steps",
+            "BT /F1 12 Tf 40 160 Td [(Change this) -9000] TJ [-500] TJ [-90 (Beside)] TJ ET",
+        ),
+        (
+            "spaced letters",
+            "BT /F1 12 Tf 40 160 Td (Change this) Tj ET BT /F1 12 Tf 3 Tc 180 100 Td (Spaced) Tj ET",
+        ),
+        (
+            "text in a pattern",
+            "BT /F1 12 Tf 40 160 Td (Change this) Tj ET \
+             BT /Pattern cs /T1 scn /F1 30 Tf 180 100 Td (Many) Tj ET",
+        ),
+        (
+            "unfinished state",
+            "q 1 0 0 1 0 10 cm BT /F1 12 Tf 40 150 Td (Change this) Tj ET \
+             BT /F1 12 Tf 180 100 Td (Below) Tj ET",
+        ),
+    ] {
+        let data = drawn(drawing);
+        let (doc, _) = change(&data, 1, "Change", |c| swap(c, "this", "that")).unwrap();
+        assert!(texts(&doc, 1).concat().contains("Change that"), "{what}");
+        assert!(same_right_of(&open(&data), &doc, 0.55), "{what}");
+    }
+}
+
+/// Text whose letters are the edge of what comes after stays.
+#[test]
+fn text_that_cuts_a_picture_is_not_taken_out() {
+    let data = drawn("q BT /F1 40 Tf 7 Tr 40 100 Td (Change) Tj ET 0 0 1 rg 0 0 300 200 re f Q");
+    let doc = open(&data);
+    if doc.text_blocks(1).unwrap().is_empty() {
+        return;
+    }
+    if let Ok((new, _)) = change(&data, 1, "Change", |c| swap(c, "Change", "Chance")) {
+        assert!(differs(&doc, &new, 1).is_none_or(|(top, bottom)| top > 0.2 && bottom < 0.7));
+    }
 }

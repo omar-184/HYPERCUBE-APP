@@ -14,6 +14,8 @@ pub const HELP: &str = "\
 OCR, English and Arabic (models ship with Hypercube; nothing is downloaded):
   hc ocr info                                Where the models are and whether they load
   hc ocr pdf IN.pdf OUT.pdf [--pages R]      Make a scanned PDF searchable (invisible text layer)
+  hc ocr edit IN.pdf OUT.pdf [--pages R]     Put real text in place of the ink of a scan, to
+                                             be edited; check its numbers with `hc ocr numbers`
   hc ocr image IN.jpg|.png|.tif|.webp OUT.txt|OUT.md|OUT.docx
                                              Read a picture
   hc ocr text IN.pdf OUT.txt|OUT.md|OUT.docx [--pages R] [--all]
@@ -202,6 +204,53 @@ fn area(input: &str, page: &str, r: &str) -> Result<String, String> {
     Ok(text + "\n")
 }
 
+/// Puts real text in place of the ink of the scanned pages.
+fn editable(input: &str, out: &str, o: &Opts) -> Result<String, String> {
+    use hc_ocr::retype;
+    guard(out, &[input])?;
+    let doc = open_pdf(input)?;
+    let mut pages = page_list(&doc, &o.pages)?;
+    pages.retain(|&p| doc.is_scan_or_read(p).unwrap_or(false));
+    if pages.is_empty() {
+        return Err(format!("{input}: no page is a scan\n"));
+    }
+    drop(doc);
+    let rec = engine()?;
+    let mut bytes = std::fs::read(input).map_err(|e| format!("{input}: {e}\n"))?;
+    let (mut told, mut read) = (String::new(), Vec::new());
+    let mut typed = 0;
+    for &p in &pages {
+        let (straight, r) =
+            retype::read(&rec, bytes, p).map_err(|e| format!("{input}: page {p}: {e}\n"))?;
+        let (new, done) = retype::write(
+            &straight,
+            p,
+            &r.picture,
+            &r.page,
+            &retype::doubtful(&r.page),
+        )
+        .map_err(|e| format!("{input}: page {p}: {e}\n"))?;
+        bytes = new;
+        typed += done.typed;
+        told += &format!(
+            "page {p}: {} lines are text now, {} stayed as they were\n",
+            done.typed, done.left
+        );
+        read.push(r.page);
+    }
+    if typed == 0 {
+        return Err(format!(
+            "{told}{input}: no line could be made into text, so nothing was written\n"
+        ));
+    }
+    if let Some(note) = source::not_checked_note(&read.iter().collect::<Vec<_>>()) {
+        bytes = hc_pdf::secure::set_metadata(&bytes, &[(NOT_CHECKED_KEY, &note)])
+            .map_err(|e| format!("{e}\n"))?;
+        told += &format!("{note}\n");
+    }
+    Ok(told + &write_bytes(&bytes, out, &[input])?)
+}
+
 fn list_numbers(results: &[(usize, PageResult)], flagged_only: bool) -> String {
     let mut out = String::from("page\tnumber\tvalue\tflags\tline\n");
     let (mut total, mut flagged) = (0, 0);
@@ -316,6 +365,7 @@ pub fn run(args: &[String]) -> Result<String, String> {
     match all.as_slice() {
         ["info"] => Ok(info()),
         ["pdf", input, out, rest @ ..] => searchable(input, out, &opts(rest)?),
+        ["edit", input, out, rest @ ..] => editable(input, out, &opts(rest)?),
         ["image", input, out] => {
             let rec = engine()?;
             let o = opts(&[])?;

@@ -19,6 +19,7 @@ use super::tokens::{Piece, Reader};
 use crate::structure::{fail, load, write};
 use crate::{Document, PdfError, Result};
 
+pub(super) use carry::each_reference;
 pub use carry::{Drawn, Lifted};
 
 /// What a thing on a page is.
@@ -109,14 +110,14 @@ pub enum Change {
 }
 
 /// A page's drawing with all that is needed to read and write it.
-struct Sheet {
-    id: ObjectId,
+pub(super) struct Sheet {
+    pub(super) id: ObjectId,
     /// The page as it is seen, in points from its top left, to the page's own
     /// numbers.
     to_page: Matrix,
     size: (f64, f64),
-    resources: Dictionary,
-    drawing: Drawing,
+    pub(super) resources: Dictionary,
+    pub(super) drawing: Drawing,
 }
 
 fn unreadable() -> PdfError {
@@ -188,7 +189,7 @@ pub(crate) fn seen_page(doc: &lopdf::Document, id: ObjectId) -> Result<(Matrix, 
 }
 
 impl Sheet {
-    fn read(doc: &lopdf::Document, page: usize) -> Result<Sheet> {
+    pub(super) fn read(doc: &lopdf::Document, page: usize) -> Result<Sheet> {
         let id = page_id(doc, page)?;
         let (to_page, size) = seen_page(doc, id)?;
         let mut resources = resources(doc, id);
@@ -332,6 +333,13 @@ impl Sheet {
             if self.paper(item) {
                 continue;
             }
+            // Paper over a scan belongs to the scan.
+            if let Kind::Picture(name) = &item.kind
+                && let Some(picture) = names.get(b"XObject", name)
+                && (picture.as_stream()).is_ok_and(|p| p.dict.has(crate::retype::PAPER))
+            {
+                continue;
+            }
             // Headers and backgrounds have their own tool.
             if let Kind::Form(name) = &item.kind
                 && let Some(form) = names.get(b"XObject", name)
@@ -388,7 +396,7 @@ impl Sheet {
     }
 
     /// Gives the page the drawing `data` and the names it uses.
-    fn put(self, doc: &mut lopdf::Document, data: Vec<u8>) -> Result<Sheet> {
+    pub(super) fn put(self, doc: &mut lopdf::Document, data: Vec<u8>) -> Result<Sheet> {
         let Sheet {
             id,
             to_page,
@@ -518,7 +526,11 @@ fn add_name(resources: &mut Dictionary, kind: &[u8], stem: &str, what: Object) -
 
 /// What a form draws, for the page that shows it: its names are taken into
 /// `resources`, under other names where the page has its own.
-fn inside(doc: &lopdf::Document, form: &Stream, resources: &mut Dictionary) -> Result<Vec<u8>> {
+pub(super) fn inside(
+    doc: &lopdf::Document,
+    form: &Stream,
+    resources: &mut Dictionary,
+) -> Result<Vec<u8>> {
     let data = if form.dict.has(b"Filter") {
         form.decompressed_content().map_err(|_| unreadable())?
     } else {
@@ -991,7 +1003,7 @@ fn opened(doc: &lopdf::Document, form: &Stream, own: &mut Dictionary) -> Result<
     Ok(out)
 }
 
-fn names_in(data: &[u8]) -> HashSet<Vec<u8>> {
+pub(super) fn names_in(data: &[u8]) -> HashSet<Vec<u8>> {
     let mut reader = Reader::new(data);
     let mut out = HashSet::new();
     while let Some((at, piece)) = reader.next() {
@@ -1169,6 +1181,37 @@ fn add_picture_in(
         return Err(PdfError::Invalid("the area is off the page".into()));
     }
     Ok(things.list.len() - 1)
+}
+
+/// Lays pictures over a page, each on an area in parts of the visible page.
+pub(crate) fn lay_pictures(
+    doc: &mut lopdf::Document,
+    page: usize,
+    pictures: &[(ObjectId, [f32; 4])],
+) -> Result<()> {
+    let mut sheet = Sheet::read(doc, page)?;
+    let mut last = String::new();
+    for (picture, area) in pictures {
+        let name = sheet.name("XObject", Object::Reference(*picture));
+        let [l, t, r, b] = area.map(f64::from);
+        let (w, h) = sheet.size;
+        let frame =
+            [[l, t], [r, t], [r, b], [l, b]].map(|p| at(&sheet.to_page, [p[0] * w, p[1] * h]));
+        last += &format!("q {}cm /{name} Do Q\n", nums(&onto(&frame)));
+    }
+    let data = sheet.drawing.with(Vec::new(), last.as_bytes());
+    sheet.put(doc, data).map(|_| ())
+}
+
+/// Turns the drawing of a page clockwise around the middle of the page.
+pub(crate) fn turn_drawing(doc: &mut lopdf::Document, page: usize, degrees: f64) -> Result<()> {
+    let sheet = Sheet::read(doc, page)?;
+    let [x, y] = at(&sheet.to_page, [sheet.size.0 / 2.0, sheet.size.1 / 2.0]);
+    let (s, c) = (-degrees).to_radians().sin_cos();
+    let around = [c, s, -s, c, x - c * x + s * y, y - s * x - c * y];
+    let mut data = format!("q {}cm\n", nums(&around)).into_bytes();
+    data.extend(sheet.drawing.with(Vec::new(), b"Q\n"));
+    sheet.put(doc, data).map(|_| ())
 }
 
 impl Document {

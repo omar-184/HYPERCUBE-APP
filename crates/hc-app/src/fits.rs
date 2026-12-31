@@ -262,6 +262,32 @@ fn the_number_check_can_be_used() {
 }
 
 #[test]
+fn the_numbers_of_a_scan_can_be_checked() {
+    everywhere(
+        "scan numbers",
+        |ui| {
+            let b = ui.global::<OcrBridge>();
+            b.set_crop(picture(600, 120));
+            b.set_read("2.5".into());
+            b.set_value("2.5".into());
+            b.set_context("Give 2.5 mg twice a day".into());
+            b.set_page_label("Page 1".into());
+            b.set_flags("The decimal point is not clear".into());
+            b.set_place("1 of 24".into());
+            b.set_counts("24 numbers, 3 flagged, 0 checked".into());
+            b.set_status("A line with a flagged number stays as the picture until you confirm or fix the number.".into());
+            b.set_scan(true);
+            b.set_check_open(true);
+        },
+        |ui, place| {
+            all_in_view(ui, place, "Sheet", "TextButton", 4);
+            all_in_view(ui, place, "Sheet", "LineEdit", 1);
+            body_in_view(ui, place);
+        },
+    );
+}
+
+#[test]
 fn settings_and_licences_fit() {
     everywhere(
         "settings",

@@ -49,6 +49,11 @@ What changed for the people who use Hypercube. The full notes of each release ar
 - PDF: a drawn, typed or photographed signature can be kept for next time, on this device only.
 - `hc pdf form` adds and changes fields, `hc pdf sign` with `--pfx` signs with a certificate, `hc pdf cert`
   makes and shows one, and `hc pdf signatures` checks the signatures of a file.
+- PDF: a scanned page can become text that can be changed. "Edit This Scan" reads the page, paints the paper
+  over the ink and puts real letters in its place, in Arabic and English. First it shows the numbers that may
+  be read wrong beside their picture; a line with a number nobody confirmed stays a picture, and so does what
+  could not be read well. The page looks a little different after it, and the reading can be wrong: compare it
+  with the original, which Undo shows again. `hc ocr edit` does the same from the command line.
 - PDF: damaged files that other apps show without a word can now be changed as well. Before, some were
   refused, and in a few a change could leave out what a page showed.
 - PDF: tabs over an open PDF, as in Word, Excel and PowerPoint: Home, Insert, Comment, Pages, Form, Protect
@@ -129,6 +134,8 @@ What changed for the people who use Hypercube. The full notes of each release ar
 
 - The toolbar over an open file no longer puts buttons on each other on phones and upright tablets, and
   the name of the file can be read again. Buttons without room are in its "More" menu.
+- PDF: a code such as HC-0042 in an Arabic line with a date is found, copied and changed as it is written;
+  before, it was read as 0042-HC.
 
 ## 0.4.1
 

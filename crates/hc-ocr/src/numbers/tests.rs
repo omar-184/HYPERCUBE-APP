@@ -264,3 +264,29 @@ fn a_row_without_its_result_is_flagged() {
     assert_eq!(flags_of(&n, "135"), [Flag::EmptyCell]);
     assert!(flags_of(&n, "5.3").is_empty());
 }
+
+#[test]
+fn a_day_that_cannot_be_is_flagged() {
+    let bad = [
+        "12026-12-16",
+        "2026-13-15",
+        "2026-12-46",
+        "16/00/2026",
+        "0026-12-16.",
+    ];
+    for text in bad {
+        assert!(no_such_date(text), "{text}");
+    }
+    let good = [
+        "2026-12-16",
+        "16/12/2026.",
+        "12/16/2026",
+        "1448/06/27",
+        "3-4-5",
+        "120/80",
+        "1-800-5551234",
+    ];
+    for text in good {
+        assert!(!no_such_date(text), "{text}");
+    }
+}

@@ -963,6 +963,8 @@ export global OcrBridge {
     in property <bool> picture-page;
     in property <bool> can-check;
     in property <bool> check-open;
+    // The numbers of a scan whose text goes on the page next.
+    in property <bool> scan;
     in property <image> crop;
     in property <string> read;
     in property <string> context;
@@ -5267,13 +5269,14 @@ component Viewer inherits Rectangle {
             WrapRow {
                 alignment: center;
                 Text {
-                    text: @tr("This page is a picture. Read its text?");
+                    text: @tr("This page is a picture. Read its text, or make it text that you can change?");
                     color: Theme.label;
                     font-size: Theme.subhead;
                     wrap: word-wrap;
                     horizontal-alignment: center;
                 }
                 TextButton { text: @tr("Not now"); clicked => { OcrBridge.action("dismiss"); } }
+                TextButton { text: @tr("Edit this scan"); clicked => { OcrBridge.action("edit-scan"); } }
                 TextButton { text: @tr("Read text"); filled: true; clicked => { OcrBridge.action("read-page"); } }
             }
         }
@@ -5366,8 +5369,11 @@ component NumberCheck inherits Rectangle {
                     text: OcrBridge.flagged-only ? @tr("Show all numbers") : @tr("Show flagged only");
                     clicked => { OcrBridge.action(OcrBridge.flagged-only ? "all" : "flagged-only"); }
                 }
-                TextButton { text: @tr("Save checked copy"); clicked => { OcrBridge.action("save"); } }
-                TextButton { text: @tr("Close"); clicked => { OcrBridge.action("close"); } }
+                TextButton {
+                    text: OcrBridge.scan ? @tr("Put text on the page") : @tr("Save checked copy");
+                    clicked => { OcrBridge.action(OcrBridge.scan ? "put" : "save"); }
+                }
+                TextButton { text: OcrBridge.scan ? @tr("Cancel") : @tr("Close"); clicked => { OcrBridge.action("close"); } }
                 TextButton {
                     text: @tr("Confirm");
                     filled: true;

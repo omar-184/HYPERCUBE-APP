@@ -77,23 +77,32 @@ pub fn is_picture_page(doc: &Document, page: usize) -> bool {
 /// PDF page itself says there already (its page number, a stamp), which
 /// would be found twice.
 pub fn missing_lines(doc: &Document, number: usize, page: &Page) -> Vec<HiddenLine> {
-    let own: Vec<[f32; 4]> = (doc.letters(number).unwrap_or_default().iter())
+    let own = own_letters(doc, number);
+    let mut lines = hidden_lines(page);
+    lines.retain(|l| !says(&own, &l.text, l.quad));
+    lines
+}
+
+/// Where the letters of the PDF page itself are: their middles, in parts of
+/// the page.
+pub(crate) fn own_letters(doc: &Document, number: usize) -> Vec<(f32, f32)> {
+    (doc.letters(number).unwrap_or_default().iter())
         .filter(|l| !l.c.is_whitespace())
         .filter_map(|l| l.area)
-        .collect();
-    let mut lines = hidden_lines(page);
-    lines.retain(|l| {
-        let (xs, ys) = (l.quad.map(|p| p[0]), l.quad.map(|p| p[1]));
-        let low = |v: [f32; 4]| v.into_iter().fold(f32::MAX, f32::min);
-        let high = |v: [f32; 4]| v.into_iter().fold(f32::MIN, f32::max);
-        let letters = l.text.chars().filter(|c| !c.is_whitespace()).count();
-        let there = (own.iter())
-            .map(|a| ((a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0))
-            .filter(|&(x, y)| x > low(xs) && x < high(xs) && y > low(ys) && y < high(ys))
-            .count();
-        there * 2 < letters.max(1)
-    });
-    lines
+        .map(|a| ((a[0] + a[2]) / 2.0, (a[1] + a[3]) / 2.0))
+        .collect()
+}
+
+/// Whether the page's own letters stand where `text` was read.
+pub(crate) fn says(own: &[(f32, f32)], text: &str, quad: [[f32; 2]; 4]) -> bool {
+    let (xs, ys) = (quad.map(|p| p[0]), quad.map(|p| p[1]));
+    let low = |v: [f32; 4]| v.into_iter().fold(f32::MAX, f32::min);
+    let high = |v: [f32; 4]| v.into_iter().fold(f32::MIN, f32::max);
+    let letters = text.chars().filter(|c| !c.is_whitespace()).count();
+    let there = (own.iter())
+        .filter(|&&(x, y)| x > low(xs) && x < high(xs) && y > low(ys) && y < high(ys))
+        .count();
+    there * 2 >= letters.max(1)
 }
 
 /// Pages tilted by less than this many degrees get upright hidden words.

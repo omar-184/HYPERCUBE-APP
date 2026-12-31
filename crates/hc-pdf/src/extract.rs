@@ -1,7 +1,7 @@
 //! Getting things out of a PDF: its pictures, its text (plain or as
 //! Markdown), and a clean copy of a damaged file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use pdfium_render::prelude::*;
@@ -305,6 +305,7 @@ impl Document {
     /// byte for byte; others are saved as PNG. Returns the files written.
     pub fn save_images(&self, pages: &[usize], folder: &Path, stem: &str) -> Result<Vec<PathBuf>> {
         std::fs::create_dir_all(folder).map_err(crate::told::working)?;
+        let papers = crate::retype::papers(&self.to_bytes()?)?;
         let mut written = Vec::new();
         for (i, &n) in pages.iter().enumerate() {
             crate::step(i, pages.len())?;
@@ -312,6 +313,9 @@ impl Document {
             let mut count = 0;
             for object in page.objects().iter() {
                 collect_images(&object, &mut |img| {
+                    if is_paper(img, &papers) {
+                        return Ok(());
+                    }
                     count += 1;
                     let base = folder.join(format!("{stem} p{n}-{count}"));
                     if let Some(path) = save_image(img, &base)? {
@@ -666,6 +670,7 @@ impl Document {
     /// linked in the text by its number, from 0, as `picture-0`.
     pub fn to_markdown_with_pictures(&self, pages: &[usize]) -> Result<(String, Vec<Picture>)> {
         let mut all = Vec::new();
+        let papers = crate::retype::papers(&self.to_bytes()?)?;
         let mut pictures = Vec::new();
         for (i, &n) in pages.iter().enumerate() {
             crate::step(i, pages.len())?;
@@ -680,7 +685,7 @@ impl Document {
                         b.top().value - b.bottom().value,
                     );
                     // Dots and lines are not pictures.
-                    if w < 12.0 || h < 12.0 {
+                    if w < 12.0 || h < 12.0 || is_paper(img, &papers) {
                         return Ok(());
                     }
                     if let Some((data, _)) = image_file(img)? {
@@ -887,6 +892,11 @@ fn markdown_table(rows: &[Vec<String>]) -> String {
         }
     }
     out
+}
+
+/// Whether a picture is paper painted over a scan.
+fn is_paper(img: &PdfPageImageObject, papers: &HashSet<Vec<u8>>) -> bool {
+    !papers.is_empty() && (img.get_raw_image_data()).is_ok_and(|d| papers.contains(&d))
 }
 
 pub(crate) fn collect_images(

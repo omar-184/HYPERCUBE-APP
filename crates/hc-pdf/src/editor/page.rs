@@ -55,7 +55,7 @@ pub(crate) struct Mark {
     /// An index into [`PageText::looks`] and [`PageText::drawings`].
     pub look: usize,
     pub spot: Spot,
-    order: usize,
+    pub order: usize,
 }
 
 /// A line of a block.

@@ -244,3 +244,42 @@ fn check_page(page: &Page, doc: &str, cond: &str) {
         t.rows[0][0].text
     );
 }
+
+/// "Edit this scan": the numbers of a scan are real text afterwards, what is
+/// doubtful stays as the picture, and a page upside down is turned.
+#[test]
+fn scans_become_text_that_can_be_changed() {
+    use hc_ocr::retype;
+    let Some(dir) = std::env::var_os("HC_OCR_MODELS") else {
+        eprintln!("skipped: set HC_OCR_MODELS to run the OCR pass marks");
+        return;
+    };
+    hc_ocr::offline();
+    let engine = Ocria::load(&Models::in_dir(dir), 0).expect("models load");
+    for (doc, cond, least) in [("lab-en", "clean", 26), ("lab-ar", "upside", 18)] {
+        let file = page_file(doc, cond);
+        let pdf = hc_pdf::Document::from_images(&[file.as_path()], None, 0.0).unwrap();
+        let (bytes, read) = retype::read(&engine, pdf.to_bytes().unwrap(), 1).unwrap();
+        assert!(read.page.turn.abs() < 1.0, "{doc}: {}", read.page.turn);
+        let stay = retype::doubtful(&read.page);
+        let (bytes, done) = retype::write(&bytes, 1, &read.picture, &read.page, &stay).unwrap();
+        assert!(done.typed >= least, "{doc}: {done:?}");
+        assert!(done.left >= stay.len(), "{doc}: {done:?}");
+        let pdf = hc_pdf::Document::from_bytes(bytes).unwrap();
+        let text = pdf.page_text(1).unwrap();
+        for word in [
+            "0042",
+            "13.8",
+            "104",
+            if doc == "lab-en" {
+                "Potassium"
+            } else {
+                "البوتاسيوم"
+            },
+        ] {
+            assert!(text.contains(word), "{doc}: {word} is not in {text}");
+        }
+        let blocks = pdf.text_blocks(1).unwrap();
+        assert!(blocks.len() > 10, "{doc}: {}", blocks.len());
+    }
+}

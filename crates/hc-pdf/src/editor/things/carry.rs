@@ -134,7 +134,7 @@ impl Drawn {
 }
 
 /// Calls `f` for every place in an object that points to another.
-fn each_reference(object: &mut Object, f: &mut impl FnMut(&mut ObjectId)) {
+pub(in crate::editor) fn each_reference(object: &mut Object, f: &mut impl FnMut(&mut ObjectId)) {
     match object {
         Object::Reference(id) => f(id),
         Object::Array(list) => list.iter_mut().for_each(|o| each_reference(o, f)),

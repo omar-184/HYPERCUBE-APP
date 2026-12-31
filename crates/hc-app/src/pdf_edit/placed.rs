@@ -149,6 +149,7 @@ pub fn tool(id: &str) -> Option<&'static str> {
         "form",
         "certificate",
         "signatures",
+        "edit-scan",
     ]
     .into_iter()
     .chain(fields::Make::ALL.iter().map(|m| m.id()))
@@ -216,6 +217,9 @@ pub fn start(ui: &AppWindow, id: &str) {
     let then = move |ui: &AppWindow| {
         if super::is_on() {
             set_on(ui, false);
+        }
+        if id == "edit-scan" {
+            return super::scan::start(ui);
         }
         if let Some(kind) = Kind::from_name(id) {
             return open_kind(ui, kind);

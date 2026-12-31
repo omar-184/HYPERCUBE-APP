@@ -1209,7 +1209,7 @@ pub fn menu(kind: &str) -> Vec<WordItem> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub mod tests {
     use super::*;
     use crate::ui::PageItem;
 
