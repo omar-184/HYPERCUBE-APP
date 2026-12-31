@@ -82,6 +82,10 @@ pub const READY: &[&str] = &[
     "compare",
     "redact",
     "annotate",
+    "links",
+    "header",
+    "bates",
+    "background",
     "form",
     "fill-form",
     "edit",
@@ -152,6 +156,21 @@ pub const TOOLS: &[Tool] = &[
         2,
     ),
     t("overlay", "Overlay PDF", "تراكب PDF", Group::Pages, 2),
+    t(
+        "header",
+        "Header and Footer",
+        "رأس وتذييل الصفحة",
+        Group::Pages,
+        2,
+    ),
+    t("bates", "Bates Numbers", "ترقيم بيتس", Group::Pages, 2),
+    t(
+        "background",
+        "Page Background",
+        "خلفية الصفحات",
+        Group::Pages,
+        2,
+    ),
     t("ocr", "Read Text (OCR)", "قراءة النص (OCR)", Group::Text, 3),
     t(
         "ocr-area",
@@ -186,6 +205,7 @@ pub const TOOLS: &[Tool] = &[
         4,
     ),
     t("edit", "Edit PDF", "تحرير PDF", Group::Edit, 4),
+    t("links", "Links", "الروابط", Group::Edit, 4),
     t("flatten", "Flatten PDF", "تسطيح PDF", Group::Edit, 4),
     t(
         "form",
@@ -340,8 +360,9 @@ mod tests {
         // PDF24 shows 37 tools; this catalogue leaves out "Create invoice" and
         // "Create PDF job application", and adds Read PDF, Office files and
         // Fill In a Form (PDF24 fills forms inside its viewer), and Copy Text
-        // from an Area.
-        assert_eq!(TOOLS.len(), 39);
+        // from an Area. Links, headers, Bates numbers and backgrounds come
+        // from Acrobat.
+        assert_eq!(TOOLS.len(), 43);
     }
 
     #[test]

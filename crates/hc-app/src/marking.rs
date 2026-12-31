@@ -236,7 +236,8 @@ pub fn resume(ui: &AppWindow) {
     ui.set_mark_title(title(tool, lang).into());
     // Copying text out of an area changes nothing in the file.
     ui.set_mark_saves(tool != "ocr-area");
-    ui.set_mark_in_place(in_place(tool) || with_state(|s| s.file.as_deref().is_some_and(is_fresh)));
+    let file = with_state(|s| s.file.clone());
+    ui.set_mark_in_place(in_place(tool) || file.as_deref().is_some_and(is_fresh));
     ui.set_mark_status(SharedString::new());
     ui.set_mark_note_text(text.into());
     ui.set_mark_busy(false);

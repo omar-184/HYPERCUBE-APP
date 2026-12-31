@@ -699,6 +699,12 @@ fn wire(ui: &AppWindow) {
             } else {
                 open_for(&ui, "annotate");
             }
+        } else if let Some(id) = pdf_edit::placed::tool(&id) {
+            if pdf_edit::is_open() {
+                pdf_edit::placed::start(&ui, id);
+            } else {
+                open_for(&ui, id);
+            }
         } else if let Some(tool) = tools::TOOLS
             .iter()
             .find(|t| t.id == id.as_str() && marking::is_marking_tool(t.id))
@@ -1531,6 +1537,9 @@ fn opened(ui: &AppWindow, generation: u64, result: Result<Opened, String>) {
             match with_state(|s| s.after_open.take()) {
                 Some("new") => pdf_edit::start_new(ui),
                 Some("annotate") => pdf_edit::notes::start(ui),
+                Some(id) if pdf_edit::placed::tool(id).is_some() => {
+                    pdf_edit::placed::start(ui, id);
+                }
                 Some(_) => pdf_edit::start(ui),
                 None => {}
             }

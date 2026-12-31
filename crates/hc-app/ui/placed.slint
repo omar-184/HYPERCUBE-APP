@@ -1,0 +1,415 @@
+// What is put on the pages of an open PDF and can be changed later: links,
+// headers and footers, Bates numbers, backgrounds. The work is in
+// `src/pdf_edit/placed.rs`.
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { Theme, TextButton } from "theme.slint";
+import { Sheet, SheetBody, ButtonRow, WrapRow } from "sheets.slint";
+import { WordItem } from "sheet.slint";
+import { PdfHot } from "pdf.slint";
+
+export global PlacedBridge {
+    // The open sheet: "links", "header", "bates", "background" or "".
+    in-out property <string> sheet;
+    // It is there already: it is changed, and can be removed.
+    in-out property <bool> old;
+    in-out property <bool> busy;
+    in-out property <string> error;
+    // The links of the pages, seen while the tool for them is out.
+    in-out property <[PdfHot]> frames;
+    // A link: 0 an address, 1 a page.
+    in-out property <int> link-kind;
+    in-out property <string> link-address;
+    in-out property <string> link-page;
+    in-out property <int> page-count: 1;
+    // The texts, from the top left to the bottom right.
+    in-out property <string> t0;
+    in-out property <string> t1;
+    in-out property <string> t2;
+    in-out property <string> t3;
+    in-out property <string> t4;
+    in-out property <string> t5;
+    in-out property <[string]> sizes;
+    in-out property <int> size;
+    in-out property <[string]> margins;
+    in-out property <int> margin;
+    in-out property <[WordItem]> colors;
+    in-out property <int> color;
+    in-out property <string> start;
+    in-out property <string> pages;
+    // Bates numbers.
+    in-out property <int> place;
+    in-out property <string> before;
+    in-out property <string> after;
+    in-out property <string> digits;
+    in-out property <string> example;
+    // A background: the first color is none.
+    in-out property <string> picture;
+    in-out property <int> cover;
+
+    callback apply;
+    callback remove;
+    callback close;
+    callback pick-picture;
+    callback drop-picture;
+    callback typed;
+}
+
+component Label inherits Text {
+    color: Theme.label2;
+    font-size: Theme.footnote;
+    wrap: word-wrap;
+    horizontal-alignment: Theme.rtl ? right : left;
+}
+
+component Field inherits LineEdit {
+    horizontal-stretch: 1;
+    min-width: 60px;
+    enabled: !PlacedBridge.busy;
+    horizontal-alignment: Theme.rtl ? right : left;
+    accepted => { PlacedBridge.apply(); }
+}
+
+component Choice inherits ComboBox {
+    min-width: 60px;
+    horizontal-stretch: 1;
+    enabled: !PlacedBridge.busy;
+}
+
+component Colors inherits WrapRow {
+    in property <bool> none;
+    for c[i] in PlacedBridge.colors: Rectangle {
+        width: Theme.touch ? 40px : 30px;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: PlacedBridge.color == i ? 2px : 0px;
+        border-color: Theme.accent;
+        accessible-role: button;
+        accessible-label: c.label;
+        accessible-checkable: true;
+        accessible-checked: PlacedBridge.color == i;
+        accessible-action-default => { PlacedBridge.color = i; }
+        Rectangle {
+            width: parent.width - 8px;
+            height: self.width;
+            border-radius: self.width / 2;
+            border-width: 1px;
+            border-color: Theme.separator;
+            background: c.color;
+            clip: true;
+            // No color at all.
+            if root.none && i == 0: Path {
+                width: parent.width;
+                height: parent.height;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: "M4 20L20 4";
+                stroke: #ff3b30;
+                stroke-width: 2px;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            enabled: !PlacedBridge.busy;
+            clicked => { PlacedBridge.color = i; }
+        }
+    }
+}
+
+component Common inherits VerticalLayout {
+    spacing: 10px;
+    GridLayout {
+        spacing: 12px;
+        VerticalLayout {
+            row: 0;
+            col: Theme.rtl ? 1 : 0;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("Text size"); }
+            Choice {
+                model: PlacedBridge.sizes;
+                current-index <=> PlacedBridge.size;
+            }
+        }
+        VerticalLayout {
+            row: 0;
+            col: Theme.rtl ? 0 : 1;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("Distance from the edge"); }
+            Choice {
+                model: PlacedBridge.margins;
+                current-index <=> PlacedBridge.margin;
+            }
+        }
+    }
+    Label { text: @tr("Text color"); }
+    Colors { }
+}
+
+component PagesField inherits VerticalLayout {
+    spacing: 4px;
+    horizontal-stretch: 1;
+    Label { text: @tr("Pages (empty = all)"); }
+    Field { text <=> PlacedBridge.pages; placeholder-text: "1-3, 5"; }
+}
+
+component LinkFields inherits VerticalLayout {
+    spacing: 10px;
+    Label { text: @tr("The link opens"); }
+    Choice {
+        model: [@tr("A web page or a mail address"), @tr("A page of this file")];
+        current-index <=> PlacedBridge.link-kind;
+    }
+    if PlacedBridge.link-kind == 0: address := Field {
+        text <=> PlacedBridge.link-address;
+        placeholder-text: "https://example.org";
+        horizontal-alignment: left;
+        accessible-label: @tr("A web page or a mail address");
+        init => { ready.running = true; }
+        ready := Timer {
+            interval: 30ms;
+            running: false;
+            triggered => { self.running = false; address.focus(); }
+        }
+    }
+    if PlacedBridge.link-kind == 1: page := Field {
+        text <=> PlacedBridge.link-page;
+        input-type: number;
+        placeholder-text: "1-" + PlacedBridge.page-count;
+        accessible-label: @tr("A page of this file");
+        init => { soon.running = true; }
+        soon := Timer {
+            interval: 30ms;
+            running: false;
+            triggered => { self.running = false; page.focus(); }
+        }
+    }
+}
+
+component PlaceField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> name;
+    callback taken;
+    public function go() {
+        field.focus();
+        field.set-selection-offsets(100000, 100000);
+    }
+    horizontal-stretch: 1;
+    min-width: 40px;
+    preferred-width: 100px;
+    height: Theme.touch ? 40px : 32px;
+    field := LineEdit {
+        width: parent.width;
+        height: parent.height;
+        text <=> root.text;
+        placeholder-text: root.name;
+        accessible-label: root.name;
+        enabled: !PlacedBridge.busy;
+        changed has-focus => { if (self.has-focus) { root.taken(); } }
+        accepted => { PlacedBridge.apply(); }
+    }
+}
+
+component HeaderFields inherits VerticalLayout {
+    spacing: 10px;
+    // The field that had the keys last: the parts go into it.
+    property <int> at: 4;
+    function put(part: string) {
+        if (root.at == 0) { PlacedBridge.t0 += part; a.go(); }
+        if (root.at == 1) { PlacedBridge.t1 += part; b.go(); }
+        if (root.at == 2) { PlacedBridge.t2 += part; c.go(); }
+        if (root.at == 3) { PlacedBridge.t3 += part; d.go(); }
+        if (root.at == 4) { PlacedBridge.t4 += part; e.go(); }
+        if (root.at == 5) { PlacedBridge.t5 += part; f.go(); }
+    }
+    Label { text: @tr("Top of the page"); }
+    // Left is left on the page, whatever the language.
+    HorizontalLayout {
+        spacing: 8px;
+        a := PlaceField { text <=> PlacedBridge.t0; name: @tr("Left"); taken => { root.at = 0; } }
+        b := PlaceField { text <=> PlacedBridge.t1; name: @tr("Middle"); taken => { root.at = 1; } }
+        c := PlaceField { text <=> PlacedBridge.t2; name: @tr("Right"); taken => { root.at = 2; } }
+    }
+    Label { text: @tr("Bottom of the page"); }
+    HorizontalLayout {
+        spacing: 8px;
+        d := PlaceField { text <=> PlacedBridge.t3; name: @tr("Left"); taken => { root.at = 3; } }
+        e := PlaceField { text <=> PlacedBridge.t4; name: @tr("Middle"); taken => { root.at = 4; } }
+        f := PlaceField { text <=> PlacedBridge.t5; name: @tr("Right"); taken => { root.at = 5; } }
+    }
+    Label { text: @tr("Put into the field you are in:"); }
+    WrapRow {
+        TextButton { text: @tr("Page number"); clicked => { root.put("{page}"); } }
+        TextButton { text: @tr("Number of pages"); clicked => { root.put("{pages}"); } }
+        TextButton { text: @tr("Date"); clicked => { root.put("{date}"); } }
+        TextButton { text: @tr("File name"); clicked => { root.put("{file}"); } }
+    }
+    Common { }
+    GridLayout {
+        spacing: 12px;
+        PagesField { row: 0; col: Theme.rtl ? 1 : 0; }
+        VerticalLayout {
+            row: 0;
+            col: Theme.rtl ? 0 : 1;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("First page number"); }
+            Field { text <=> PlacedBridge.start; input-type: number; }
+        }
+    }
+}
+
+component BatesFields inherits VerticalLayout {
+    spacing: 10px;
+    Label { text: @tr("A number that counts on over the pages of many files."); }
+    GridLayout {
+        spacing: 12px;
+        VerticalLayout {
+            row: 0;
+            col: Theme.rtl ? 1 : 0;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("Before the number"); }
+            Field { text <=> PlacedBridge.before; placeholder-text: "ABC-"; edited => { PlacedBridge.typed(); } }
+        }
+        VerticalLayout {
+            row: 0;
+            col: Theme.rtl ? 0 : 1;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("After the number"); }
+            Field { text <=> PlacedBridge.after; edited => { PlacedBridge.typed(); } }
+        }
+    }
+    GridLayout {
+        spacing: 12px;
+        VerticalLayout {
+            row: 0;
+            col: Theme.rtl ? 1 : 0;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("First number"); }
+            Field { text <=> PlacedBridge.start; input-type: number; edited => { PlacedBridge.typed(); } }
+        }
+        VerticalLayout {
+            row: 0;
+            col: Theme.rtl ? 0 : 1;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("Digits"); }
+            Field { text <=> PlacedBridge.digits; input-type: number; edited => { PlacedBridge.typed(); } }
+        }
+    }
+    Text {
+        text: PlacedBridge.example;
+        color: Theme.label;
+        font-size: Theme.body;
+        font-weight: 600;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    GridLayout {
+        spacing: 12px;
+        VerticalLayout {
+            row: 0;
+            col: Theme.rtl ? 1 : 0;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("Place"); }
+            Choice {
+                model: [@tr("Top left"), @tr("Top middle"), @tr("Top right"), @tr("Bottom left"), @tr("Bottom middle"), @tr("Bottom right")];
+                current-index <=> PlacedBridge.place;
+            }
+        }
+        PagesField { row: 0; col: Theme.rtl ? 0 : 1; }
+    }
+    Common { }
+}
+
+component BackFields inherits VerticalLayout {
+    spacing: 10px;
+    Label { text: @tr("Color of the page"); }
+    Colors { none: true; }
+    Label { text: @tr("Picture behind the page"); }
+    WrapRow {
+        TextButton { text: @tr("Choose picture…"); enabled: !PlacedBridge.busy; clicked => { PlacedBridge.pick-picture(); } }
+        if PlacedBridge.picture != "": TextButton { text: @tr("Without the picture"); enabled: !PlacedBridge.busy; clicked => { PlacedBridge.drop-picture(); } }
+        Text {
+            text: PlacedBridge.picture == "" ? @tr("No picture") : PlacedBridge.picture;
+            color: PlacedBridge.picture == "" ? Theme.label2 : Theme.label;
+            font-size: Theme.subhead;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 220px;
+        }
+    }
+    GridLayout {
+        spacing: 12px;
+        VerticalLayout {
+            row: 0;
+            col: Theme.rtl ? 1 : 0;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Label { text: @tr("Strength"); }
+            Choice {
+                model: ["100%", "75%", "50%", "25%", "10%"];
+                current-index <=> PlacedBridge.cover;
+            }
+        }
+        PagesField { row: 0; col: Theme.rtl ? 0 : 1; }
+    }
+    Label { text: @tr("It lies under the page. A scan, or a page that paints its own white paper, covers it."); }
+}
+
+export component PlacedSheet inherits Rectangle {
+    // The window's keys may go back to it.
+    callback done;
+    function leave() {
+        if (!PlacedBridge.busy) {
+            PlacedBridge.close();
+            root.done();
+        }
+    }
+    TouchArea { }
+    keys := FocusScope {
+        init => { self.focus(); }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Back) {
+                root.leave();
+                return accept;
+            }
+            reject
+        }
+        key-pressed => { accept }
+        Sheet {
+            title: PlacedBridge.sheet == "links" ? @tr("Link")
+                : PlacedBridge.sheet == "header" ? @tr("Header and footer")
+                : PlacedBridge.sheet == "bates" ? @tr("Bates numbers")
+                : @tr("Background");
+            wide: PlacedBridge.sheet == "links" ? 460px : 560px;
+            SheetBody {
+                if PlacedBridge.sheet == "links": LinkFields { }
+                if PlacedBridge.sheet == "header": HeaderFields { }
+                if PlacedBridge.sheet == "bates": BatesFields { }
+                if PlacedBridge.sheet == "background": BackFields { }
+            }
+            if PlacedBridge.error != "": Text {
+                text: PlacedBridge.error;
+                color: Theme.red-text;
+                font-size: Theme.subhead;
+                wrap: word-wrap;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            ButtonRow {
+                if PlacedBridge.old: TextButton { text: @tr("Remove"); enabled: !PlacedBridge.busy; clicked => { PlacedBridge.remove(); } }
+                TextButton { text: @tr("Cancel"); enabled: !PlacedBridge.busy; clicked => { root.leave(); } }
+                TextButton {
+                    text: PlacedBridge.busy ? @tr("Working…") : PlacedBridge.old ? @tr("Change") : @tr("Add");
+                    filled: true;
+                    enabled: !PlacedBridge.busy;
+                    clicked => { PlacedBridge.apply(); }
+                }
+            }
+        }
+    }
+}

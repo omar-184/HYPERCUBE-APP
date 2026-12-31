@@ -6,7 +6,7 @@
 //! seen, from its top left corner. Every comment written here brings its own
 //! drawing, so that it looks the same in every reader.
 
-mod letters;
+pub(crate) mod letters;
 mod look;
 mod time;
 

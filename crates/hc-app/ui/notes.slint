@@ -4,6 +4,7 @@
 import { LineEdit, ListView, TextEdit } from "std-widgets.slint";
 import { Theme, Icon, IconButton, TextButton } from "theme.slint";
 import { PdfBridge, PdfNote } from "pdf.slint";
+import { PlacedBridge } from "placed.slint";
 
 // Over one page: the comments that can be pressed. Between them the text of
 // the page can be picked.
@@ -11,6 +12,17 @@ export component NoteSpots inherits Rectangle {
     // From 1.
     in property <int> page;
     in property <bool> touch;
+    for l in PlacedBridge.frames: Rectangle {
+        visible: l.page == root.page;
+        x: l.x * parent.width;
+        y: l.y * parent.height;
+        width: l.w * parent.width;
+        height: l.h * parent.height;
+        border-width: 1.5px;
+        border-radius: 2px;
+        border-color: #0071e3;
+        background: #0071e322;
+    }
     for h in PdfBridge.hots: TouchArea {
         property <length> at-x: self.x + self.mouse-x;
         property <length> at-y: self.y + self.mouse-y;

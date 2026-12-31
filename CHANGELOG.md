@@ -29,6 +29,14 @@ What changed for the people who use Hypercube. The full notes of each release ar
   pages with who wrote what and when: find, filter, answer, change and delete there. Comments made in
   Acrobat and other apps can be changed too. The name on your comments is the one in Settings.
 - `hc comment` lists, adds, answers, changes and deletes the comments of a PDF.
+- PDF: links. "Links" in the Insert tab frames the links of the pages: draw a box to add one, to a web page,
+  a mail address or a page of the file, click one to change or remove it, drag it to move or resize it.
+- PDF: headers and footers with the page number, the number of pages, the date and the file name; Bates
+  numbers, which go on in the next file; and a color or a picture behind the pages. Each can be changed or
+  removed later, also after the file was saved and opened again.
+- `hc link`, `hc header`, `hc bates` and `hc background` do the same from the command line.
+- PDF: damaged files that other apps show without a word can now be changed as well. Before, some were
+  refused, and in a few a change could leave out what a page showed.
 - PDF: tabs over an open PDF, as in Word, Excel and PowerPoint: Home, Insert, Comment, Pages, Form, Protect
   and Convert, with every PDF tool in them.
 - PDF: undo and redo, find and replace, and Save into the opened file, which is kept beside it as

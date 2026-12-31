@@ -237,8 +237,10 @@ mod tests {
     #[test]
     fn every_ready_tool_with_a_form_names_its_result() {
         for id in READY {
-            // These open a file picker instead of a form.
-            if !["read", "office", "to-pdf"].contains(id) {
+            // These open a file picker instead of a form, or change the open
+            // file.
+            let own = ["links", "header", "bates", "background"];
+            if !["read", "office", "to-pdf"].contains(id) && !own.contains(id) {
                 assert_ne!(suffix(id, Language::English), "edited", "{id}");
             }
         }

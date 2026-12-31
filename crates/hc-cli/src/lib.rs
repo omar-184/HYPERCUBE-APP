@@ -32,6 +32,7 @@ mod ocr_tools;
 mod office_tools;
 mod page_tools;
 mod pdf_edit_tools;
+mod placed_tools;
 mod recover_tools;
 mod scan_tools;
 mod settings_tools;
@@ -342,12 +343,13 @@ fn pdf(args: &[String]) -> Result<String, String> {
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         None | Some("-h" | "--help" | "help") => Ok(format!(
-            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{HELP}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             new_tools::HELP,
             page_tools::HELP,
             edit_tools::HELP,
             pdf_edit_tools::HELP,
             comment_tools::HELP,
+            placed_tools::HELP,
             structure_tools::HELP,
             markup_tools::HELP,
             form_tools::HELP,
@@ -391,6 +393,15 @@ fn run(args: &[String]) -> Result<String, String> {
                 eprint!("{note}");
             }
             comment_tools::run(&args[1..])
+        }
+        Some(what @ ("link" | "header" | "bates" | "background")) => {
+            if let Some(note) = owner_asked(&args[1..]) {
+                eprint!("{note}");
+            }
+            match hc_pdf::furniture::Kind::from_name(what) {
+                Some(kind) => placed_tools::standing(kind, &args[1..]),
+                None => placed_tools::link(&args[1..]),
+            }
         }
         Some("md") => md_tools::run(&args[1..]),
         Some("new") => new_tools::run(&args[1..]),

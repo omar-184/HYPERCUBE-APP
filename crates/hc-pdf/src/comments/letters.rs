@@ -63,7 +63,7 @@ fn code(c: char) -> u8 {
 }
 
 /// A line of text, as wide as at one point.
-pub(super) struct Line {
+pub(crate) struct Line {
     runs: Vec<Run>,
     pub width: f64,
     /// It reads from right to left.
@@ -117,12 +117,12 @@ fn line(text: &str, rtl: bool, bold: bool) -> Line {
 
 /// Whether a text reads from right to left: what its first letter with a
 /// direction does.
-pub(super) fn reads_rtl(text: &str) -> bool {
+pub(crate) fn reads_rtl(text: &str) -> bool {
     text.chars().find(|c| c.is_alphabetic()).is_some_and(is_rtl)
 }
 
 /// Breaks a text into lines no wider than `room`, counted at one point.
-pub(super) fn lines(text: &str, room: f64, bold: bool) -> Vec<Line> {
+pub(crate) fn lines(text: &str, room: f64, bold: bool) -> Vec<Line> {
     let mut out = Vec::new();
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     for paragraph in text.split('\n') {
@@ -219,7 +219,7 @@ impl OutlineBuilder for Outline<'_> {
 
 /// Draws a line in the colour that is set, from `x` on, standing at `y`
 /// (counted down). The Helvetica is to be named `Hv`, the bold one `Hb`.
-pub(super) fn draw(line: &Line, out: &mut String, (x, y): (f64, f64), size: f64, bold: bool) {
+pub(crate) fn draw(line: &Line, out: &mut String, (x, y): (f64, f64), size: f64, bold: bool) {
     let mut pen = x;
     for run in &line.runs {
         match run {

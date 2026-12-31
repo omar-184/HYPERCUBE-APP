@@ -157,7 +157,7 @@ impl Document {
     /// not know is put where it leaves it alone. A file that cannot be read
     /// here stays as it is.
     pub(crate) fn hold_pages(&mut self, pages: &[usize]) -> Result<()> {
-        let mut doc = lopdf::Document::load_mem(&self.to_bytes()?).map_err(crate::told::opening)?;
+        let mut doc = crate::mend::open(&self.to_bytes()?)?;
         if doc.is_encrypted() {
             return Ok(());
         }

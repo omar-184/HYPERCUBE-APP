@@ -14,7 +14,7 @@ fn fail(e: impl Into<Box<dyn std::error::Error>>) -> PdfError {
 }
 
 fn load(bytes: &[u8]) -> Result<lopdf::Document> {
-    lopdf::Document::load_mem(bytes).map_err(crate::told::opening)
+    crate::mend::open(bytes)
 }
 
 fn write(mut doc: lopdf::Document) -> Result<Vec<u8>> {

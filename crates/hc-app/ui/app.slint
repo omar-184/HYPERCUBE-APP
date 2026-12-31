@@ -18,13 +18,14 @@ import { OutsideBridge, OutsideSign } from "outside.slint";
 import { AskPassword, PasswordBridge } from "password.slint";
 import { AskName, ChoicesBridge } from "choices.slint";
 import { PdfBridge, PdfPiece, PdfGrip, PdfHot, PdfNote, PdfChip, PdfPage, PdfHolding, PdfTyping } from "pdf.slint";
+import { PlacedBridge, PlacedSheet } from "placed.slint";
 import { NoteSpots, NoteDrawing, NoteWords, NoteList } from "notes.slint";
 import { ReadBridge, ReadBox, ContentsItem, PageText, ReadHandle, ReadBar, PickedBar, ContentsList } from "reader.slint";
 import { PageTile, PagesBridge, PageGrid, CropBox } from "pages.slint";
 import { ShowBridge, ShowInk, DeckThumb, DeckFilm, FilmLayer, SlideShow, AudienceWindow } from "show.slint";
 import { WordItem, SheetBridge, SheetHead, SheetLine, SheetTab, PartView, RulerView } from "sheet.slint";
 
-export { PdfBridge, PdfPiece, PdfGrip, PdfHot, PdfNote, PdfChip, Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
+export { PdfBridge, PlacedBridge, PdfPiece, PdfGrip, PdfHot, PdfNote, PdfChip, Theme, CaptureBridge, LicencesBridge, ToolsBridge, RibbonBridge, PasswordBridge, ChoicesBridge, AskBridge, SheetBridge, OutsideBridge, ReachBridge, ReadBridge, ReadBox, ContentsItem, PagesBridge, PageTile, ShowBridge, ShowInk, DeckThumb, DeckFilm, AudienceWindow }
 
 export struct PageItem {
     image: image,
@@ -6545,7 +6546,7 @@ export component AppWindow inherits Window {
     // A sheet that closed, however it did, gives the keys back, unless
     // another one opened in its place.
     function sheet-closed() {
-        if (!root.tools-open && !root.form-open && !root.settings-open && !root.sign-open && !root.tab-list-open && !ScanBridge.open && !OcrBridge.check-open && AskBridge.text == "" && root.ask-close < 0) {
+        if (!root.tools-open && !root.form-open && !root.settings-open && !root.sign-open && !root.tab-list-open && !ScanBridge.open && !OcrBridge.check-open && AskBridge.text == "" && PlacedBridge.sheet == "" && root.ask-close < 0) {
             root.page-keys();
         }
     }
@@ -6559,6 +6560,8 @@ export component AppWindow inherits Window {
         root.sheet-closed();
     }
     changed tab-list-open => { root.sheet-closed(); }
+    property <string> placed-sheet: PlacedBridge.sheet;
+    changed placed-sheet => { root.sheet-closed(); }
     // The text that was open took the keys with it.
     property <bool> pdf-typing: PdfBridge.typing;
     changed pdf-typing => { if (!self.pdf-typing && PdfBridge.open && PdfBridge.bar == "") { root.page-keys(); } }
@@ -6969,6 +6972,9 @@ export component AppWindow inherits Window {
         }
         if ChoicesBridge.ask-name: AskName {
             done => { root.sheet-closed(); }
+        }
+        if PlacedBridge.sheet != "": PlacedSheet {
+            done => { root.page-keys(); }
         }
         if PasswordBridge.name != "": AskPassword {
             done => { root.page-keys(); }
