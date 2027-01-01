@@ -4,7 +4,10 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
-## Not released yet
+## 0.5.1
+
+A new logo, and a new color through the whole app. It installs over 0.4.0, 0.4.1 and 0.5.0.
+[Notes](docs/releases/v0.5.1.md)
 
 ### Changed
 
