@@ -256,8 +256,8 @@ export component PdfPage inherits Rectangle {
         height: p.h * parent.height + 4px;
         border-width: 1px;
         border-radius: 2px;
-        border-color: p.over ? #0071e3 : #0071e350;
-        background: p.over ? #0071e314 : transparent;
+        border-color: p.over ? Theme.mark : Theme.mark.with-alpha(31%);
+        background: p.over ? Theme.mark.with-alpha(8%) : transparent;
     }
     ta := TouchArea {
         property <int> over;
@@ -358,9 +358,9 @@ export component PdfHolding inherits Rectangle {
             viewbox-width: 1000;
             viewbox-height: PdfBridge.hold-tall;
             commands: PdfBridge.hold-lines;
-            stroke: PdfBridge.crop ? #1d1d1f : #0071e3;
+            stroke: PdfBridge.crop ? #1d1d1f : Theme.mark;
             stroke-width: 1.5px;
-            fill: PdfBridge.band ? #0071e31f : transparent;
+            fill: PdfBridge.band ? Theme.mark.with-alpha(12%) : transparent;
         }
         for g in PdfBridge.grips: Rectangle {
             property <length> side: root.touch ? 14px : 9px;
@@ -370,8 +370,8 @@ export component PdfHolding inherits Rectangle {
             height: self.side;
             border-radius: g.round ? self.side / 2 : 2px;
             border-width: 1.5px;
-            border-color: PdfBridge.crop ? #ffffff : g.round ? #ffffff : #0071e3;
-            background: PdfBridge.crop ? #1d1d1f : g.round ? #0071e3 : #ffffff;
+            border-color: PdfBridge.crop ? #ffffff : g.round ? #ffffff : Theme.mark;
+            background: PdfBridge.crop ? #1d1d1f : g.round ? Theme.mark : #ffffff;
         }
         // It stays when a press beside the thing begins a box: the pointer is
         // its own until the button is let go.
@@ -426,7 +426,7 @@ export component PdfTyping inherits Rectangle {
             viewbox-width: 1000;
             viewbox-height: PdfBridge.tall;
             commands: PdfBridge.wash;
-            fill: #0071e34c;
+            fill: Theme.mark.with-alpha(28%);
             stroke-width: 0px;
         }
         caret := Path {
@@ -458,7 +458,7 @@ export component PdfTyping inherits Rectangle {
             width: PdfBridge.frame-w * parent.width + 2 * self.room;
             height: PdfBridge.frame-h * parent.height + 2 * self.room;
             border-width: 1.5px;
-            border-color: PdfBridge.over ? #d70015 : Theme.accent;
+            border-color: PdfBridge.over ? #d70015 : Theme.mark;
             border-radius: 2px;
             // The pointer holds the frame by its edges; a locked block has
             // no letters to press, so it is held anywhere.
@@ -476,7 +476,7 @@ export component PdfTyping inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 border-radius: 5px;
                 border-width: 1.5px;
-                border-color: Theme.accent;
+                border-color: Theme.mark;
                 background: #ffffff;
                 hold := TouchArea {
                     x: -root.grip / 2;

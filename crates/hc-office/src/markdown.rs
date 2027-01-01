@@ -255,7 +255,8 @@ body { font: 16px/1.6 system-ui, -apple-system, \"Segoe UI\", \"Noto Sans Arabic
 @media (prefers-color-scheme: dark) { body { color: #f5f5f7; background: #1c1c1e; }
   pre, code, th { background: #2c2c2e !important; } }
 h1, h2 { border-bottom: 1px solid #d2d2d7; padding-bottom: .2em; }
-a { color: #0071e3; }
+a { color: #016f82; }
+@media (prefers-color-scheme: dark) { a { color: #22dce8; } }
 pre, code { font-family: ui-monospace, Consolas, monospace; background: #f2f2f5; border-radius: 6px; }
 pre { padding: .8em; overflow-x: auto; direction: ltr; text-align: left; }
 code { padding: .1em .3em; }

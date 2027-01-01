@@ -126,7 +126,7 @@ fn crop(pic: &Picture, line: [f32; 4], number: [f32; 4]) -> Crop {
                 && py <= number[3] + t;
             let core = px >= number[0] && px <= number[2] && py >= number[1] && py <= number[3];
             if inside && !core {
-                rgba.extend_from_slice(&[0, 113, 227, 255]);
+                rgba.extend_from_slice(&[crate::MARK[0], crate::MARK[1], crate::MARK[2], 255]);
             } else {
                 rgba.extend_from_slice(&[pic.rgb[i], pic.rgb[i + 1], pic.rgb[i + 2], 255]);
             }
@@ -740,7 +740,7 @@ mod tests {
         let c = crop(&pic, [20., 40., 180., 60.], [50., 40., 80., 60.]);
         assert!(c.width <= CROP_W && c.height > 20);
         // some accent pixels, the rest white
-        assert!(c.rgba.chunks(4).any(|p| p == [0, 113, 227, 255]));
+        assert!(c.rgba.chunks(4).any(|p| p[..3] == crate::MARK));
         assert!(c.rgba.chunks(4).any(|p| p == [255, 255, 255, 255]));
     }
 }

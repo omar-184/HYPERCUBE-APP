@@ -31,7 +31,7 @@ Status: building (Omar asked on 2026-12-16 to start the real beta; review in the
 
 ## Look
 
-The HYPER-OCR "Apple style App" design system: grey ground, white grouped lists, system blue `#0071e3`, light and dark values from its tokens. Arabic uses Noto Sans Arabic and mirrors every row, panel and chevron.
+The HYPER-OCR "Apple style App" design system: grey ground, white grouped lists, system blue `#0071e3` (since 2027-01-01 the cyan of the logo, see [the brand page](../brand.md)), light and dark values from its tokens. Arabic uses Noto Sans Arabic and mirrors every row, panel and chevron.
 
 ## Commands (`hc`)
 

@@ -390,8 +390,8 @@ component CellView inherits Rectangle {
         height: self.width;
         border-radius: 2.5px;
         border-width: 1.2px;
-        border-color: cell.tick == 2 ? #0071e3 : #6e6e73;
-        background: cell.tick == 2 ? #0071e3 : #ffffff;
+        border-color: cell.tick == 2 ? Theme.mark : #6e6e73;
+        background: cell.tick == 2 ? Theme.mark : #ffffff;
         if cell.tick == 2: Path {
             width: parent.width;
             height: parent.height;
@@ -496,9 +496,9 @@ export component PartView inherits Rectangle {
             y: b.y - 1px;
             width: b.w + 1px;
             height: b.h + 1px;
-            background: SheetBridge.many ? #0071e320 : transparent;
+            background: SheetBridge.many ? Theme.mark.with-alpha(12%) : transparent;
             border-width: SheetBridge.picked ? 1px : 2px;
-            border-color: #0071e3;
+            border-color: Theme.mark;
         }
         if SheetBridge.many: Rectangle {
             x: SheetBridge.sel-x - 1px;
@@ -506,14 +506,14 @@ export component PartView inherits Rectangle {
             width: SheetBridge.sel-w + 1px;
             height: SheetBridge.sel-h + 1px;
             border-width: 1px;
-            border-color: #0071e3;
+            border-color: Theme.mark;
         }
         if !SheetBridge.picked: Rectangle {
             x: SheetBridge.corner-x - 3.5px;
             y: SheetBridge.corner-y - 3.5px;
             width: 7px;
             height: 7px;
-            background: #0071e3;
+            background: Theme.mark;
             border-width: 1px;
             border-color: #ffffff;
         }
@@ -532,7 +532,7 @@ export component PartView inherits Rectangle {
             width: SheetBridge.frame.w;
             height: SheetBridge.frame.h;
             border-width: 1.5px;
-            border-color: #0071e3;
+            border-color: Theme.mark;
         }
         for d in SheetBridge.picked ? SheetBridge.dots : []: Rectangle {
             x: d.x - 4.5px;
@@ -541,7 +541,7 @@ export component PartView inherits Rectangle {
             height: 9px;
             border-radius: 2px;
             border-width: 1.5px;
-            border-color: #0071e3;
+            border-color: Theme.mark;
             background: #ffffff;
         }
     }

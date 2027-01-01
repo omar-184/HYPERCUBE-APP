@@ -3968,6 +3968,7 @@ dependencies = [
  "hc-platform",
  "hc-ui",
  "i-slint-backend-testing",
+ "i-slint-core",
  "image",
  "jni 0.22.5",
  "log",

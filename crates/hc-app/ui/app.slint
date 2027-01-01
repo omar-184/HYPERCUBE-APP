@@ -641,24 +641,22 @@ component Home inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 spacing: 12px;
-                Rectangle {
+                Image {
                     width: 44px;
                     height: 44px;
-                    border-radius: 10px;
-                    background: Theme.accent;
-                    Icon {
-                        width: 26px;
-                        height: 26px;
-                        tint: white;
-                        commands: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5";
-                    }
+                    source: @image-url("../icons/hypercube.svg");
                 }
-                Text {
-                    text: "Hypercube";
-                    font-size: 28px;
-                    font-weight: 700;
-                    color: Theme.label;
-                    vertical-alignment: center;
+                // The name in the logo's own letters.
+                Rectangle {
+                    width: 182px;
+                    accessible-role: text;
+                    accessible-label: "Hypercube";
+                    Image {
+                        width: 182px;
+                        height: 22px;
+                        source: @image-url("../icons/name.svg");
+                        colorize: Theme.label;
+                    }
                 }
             }
             Rectangle { height: 28px; }
@@ -827,7 +825,7 @@ component ToolTile inherits Rectangle {
         width: 28px;
         height: 28px;
         border-radius: 7px;
-        background: tool.group == 0 ? #007aff : tool.group == 1 ? #34c759 : tool.group == 2 ? #5856d6 : #ff9500;
+        background: tool.group == 0 ? #008ea1 : tool.group == 1 ? #34c759 : tool.group == 2 ? #5856d6 : #ff9500;
         Icon {
             width: 18px;
             height: 18px;
@@ -1519,7 +1517,7 @@ component SignSheet inherits Sheet {
             background: i == root.tab ? Theme.accent : tta.has-hover ? Theme.fill4 : Theme.fill3;
             tt := Text {
                 text: t;
-                color: i == root.tab ? white : Theme.label;
+                color: i == root.tab ? Theme.on-accent : Theme.label;
                 font-size: Theme.subhead;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -2166,7 +2164,7 @@ component WordHandle inherits Rectangle {
     y: root.at-y - 4px;
     width: 40px;
     height: 40px;
-    Rectangle { y: 3px; width: 16px; height: 16px; border-radius: 8px; background: Theme.accent; }
+    Rectangle { y: 3px; width: 16px; height: 16px; border-radius: 8px; background: Theme.mark; }
     ta := TouchArea {
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) { WordBridge.hold(root.start); }
@@ -2562,14 +2560,14 @@ component WordView inherits Rectangle {
                     y: m.y;
                     width: m.w;
                     height: m.h;
-                    background: Theme.accent.with-alpha(55%);
+                    background: Theme.mark.with-alpha(55%);
                 }
                 for m in WordBridge.marks: Rectangle {
                     x: m.x;
                     y: m.y;
                     width: max(m.w, 3px);
                     height: m.h;
-                    background: Theme.accent.with-alpha(28%);
+                    background: Theme.mark.with-alpha(28%);
                 }
                 for m in WordBridge.doubts: Wave {
                     x: m.x;
@@ -2665,7 +2663,7 @@ component WordView inherits Rectangle {
                     viewbox-width: self.width / 1px;
                     viewbox-height: self.height / 1px;
                     commands: WordBridge.frame;
-                    stroke: WordBridge.frame-soft ? Theme.accent.with-alpha(45%) : Theme.accent;
+                    stroke: WordBridge.frame-soft ? Theme.mark.with-alpha(45%) : Theme.mark;
                     stroke-width: WordBridge.frame-soft ? 1px : 1.5px;
                 }
                 for d in WordBridge.dots: Rectangle {
@@ -2675,7 +2673,7 @@ component WordView inherits Rectangle {
                     height: self.width;
                     border-radius: d.kind == 0 ? 2px : 5.5px;
                     border-width: 1.5px;
-                    border-color: Theme.accent;
+                    border-color: Theme.mark;
                     background: #ffffff;
                 }
                 for t in WordBridge.traces: Path {
@@ -2684,7 +2682,7 @@ component WordView inherits Rectangle {
                     viewbox-width: self.width / 1px;
                     viewbox-height: self.height / 1px;
                     commands: t.path;
-                    stroke: t.ink ? t.color : Theme.accent;
+                    stroke: t.ink ? t.color : Theme.mark;
                     stroke-width: t.width * 1px;
                     stroke-line-cap: round;
                 }
@@ -2694,7 +2692,7 @@ component WordView inherits Rectangle {
                     width: 16px;
                     height: 16px;
                     border-radius: 8px;
-                    background: Theme.accent;
+                    background: Theme.mark;
                     Rectangle { width: 8px; height: 1.5px; background: #ffffff; }
                     Rectangle { width: 1.5px; height: 8px; background: #ffffff; }
                 }
@@ -2830,7 +2828,7 @@ component WordView inherits Rectangle {
                 y: m.y;
                 width: max(m.w, 3px);
                 height: m.h;
-                background: Theme.accent.with-alpha(28%);
+                background: Theme.mark.with-alpha(28%);
             }
             aim := TouchArea {
                 width: look.content-width;
@@ -3328,7 +3326,7 @@ component DeckView inherits Rectangle {
                         viewbox-width: self.width / 1px;
                         viewbox-height: self.height / 1px;
                         commands: DeckBridge.marked;
-                        fill: Theme.accent.with-alpha(28%);
+                        fill: Theme.mark.with-alpha(28%);
                     }
                     if DeckBridge.frames != "": Path {
                         width: parent.width;
@@ -3336,7 +3334,7 @@ component DeckView inherits Rectangle {
                         viewbox-width: self.width / 1px;
                         viewbox-height: self.height / 1px;
                         commands: DeckBridge.frames;
-                        stroke: Theme.accent;
+                        stroke: Theme.mark;
                         stroke-width: 1.5px;
                     }
                     if DeckBridge.drawing != "": Path {
@@ -3345,8 +3343,8 @@ component DeckView inherits Rectangle {
                         viewbox-width: self.width / 1px;
                         viewbox-height: self.height / 1px;
                         commands: DeckBridge.drawing;
-                        fill: Theme.accent.with-alpha(12%);
-                        stroke: Theme.accent;
+                        fill: Theme.mark.with-alpha(12%);
+                        stroke: Theme.mark;
                         stroke-width: 1px;
                     }
                     if DeckBridge.rulers != "": Path {
@@ -3364,7 +3362,7 @@ component DeckView inherits Rectangle {
                         viewbox-width: self.width / 1px;
                         viewbox-height: self.height / 1px;
                         commands: DeckBridge.trace.path;
-                        stroke: DeckBridge.trace.ink ? DeckBridge.trace.color : Theme.accent;
+                        stroke: DeckBridge.trace.ink ? DeckBridge.trace.color : Theme.mark;
                         stroke-width: DeckBridge.trace.width * 1px;
                         stroke-line-cap: round;
                     }
@@ -3393,7 +3391,7 @@ component DeckView inherits Rectangle {
                         viewbox-width: self.width / 1px;
                         viewbox-height: self.height / 1px;
                         commands: DeckBridge.caret;
-                        stroke: #0071e3;
+                        stroke: Theme.mark;
                         stroke-width: 1.5px;
                         blinker := Timer {
                             interval: 530ms;
@@ -3413,8 +3411,8 @@ component DeckView inherits Rectangle {
                         height: self.width;
                         border-radius: d.kind == 0 ? 2px : 5.5px;
                         border-width: 1.5px;
-                        border-color: d.kind == 2 ? #b38f00 : Theme.accent;
-                        background: d.kind == 2 ? #ffd60a : d.kind == 4 ? Theme.accent : #ffffff;
+                        border-color: d.kind == 2 ? #b38f00 : Theme.mark;
+                        background: d.kind == 2 ? #ffd60a : d.kind == 4 ? Theme.mark : #ffffff;
                     }
                 }
                 touch := TouchArea {
@@ -3927,7 +3925,7 @@ component SheetView inherits Rectangle {
                 y: SheetBridge.guide.y + flick.content-y;
                 width: SheetBridge.guide.w;
                 height: SheetBridge.guide.h;
-                background: Theme.accent;
+                background: Theme.mark;
             }
             pinch := ScaleRotateGestureHandler {
                 property <float> last: 1;
@@ -4026,7 +4024,7 @@ component SheetView inherits Rectangle {
                 y: grid.seen-y(first ? self.last.y : self.last.y + self.last.h - 1px) - 18px;
                 width: 36px;
                 height: 36px;
-                Rectangle { width: 16px; height: 16px; border-radius: 8px; background: Theme.accent; border-width: 2px; border-color: #ffffff; }
+                Rectangle { width: 16px; height: 16px; border-radius: 8px; background: Theme.mark; border-width: 2px; border-color: #ffffff; }
                 TouchArea {
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down) { SheetBridge.hold(first); }
@@ -4093,7 +4091,7 @@ component SheetView inherits Rectangle {
                 height: max(SheetBridge.sel-h, cell-entry.preferred-height + 2px);
                 background: Theme.paper;
                 border-width: 2px;
-                border-color: Theme.accent;
+                border-color: Theme.mark;
                 cell-scope := FocusScope {
                     capture-key-pressed(event) => {
                         if (event.text == Key.Escape || event.text == Key.Back) { SheetBridge.commit("", -1); return accept; }
@@ -4123,8 +4121,8 @@ component SheetView inherits Rectangle {
                         font-size: SheetBridge.entry-size;
                         vertical-alignment: center;
                         horizontal-alignment: SheetBridge.entry-rtl ? right : left;
-                        selection-background-color: Theme.accent-tint;
-                        selection-foreground-color: Theme.label;
+                        selection-background-color: Theme.mark.with-alpha(28%);
+                        selection-foreground-color: #000000;
                     }
                 }
             }
@@ -4558,15 +4556,15 @@ component Viewer inherits Rectangle {
                         width: m.w * parent.width;
                         height: m.h * parent.height;
                         // What is to be blackened shows through, to be checked.
-                        background: m.kind == 0 ? #00000066 : m.kind == 1 ? #0071e314 : #34c75922;
+                        background: m.kind == 0 ? #00000066 : m.kind == 1 ? Theme.mark.with-alpha(8%) : #34c75922;
                         border-width: m.kind == 1 ? 2px : 1px;
-                        border-color: m.kind == 0 ? #d70015 : m.kind == 1 ? #0071e3 : #248a3d;
+                        border-color: m.kind == 0 ? #d70015 : m.kind == 1 ? Theme.mark : #248a3d;
                         if m.kind > 0: Text {
                             x: 3px;
                             width: parent.width - 6px;
                             height: parent.height;
                             text: m.kind == 1 ? @tr("Signature") : @tr("Picture");
-                            color: m.kind == 1 ? #0071e3 : #248a3d;
+                            color: m.kind == 1 ? Theme.mark : #248a3d;
                             font-size: 11px;
                             vertical-alignment: top;
                             overflow: elide;
@@ -4597,8 +4595,8 @@ component Viewer inherits Rectangle {
                             width: abs(draw.mouse-x - draw.sx);
                             height: abs(draw.mouse-y - draw.sy);
                             border-width: 1.5px;
-                            border-color: Theme.accent;
-                            background: #0071e322;
+                            border-color: Theme.mark;
+                            background: Theme.mark.with-alpha(13%);
                         }
                     }
                 }
@@ -5547,7 +5545,7 @@ component ScanHandle inherits Rectangle {
         border-radius: self.width / 2;
         background: white;
         border-width: 3px;
-        border-color: Theme.accent;
+        border-color: Theme.mark;
         drop-shadow-blur: 4px;
         drop-shadow-color: #00000055;
     }
@@ -5864,16 +5862,16 @@ component ScanView inherits Rectangle {
                 width: parent.rw;
                 height: parent.rh;
                 border-width: 2px;
-                border-color: Theme.accent;
+                border-color: Theme.mark;
                 box := Rectangle {
                     visible: drag.pressed;
                     x: min(drag.pressed-x, drag.mouse-x).clamp(0, parent.width);
                     y: min(drag.pressed-y, drag.mouse-y).clamp(0, parent.height);
                     width: (max(drag.pressed-x, drag.mouse-x).clamp(0, parent.width)) - self.x;
                     height: (max(drag.pressed-y, drag.mouse-y).clamp(0, parent.height)) - self.y;
-                    background: Theme.accent.with-alpha(0.25);
+                    background: Theme.mark.with-alpha(0.25);
                     border-width: 1px;
-                    border-color: Theme.accent;
+                    border-color: Theme.mark;
                 }
                 drag := TouchArea {
                     mouse-cursor: crosshair;
@@ -5901,9 +5899,9 @@ component ScanView inherits Rectangle {
                 height: area.dh;
                 viewbox-width: area.dw / 1px;
                 viewbox-height: area.dh / 1px;
-                stroke: Theme.accent;
+                stroke: Theme.mark;
                 stroke-width: 2px;
-                fill: #0071e31f;
+                fill: Theme.mark.with-alpha(12%);
                 commands: "M " + (ScanBridge.c0x * area.dw / 1px) + " " + (ScanBridge.c0y * area.dh / 1px)
                     + " L " + (ScanBridge.c1x * area.dw / 1px) + " " + (ScanBridge.c1y * area.dh / 1px)
                     + " L " + (ScanBridge.c2x * area.dw / 1px) + " " + (ScanBridge.c2y * area.dh / 1px)
@@ -6020,7 +6018,7 @@ component ScanView inherits Rectangle {
                 clip: true;
                 background: Theme.paper;
                 border-width: 3px;
-                border-color: Theme.accent;
+                border-color: Theme.mark;
                 Image {
                     source: ScanBridge.photo;
                     width: area.dw * 3;
@@ -6029,8 +6027,8 @@ component ScanView inherits Rectangle {
                     y: parent.height / 2 - self.height * parent.hy;
                     image-fit: fill;
                 }
-                Rectangle { x: parent.width / 2 - 0.5px; width: 1px; background: Theme.accent; }
-                Rectangle { y: parent.height / 2 - 0.5px; height: 1px; background: Theme.accent; }
+                Rectangle { x: parent.width / 2 - 0.5px; width: 1px; background: Theme.mark; }
+                Rectangle { y: parent.height / 2 - 0.5px; height: 1px; background: Theme.mark; }
             }
         }
         if ScanBridge.working: Rectangle {
@@ -6340,9 +6338,9 @@ component ScanView inherits Rectangle {
             viewbox-width: 1000;
             viewbox-height: 1000;
             commands: ScanBridge.camera-outline;
-            stroke: Theme.accent;
+            stroke: Theme.mark;
             stroke-width: 3px;
-            fill: Theme.accent.with-alpha(0.15);
+            fill: Theme.mark.with-alpha(0.15);
         }
         // The hint sits on a dark pill so it reads on a white page too.
         Rectangle {
@@ -6372,7 +6370,7 @@ component ScanView inherits Rectangle {
             border-radius: 36px;
             background: ScanBridge.camera-busy ? #888888 : (shutter.pressed ? #dddddd : white);
             border-width: 4px;
-            border-color: Theme.accent;
+            border-color: Theme.mark;
             accessible-role: button;
             accessible-label: @tr("Take photo");
             accessible-action-default => { ScanBridge.action("shoot"); }
@@ -6663,6 +6661,16 @@ export component AppWindow inherits Window {
             Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
         }
     }
+    // Their lines and selections take the system's own colour (on Windows and
+    // Mac whatever the person chose there), and take it again when it changes.
+    // Each time the app's is put back.
+    callback colour-fields(color);
+    out property <brush> field-colour: Palette.accent-background;
+    changed field-colour => { root.colour-fields(Theme.accent); }
+    property <color> app-colour: Theme.accent;
+    changed app-colour => { root.colour-fields(Theme.accent); }
+    // Selected text in a field, for the tests.
+    out property <[brush]> field-chosen: [Palette.accent-foreground, Palette.selection-background];
 
     // Phones and tablets: keep clear of the status and navigation bars.
     keys := FocusScope {

@@ -587,11 +587,12 @@ fn show_draft(ui: &AppWindow) {
     let bounds = draft.bounds();
     with(|p| p.placed.draft = Some(draft));
     let size = size_of(page);
-    let blue = slint::Color::from_rgb_u8(0, 0x71, 0xe3);
+    let [r, g, l] = crate::MARK;
+    let mark = slint::Color::from_rgb_u8(r, g, l);
     b.set_draft(pick::outline(&corners(bounds), size).into());
     b.set_draft_wide(1.5);
-    b.set_draft_color(blue);
-    b.set_draft_fill(blue.with_alpha(0.15));
+    b.set_draft_color(mark);
+    b.set_draft_fill(mark.with_alpha(0.15));
     b.set_draft_cover(1.0);
     b.set_draft_tall(1000.0 * size.1 / size.0);
     show_place(ui);

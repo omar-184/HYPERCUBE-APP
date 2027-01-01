@@ -78,7 +78,7 @@ export component PageText inherits Rectangle {
         y: b.y * parent.height;
         width: b.w * parent.width;
         height: b.h * parent.height;
-        background: b.kind == 2 ? #0071e344 : b.kind == 1 ? #ff950088 : #ffd60a66;
+        background: b.kind == 2 ? Theme.mark.with-alpha(28%) : b.kind == 1 ? #ff950088 : #ffd60a66;
     }
     if ReadBridge.on: ta := TouchArea {
         property <int> over;
@@ -144,7 +144,7 @@ export component ReadHandle inherits Rectangle {
     y: root.from-y + root.at-y - 4px;
     width: 44px;
     height: 44px;
-    Rectangle { y: 4px; width: 18px; height: 18px; border-radius: 9px; background: Theme.accent; }
+    Rectangle { y: 4px; width: 18px; height: 18px; border-radius: 9px; background: Theme.mark; }
     TouchArea {
         // The text is just above the finger.
         moved => { ReadBridge.pulled(root.start, root.x + self.mouse-x - root.from-x, root.y + self.mouse-y - 24px - root.from-y); }

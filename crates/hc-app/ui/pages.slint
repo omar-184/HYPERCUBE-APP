@@ -316,7 +316,7 @@ export component CropBox inherits Rectangle {
             width: page.r - page.l;
             height: page.b - page.t;
             border-width: 2px;
-            border-color: Theme.accent;
+            border-color: Theme.mark;
         }
         for spot in [
             { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 1 },
@@ -329,7 +329,7 @@ export component CropBox inherits Rectangle {
             border-radius: 6px;
             background: white;
             border-width: 2px;
-            border-color: Theme.accent;
+            border-color: Theme.mark;
         }
         TouchArea {
             // Wider than the page, for corners at its very edge.

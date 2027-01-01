@@ -30,12 +30,12 @@ cp THIRD-PARTY-NOTICES.md "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
 mkdir "$app/Contents/Resources/licences"
 cp licences/*.txt "$app/Contents/Resources/licences/"
 
-# The icon, from the app's picture.
+# The icon, from its picture for Macs (tools/make-icons.py).
 iconset="$out/hypercube.iconset"
 mkdir -p "$iconset"
 for s in 16 32 128 256 512; do
-  sips -z "$s" "$s" crates/hc-app/icons/hypercube.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
-  sips -z $((s * 2)) $((s * 2)) crates/hc-app/icons/hypercube.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
+  sips -z "$s" "$s" crates/hc-app/icons/hypercube-mac.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
+  sips -z $((s * 2)) $((s * 2)) crates/hc-app/icons/hypercube-mac.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/hypercube.icns"
 rm -rf "$iconset"

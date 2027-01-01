@@ -1,4 +1,9 @@
-# Hypercube
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img alt="Hypercube" src="docs/assets/logo.svg" width="420">
+  </picture>
+</h1>
 
 One light, offline Rust app for PDF, OCR, scanning, screenshots and office files, for phones,
 tablets and laptops. It replaces [Hypercube Office](https://github.com/omar-184/Hypercube-Office)

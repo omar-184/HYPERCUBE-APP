@@ -19,9 +19,15 @@ export global Theme {
     out property <color> separator: dark ? #54545899 : #3c3c4338;
     out property <color> fill3: dark ? #7676803d : #7676801f;
     out property <color> fill4: dark ? #7676802e : #74748014;
-    out property <color> accent: #0071e3;
-    out property <color> link: dark ? #2997ff : #0066cc;
-    out property <color> accent-tint: dark ? #2997ff29 : #0071e31a;
+    // The app's own colour, the cyan of its logo. On light ground it is deep
+    // enough for white words on it; on dark ground it shines, with dark words.
+    out property <color> accent: dark ? #03d7e4 : #04798b;
+    out property <color> on-accent: dark ? #00171f : #ffffff;
+    out property <color> link: dark ? #22dce8 : #016f82;
+    out property <color> accent-tint: dark ? #03d7e42e : #03d7e42b;
+    // For frames, handles and selections on a page, a slide or a photo: paper
+    // stays white in the dark, so this does not change (`MARK` in lib.rs).
+    out property <color> mark: #04798b;
     out property <color> bar: dark ? #161618e6 : #f2f2f7eb;
     out property <color> canvas: dark ? #1c1c1e : #e5e5ea;
     out property <color> paper: #ffffff;
@@ -121,7 +127,7 @@ export component TextButton inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     txt := Text {
         text: root.text;
-        color: !root.enabled ? Theme.label2 : root.filled ? white : Theme.link;
+        color: !root.enabled ? Theme.label2 : root.filled ? Theme.on-accent : Theme.link;
         font-size: root.compact ? Theme.subhead : Theme.body;
         font-weight: 600;
         horizontal-alignment: center;
@@ -179,7 +185,7 @@ export component Tick inherits Rectangle {
         if root.checked: Icon {
             width: 14px;
             height: 14px;
-            tint: white;
+            tint: Theme.on-accent;
             stroke-width: 2.4px;
             commands: "M5 12l5 5 9-10";
         }

@@ -25,6 +25,9 @@ image = { version = "0.25", default-features = false }
 hc-ocr.workspace = true
 # The fonts a person adds are given to the window too, for Excel's cells.
 slint = { version = "1.19", features = ["unstable-fontique-012"] }
+# Gives Slint's own fields the app's colour in place of the system's; Slint
+# has no public way to do that yet.
+i-slint-core = { version = "1.19", default-features = false, features = ["std"] }
 dirs = "6"
 # The secret that programs outside must know.
 getrandom = "0.4"
