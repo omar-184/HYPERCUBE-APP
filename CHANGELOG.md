@@ -4,6 +4,18 @@ What changed for the people who use Hypercube. The full notes of each release ar
 [releases page](https://github.com/omar-184/HYPERCUBE-APP/releases) and in
 [docs/releases](docs/releases).
 
+## Not released yet
+
+### Changed
+
+- A new logo and icon: a sheet of paper in a turning cube, for Hypercube's name and what it does. It is the
+  app's icon on Windows, Android and Mac, and stands on Home with the name in its own letters. On Android it
+  also follows the color theme of the home screen, where that is switched on.
+- A new color through the whole app: the cyan of the logo in place of blue. On light ground it is deep enough
+  to read, in dark mode it shines. Frames and selections on a page keep one color in both, so they can be
+  seen on white paper. Search boxes and text fields follow it too; they used to take the color set in
+  Windows or macOS.
+
 ## 0.5.0
 
 A PDF editor, and many more Office tools. It installs over 0.4.0 and 0.4.1.

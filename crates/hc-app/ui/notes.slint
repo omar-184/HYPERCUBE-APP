@@ -20,14 +20,14 @@ export component NoteSpots inherits Rectangle {
         height: l.h * parent.height;
         border-width: 1.5px;
         border-radius: 2px;
-        border-color: #0071e3;
-        background: #0071e322;
+        border-color: Theme.mark;
+        background: Theme.mark.with-alpha(13%);
         if l.label != "": Text {
             x: 3px;
             width: parent.width - 6px;
             height: parent.height;
             text: l.label;
-            color: #0050a0;
+            color: Theme.mark.darker(20%);
             font-size: min(11px, parent.height * 0.8);
             vertical-alignment: center;
             overflow: elide;
@@ -123,7 +123,7 @@ export component NoteWords inherits Rectangle {
             height: field.preferred-height + 2 * self.room;
             background: #ffffff;
             border-width: 1.5px;
-            border-color: Theme.accent;
+            border-color: Theme.mark;
             border-radius: 2px;
             TouchArea { mouse-cursor: text; }
             keys := FocusScope {
@@ -168,7 +168,7 @@ component Chip inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     name := Text {
         text: root.text;
-        color: root.on ? white : Theme.label;
+        color: root.on ? Theme.on-accent : Theme.label;
         font-size: Theme.footnote;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -191,7 +191,7 @@ component NoteButton inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     name := Text {
         text: root.text;
-        color: root.strong ? white : root.red ? Theme.red-text : Theme.link;
+        color: root.strong ? Theme.on-accent : root.red ? Theme.red-text : Theme.link;
         font-size: Theme.footnote;
         font-weight: 600;
         horizontal-alignment: center;

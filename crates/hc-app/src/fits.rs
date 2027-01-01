@@ -385,6 +385,92 @@ fn the_look_follows_the_system_until_one_is_chosen() {
     assert!(theme.get_dark());
 }
 
+/// How well `a` stands out from `b`, as WCAG counts it: 1 to 21.
+fn contrast(a: slint::Color, b: slint::Color) -> f32 {
+    let light = |c: slint::Color| {
+        let part = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * part(c.red()) + 0.7152 * part(c.green()) + 0.0722 * part(c.blue())
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// `top`, which may be see-through, laid over `under`.
+fn over(top: slint::Color, under: slint::Color) -> slint::Color {
+    let part = f32::from(top.alpha()) / 255.0;
+    let mix = |t: u8, u: u8| (f32::from(t) * part + f32::from(u) * (1.0 - part)).round() as u8;
+    slint::Color::from_rgb_u8(
+        mix(top.red(), under.red()),
+        mix(top.green(), under.green()),
+        mix(top.blue(), under.blue()),
+    )
+}
+
+#[test]
+fn the_apps_colour_can_be_read_in_light_and_dark() {
+    prepare();
+    let ui = AppWindow::new().unwrap();
+    let t = ui.global::<Theme>();
+    t.set_follow(false);
+    for dark in [false, true] {
+        t.set_dark(dark);
+        let grounds = [t.get_bg(), t.get_surface(), t.get_sheet()];
+        let words = contrast(t.get_on_accent(), t.get_accent());
+        assert!(words >= 4.5, "words on a button, dark {dark}: {words}");
+        for g in grounds {
+            for (what, c) in [("a link", t.get_link()), ("the accent", t.get_accent())] {
+                let seen = contrast(c, g);
+                assert!(seen >= 4.5, "{what} on {g:?}, dark {dark}: {seen}");
+            }
+            let on = contrast(t.get_link(), over(t.get_accent_tint(), g));
+            assert!(on >= 4.5, "a picked icon on {g:?}, dark {dark}: {on}");
+        }
+        let mark = t.get_mark();
+        assert_eq!([mark.red(), mark.green(), mark.blue()], crate::MARK);
+        assert!(contrast(mark, t.get_paper()) >= 4.5, "a frame on a page");
+    }
+}
+
+#[test]
+fn fields_keep_the_apps_colour_over_the_systems() {
+    prepare();
+    let ui = AppWindow::new().unwrap();
+    crate::colour_fields(&ui);
+    ui.show().unwrap();
+    let t = ui.global::<Theme>();
+    let settle =
+        || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+    for dark in [false, true] {
+        t.set_chosen_dark(dark);
+        t.set_follow(false);
+        ui.invoke_take_look();
+        settle();
+        // Windows says its colour is pink, as it does when that changes.
+        let pink = slint::Color::from_rgb_u8(0xe3, 0x00, 0x8c);
+        i_slint_backend_testing::set_system_accent_color(pink);
+        settle();
+        let line = ui.get_field_colour().color();
+        let (is, want) = (line.to_oklch(), t.get_accent().to_oklch());
+        assert!(
+            (is.hue - want.hue).abs() < 12.0,
+            "the line under a field is {line:?}, dark {dark}"
+        );
+        let chosen: Vec<_> = slint::Model::iter(&ui.get_field_chosen())
+            .map(|b| b.color())
+            .collect();
+        let words = contrast(chosen[0], chosen[1]);
+        assert!(words >= 4.0, "chosen text in a field, dark {dark}: {words}");
+        println!("dark {dark}: {line:?} {words} {:?}", chosen[1]);
+    }
+}
+
 #[test]
 fn the_signature_sheet_fits() {
     everywhere(

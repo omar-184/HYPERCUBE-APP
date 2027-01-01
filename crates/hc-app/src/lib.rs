@@ -71,6 +71,21 @@ mod word;
 mod zotero;
 use ui::{AppWindow, FormRow, PageItem, RecentItem, Theme, ToolItem};
 
+/// The colour of frames and selections on a page, where Rust draws them: the
+/// same as `Theme.mark` in `ui/theme.slint`.
+const MARK: [u8; 3] = [0x04, 0x79, 0x8b];
+
+/// Keeps Slint's own fields in the app's colour; see `colour-fields` in
+/// `ui/app.slint`.
+fn colour_fields(ui: &AppWindow) {
+    let set = |colour| {
+        // Without it the fields show the system's colour, which also works.
+        let _ = i_slint_core::context::with_existing_context(|c| c.set_accent_color(colour));
+    };
+    ui.on_colour_fields(set);
+    set(ui.global::<Theme>().get_accent());
+}
+
 /// Widest a page is drawn at 100 % zoom, in logical pixels, so lines of text
 /// stay readable on wide screens.
 const MAX_FIT: f32 = 900.0;
@@ -568,6 +583,7 @@ fn wire(ui: &AppWindow) {
             set_zoom(&ui, |_| 1.0);
         }
     });
+    colour_fields(ui);
     // HYPERCUBE_TOUCH=1 shows the phone and tablet layout on a computer.
     let touch = cfg!(target_os = "android")
         || std::env::var_os("HYPERCUBE_TOUCH").is_some_and(|v| v == "1");

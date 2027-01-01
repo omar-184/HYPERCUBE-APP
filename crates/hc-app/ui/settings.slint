@@ -63,7 +63,7 @@ component Toggle inherits Rectangle {
         height: 26px;
         border-radius: 13px;
         x: root.on != Theme.rtl ? 22px : 2px;
-        background: white;
+        background: root.on ? Theme.on-accent : white;
         animate x { duration: 140ms; easing: ease-out; }
     }
 }
@@ -118,7 +118,7 @@ component Segment inherits Rectangle {
         text: root.text;
         font-size: Theme.subhead;
         font-weight: root.on ? 600 : 400;
-        color: root.on ? white : Theme.label;
+        color: root.on ? Theme.on-accent : Theme.label;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
