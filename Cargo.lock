@@ -3941,7 +3941,7 @@ dependencies = [
 
 [[package]]
 name = "hc-android"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "hc-app",
  "jni 0.22.5",
@@ -3950,7 +3950,7 @@ dependencies = [
 
 [[package]]
 name = "hc-app"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "android_logger",
  "arboard",
@@ -3981,7 +3981,7 @@ dependencies = [
 
 [[package]]
 name = "hc-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "dirs",
@@ -3998,14 +3998,14 @@ dependencies = [
 
 [[package]]
 name = "hc-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rustix 1.1.6",
 ]
 
 [[package]]
 name = "hc-imaging"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "hc-core",
  "image",
@@ -4013,7 +4013,7 @@ dependencies = [
 
 [[package]]
 name = "hc-ocr"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "hc-core",
  "hc-imaging",
@@ -4028,7 +4028,7 @@ dependencies = [
 
 [[package]]
 name = "hc-office"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "cfb",
  "chrono",
@@ -4070,7 +4070,7 @@ dependencies = [
 
 [[package]]
 name = "hc-pdf"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "fontdb",
  "getrandom 0.3.4",
@@ -4092,7 +4092,7 @@ dependencies = [
 
 [[package]]
 name = "hc-platform"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "hc-core",
  "image",
@@ -4105,11 +4105,11 @@ dependencies = [
 
 [[package]]
 name = "hc-start"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "hc-ui"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "hc-core",
  "hc-imaging",
